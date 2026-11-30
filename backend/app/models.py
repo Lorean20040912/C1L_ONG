@@ -2,6 +2,7 @@
 
 from app.assistant.models import AiConversation, AiMessage
 from app.activity_kinds.models import ActivityKind
+from app.stocks.models import StockDoc, StockDocLine, StockItem, VerificationSettings
 from app.audit.models import AuditLog
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
 from app.auth.models import OrganizationMember, User, UserBackupCode
@@ -41,6 +42,10 @@ from app.workspaces.models import Organization, Workspace
 
 __all__ = [
     "ActivityKind",
+    "StockDoc",
+    "StockDocLine",
+    "StockItem",
+    "VerificationSettings",
     "AiConversation",
     "AiMessage",
     "Account",

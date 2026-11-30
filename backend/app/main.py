@@ -71,6 +71,9 @@ app.add_middleware(
 from app.activity_kinds.router import router as activity_kinds_router  # noqa: E402
 
 app.include_router(activity_kinds_router)
+from app.stocks.router import router as stocks_router  # noqa: E402
+
+app.include_router(stocks_router)
 app.include_router(auth_router)
 app.include_router(security_router)
 app.include_router(catalogs_router)
