@@ -40,7 +40,7 @@ test("codurile din catalog sunt unice și grupurile există", () => {
 });
 
 test("meniul Rapoarte are grupurile cerute și pagina „Toate rapoartele”", () => {
-  assert.deepEqual(Object.keys(menu).filter((g) => g !== "top"), ["Salarii", "Impozite și declarații fiscale", "Taxe locale", "Financiare", "Setări"]);
+  assert.deepEqual(Object.keys(menu).filter((g) => g !== "top"), ["Salarii", "Impozite și declarații fiscale", "Taxe locale", "Financiare", "Verificare", "Setări"]);
   assert.deepEqual(top, ["Toate rapoartele"]);
   assert.equal(links["Toate rapoartele"], "reports-hub");
   assert.ok(cases.has("reports-hub"));

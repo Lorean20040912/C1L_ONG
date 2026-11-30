@@ -73,8 +73,8 @@ def put_settings(body: SettingsIO, ctx: OrgContext = Depends(get_org_context), d
         if (key in LIST_KEYS) != isinstance(value, list):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{ACCOUNT_LABELS[key]}: " + ("se așteaptă o listă de conturi" if key in LIST_KEYS else "se așteaptă un singur cont"))
         codes = [c.strip() for c in (value if isinstance(value, list) else [value]) if c and c.strip()]
-        if not codes:
-            continue
+        if not codes or codes == (DEFAULT_ACCOUNTS[key] if key in LIST_KEYS else [DEFAULT_ACCOUNTS[key]]):
+            continue  # valoarea implicită nu se salvează (ea poate lipsi din planul unei organizații mici)
         known = set(db.scalars(select(Account.code).where(Account.organization_id == ctx.organization_id)))
         missing = [c for c in codes if c not in known and key not in ("spent_from_sources",)]
         if missing:
