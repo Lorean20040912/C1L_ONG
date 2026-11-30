@@ -77,7 +77,7 @@ def test_factura_primita_din_efactura_nu_se_reexporta(client, db, org):
 def test_export_factura_din_aplicatie(client, db, org):
     user, o = org
     h = auth_headers(user)
-    cp = Counterparty(organization_id=o.id, name="Client SRL", idno="1002600000009")
+    cp = Counterparty(organization_id=o.id, name="Client SRL", idno="1002600000009", vat_code="0301234")
     db.add(cp)
     db.flush()
     body = {"doc_number": "F-7", "doc_date": "2026-04-01", "counterparty_id": str(cp.id),
