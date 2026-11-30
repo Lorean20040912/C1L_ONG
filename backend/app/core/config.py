@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     # asistentul AI (Claude API); fără cheie, chatul răspunde cu un mesaj clar că nu e configurat
     anthropic_api_key: str | None = None
     ai_model: str = "claude-sonnet-5-5"
+    # furnizorul care citește facturile scanate: anthropic | azure_openai | azure_docint (app/ai/providers.py)
+    ai_provider: str = "anthropic"
+    # Azure OpenAI (model cu vision, ex. gpt-4o): numele implementării (deployment) din portalul Azure
+    azure_openai_endpoint: str | None = None
+    azure_openai_api_key: str | None = None
+    azure_openai_deployment: str | None = None
+    azure_openai_api_version: str = "2024-10-21"
+    # Azure AI Document Intelligence (prebuilt-invoice)
+    azure_docint_endpoint: str | None = None
+    azure_docint_key: str | None = None
 
     # sincronizarea surselor de documente (nicio cheie reală în depozit: totul din mediu)
     # rădăcina permisă pentru sursele „folder pe server”; goală = folderele de pe server nu se sincronizează

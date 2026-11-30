@@ -34,6 +34,21 @@ Aplicația: <http://localhost:8080>. La pornire, serviciul `api` rulează migrar
 
 Documentația API (Swagger) e la <http://localhost:8000/docs> când API-ul rulează local (vezi mai jos).
 
+### Citirea facturilor scanate cu Azure (în loc de Anthropic)
+
+Recunoașterea documentelor scanate („Documente scanate” → *Recunoaște cu AI*) are furnizor ales prin `AI_PROVIDER` în `.env`
+(cheile se pun doar acolo, niciodată în depozit; `docker compose` le trece mai departe):
+
+| `AI_PROVIDER` | Variabile | Cum citește |
+|---------------|-----------|-------------|
+| `anthropic` (implicit) | `ANTHROPIC_API_KEY` | Claude API (PDF și imagini) |
+| `azure_openai` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` (ex. implementarea `gpt-4o`), `AZURE_OPENAI_API_VERSION` (implicit `2024-10-21`) | REST direct; PDF-ul devine imagini (primele 5 pagini), răspuns JSON structurat |
+| `azure_docint` | `AZURE_DOCINT_ENDPOINT`, `AZURE_DOCINT_KEY` | Azure AI Document Intelligence, modelul `prebuilt-invoice` (REST v4, `2024-11-30`) |
+
+Se citesc furnizorul, IDNO, seria / numărul, data, moneda, totalul, TVA pe cote și liniile; contabilul le verifică înainte de validare.
+Dacă lipsesc variabilele, ecranul arată un mesaj în română cu numele celor lipsă. Exemplu: `AI_PROVIDER=azure_openai`,
+apoi cele trei variabile `AZURE_OPENAI_*`, `docker compose up --build`.
+
 ### Dezvoltare fără Docker
 
 ```bash

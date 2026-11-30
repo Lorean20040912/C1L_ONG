@@ -12,7 +12,8 @@ from app.assistant.llm import LLMReply, ToolCall
 from app.catalogs.models import Counterparty
 from app.core.enums import DocumentType, LineKind, UserRole
 from app.documents.models import Document, Invoice, InvoiceLine
-from app.fix6.scans import llm_client
+from app.ai.providers import AnthropicReader
+from app.fix6.scans import invoice_reader
 from app.fixed_assets.models import FixedAsset
 from app.grants.models import BudgetLine, Grant, GrantTranche
 from app.main import app
@@ -300,7 +301,7 @@ def test_documente_scanate_flux_complet(client, db, ctx):
 
     llm = FakeLLM({"document_type": "invoice", "doc_number": "F-77", "doc_date": "2026-05-04", "total_amount": 120.5,
                    "currency": "mdl", "supplier_idno": "1002600000009"})  # fmt: skip
-    app.dependency_overrides[llm_client] = lambda: llm
+    app.dependency_overrides[invoice_reader] = lambda: AnthropicReader(llm)
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)
     assert r.status_code == 200, r.text
     out = r.json()
@@ -320,19 +321,19 @@ def test_documente_scanate_flux_complet(client, db, ctx):
     assert [s["id"] for s in client.get(f"{url}?status_filter=rejected", headers=h).json()] == [scan["id"]]
     assert client.delete(f"{url}/{scan['id']}", headers=h).status_code == 204
     assert client.get(url, headers=h).json() == []
-    app.dependency_overrides.pop(llm_client, None)
+    app.dependency_overrides.pop(invoice_reader, None)
 
 
 def test_scan_ai_nu_citeste_si_fara_cheie(client, db, ctx, monkeypatch):
     user, org, acc, h, base = ctx
     url = f"{base}/scanned-documents"
     scan = client.post(url, json={"file_name": "a.png", "mime_type": "image/png", "content_base64": PDF}, headers=h).json()
-    app.dependency_overrides[llm_client] = lambda: FakeLLM(None)
+    app.dependency_overrides[invoice_reader] = lambda: AnthropicReader(FakeLLM(None))
     assert client.post(f"{url}/{scan['id']}/extract", headers=h).status_code == 422
-    app.dependency_overrides.pop(llm_client, None)
-    monkeypatch.setattr("app.assistant.llm.get_settings", lambda: type("S", (), {"anthropic_api_key": None})())
+    app.dependency_overrides.pop(invoice_reader, None)
+    monkeypatch.setattr("app.ai.providers.get_settings", lambda: type("S", (), {"ai_provider": "anthropic", "anthropic_api_key": None})())
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)
-    assert r.status_code == 503 and "cheia API" in r.json()["detail"]
+    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
 
 
 def test_scanurile_sunt_izolate_pe_organizatie(client, db, ctx):

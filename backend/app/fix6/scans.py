@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
-from app.assistant.llm import LLMClient, LLMError, LLMNotConfigured, get_llm_client
+from app.ai.providers import AIError, AINotConfigured, InvoiceReader, get_invoice_reader
 from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.catalogs.models import Counterparty
@@ -27,31 +27,12 @@ router = APIRouter(prefix="/organizations/{organization_id}/scanned-documents", 
 MAX_BYTES = 10 * 1024 * 1024
 MIME = {"application/pdf", "image/png", "image/jpeg"}
 
-FIELDS_TOOL = {
-    "name": "fill_fields",
-    "description": "Câmpurile citite din documentul scanat; câmpurile necitibile se omit.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "document_type": {"type": "string", "enum": ["invoice", "receipt", "act", "contract", "other"]},
-            "supplier_name": {"type": "string"},
-            "supplier_idno": {"type": "string", "description": "IDNO / cod fiscal, 13 cifre"},
-            "doc_number": {"type": "string"},
-            "doc_date": {"type": "string", "description": "AAAA-LL-ZZ"},
-            "total_amount": {"type": "number"},
-            "currency": {"type": "string", "description": "cod ISO din 3 litere"},
-            "confidence": {"type": "number", "description": "încrederea generală, 0–1"},
-        },
-    },
-}
-
-
-def llm_client() -> LLMClient:
+def invoice_reader() -> InvoiceReader:
+    """Furnizorul AI ales prin `AI_PROVIDER` (anthropic / azure_openai / azure_docint)."""
     try:
-        return get_llm_client()
-    except LLMNotConfigured:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Recunoașterea AI nu este configurată (lipsește cheia API); completați câmpurile manual") from None  # fmt: skip
+        return get_invoice_reader()
+    except AINotConfigured as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
 
 
 class ScanOut(BaseModel):
@@ -159,28 +140,20 @@ def scan_file(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db:
 
 @router.post("/{doc_id}/extract", response_model=ScanOut)
 def extract_fields(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db),
-                   llm: LLMClient = Depends(llm_client)):  # fmt: skip
+                   reader: InvoiceReader = Depends(invoice_reader)):  # fmt: skip
     """Recunoașterea AI: completează doar câmpurile goale; contabilul le verifică înainte de validare."""
     ctx.require(POSTING_ROLES)
     doc = _doc(db, ctx, doc_id, lock=True)
     if doc.status in (DocumentStatus.validated, DocumentStatus.rejected):
         raise HTTPException(status.HTTP_409_CONFLICT, "Documentul validat sau respins nu se mai recunoaște")
     sf = db.get(ScannedFile, doc.id)
-    block_type = "document" if doc.mime_type == "application/pdf" else "image"
-    content = [
-        {"type": block_type, "source": {"type": "base64", "media_type": doc.mime_type,
-                                        "data": base64.b64encode(sf.content).decode()}},
-        {"type": "text", "text": "Citește documentul contabil și apelează fill_fields cu datele găsite."},
-    ]  # fmt: skip
     try:
-        reply = llm.complete("Ești un asistent contabil din Republica Moldova; extragi câmpurile documentelor scanate.",
-                             [{"role": "user", "content": content}], [FIELDS_TOOL])  # fmt: skip
-    except LLMError as exc:
+        raw = reader.read(sf.content, doc.mime_type or "application/octet-stream")
+    except AIError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
-    call = next((c for c in reply.tool_calls if c.name == "fill_fields"), None)
-    if call is None:
+    if not raw:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "AI nu a putut citi documentul; completați manual")
-    fields = {k: v for k, v in call.input.items() if v not in (None, "")}
+    fields = {k: v for k, v in raw.items() if v not in (None, "")}
     sf.ai_fields = fields
     sf.ai_at = datetime.now(timezone.utc)
     if not doc.doc_number and fields.get("doc_number"):
