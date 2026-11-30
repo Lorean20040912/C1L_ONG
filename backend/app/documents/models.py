@@ -41,6 +41,7 @@ class Document(Base):
     mime_type: Mapped[str | None] = mapped_column(String)
     sha256: Mapped[str | None] = mapped_column(CHAR(64))
     counterparty_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counterparties.id"))
+    activity_kind_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("activity_kinds.id"))  # genul de activitate
     doc_number: Mapped[str | None] = mapped_column(String)
     doc_date: Mapped[date | None] = mapped_column(Date)
     total_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))

@@ -61,6 +61,7 @@ class OperationInput:
     currency_amount: Decimal | None = None
     quantity: Decimal | None = None
     activity_type: str | None = None
+    activity_kind_id: uuid.UUID | None = None
     description: str | None = None
     analytics: list[AnalyticsInput] = field(default_factory=list)
     # contul ales explicit pe rândul documentului (ex. contul bancar 242/243 sau
@@ -222,6 +223,7 @@ def build_lines(
                     budget_line_id=None if (rule.analytics or {}).get("budget_line") == "drop" else op.budget_line_id,
                     cost_item_id=op.cost_item_id,
                     activity_type=op.activity_type or (rule.analytics or {}).get("activity_type"),
+                    activity_kind_id=op.activity_kind_id,
                     description=op.description,
                     analytics=list(op.analytics),
                 ),

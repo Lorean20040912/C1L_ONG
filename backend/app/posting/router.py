@@ -49,6 +49,7 @@ class LineIn(BaseModel):
     budget_line_id: uuid.UUID | None = None
     cost_item_id: uuid.UUID | None = None
     activity_type: str | None = None
+    activity_kind_id: uuid.UUID | None = None
     is_non_statutory: bool = False
     description: str | None = None
     analytics: list[AnalyticsIn] = []
@@ -67,6 +68,7 @@ class OperationIn(BaseModel):
     currency_amount: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
     quantity: Decimal | None = Field(default=None, max_digits=15, decimal_places=3)
     activity_type: str | None = None
+    activity_kind_id: uuid.UUID | None = None
     description: str | None = None
     analytics: list[AnalyticsIn] = []
 
@@ -114,6 +116,7 @@ class EntryLineOut(BaseModel):
     currency_amount: Decimal | None
     grant_id: uuid.UUID | None
     budget_line_id: uuid.UUID | None
+    activity_kind_id: uuid.UUID | None = None
     description: str | None
 
     model_config = {"from_attributes": True}

@@ -75,6 +75,7 @@ class EntryLine(Base):
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
     cost_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cost_items.id"))
     activity_type: Mapped[str | None] = mapped_column(String)
+    activity_kind_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("activity_kinds.id"))
     is_non_statutory: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
     description: Mapped[str | None] = mapped_column(String)
 

@@ -68,6 +68,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from app.activity_kinds.router import router as activity_kinds_router  # noqa: E402
+
+app.include_router(activity_kinds_router)
 app.include_router(auth_router)
 app.include_router(security_router)
 app.include_router(catalogs_router)
