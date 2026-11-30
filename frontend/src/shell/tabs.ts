@@ -86,11 +86,10 @@ export type TabKind =
   | "commissioning-act"
   | "fund-formation"
   | "monthly-amortization"
-  | "control-figures";
+  | "control-figures"
   | "stock-docs"
   | "verifications"
-  | "verification-settings"
-  | "reports-hub";
+  | "verification-settings";
 
 export interface Tab {
   id: string;
