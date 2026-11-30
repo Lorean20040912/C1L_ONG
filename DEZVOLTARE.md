@@ -73,6 +73,29 @@ Verificat cap-coadă prin API (uvicorn + PostgreSQL + Redis locale; același flu
 
 **Bife**: componenta comună `frontend/src/components/Checkbox.tsx` (`Checkbox`, `CheckboxGroup`) și clasele `.check` / `.check-group` din `styles.css` — bifa stă lângă text pe un rând, grupurile sunt în grilă; în `.form` bifa începe în a doua coloană. Orice bifă nouă folosește componenta, nu `<input type="checkbox">` direct.
 
+## Stocuri pe material, Verificări contabile, import extrase în lot (lotul `svf`)
+
+Migrarea `svf_0001` (head Alembic; revizuiește `cgb_0002`): `stock_items`, `stock_docs`, `stock_doc_lines`, `verification_settings` (toate cu RLS) și 5 reguli standard în `posting_rules` (`stock_intake`, `stock_writeoff`). Teste: `tests/test_stocuri_verificari.py`, `tests/test_bank_lot.py`.
+
+**A. Bunuri materiale (cod `app/stocks/`, API `/organizations/{id}/stocks`, ecran „Acte de stoc (intrare / casare)”)**
+- *Act de intrare* (`kind=intake`): `Dt 21x — Kt 521` (omis dacă actul indică factura deja înregistrată, `invoice_document_id`) și, cu bifa „neutilizat în luna curentă” (`unused_in_month`), concomitent `Dt 537 — Kt 535` la suma rămasă neutilizată (`deferred_amount` pe rând, implicit tot rândul). Analitica `item` (subconto) pe 21x și pe 535 = materialul.
+- *Act de casare / decontare* (`kind=writeoff`, cere proiectul): `Dt 716 (proiectul) — Kt 21x` și, concomitent, `Dt 535 — Kt 616` pentru partea care stă pe 535 la acel material (calculată la înregistrare, `min(suma, 535 rămas)`, salvată în `deferred_amount`); restul `Dt 537 — Kt 616`. Granturile nepredestinate / economice casează pe 717 / 718, fără 616. Stocul pe material nu poate deveni negativ (materialele fără intrări în actele de stoc se verifică pe soldul contului 21x al proiectului).
+- Conturile 716 / 616 / 535 / 537 / 521 și conturile de bunuri sunt cele din **Setări verificări** (`verification_settings.accounts`, implicit 211·213·216·217); regulile din `posting_rules` rămân sursa formulelor și pot fi corectate pe organizație. Ruta generică `/documents/{id}/post` refuză aceste documente (`stocks/docs`).
+- **Cifra de control 616 = 716**: `GET …/stocks/control-616-716?date_from&date_to` — rulajul Dt 716 față de Kt 616 pe proiect (analiticele contului se adună: `716.x`), cu toleranța din setări; apare și în „Verificări contabile”. Actele existente `stock-distributions` (lotul `grt`) nu s-au modificat.
+
+**B. Verificări contabile** (cod `app/verifications/`, API `GET /organizations/{id}/verifications?date_from&date_to`, ecran în Rapoarte → Verificare; „Verificarea contabilității” din `fix8` rămâne neschimbată). Fiecare regulă întoarce `items` cu mesaj, sumă, document (link în ecran), proiect / contrapartidă, eventual `action` sau `suggestion`:
+1. `stock_wrong_account` — casări (Kt 211.9 cu Dt 716) și sold negativ pe 211.9; acțiunea **„corectează contul în act”** = `POST …/verifications/actions/fix-stock-account {document_id}`: schimbă 211.9 → 211.1 pe rândurile actului de casare și îl repostează (perioada închisă → 422). Pentru documente care nu sunt acte de casare — doar semnalare.
+2. `fixed_asset_threshold` — debite pe 213 peste prag (implicit 12 000 lei, art. 261 Cod fiscal); doar semnalare, cu propunerea 123 + fond 341 + amortizare (operațiunea e în modulul mijloacelor fixe).
+3. `stock_without_act` — intrări pe 21x nestinse de ieșiri (FIFO pe cont + proiect) mai vechi de `stale_stock_days`.
+4. `old_receivables` — avansuri / creanțe pe 224 nestinse (FIFO pe contrapartidă + proiect) mai vechi de `stale_receivable_days`.
+5. `cross_project_payments` — din `invoice_settlements`: proiectul plății ≠ proiectul facturii; diferența și `suggestion` = „Regularizare între proiecte” (Dt 521 proiectul facturii — Kt 521 proiectul plății); nu se creează singură. `GET …/verifications/payables-book` = cartea contului 521 pe contrapartidă + proiect (sold inițial, rulaje, sold final).
+6. `bank_vs_sources` — |sold 242| față de |sold 357| pe proiect (**ipoteza**: soldurile în valoare absolută trebuie să coincidă; de confirmat de contabilul-șef). Dacă 357 nu există în plan, regula spune asta (severitate `info`) și nu rulează.
+7. `controls` — 616 = 716 pe proiect și 123 − 124 = sold Kt 341 (a doua doar se raportează; logica 341 e în sesiunea paralelă).
+- **Setări** (`GET|PUT …/verifications/settings`, `ADMIN_ROLES`, ecran „Setări verificări”): prag mijloc fix, zile pentru creanțe / stocuri, toleranță, conturile de mai sus. Valorile implicite nu se salvează (pot lipsi din planul unei organizații mici); un cod nou trebuie să existe în plan.
+
+**C. Import extrase în lot**: `POST …/bank-imports/batch {bank_account_id, format_id, files:[{file_name, content_base64}], dry_run}` (max. 60 fișiere). Fiecare fișier în savepoint propriu (un fișier greșit nu oprește lotul); raport per fișier: `status` (`imported` / `partial` / `duplicate_file` / `duplicate_rows` / `error`), rânduri create / duplicate / cu erori, perioada, `opening_balance` / `closing_balance` (Agroindbank XML: antetul se verifică deja la citire) și avertisment când soldul inițial al unui extras nu continuă soldul final al celui anterior (în ordinea datelor). Fără dubluri: același conținut (sha256) pe același cont → `duplicate_file`; rândurile existente se recunosc după `dedup_key` (cont + dată + nr. + sumă + D/C + IBAN). Ecran: „Import extras bancar” → „Lot de fișiere”.
+- **Limite**: verificarea 5 compară grupurile de proiecte ale plății și ale facturii doar pentru plățile legate de facturi (`invoice_settlements`); regula 3 nu distinge un bun „în folosință” de unul nedecontat dacă actul de utilizare nu s-a înregistrat pe același cont 21x.
+
 ## Puncte rămase deschise
 
 1. **Cote salarizare**: valorile din `tax_rates` (CNAS, CNAM, impozit, scutiri) trebuie confirmate de contabilul-șef înainte de folosirea în producție.
