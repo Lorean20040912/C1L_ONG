@@ -9,6 +9,7 @@
 import re
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
@@ -45,6 +46,19 @@ class PolicyIn(BaseModel):
         account = value.get("closing_account")
         if account is not None and not (isinstance(account, str) and re.fullmatch(r"33\d*(\.\d+)?", account)):
             raise ValueError("closing_account: cod de cont 33x")
+        threshold = value.get("fa_threshold")
+        if threshold is not None:
+            try:
+                ok = not isinstance(threshold, bool) and Decimal(str(threshold)) > 0
+            except ArithmeticError:
+                ok = False
+            if not ok:
+                raise ValueError("fa_threshold: pragul mijlocului fix trebuie să fie un număr pozitiv (lei)")
+        for key in ("acc_source", "acc_bank_mdl", "acc_bank_fx", "acc_fa_invest", "acc_fa_in_use", "acc_fa_fund",
+                    "acc_fa_depr", "acc_omvsd"):  # fmt: skip
+            code = value.get(key)
+            if code is not None and not (isinstance(code, str) and re.fullmatch(r"\d{3}(\.\d{1,2})?", code)):
+                raise ValueError(f"{key}: cod de cont de forma 537 sau 123.5")
         return value
 
 

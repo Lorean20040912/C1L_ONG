@@ -16,6 +16,7 @@ from app.catalogs.models import Account, Counterparty
 from app.core.db import get_db
 from app.core.enums import DocumentType
 from app.documents.models import Document
+from app.ffx import service as ffx_service
 from app.grants.budget import check_document
 from app.grants.models import BudgetLine, CostItem, Grant
 from app.grants.router import BudgetWarningOut, warnings_out
@@ -99,9 +100,20 @@ class EntryOut(BaseModel):
     description: str | None
 
 
+class ThresholdWarningOut(BaseModel):
+    line_no: int
+    description: str | None
+    amount: Decimal
+    threshold: Decimal
+    account: str
+    message: str
+    proposal: str
+
+
 class PostResult(BaseModel):
     entries: list[EntryLineOut]
     warnings: list[BudgetWarningOut]
+    threshold_warnings: list[ThresholdWarningOut] = []
 
 
 class OpMeta(BaseModel):
@@ -386,18 +398,38 @@ def preview(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), 
             for r in rows]
 
 
+class _Gen:
+    """Rând generat văzut de verificarea pragului (aceeași formă ca `GeneratedLine`)."""
+
+    def __init__(self, line):
+        self.line = line
+
+
+def _generated(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc) -> list[_Gen]:
+    return [_Gen(r.line) for r in service.build_rows(db, ctx.organization_id, doc, td)]
+
+
 @router.post("/docs/{document_id}/post", response_model=PostResult)
 def post(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> PostResult:
     ctx.require(POSTING_ROLES)
     doc, td = _get(db, ctx, document_id)
     try:
+        found = []
+        if td.kind in service.LINE_DOCS:
+            found = ffx_service.threshold_warnings(
+                db, ctx.organization_id, doc.doc_date, [g for g in _generated(db, ctx, doc, td)]
+            )
         created = service.post_treasury(db, ctx.organization_id, doc, td, ctx.user.id)
         warnings = check_document(db, ctx.organization_id, document_id) if td.kind in service.LINE_DOCS else []
     except PostingError as exc:
         db.rollback()
         raise http_error(exc) from None
     db.commit()
-    return PostResult(entries=[EntryLineOut.model_validate(e) for e in created], warnings=warnings_out(warnings))
+    return PostResult(
+        entries=[EntryLineOut.model_validate(e) for e in created],
+        warnings=warnings_out(warnings),
+        threshold_warnings=[ThresholdWarningOut(**vars(w)) for w in found],
+    )
 
 
 @router.post("/docs/{document_id}/unpost", status_code=status.HTTP_204_NO_CONTENT)

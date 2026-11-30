@@ -17,6 +17,7 @@ from app.catalogs.models import Account, Counterparty, Department
 from app.core.db import get_db
 from app.core.enums import DocumentType, LineKind, SubcontoType
 from app.documents.models import Document, Invoice, InvoiceLine
+from app.ffx import service as ffx_service
 from app.fix6.models import DocumentSource, FixedAssetEvent, PayrollCalcType, PeriodAdjustment
 from app.fixed_assets.models import FixedAsset
 from app.grants.models import BudgetLine, Donor, Grant, GrantTranche
@@ -229,7 +230,7 @@ def writeoff_asset(asset_id: uuid.UUID, body: WriteoffIn, ctx: OrgContext = Depe
     book = asset.initial_cost - acc
     if acc > 0 and not asset.depreciation_account_id:
         raise _422("Fișa nu are contul amortizării")
-    if book > 0 and body.loss_account_id is None:
+    if book > 0 and body.loss_account_id is None and not asset.fund_managed:
         raise _422("Alegeți contul de cheltuieli pentru valoarea de bilanț rămasă")
     if body.loss_account_id and db.scalar(
         select(Account.id).where(Account.id == body.loss_account_id, Account.organization_id == ctx.organization_id)
@@ -243,11 +244,19 @@ def writeoff_asset(asset_id: uuid.UUID, body: WriteoffIn, ctx: OrgContext = Depe
     asset_side = AnalyticsInput("K", SubcontoType.fixed_asset, asset.id)
     lines: list[LineInput] = []
     common = dict(grant_id=asset.grant_id, description=f"Casare {asset.inventory_no} {asset.name}")
-    if acc > 0:
-        lines.append(LineInput(asset.depreciation_account_id, asset.account_id, acc, **common,
-                               analytics=[AnalyticsInput("D", SubcontoType.fixed_asset, asset.id)]))  # fmt: skip
-    if book > 0:
-        lines.append(LineInput(body.loss_account_id, asset.account_id, book, **common, analytics=[asset_side]))
+    if asset.fund_managed:
+        # mijloc fix cu fond de imobilizări: se derecunoaște obiectul și se regularizează fondul 341
+        try:
+            lines = [g.line for g in ffx_service.writeoff_lines(db, ctx.organization_id, asset, body.writeoff_date, acc, book)]
+        except PostingError as exc:
+            db.rollback()
+            raise http_error(exc) from None
+    else:
+        if acc > 0:
+            lines.append(LineInput(asset.depreciation_account_id, asset.account_id, acc, **common,
+                                   analytics=[AnalyticsInput("D", SubcontoType.fixed_asset, asset.id)]))  # fmt: skip
+        if book > 0:
+            lines.append(LineInput(body.loss_account_id, asset.account_id, book, **common, analytics=[asset_side]))
     try:
         post_document(db, organization_id=ctx.organization_id, document_id=doc.id, lines=lines, user_id=ctx.user.id)
     except PostingError as exc:

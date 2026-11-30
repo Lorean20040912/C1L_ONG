@@ -25,7 +25,7 @@ from app.documents.models import Document, Invoice, InvoiceLine, PaymentOrder
 from app.fixed_assets.models import FixedAsset
 from app.grants.models import BudgetLine, Grant
 from app.posting.engine import AnalyticsInput, PostingError, post_document, unpost_document
-from app.posting.models import EntryLine
+from app.posting.models import EntryLine, EntryLineAnalytics
 from app.posting.rules import GeneratedLine, OperationInput, build_lines, policy_in_force
 
 BASE_CURRENCY = "MDL"
@@ -140,11 +140,18 @@ def invoice_operations(
 
 
 def _create_fixed_assets(
-    db: Session, organization_id: uuid.UUID, doc: Document, invoice: Invoice, generated: list[GeneratedLine]
+    db: Session,
+    organization_id: uuid.UUID,
+    doc: Document,
+    invoice: Invoice,
+    generated: list[GeneratedLine],
+    entries: list[EntryLine],
 ) -> None:
     """Fișa MF pentru fiecare rând „mijloc fix” (ToR F2b.2); punerea în funcțiune la data facturii,
     amortizarea din luna următoare."""
-    receipts = iter(g for g in generated if g.rule.operation == "fixed_asset_receipt")
+    receipts = iter(
+        (g, e) for g, e in zip(generated, entries, strict=True) if g.rule.operation == "fixed_asset_receipt"
+    )
     count = db.scalar(select(func.count()).select_from(FixedAsset).where(FixedAsset.organization_id == organization_id))
     depreciation_account = db.scalar(
         select(Account.id).where(Account.organization_id == organization_id, Account.code == "124")
@@ -152,7 +159,8 @@ def _create_fixed_assets(
     for line in invoice.lines:
         if line.line_kind != LineKind.fixed_asset:
             continue
-        generated_line = next(receipts).line
+        generated_receipt, entry = next(receipts)
+        generated_line = generated_receipt.line
         count += 1
         in_use = bool(line.put_into_use)
         next_month = (doc.doc_date.replace(day=1) + timedelta(days=32)).replace(day=1)
@@ -173,6 +181,14 @@ def _create_fixed_assets(
         db.add(asset)
         db.flush()
         line.fixed_asset_id = asset.id
+        if db.scalar(select(Account.code).where(Account.id == generated_line.debit_account_id)).startswith("121"):
+            # intrarea în 121.3: analitica pe obiect (actul de dare în exploatare o mută în 123.5)
+            db.add(
+                EntryLineAnalytics(
+                    entry_line_id=entry.id, entry_date=entry.entry_date, side="D",
+                    subconto_type=SubcontoType.fixed_asset, ref_id=asset.id,
+                )
+            )  # fmt: skip
 
 
 def _remove_fixed_assets(db: Session, doc: Document) -> None:
@@ -211,7 +227,7 @@ def post_invoice(
         rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated],
     )
     _remove_fixed_assets(db, doc)  # la reînregistrare fișele se refac
-    _create_fixed_assets(db, organization_id, doc, invoice, generated)
+    _create_fixed_assets(db, organization_id, doc, invoice, generated, entries)
     return entries
 
 
