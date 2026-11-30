@@ -17,6 +17,7 @@ from app.core.db import get_db
 from app.core.enums import DocumentType, LineKind
 from app.documents.duplicates import duplicate_invoice, duplicate_message
 from app.documents.models import Document, Invoice, InvoiceLine
+from app.ffx import service as ffx_service
 from app.documents.posting import post_invoice, preview_invoice, unpost_invoice
 from app.grants.budget import check_amounts, check_document
 from app.grants.models import BudgetLine, CostItem, Grant
@@ -277,9 +278,72 @@ def preview(
         raise http_error(exc) from None
 
 
+class ThresholdWarningOut(BaseModel):
+    line_no: int
+    description: str | None
+    amount: Decimal
+    threshold: Decimal
+    account: str
+    message: str
+    proposal: str
+
+
 class PostResult(BaseModel):
     entries: list[EntryLineOut]
     warnings: list[BudgetWarningOut]
+    threshold_warnings: list[ThresholdWarningOut] = []
+
+
+def _threshold(db: Session, ctx: OrgContext, document_id: uuid.UUID, doc: Document) -> list[ThresholdWarningOut]:
+    """Achizițiile în 213 peste pragul mijlocului fix (Setări) — avertisment, nu blocare."""
+    generated = preview_invoice(db, ctx.organization_id, document_id)
+    found = ffx_service.threshold_warnings(db, ctx.organization_id, doc.doc_date, generated)
+    return [ThresholdWarningOut(**vars(w)) for w in found]
+
+
+@router.get("/{document_id}/threshold-check", response_model=list[ThresholdWarningOut])
+def threshold_check(
+    document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+) -> list[ThresholdWarningOut]:
+    """Rândurile care ar intra în 213 deși depășesc pragul mijlocului fix (Codul fiscal art. 261 alin. 2)."""
+    doc, _ = _get(db, ctx, document_id)
+    try:
+        return _threshold(db, ctx, document_id, doc)
+    except PostingError as exc:
+        raise http_error(exc) from None
+
+
+class ToFixedAssetOut(BaseModel):
+    invoice_line_id: uuid.UUID
+    line_kind: str
+    account_id: uuid.UUID
+
+
+@router.post("/{document_id}/lines/{line_id}/to-fixed-asset", response_model=ToFixedAssetOut)
+def line_to_fixed_asset(
+    document_id: uuid.UUID, line_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+) -> ToFixedAssetOut:
+    """Propunerea de la prag: rândul trece la mijloace fixe (intrare în 121.3); apoi actul de dare în exploatare
+    formează fondul de imobilizări."""
+    ctx.require(POSTING_ROLES)
+    doc, invoice = _get(db, ctx, document_id, lock=True)
+    if doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura este înregistrată: anulați întâi înregistrarea")
+    line = next((x for x in invoice.lines if x.id == line_id), None)
+    if line is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu a fost găsit")
+    try:
+        invest = ffx_service.configured_account(db, ctx.organization_id, doc.doc_date, "ffx_fa_invest")
+    except PostingError as exc:
+        db.rollback()
+        raise http_error(exc) from None
+    line.line_kind = LineKind.fixed_asset
+    line.account_id = invest.id
+    line.put_into_use = False
+    write_audit(db, action="update", entity="invoice_lines", entity_id=line.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"line_kind": "fixed_asset", "account": invest.code})  # fmt: skip
+    db.commit()
+    return ToFixedAssetOut(invoice_line_id=line.id, line_kind=line.line_kind.value, account_id=invest.id)
 
 
 @router.get("/{document_id}/budget-check", response_model=list[BudgetWarningOut])
@@ -309,13 +373,21 @@ def post(
     ctx.require(POSTING_ROLES)
     _get(db, ctx, document_id)
     try:
+        doc, _ = _get(db, ctx, document_id)
+        found = ffx_service.threshold_warnings(
+            db, ctx.organization_id, doc.doc_date, preview_invoice(db, ctx.organization_id, document_id)
+        )
         created = post_invoice(db, ctx.organization_id, document_id, ctx.user.id)
         warnings = check_document(db, ctx.organization_id, document_id)
     except PostingError as exc:
         db.rollback()
         raise http_error(exc) from None
     db.commit()
-    return PostResult(entries=[EntryLineOut.model_validate(e) for e in created], warnings=warnings_out(warnings))
+    return PostResult(
+        entries=[EntryLineOut.model_validate(e) for e in created],
+        warnings=warnings_out(warnings),
+        threshold_warnings=[ThresholdWarningOut(**vars(w)) for w in found],
+    )
 
 
 @router.post("/{document_id}/unpost", status_code=status.HTTP_204_NO_CONTENT)

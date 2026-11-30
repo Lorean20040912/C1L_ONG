@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Date, ForeignKey, Integer, Numeric, String, text
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,3 +33,8 @@ class FixedAsset(Base):
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    # fonduri fixe cu fond de imobilizări (lotul ffx): norma anuală de amortizare, finanțatorul, contul investiției (121.3)
+    depreciation_rate: Mapped[Decimal | None] = mapped_column(Numeric(7, 4))
+    funder_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("funders.id"))
+    invest_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    fund_managed: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))

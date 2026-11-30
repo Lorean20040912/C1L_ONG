@@ -78,7 +78,15 @@ export type TabKind =
   | "vat"
   | "general-ledger"
   | "accounting-check"
-  | "reports-hub";
+  | "reports-hub"
+  | "funders"
+  | "funding-receipt"
+  | "currency-sale"
+  | "revaluation"
+  | "commissioning-act"
+  | "fund-formation"
+  | "monthly-amortization"
+  | "control-figures";
 
 export interface Tab {
   id: string;
@@ -188,6 +196,14 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Cartea mare": "general-ledger",
   "Verificarea contabilității": "accounting-check",
   "Toate rapoartele": "reports-hub",
+  Finanțatori: "funders",
+  "Intrare de finanțare": "funding-receipt",
+  "Trecere / vânzare valută": "currency-sale",
+  "Reevaluarea valutei": "revaluation",
+  "Act de dare în exploatare": "commissioning-act",
+  "Formare fond de imobilizări": "fund-formation",
+  "Amortizare lunară": "monthly-amortization",
+  "Cifre de control": "control-figures",
   IRM19: "ipc21",
   "CNAM / CNAS": "payroll",
   Bilanț: "rsf2",

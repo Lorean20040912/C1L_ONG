@@ -47,6 +47,10 @@ import { EfacturaScreen } from "../screens/import/EfacturaScreen";
 import { OnecImportScreen } from "../screens/import/OnecImportScreen";
 import { AssetsFromInvoice } from "../screens/fix6/AssetsFromInvoice";
 import { Commissioning } from "../screens/fix6/Commissioning";
+import { CommissioningAct, FundFormation, MonthlyAmortization } from "../screens/ffx/AssetScreens";
+import { ControlFiguresScreen } from "../screens/ffx/ControlFiguresScreen";
+import { CurrencySale, FundingReceipt, Revaluation } from "../screens/ffx/CurrencyScreens";
+import { FundersScreen } from "../screens/ffx/FundersScreen";
 import { Writeoff } from "../screens/fix6/Writeoff";
 import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
 import { GrantPurchases } from "../screens/fix6/GrantPurchases";
@@ -358,6 +362,22 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <AssetsFromInvoice />;
     case "commissioning":
       return <Commissioning />;
+    case "funders":
+      return <FundersScreen />;
+    case "funding-receipt":
+      return <FundingReceipt />;
+    case "currency-sale":
+      return <CurrencySale />;
+    case "revaluation":
+      return <Revaluation />;
+    case "commissioning-act":
+      return <CommissioningAct />;
+    case "fund-formation":
+      return <FundFormation />;
+    case "monthly-amortization":
+      return <MonthlyAmortization />;
+    case "control-figures":
+      return <ControlFiguresScreen />;
     case "writeoff":
       return <Writeoff />;
     case "grant-depreciation":

@@ -33,6 +33,18 @@ from app.posting.models import AccountingPolicy, PostingRule
 # trimiterile permise din formule către conturile alese în politica contabilă
 POLICY_ACCOUNTS = {"grant_receivable": "grant_receivable_account_id"}
 
+# conturi alese în Setări (politica contabilă, `settings`): nume în formulă → (cheia din settings, contul implicit).
+# Formula scrie „{ffx_source}”; contabilul-șef poate schimba contul fără a atinge regulile.
+SETTING_ACCOUNTS = {
+    "ffx_source": ("acc_source", "537"),
+    "ffx_bank_mdl": ("acc_bank_mdl", "242"),
+    "ffx_bank_fx": ("acc_bank_fx", "243"),
+    "ffx_fa_invest": ("acc_fa_invest", "121.3"),
+    "ffx_fa_in_use": ("acc_fa_in_use", "123.5"),
+    "ffx_fund": ("acc_fa_fund", "341.2"),
+    "ffx_depr": ("acc_fa_depr", "124"),
+}
+
 # opțiunile politicii contabile care devin atribute pentru condiții
 POLICY_ATTRIBUTES = ("grant_recognition", "stock_to_deferred_income", "fa_valuation_method")
 
@@ -152,6 +164,10 @@ class _AccountResolver:
         placeholder = _PLACEHOLDER.match(formula)
         if placeholder:
             name = placeholder.group(1)
+            if name in SETTING_ACCOUNTS:
+                key, default = SETTING_ACCOUNTS[name]
+                configured = ((self.policy.settings or {}).get(key) if self.policy else None) or default
+                return self(str(configured))
             column = POLICY_ACCOUNTS.get(name)
             if column is None:
                 raise PostingError(f"Trimitere necunoscută în formulă: {formula}")

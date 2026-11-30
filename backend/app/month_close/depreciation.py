@@ -16,9 +16,10 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.catalogs.models import Account
 from app.core.enums import SubcontoType
 from app.documents.posting import funding_of
 from app.fixed_assets.models import FixedAsset
@@ -57,11 +58,15 @@ def accumulated(
                 EntryLine.id == EntryLineAnalytics.entry_line_id, EntryLine.entry_date == EntryLineAnalytics.entry_date
             ),
         )
+        .join(Account, Account.id == EntryLine.credit_account_id)
+        .join(FixedAsset, FixedAsset.id == EntryLineAnalytics.ref_id)
         .where(
             EntryLine.organization_id == organization_id,
             EntryLineAnalytics.subconto_type == SubcontoType.fixed_asset,
             EntryLineAnalytics.side == "K",
             EntryLineAnalytics.ref_id.in_(asset_ids),
+            # doar creditul contului de amortizare (nu și 121.3 / 123.5 / 341 din actul de dare în exploatare)
+            or_(Account.code.like("124%"), EntryLine.credit_account_id == FixedAsset.depreciation_account_id),
         )
         .group_by(EntryLineAnalytics.ref_id)
     )
@@ -111,6 +116,7 @@ def plan(
             FixedAsset.status == "in_use",
             FixedAsset.depreciation_start.is_not(None),
             FixedAsset.depreciation_start <= start,
+            FixedAsset.fund_managed.is_not(True),  # cele cu fond de imobilizări au documentul lor lunar (ffx)
         )
         .order_by(FixedAsset.inventory_no)
     ).all()

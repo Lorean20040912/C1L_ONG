@@ -169,6 +169,9 @@ class FixedAssetOut(BaseModel):
     budget_line_id: uuid.UUID | None
     expense_account_id: uuid.UUID | None
     document_id: uuid.UUID | None
+    depreciation_rate: Decimal | None
+    funder_id: uuid.UUID | None
+    fund_managed: bool | None
     accumulated: Decimal
     book_value: Decimal
 
@@ -181,6 +184,8 @@ class FixedAssetPatch(BaseModel):
     asset_group: str | None = None
     expense_account_id: uuid.UUID | None = None
     commissioning_date: date | None = None
+    depreciation_rate: Decimal | None = Field(default=None, gt=0, le=100, max_digits=7, decimal_places=4)
+    funder_id: uuid.UUID | None = None
 
 
 def _asset_out(asset: FixedAsset, acc: Decimal) -> FixedAssetOut:
@@ -227,6 +232,13 @@ def update_fixed_asset(
         is None
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contul nu aparține organizației")
+    if changes.get("funder_id"):
+        from app.ffx.models import Funder
+
+        if db.scalar(
+            select(Funder.id).where(Funder.id == changes["funder_id"], Funder.organization_id == ctx.organization_id)
+        ) is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Finanțatorul nu aparține organizației")
     if (
         "residual_value" in changes
         and changes["residual_value"] is not None
