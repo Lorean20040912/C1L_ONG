@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
@@ -23,6 +23,7 @@ from app.grants.models import BudgetLine, CostItem, Grant
 from app.grants.router import BudgetWarningOut, warnings_out
 from app.posting.engine import PostingError
 from app.posting.router import EntryLineOut, PreviewLine, http_error, preview_out
+from app.taxes.models import TaxRate
 
 router = APIRouter(prefix="/organizations/{organization_id}/invoices", tags=["facturi primite"])
 
@@ -124,6 +125,10 @@ def _owned(db: Session, model, org_id: uuid.UUID, ids: set, label: str) -> None:
 
 def _validate(db: Session, ctx: OrgContext, body: InvoiceIn, exclude_id: uuid.UUID | None = None) -> None:
     _owned(db, Counterparty, ctx.organization_id, {body.counterparty_id}, "Furnizorul")
+    supplier_vat_code = db.scalar(select(Counterparty.vat_code).where(Counterparty.id == body.counterparty_id))
+    if not (supplier_vat_code or "").strip() and any((ln.vat_rate or 0) > 0 for ln in body.lines):
+        # furnizor neplătitor de TVA (fără cod TVA): factura nu are TVA, ca în 1C
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Furnizorul nu este plătitor de TVA: factura nu poate avea TVA (alegeți „Fără TVA”)")
     _owned(db, Account, ctx.organization_id, {ln.account_id for ln in body.lines}, "Contul")
     _owned(db, BudgetLine, ctx.organization_id, {ln.budget_line_id for ln in body.lines}, "Linia de buget")
     _owned(db, CostItem, ctx.organization_id, {ln.cost_item_id for ln in body.lines}, "Articolul de cheltuieli")
@@ -135,6 +140,18 @@ def _validate(db: Session, ctx: OrgContext, body: InvoiceIn, exclude_id: uuid.UU
 
 def _set_lines(invoice: Invoice, body: InvoiceIn) -> None:
     invoice.lines = [InvoiceLine(position=i, **line.model_dump()) for i, line in enumerate(body.lines)]
+
+
+class VatRatesOut(BaseModel):
+    rates: list[Decimal]  # cotele de TVA în vigoare; „fără TVA” (null) și „scutit” (0) se aleg separat
+
+
+@router.get("/vat-rates", response_model=VatRatesOut)
+def vat_rates(on_date: date | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> VatRatesOut:
+    on = on_date or date.today()
+    found = db.scalars(select(TaxRate.value).where(TaxRate.code.like("VAT_%"), TaxRate.valid_from <= on,
+                                                   or_(TaxRate.valid_to.is_(None), TaxRate.valid_to >= on)))  # fmt: skip
+    return VatRatesOut(rates=sorted({Decimal(r).quantize(Decimal("0.01")) for r in found if Decimal(r) > 0}))
 
 
 @router.get("", response_model=list[InvoiceListItem])

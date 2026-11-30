@@ -178,3 +178,23 @@ def test_cataloagele_pentru_formulare(client, ong):
         == 409
     )
     assert client.get(f"{base}/bank-accounts", headers=h).json()[0]["iban"] == "MD00AG0000000225"
+
+
+def test_factura_furnizor_neplatitor_tva_fara_tva(client, ong):
+    """Furnizor fără cod TVA: TVA refuzat; „fără TVA” (null) și „scutit” (0) merg; cu cod TVA se acceptă cota."""
+    user, org, _, line, supplier, _ = ong
+    h = auth_headers(user)
+    body = invoice_body(supplier, line)
+    body["lines"][0]["vat_rate"] = "20.00"
+    r = client.post(f"/organizations/{org.id}/invoices", json=body, headers=h)
+    assert r.status_code == 422 and "TVA" in r.json()["detail"]
+    for rate in (None, "0.00"):
+        body["lines"][0]["vat_rate"] = rate
+        body["doc_number"] = f"NT-{rate}"
+        assert client.post(f"/organizations/{org.id}/invoices", json=body, headers=h).status_code == 201
+    supplier.vat_code = "0301234"
+    body["lines"][0]["vat_rate"] = "20.00"
+    body["doc_number"] = "CU-TVA"
+    assert client.post(f"/organizations/{org.id}/invoices", json=body, headers=h).status_code == 201
+    rates = client.get(f"/organizations/{org.id}/invoices/vat-rates", headers=h)
+    assert rates.status_code == 200 and isinstance(rates.json()["rates"], list)
