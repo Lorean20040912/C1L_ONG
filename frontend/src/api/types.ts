@@ -62,6 +62,7 @@ export interface Counterparty {
   id: string;
   name: string;
   idno: string | null;
+  vat_code?: string | null;
 }
 
 export interface BudgetLine {

@@ -1,9 +1,42 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Counterparty } from "../api/types";
 import { useShell } from "../shell/tabs";
 
-/** Selecția contrapartidei, cu crearea rapidă a uneia noi (ca „Creare” din câmpul 1C). */
+interface Lookup {
+  matches: Counterparty[];
+  exact: boolean;
+}
+
+const IDNO = /^\d{13}$/;
+
+/** Căutare în contrapartidații existenți: IDNO complet → denumirea, text parțial → potriviri (cu IDNO). */
+function useLookup(orgId: string, text: string) {
+  const [res, setRes] = useState<Lookup>({ matches: [], exact: false });
+  useEffect(() => {
+    const q = text.trim();
+    if (q.length < 2) {
+      setRes({ matches: [], exact: false });
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      api<Lookup>(`/organizations/${orgId}/counterparties/lookup?q=${encodeURIComponent(q)}`)
+        .then((r) => live && setRes(r))
+        .catch(() => live && setRes({ matches: [], exact: false }));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [orgId, text]);
+  return res;
+}
+
+/**
+ * Selecția contrapartidei: căutare cu autocompletare (IDNO ↔ denumire) și crearea rapidă într-o fereastră
+ * („+ Furnizor nou”), fără a pierde datele introduse în formular (starea formularului nu se atinge).
+ */
 export function CounterpartyField({
   id,
   value,
@@ -11,6 +44,7 @@ export function CounterpartyField({
   onChange,
   onCreated,
   disabled,
+  newLabel = "Furnizor nou",
 }: {
   id: string;
   value: string;
@@ -18,27 +52,19 @@ export function CounterpartyField({
   onChange: (id: string) => void;
   onCreated: (cp: Counterparty) => void;
   disabled?: boolean;
+  newLabel?: string;
 }) {
   const { orgId } = useShell();
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
-  const [idno, setIdno] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const found = useLookup(orgId, open ? search : "");
 
-  async function create() {
-    setError(null);
-    try {
-      const cp = await api<Counterparty>(`/organizations/${orgId}/counterparties`, {
-        method: "POST",
-        body: { name: name.trim(), idno: idno.trim() || null },
-      });
-      onCreated(cp);
-      setCreating(false);
-      setName("");
-      setIdno("");
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  function pick(cp: Counterparty) {
+    if (!options.some((o) => o.id === cp.id)) onCreated(cp); // contrapartidă existentă, încă negăsită în catalog
+    else onChange(cp.id);
+    setSearch("");
+    setOpen(false);
   }
 
   return (
@@ -54,21 +80,151 @@ export function CounterpartyField({
           ))}
         </select>
         {!disabled && (
-          <button type="button" className="b" onClick={() => setCreating((c) => !c)} title="Contrapartidă nouă">
-            +
+          <button type="button" className="b" onClick={() => setCreating(true)} title={`${newLabel} (fără a pierde datele din formular)`}>
+            + {newLabel}
           </button>
         )}
       </div>
-      {creating && (
-        <div className="card inline-form">
-          {error && <div className="error">{error}</div>}
-          <input aria-label="Denumirea contrapartidei" placeholder="Denumirea" value={name} onChange={(e) => setName(e.target.value)} />
-          <input aria-label="IDNO" placeholder="IDNO (13 cifre)" value={idno} onChange={(e) => setIdno(e.target.value)} inputMode="numeric" />
-          <button type="button" className="b primary" disabled={!name.trim()} onClick={create}>
-            Creează
-          </button>
+      {!disabled && (
+        <div className="cp-search">
+          <input
+            aria-label="Căutare contrapartidă după IDNO sau denumire"
+            placeholder="Caută după IDNO (13 cifre) sau denumire…"
+            value={search}
+            onChange={(e) => (setSearch(e.target.value), setOpen(true))}
+            onFocus={() => setOpen(true)}
+          />
+          {open && search.trim().length >= 2 && (
+            <ul className="cp-suggest" role="listbox">
+              {found.matches.map((m) => (
+                <li key={m.id} role="option" aria-selected={m.id === value}>
+                  <button type="button" onClick={() => pick(m)}>
+                    {m.name} {m.idno ? <span className="muted">· IDNO {m.idno}</span> : null}
+                  </button>
+                </li>
+              ))}
+              {found.matches.length === 0 && (
+                <li>
+                  <span className="muted">Nu există în baza de contrapartide. </span>
+                  <button type="button" className="b" onClick={() => setCreating(true)}>
+                    Creează „{search.trim()}”
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
         </div>
       )}
+      {creating && (
+        <NewCounterpartyModal
+          title={newLabel}
+          seed={search.trim()}
+          onClose={() => setCreating(false)}
+          onCreated={(cp) => {
+            onCreated(cp);
+            setCreating(false);
+            setSearch("");
+            setOpen(false);
+          }}
+          onExisting={(cp) => {
+            pick(cp);
+            setCreating(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function NewCounterpartyModal({
+  title,
+  seed,
+  onClose,
+  onCreated,
+  onExisting,
+}: {
+  title: string;
+  seed: string;
+  onClose: () => void;
+  onCreated: (cp: Counterparty) => void;
+  onExisting: (cp: Counterparty) => void;
+}) {
+  const { orgId } = useShell();
+  const [name, setName] = useState(IDNO.test(seed) ? "" : seed);
+  const [idno, setIdno] = useState(IDNO.test(seed) ? seed : "");
+  const [vatCode, setVatCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const byIdno = useLookup(orgId, IDNO.test(idno) ? idno : "");
+  const byName = useLookup(orgId, name.trim().length >= 3 && !IDNO.test(idno) ? name : "");
+
+  useEffect(() => {
+    nameRef.current?.focus();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [onClose]);
+
+  const existing = IDNO.test(idno) ? byIdno.matches[0] : undefined;
+
+  async function create() {
+    setError(null);
+    if (!name.trim()) return setError("Completați denumirea");
+    if (idno && !IDNO.test(idno)) return setError("IDNO are exact 13 cifre");
+    setBusy(true);
+    try {
+      const cp = await api<Counterparty>(`/organizations/${orgId}/counterparties`, {
+        method: "POST",
+        body: { name: name.trim(), idno: idno || null, vat_code: vatCode.trim() || null },
+      });
+      onCreated(cp);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+        <h3>{title}</h3>
+        {error && <div className="error">{error}</div>}
+        {existing && (
+          <div className="hint">
+            IDNO-ul există deja: <b>{existing.name}</b>.{" "}
+            <button type="button" className="b" onClick={() => onExisting(existing)}>
+              Folosește-l
+            </button>
+          </div>
+        )}
+        <label htmlFor="ncp-idno">IDNO (13 cifre)</label>
+        <input id="ncp-idno" value={idno} inputMode="numeric" maxLength={13} onChange={(e) => setIdno(e.target.value.replace(/\D/g, ""))} />
+        <label htmlFor="ncp-name">Denumirea</label>
+        <input id="ncp-name" ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} />
+        {!existing && byName.matches.length > 0 && (
+          <ul className="cp-suggest" aria-label="Contrapartide asemănătoare">
+            {byName.matches.map((m) => (
+              <li key={m.id}>
+                <button type="button" onClick={() => (m.idno ? (setIdno(m.idno), setName(m.name)) : onExisting(m))}>
+                  {m.name} {m.idno ? <span className="muted">· IDNO {m.idno}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <label htmlFor="ncp-vat">Cod TVA (gol = neplătitor de TVA)</label>
+        <input id="ncp-vat" value={vatCode} onChange={(e) => setVatCode(e.target.value)} />
+        <div className="bar">
+          <button type="button" className="b primary" disabled={busy || !name.trim() || Boolean(existing)} onClick={create}>
+            Creează
+          </button>
+          <button type="button" className="b" onClick={onClose}>
+            Renunță
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

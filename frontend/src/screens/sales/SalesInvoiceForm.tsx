@@ -341,6 +341,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
             disabled={ro || credit}
             onChange={(id) => (touch(), setClientId(id))}
             onCreated={(cp) => (setExtraCp((x) => [...x, cp]), touch(), setClientId(cp.id))}
+            newLabel="Cumpărător nou"
           />
           {client && !client.idno && <span className="error">Clientul nu are IDNO — completați-l în Contrapartide.</span>}
         </div>
