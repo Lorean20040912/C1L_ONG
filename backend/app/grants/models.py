@@ -64,6 +64,7 @@ class BudgetLine(Base):
     planned_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     donor_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     cofinancing_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    income_kind: Mapped[str | None] = mapped_column(String)  # cash / non_cash (5-CON)
 
 
 class Donor(Base):
