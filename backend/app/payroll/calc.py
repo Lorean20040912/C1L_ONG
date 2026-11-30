@@ -15,8 +15,11 @@ pentru luna M, baza cumulată = Σ(brut − CNAM) din lunile 1..M, scutirile se 
 max(0, baza cumulată − scutiri cumulate), iar impozitul de reținut în lună = impozit cumulat −
 impozit reținut în lunile anterioare (≥ 0, în afară de recalcularea explicită cu `allow_refund`).
 Scutirea personală / majorată se pierde dacă venitul anual (brut − CNAM, cumulat) atinge plafonul
-`EXEMPTION_INCOME_CEILING`. CIM de cumul (nu de bază) și contractul civil (cod PL) nu intră niciodată
-în baza cumulată și nu primesc scutiri: impozitul lor e 12% × (brut − CNAM), lună de lună.
+`EXEMPTION_INCOME_CEILING`. **Cumul intern** (același angajator, a doua funcție): veniturile se adună în
+baza cumulată, scutirile rămân o singură dată la contractul de bază — impozitul cumulului intern =
+impozit cumulat pe (bază + intern) − impozit cumulat pe bază singură (`internal_cumul_tax`). **Cumul extern**
+(alt angajator: scutirea se aplică acolo) și contractul civil (cod PL): fără scutiri, fără bază cumulată —
+impozitul e 12% × (brut − CNAM), lună de lună.
 Lunile anterioare se iau din rezultatele înghețate (`payroll_entries`), iar cele necalculate se
 calculează din contracte; recalcularea unei luni refă și lunile următoare (`month_close.service`).
 Toate cotele vin
@@ -60,6 +63,10 @@ EXEMPTION_KINDS = {
 }
 CEILING_CODE = "EXEMPTION_INCOME_CEILING"  # plafonul venitului anual pentru scutirile personale (art. 33)
 DEPENDENT_INCOME_CODE = "DEPENDENT_INCOME_CEILING"  # venitul maxim al persoanei întreținute (art. 35)
+
+
+CUMUL_BAZA, CUMUL_INTERN, CUMUL_EXTERN = "baza", "intern", "extern"
+CUMUL_KINDS = (CUMUL_BAZA, CUMUL_INTERN, CUMUL_EXTERN)
 
 
 def money(value: Decimal) -> Decimal:
@@ -324,6 +331,97 @@ def ytd_before(
     return state
 
 
+def internal_cumul_tax(
+    db: Session, contract: Contract, year: int, month: int, tax_rate: TaxRate, allow_refund: bool = False
+) -> tuple[Decimal, Decimal, dict]:
+    """Impozitul CIM-ului de cumul intern (același angajator): (impozit de reținut, baza impozabilă a lunii, detalii).
+
+    Veniturile cumulului intern se adună la cele ale locului de bază în baza cumulată; scutirile se aplică o
+    singură dată, la contractul de bază (primele consumă scutirea). Impozitul cumulului intern = impozitul cumulat
+    pe (bază + cumuluri interne) − impozitul cumulat pe bază singură, în diferență față de luna precedentă.
+    """
+    person_id = contract.person_id
+    contracts = list(
+        db.scalars(
+            select(Contract)
+            .where(Contract.person_id == person_id, Contract.type == ContractType.cim)
+            .options(selectinload(Contract.exemptions))
+            .order_by(Contract.start_date)
+        )
+    )
+    if contract.id not in {c.id for c in contracts}:
+        contracts.append(contract)
+    mains = [c for c in contracts if exemption_allowed(c)]
+    internals = [c for c in contracts if c.cumul_kind == CUMUL_INTERN]
+    org_id = db.scalar(select(Person.organization_id).where(Person.id == person_id))
+    stored = {
+        (e.contract_id, p.month): e
+        for e, p in db.execute(
+            select(PayrollEntry, PayrollPeriod)
+            .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+            .where(
+                PayrollPeriod.organization_id == org_id,
+                PayrollPeriod.year == year,
+                PayrollPeriod.month < month,
+                PayrollEntry.contract_id.in_([c.id for c in contracts]),
+                PayrollEntry.income_code == "SAL",
+            )
+        )
+    }
+
+    def figures(group: list[Contract], m: int, start: date, end: date) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+        gross = cnam = personal = spouse = dependents = Decimal(0)
+        for c in group:
+            entry = stored.get((c.id, m)) if m < month else None
+            if entry is not None:
+                gross += entry.gross
+                cnam += entry.cnam_employee or Decimal(0)
+            else:
+                g = _gross_cim(db, c, year, m)
+                if g is None:
+                    continue
+                gross += g
+                cnam += _percent(g, rate_in_force(db, "CNAM_EMPLOYEE", ContractType.cim, end))
+            if exemption_allowed(c) and _active(c.start_date, c.end_date, start, end):
+                amounts = _claim_amounts(db, c, start, end, None)
+                personal, spouse, dependents = (
+                    max(personal, amounts["personal"]), spouse + amounts["spouse"], dependents + amounts["dependents"]
+                )
+        return gross, cnam, personal, spouse, dependents
+
+    only_main = YtdState()
+    combined = YtdState()
+    prev_diff = Decimal(0)
+    diff = Decimal(0)
+    taxable_diff = Decimal(0)
+    prev_taxable_diff = Decimal(0)
+    for m in range(1, month + 1):
+        start, end = month_bounds(year, m)
+        ceiling = _ceiling(db, end)
+        gm, cm, pm, sm, dm = figures(mains, m, start, end)
+        gi, ci, _p, _s, _d = figures(internals, m, start, end)
+        prev_diff, prev_taxable_diff = diff, taxable_diff
+        step_main = ytd_step(only_main, gross=gm, cnam=cm, personal=pm, spouse=sm, dependents=dm, tax_rate=tax_rate, ceiling=ceiling, allow_refund=True)  # fmt: skip
+        step_all = ytd_step(combined, gross=gm + gi, cnam=cm + ci, personal=pm, spouse=sm, dependents=dm, tax_rate=tax_rate, ceiling=ceiling, allow_refund=True)  # fmt: skip
+        only_main, combined = step_main.state, step_all.state
+        diff = step_all.cumulated_tax - step_main.cumulated_tax
+        taxable_diff = step_all.taxable - step_main.taxable
+    due = diff - prev_diff
+    if due < 0 and not allow_refund:
+        due = Decimal(0)
+    details = {
+        "internal": {
+            "base_cumulated": str(step_all.base),
+            "tax_on_base_only": str(step_main.cumulated_tax),
+            "tax_on_base_and_internal": str(step_all.cumulated_tax),
+            "cumulated_internal_tax": str(diff),
+            "withheld_before": str(prev_diff),
+            "to_withhold": str(due),
+        }
+    }
+    return due, max(Decimal(0), taxable_diff - prev_taxable_diff), details
+
+
 def _ceiling(db: Session, on_date: date) -> Decimal | None:
     try:
         return rate_in_force(db, CEILING_CODE, ContractType.cim, on_date).value
@@ -437,10 +535,17 @@ def calculate_contract(
                 *details.get("exemption_warnings", []),
                 "venitul anual a atins plafonul — scutirile personale se pierd (impozitul cumulat se recalculează)",
             ]
+    elif ctype == ContractType.cim and contract.cumul_kind == CUMUL_INTERN:
+        # cumul intern: scutirile s-au aplicat la contractul de bază; veniturile se adună în baza cumulativă
+        income_tax, taxable, extra = internal_cumul_tax(db, contract, year, month, income_rate, allow_refund)
+        details.update(extra)
     else:
-        # CIM de cumul și contractul civil: fără scutiri, fără bază cumulată — doar 12% din (brut − CNAM)
+        # cumul extern (scutirea se aplică la celălalt angajator) și contractul civil: fără scutiri,
+        # fără bază cumulată — doar 12% din (brut − CNAM), lună de lună
         taxable = max(Decimal(0), gross - cnam)
         income_tax = _percent(taxable, income_rate)
+        if ctype == ContractType.cim:
+            details["cumul_extern"] = {"employer": contract.external_employer, "note": "fără scutiri la noi"}
     net = gross - cnam - income_tax
 
     calc = ContractCalc(
@@ -613,4 +718,13 @@ def ensure_budget_line(db: Session, organization_id: uuid.UUID, grant_id: uuid.U
 
 def exemption_allowed(contract: Contract) -> bool:
     return contract.type == ContractType.cim and bool(contract.is_main_job)
+
+
+def cumul_kind_of(type_: ContractType, is_main_job: bool | None, cumul_kind: str | None) -> str | None:
+    """Felul contractului: baza / intern / extern (None la contractul civil). Fără `cumul_kind`, se deduce din `is_main_job`."""
+    if type_ != ContractType.cim:
+        return None
+    if cumul_kind:
+        return cumul_kind
+    return CUMUL_BAZA if is_main_job else CUMUL_EXTERN
 
