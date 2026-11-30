@@ -38,11 +38,9 @@ def upgrade() -> None:
         op.execute(stmt)
     op.add_column("documents", sa.Column("activity_kind_id", pg.UUID, sa.ForeignKey("activity_kinds.id")))
     op.add_column("entry_lines", sa.Column("activity_kind_id", pg.UUID, sa.ForeignKey("activity_kinds.id")))
-    op.create_index("ix_entry_lines_activity_kind", "entry_lines", ["activity_kind_id"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_entry_lines_activity_kind", table_name="entry_lines")
     op.drop_column("entry_lines", "activity_kind_id")
     op.drop_column("documents", "activity_kind_id")
     for stmt in disable_rls_sql("activity_kinds"):

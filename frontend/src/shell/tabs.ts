@@ -38,6 +38,7 @@ export type TabKind =
   | "cost-items"
   | "reporting-data"
   | "features"
+  | "activity-kinds"
   | "simple-journal"
   | "donors"
   | "grant-advanced"
@@ -146,6 +147,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Articole de cheltuieli": "cost-items",
   "Date pentru rapoarte": "reporting-data",
   Funcționalitate: "features",
+  "Genuri de activitate": "activity-kinds",
   "Registru-jurnal (partidă simplă)": "simple-journal",
   Donatori: "donors",
   "Versiuni și tranșe": "grant-advanced",

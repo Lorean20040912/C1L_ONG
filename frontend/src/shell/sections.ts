@@ -118,7 +118,7 @@ export const SECTIONS: Section[] = [
       Utilizatori: ["Utilizatori și drepturi"],
       Securitate: ["Securitatea contului", "Jurnal de audit"],
       Sarcini: ["Sarcini și termene"],
-      Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate"],
+      Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate", "Genuri de activitate"],
       Migrare: ["Import din 1C"],
     },
   },

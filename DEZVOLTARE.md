@@ -44,7 +44,7 @@ Commit-uri mici, în română, autor `Lorean Mandrescu`, fără mențiuni AI. Ra
 
 ## Stadiul
 
-Verificat cap-coadă prin API (uvicorn + PostgreSQL + Redis locale; același flux ca în `docker compose`): autentificare, bază nouă (expert), politică contabilă, factură + plată, închiderea lunii (amortizare, salarii, diferențe de curs, venituri, `account_closing`, verificări), transfer pe 535, închiderea perioadei, ONG17 (Excel), IPC21 (JSON și XML), import extras MAIB + înregistrare. Un singur head Alembic (`fixd_0003`); `alembic upgrade head` de la zero și `alembic check` sunt curate.
+Verificat cap-coadă prin API (uvicorn + PostgreSQL + Redis locale; același flux ca în `docker compose`): autentificare, bază nouă (expert), politică contabilă, factură + plată, închiderea lunii (amortizare, salarii, diferențe de curs, venituri, `account_closing`, verificări), transfer pe 535, închiderea perioadei, ONG17 (Excel), IPC21 (JSON și XML), import extras MAIB + înregistrare. Un singur head Alembic (`cgb_0002`); `alembic upgrade head` de la zero și `alembic check` sunt curate.
 
 | Modul | Stare |
 |-------|-------|
@@ -60,6 +60,18 @@ Verificat cap-coadă prin API (uvicorn + PostgreSQL + Redis locale; același flu
 | Vânzări (facturi emise, TVA colectată, stornare, încasări legate, sold clienți) | gata (lotul `fixa`) |
 | Stocarea externă (Drive) și OCR | neîncepute (adaptoare externe) |
 | Ecrane din lotul `fix6` (mijloace fixe din factură, punere în funcțiune, casare, amortizarea și achizițiile pe granturi, finanțare primită, pachet donator, tipuri de calcul, ajustarea perioadei, contrapartide, subdiviziuni, surse de documente, profiluri bănci, documente scanate AI) | gata: backend în `app/fix6/` (migrarea `fix6_0001`, teste în `tests/test_fix6.py`), ecrane în `frontend/src/screens/fix6/` |
+
+## Cumul intern/extern, genuri de activitate, bife (lotul `cgb`)
+
+**Cumul la salarii** (`contracts.cumul_kind` = `baza` / `intern` / `extern`, NULL la contractul civil; `external_employer` la cumul extern; migrarea `cgb_0001` — CIM de bază → `baza`, restul → `extern`, comportamentul vechi). `is_main_job` rămâne și se deduce din `cumul_kind` (API-ul acceptă oricare dintre ele).
+- **de bază**: scutirile se acordă doar aici, o singură dată; impozitul cumulativ anual (`ytd_before` / `ytd_step`) neschimbat;
+- **cumul intern** (același angajator): venitul se adună în baza cumulativă a locului de bază; impozitul cumulului = impozit cumulat pe (bază + intern) − impozit cumulat pe bază singură, în diferență față de luna precedentă (`internal_cumul_tax`) — scutirea o consumă mai întâi baza; detaliile în `calc_details.internal`;
+- **cumul extern** (alt angajator): fără scutiri la noi, 12% × (brut − CNAM) lună de lună; `calc_details.cumul_extern`;
+- contractul civil rămâne separat (cod PL, fără scutiri). Validări în `_validate_contract` (scutiri doar la `baza`, angajatorul doar la `extern`). Ecranele: „Contracte” (alegerea locului de muncă) și statul de salarii (eticheta + coloanele cumulative și pentru cumulul intern). Teste: `tests/test_cumul.py`.
+
+**Genuri de activitate** (`activity_kinds`, migrarea `cgb_0002`, RLS): nomenclator pe organizație, încărcat la prima folosire din setul formei organizatorice (`app/activity_kinds/defaults.py`: ONG implicit — statutară, economică, proiecte/granturi, contribuții, desemnare, administrativă; SRL/SA, ÎI, GȚ, instituție publică). Câmpul `report_activity_type` leagă genul de `special_purpose` / `economic` / `other` din ONG17 și 5-CON. `documents.activity_kind_id` (antet) și `entry_lines.activity_kind_id`; `post_document` pune pe rând genul rândului sau pe cel al documentului și, dacă regula nu a dat `activity_type`, îl deduce din gen. API: `/activity-kinds` (CRUD, `load-template`, `templates`), `PUT /documents/{id}/activity-kind` (doar document neînregistrat), `GET /reports/activity-kinds` (venituri/cheltuieli pe gen). Un gen folosit nu se șterge, doar se dezactivează. UI: Administrare → Setări → „Genuri de activitate” (cu raportul pe genuri); selecția pe factură, ordin de plată și pe rândurile operațiunii manuale. Teste: `tests/test_activity_kinds.py`. Denumirile urmează ONG17 / 5-CON; de aliniat cu contabilul-șef la termenii exacți din 1C.
+
+**Bife**: componenta comună `frontend/src/components/Checkbox.tsx` (`Checkbox`, `CheckboxGroup`) și clasele `.check` / `.check-group` din `styles.css` — bifa stă lângă text pe un rând, grupurile sunt în grilă; în `.form` bifa începe în a doua coloană. Orice bifă nouă folosește componenta, nu `<input type="checkbox">` direct.
 
 ## Puncte rămase deschise
 
