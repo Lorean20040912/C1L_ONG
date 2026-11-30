@@ -4,7 +4,7 @@ import { ENTITY_LABELS, type BudgetLineExecution, type CalendarItem, type Organi
 import { onDocumentsChanged } from "../lib/events";
 import { day } from "../lib/format";
 import { Meter, percent } from "../screens/BudgetExecution";
-import { useShell, type Tab } from "./tabs";
+import { tabForLink, useShell, type Tab } from "./tabs";
 
 const STATUS_CLASS: Record<CalendarItem["status"], string> = {
   overdue: "late",
@@ -25,7 +25,8 @@ function reportTab(i: CalendarItem): Tab {
     const kind = i.code === "ONG17" ? "ong17" : "con5";
     return { id: `${kind}:${i.period_from}`, title: `${i.code} ${periodLabel(i)}`, kind, params: { periodFrom: i.period_from } };
   }
-  return { id: `screen:${i.code}`, title: i.code, kind: "placeholder" };
+  // IPC21, IRM19, RSF2: ecranul lor din meniu (nu „în lucru”)
+  return tabForLink(i.code, "calendar");
 }
 
 interface GrantSummary {
