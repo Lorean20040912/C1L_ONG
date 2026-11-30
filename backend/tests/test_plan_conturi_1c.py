@@ -17,7 +17,7 @@ from app.taxes.models import TaxRate
 PLAN_1C: dict[str, str] = json.loads((Path(__file__).parent / "data" / "plan_conturi_1c.json").read_text())
 
 # 331 (închiderea anului, fix_0001) e bifuncțional în aplicație: primește și pierderea, și profitul anului
-TIP_DIFERIT_ADMIS = {"331"}
+TIP_DIFERIT_ADMIS = {"331", "336"}
 
 
 def _latest(db, code):
@@ -79,3 +79,35 @@ def test_cotele_tva_din_1c(db):
 
 def test_conturile_organizatiilor_nu_pastreaza_codurile_vechi(db):
     assert db.scalar(text("SELECT count(*) FROM accounts WHERE code IN ('3411', '3412')")) == 0
+
+
+# ───────────── planul oficial (Ordinul MF 119/2013) — fixd_0003 ─────────────
+
+
+def test_planul_ong_are_conturile_si_denumirile_oficiale(db):
+    ngo = {a["code"]: a for a in _latest(db, "ngo").accounts}
+    assert ngo["336"]["name"] == "Excedent net (deficit net) al perioadei de gestiune" and "331" not in ngo
+    assert [ngo[c]["name"] for c in ("341.1", "341.2", "341.3", "341.4")] == [
+        "Aporturi inițiale", "Fond de active imobilizate", "Fond de autofinanțare", "Alte fonduri",
+    ]  # fmt: skip
+    assert ngo["617"]["name"] == "Alte venituri" and ngo["717"]["name"] == "Alte cheltuieli"
+    assert ngo["731"]["name"].startswith("Cheltuieli privind impozitul")
+    for code in ("221", "224", "225", "226", "234.4", "241", "242", "243", "425", "521", "531", "533", "534", "535", "537",
+                 "544", "616", "618", "716", "718"):  # fmt: skip
+        assert code in ngo and code in PLAN_1C, code
+
+
+def test_redenumirea_nu_atinge_denumirile_alese_si_pastreaza_miscarile(db):
+    import importlib.util
+
+    path = Path(__file__).parent.parent / "alembic" / "versions" / "fixd_0003_plan_conturi_oficial.py"
+    spec = importlib.util.spec_from_file_location("fixd_0003", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    out = migration._new_accounts("ngo", [
+        {"code": "617", "name": "Denumire aleasă de utilizator", "kind": "passive"},
+        {"code": "717", "name": "Cheltuieli ale organizației", "kind": "active"},
+        {"code": "331", "name": migration.RESULT_OLD, "kind": "active_passive"},
+    ])  # fmt: skip
+    by = {a["code"]: a["name"] for a in out}
+    assert by["617"] == "Denumire aleasă de utilizator" and by["717"] == "Alte cheltuieli" and "331" not in by and "336" in by

@@ -114,13 +114,15 @@ def closing_account(db: Session, organization_id: uuid.UUID, on_date) -> Account
     from app.posting.rules import policy_in_force
 
     policy = policy_in_force(db, organization_id, on_date)
-    wanted = ((policy.settings or {}).get("closing_account") if policy else None) or "331"
+    wanted = ((policy.settings or {}).get("closing_account") if policy else None) or "336"
     base = select(Account).where(Account.organization_id == organization_id, Account.is_group.is_not(True))
     account = db.scalar(base.where(Account.code == wanted))
+    if account is None and wanted == "336":  # planurile create înainte de fixd_0003 folosesc 331
+        account = db.scalar(base.where(Account.code == "331"))
     if account is None:
         account = db.scalar(base.where(Account.code.like("33%")).order_by(Account.code).limit(1))
     if account is None:
-        raise PostingError(f"Contul de rezultat {wanted} (33x) lipsește din planul de conturi")
+        raise PostingError(f"Contul de rezultat {wanted} (336 / 331 / 33x) lipsește din planul de conturi")
     return account
 
 
