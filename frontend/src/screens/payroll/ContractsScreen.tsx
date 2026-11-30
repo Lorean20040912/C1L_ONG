@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { EXEMPTION_LABELS, type Contract, type ContractType, type Exemption, type Funding, type Person } from "../../api/payroll";
+import { CUMUL_LABELS, EXEMPTION_LABELS, type Contract, type CumulKind, type ContractType, type Exemption, type Funding, type Person } from "../../api/payroll";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
@@ -10,7 +10,8 @@ import { Messages, ReadOnlyNote } from "../admin/Messages";
 interface Form {
   person_id: string;
   type: ContractType;
-  is_main_job: boolean;
+  cumul_kind: CumulKind;
+  external_employer: string;
   number: string;
   start_date: string;
   end_date: string;
@@ -24,7 +25,8 @@ const START = `${new Date().getFullYear()}-01-01`;
 const EMPTY: Form = {
   person_id: "",
   type: "cim",
-  is_main_job: true,
+  cumul_kind: "baza",
+  external_employer: "",
   number: "",
   start_date: START,
   end_date: "",
@@ -59,7 +61,8 @@ export function ContractsScreen() {
         ? {
             person_id: c.person_id,
             type: c.type,
-            is_main_job: c.is_main_job,
+            cumul_kind: c.cumul_kind ?? (c.is_main_job ? "baza" : "extern"),
+            external_employer: c.external_employer ?? "",
             number: c.number ?? "",
             start_date: c.start_date,
             end_date: c.end_date ?? "",
@@ -72,7 +75,7 @@ export function ContractsScreen() {
     );
   };
 
-  const exemptionsAllowed = form.type === "cim" && form.is_main_job;
+  const exemptionsAllowed = form.type === "cim" && form.cumul_kind === "baza";
   const fundingTotal = form.funding.reduce((s, f) => s + Number(f.share_percent || 0), 0);
   const grantCode = (id: string) => catalogs.grants.find((g) => g.id === id)?.code ?? "";
 
@@ -89,7 +92,9 @@ export function ContractsScreen() {
       const body = {
         person_id: form.person_id,
         type: form.type,
-        is_main_job: form.type === "cim" && form.is_main_job,
+        is_main_job: form.type === "cim" && form.cumul_kind === "baza",
+        cumul_kind: form.type === "cim" ? form.cumul_kind : null,
+        external_employer: form.type === "cim" && form.cumul_kind === "extern" ? form.external_employer.trim() || null : null,
         number: form.number.trim() || null,
         start_date: form.start_date,
         end_date: form.end_date || null,
@@ -125,7 +130,13 @@ export function ContractsScreen() {
           {rows?.map((c) => (
             <tr key={c.id} className={editId === c.id ? "sel" : ""} onDoubleClick={() => editable && edit(c)} onClick={() => editable && edit(c)}>
               <td>{c.person_name}</td>
-              <td>{c.type === "cim" ? (c.is_main_job ? "CIM (de bază)" : "CIM (cumul)") : "Contract civil"}</td>
+              <td>{c.type === "cim"
+                  ? c.cumul_kind === "intern"
+                    ? "CIM (cumul intern)"
+                    : c.cumul_kind === "extern" || !c.is_main_job
+                      ? `CIM (cumul extern${c.external_employer ? `: ${c.external_employer}` : ""})`
+                      : "CIM (de bază)"
+                  : "Contract civil"}</td>
               <td>{c.number}</td>
               <td>
                 {day(c.start_date)} – {c.end_date ? day(c.end_date) : "nedeterminat"}
@@ -165,8 +176,25 @@ export function ContractsScreen() {
             </select>
             {form.type === "cim" && (
               <>
-                <label htmlFor="c-main">Locul de muncă de bază</label>
-                <input id="c-main" type="checkbox" checked={form.is_main_job} onChange={(e) => setForm({ ...form, is_main_job: e.target.checked })} />
+                <label htmlFor="c-kind">Locul de muncă</label>
+                <select id="c-kind" value={form.cumul_kind} onChange={(e) => setForm({ ...form, cumul_kind: e.target.value as CumulKind })}>
+                  {(Object.keys(CUMUL_LABELS) as CumulKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {CUMUL_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+                {form.cumul_kind === "extern" && (
+                  <>
+                    <label htmlFor="c-ext">Angajatorul de bază</label>
+                    <input id="c-ext" value={form.external_employer} onChange={(e) => setForm({ ...form, external_employer: e.target.value })} placeholder="Denumire / IDNO" />
+                  </>
+                )}
+                <p className="muted full">
+                  {form.cumul_kind === "baza" && "Scutirile se aplică o singură dată, aici."}
+                  {form.cumul_kind === "intern" && "Același angajator: veniturile se adună în baza cumulativă, fără scutiri la acest contract."}
+                  {form.cumul_kind === "extern" && "Alt angajator: fără scutiri la noi, impozit 12% pe baza proprie; scutirea se aplică la locul de bază."}
+                </p>
               </>
             )}
             <label htmlFor="c-number">Numărul</label>

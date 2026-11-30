@@ -470,6 +470,8 @@ def calculate_contract(
     period_end = min(end, contract.end_date) if contract.end_date else end
     ctype = contract.type
     details: dict = {"rates": {}}
+    if ctype == ContractType.cim:
+        details["cumul_kind"] = cumul_kind_of(ctype, contract.is_main_job, contract.cumul_kind)
 
     def rate(code: str) -> TaxRate:
         r = rate_in_force(db, code, ctype, end)

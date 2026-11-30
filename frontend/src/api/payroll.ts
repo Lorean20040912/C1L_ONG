@@ -29,12 +29,22 @@ export interface Exemption {
   dependent_income?: string | null;
 }
 
+export type CumulKind = "baza" | "intern" | "extern";
+export const CUMUL_LABELS: Record<CumulKind, string> = {
+  baza: "Loc de muncă de bază",
+  intern: "Cumul intern (același angajator)",
+  extern: "Cumul extern (alt angajator)",
+};
+
 export interface Contract {
   id: string;
   person_id: string;
   person_name: string;
   type: ContractType;
   is_main_job: boolean;
+  /** baza / intern / extern; null la contractul civil */
+  cumul_kind: CumulKind | null;
+  external_employer: string | null;
   department_id: string | null;
   special_function_code: string | null;
   number: string | null;
@@ -67,6 +77,9 @@ export interface PayrollEntry {
     funding?: { grant_code: string; share: string; gross: string }[];
     exemption_warnings?: string[];
     cumulative?: CumulativeTax;
+    cumul_kind?: CumulKind | null;
+    internal?: { base_cumulated: string; cumulated_internal_tax: string; withheld_before: string; to_withhold: string };
+    cumul_extern?: { employer: string | null; note: string };
   } | null;
 }
 
