@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { AccountingPolicy } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -16,6 +16,23 @@ const STOCKS: Record<string, string> = {
   all: "Toată suma stocurilor și avansurilor la 535",
 };
 
+// conturile lotului „surse finanțate și fonduri fixe” (implicit între paranteze); se păstrează modificabile aici
+const FFX_ACCOUNTS: [string, string, string][] = [
+  ["acc_source", "Sursa finanțării (537)", "537"],
+  ["acc_bank_mdl", "Cont curent în lei (242)", "242"],
+  ["acc_bank_fx", "Cont valutar (243)", "243"],
+  ["acc_fa_invest", "Investiții în mijloace fixe (121.3)", "121.3"],
+  ["acc_fa_in_use", "Mijloace fixe în exploatare (123.5)", "123.5"],
+  ["acc_fa_fund", "Fondul de imobilizări (341.2)", "341.2"],
+  ["acc_fa_depr", "Amortizarea mijloacelor fixe (124)", "124"],
+  ["acc_omvsd", "Obiecte de mică valoare (213)", "213"],
+];
+
+function withoutFfx(settings: Record<string, unknown>): Record<string, unknown> {
+  const skip = new Set(["fa_threshold", ...FFX_ACCOUNTS.map(([k]) => k)]);
+  return Object.fromEntries(Object.entries(settings).filter(([k]) => !skip.has(k)));
+}
+
 /** Politica contabilă pe versiuni (docs/11 §6 p.2): o schimbare = o versiune nouă de la o dată. */
 export function PolicyScreen() {
   const { orgId, role } = useShell();
@@ -28,6 +45,8 @@ export function PolicyScreen() {
   const [faMethod, setFaMethod] = useState("");
   const [settings, setSettings] = useState<Record<string, unknown>>({});
   const [rateAge, setRateAge] = useState("5");
+  const [threshold, setThreshold] = useState("12000");
+  const [accs, setAccs] = useState<Record<string, string>>({});
   const { busy, error, info, run } = useAction();
   const editable = can(role, ADMIN_ROLES);
   const base = `/organizations/${orgId}/accounting-policies`;
@@ -45,6 +64,10 @@ export function PolicyScreen() {
           setFaMethod(current.fa_valuation_method ?? "");
           setSettings(current.settings ?? {});
           setRateAge(String(current.settings?.max_rate_age_days ?? 5));
+          setThreshold(String(current.settings?.fa_threshold ?? 12000));
+          setAccs(
+            Object.fromEntries(FFX_ACCOUNTS.map(([key]) => [key, String((current.settings as Record<string, unknown> | null)?.[key] ?? "")])),
+          );
         }
       }),
     [base],
@@ -66,7 +89,12 @@ export function PolicyScreen() {
           grant_recognition: recognition,
           stock_to_deferred_income: stocks,
           fa_valuation_method: faMethod.trim() || null,
-          settings: { ...settings, max_rate_age_days: Number.isInteger(Number(rateAge)) && rateAge.trim() !== "" ? Number(rateAge) : 5 },
+          settings: {
+            ...withoutFfx(settings),
+            max_rate_age_days: Number.isInteger(Number(rateAge)) && rateAge.trim() !== "" ? Number(rateAge) : 5,
+            fa_threshold: threshold.trim() ? threshold.trim().replace(",", ".") : "12000",
+            ...Object.fromEntries(Object.entries(accs).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()])),
+          },
         },
       });
       await load();
@@ -97,6 +125,20 @@ export function PolicyScreen() {
             </select>
             <label htmlFor="p-age">Vechimea maximă a cursului BNM (zile)</label>
             <input id="p-age" type="number" min={0} max={60} value={rateAge} onChange={(e) => setRateAge(e.target.value)} />
+            <label htmlFor="p-thr">Pragul mijlocului fix, lei (Cod fiscal art. 261 alin. 2)</label>
+            <input id="p-thr" className="num" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            {FFX_ACCOUNTS.map(([key, label, def]) => (
+              <Fragment key={key}>
+                <label htmlFor={`p-${key}`}>{label}</label>
+                <input
+                  id={`p-${key}`}
+                  className="num short"
+                  value={accs[key] ?? ""}
+                  placeholder={def}
+                  onChange={(e) => setAccs((x) => ({ ...x, [key]: e.target.value }))}
+                />
+              </Fragment>
+            ))}
             <label htmlFor="p-rec">Recunoașterea grantului</label>
             <select id="p-rec" className="wide" value={recognition} onChange={(e) => setRecognition(e.target.value)}>
               {Object.entries(RECOGNITION).map(([v, l]) => (

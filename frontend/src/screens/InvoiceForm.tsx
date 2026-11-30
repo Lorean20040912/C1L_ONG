@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useDocumentActivityKind } from "../api/activityKinds";
 import { api } from "../api/client";
 import { LINE_KIND_LABELS, type BudgetWarning, type Counterparty, type Invoice, type InvoiceLine, type LineKind } from "../api/types";
+import type { ThresholdWarning } from "../api/ffx";
 import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
@@ -83,6 +84,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<BudgetWarning[]>([]);
+  const [thresholds, setThresholds] = useState<ThresholdWarning[]>([]);
   const [vatRates, setVatRates] = useState<string[]>([]);
 
   const base = `/organizations/${orgId}/invoices`;
@@ -210,13 +212,37 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const onPost = (close: boolean) =>
     run(async () => {
       const id = dirty || !documentId ? await save() : documentId;
-      const result = await api<{ warnings: BudgetWarning[] }>(`${base}/${id}/post`, { method: "POST" });
+      const result = await api<{ warnings: BudgetWarning[]; threshold_warnings?: ThresholdWarning[] }>(`${base}/${id}/post`, { method: "POST" });
+      setThresholds(result.threshold_warnings ?? []);
       fill(await api<Invoice>(`${base}/${id}`));
       notifyDocumentsChanged("invoices");
       setWarnings(result.warnings);
       // cu depășire de buget fila rămâne deschisă, ca avertismentul să fie văzut
-      if (close && result.warnings.length === 0) closeTab(`invoice:${id}`, { force: true });
+      if (close && result.warnings.length === 0 && !(result.threshold_warnings ?? []).length) closeTab(`invoice:${id}`, { force: true });
       else setInfo("Înregistrat.");
+    });
+
+  // propunerea de la prag: rândurile peste prag din 213 trec la mijloace fixe (121.3), apoi se înregistrează din nou
+  const onToFixedAsset = () =>
+    run(async () => {
+      const inv = await api<Invoice>(`${base}/${documentId}`);
+      await api(`${base}/${documentId}/unpost`, { method: "POST" });
+      let moved = 0;
+      for (const w of thresholds) {
+        const line = inv.lines.find((l) => l.description === w.description && Number(l.amount) === Number(w.amount));
+        if (line?.id) {
+          await api(`${base}/${documentId}/lines/${line.id}/to-fixed-asset`, { method: "POST" });
+          moved += 1;
+        }
+      }
+      fill(await api<Invoice>(`${base}/${documentId}`));
+      notifyDocumentsChanged("invoices");
+      setThresholds([]);
+      setWarnings([]);
+      setInfo(
+        `${moved} rând(uri) trecut(e) la mijloace fixe (121.3). Înregistrați din nou factura, apoi întocmiți actul de dare în exploatare ` +
+          "(formează și fondul de imobilizări).",
+      );
     });
 
   const onUnpost = () =>
@@ -225,6 +251,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       fill(await api<Invoice>(`${base}/${documentId}`));
       notifyDocumentsChanged("invoices");
       setWarnings([]);
+      setThresholds([]);
       setInfo("Înregistrarea a fost anulată; documentul se poate modifica.");
     });
 
@@ -292,6 +319,21 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
         </div>
       )}
       {info && <div className="hint">{info}</div>}
+      {thresholds.length > 0 && (
+        <div className="hint warn" role="status">
+          <b>Prag mijloc fix depășit:</b>
+          {thresholds.map((w) => (
+            <div key={w.line_no}>
+              • Rândul {w.line_no}{w.description ? ` („${w.description}”)` : ""}: {money(w.amount)} lei în {w.account} (prag {money(w.threshold)} lei). {w.proposal}.
+            </div>
+          ))}
+          {documentId && (
+            <button className="b" onClick={onToFixedAsset}>
+              Treci la mijloace fixe (anulează înregistrarea)
+            </button>
+          )}
+        </div>
+      )}
       {warnings.length > 0 && (
         <div className="hint warn" role="status">
           <b>Depășire de buget:</b>

@@ -60,9 +60,16 @@ export const SECTIONS: Section[] = [
     icon: "▣",
     title: "Mijloace fixe și INM",
     groups: {
-      Documente: ["Mijloace fixe (din factură)", "Punere în funcțiune", "Casare"],
+      Documente: [
+        "Mijloace fixe (din factură)",
+        "Act de dare în exploatare",
+        "Formare fond de imobilizări",
+        "Amortizare lunară",
+        "Punere în funcțiune",
+        "Casare",
+      ],
       Servicii: ["Închiderea lunii"],
-      Rapoarte: ["Fișa mijloacelor fixe", "Amortizarea pe granturi"],
+      Rapoarte: ["Fișa mijloacelor fixe", "Amortizarea pe granturi", "Cifre de control"],
     },
   },
   {
@@ -80,9 +87,16 @@ export const SECTIONS: Section[] = [
     icon: "♡",
     title: "Granturi și ONG",
     groups: {
-      Granturi: ["Proiecte / granturi", "Linii de buget", "Versiuni și tranșe", "Donatori"],
-      Documente: ["Finanțare primită", "Distribuirea stocurilor", "Repartizarea cheltuielilor"],
-      Rapoarte: ["Execuția bugetului", "Pachet pentru donator", "5-CON", "ONG17"],
+      Granturi: ["Proiecte / granturi", "Linii de buget", "Versiuni și tranșe", "Donatori", "Finanțatori"],
+      Documente: [
+        "Finanțare primită",
+        "Intrare de finanțare",
+        "Trecere / vânzare valută",
+        "Reevaluarea valutei",
+        "Distribuirea stocurilor",
+        "Repartizarea cheltuielilor",
+      ],
+      Rapoarte: ["Execuția bugetului", "Pachet pentru donator", "5-CON", "ONG17", "Cifre de control"],
       Setări: ["Articole de cheltuieli", "Date pentru rapoarte"],
     },
   },

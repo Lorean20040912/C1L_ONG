@@ -275,6 +275,9 @@ export interface FixedAsset {
   budget_line_id: string | null;
   expense_account_id: string | null;
   document_id: string | null;
+  depreciation_rate?: string | null;
+  funder_id?: string | null;
+  fund_managed?: boolean | null;
   accumulated: string;
   book_value: string;
 }
