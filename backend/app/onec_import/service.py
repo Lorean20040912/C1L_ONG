@@ -16,7 +16,10 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
 from app.catalogs.models import Account, Counterparty
-from app.core.enums import AccountKind, DocumentType, ImportStatus, SubcontoType
+from app.core.enums import AccountKind, DocumentType, ImportStatus, LineKind, SubcontoType
+from app.documents.duplicates import duplicate_invoice
+from app.documents.models import Invoice, InvoiceLine
+from app.grants.models import CostItem
 from app.documents.models import Document
 from app.onec_import.models import OnecIdMap, OnecImportRun, OpeningBalance
 from app.posting.engine import AnalyticsInput, LineInput, PostingError, post_document, unpost_document
@@ -59,7 +62,32 @@ class BalanceRow:
 
 
 @dataclass
+class ArticleRow:
+    name: str
+    con5_article: str | None = None
+
+
+@dataclass
+class DocumentRow:
+    """Factură primită din 1C (fără rânduri de detaliu: o singură linie cu suma totală)."""
+
+    number: str
+    series: str | None
+    doc_date: date
+    counterparty_guid: uuid.UUID
+    counterparty_name: str
+    counterparty_idno: str | None
+    amount: Decimal
+    description: str | None = None
+    guid: str | None = None
+
+
+@dataclass
 class ParsedExport:
+    source: str = "xml"
+    articles: list[ArticleRow] = field(default_factory=list)
+    documents: list[DocumentRow] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # raportul de erori al rândurilor invalide
     accounts: list[AccountRow] = field(default_factory=list)
     counterparties: list[CounterpartyRow] = field(default_factory=list)
     balance_date: date | None = None
@@ -335,18 +363,131 @@ def reconcile(db: Session, org_id: uuid.UUID, as_of: date, rows: list[BalanceRow
             "differences": diffs, "ok": not diffs}  # fmt: skip
 
 
+CATALOG_ARTICLE = "Catalog.StatiiCheltuieli"
+DOCUMENT_INVOICE = "Document.FacturaPrimita"
+
+
+def apply_account_map(parsed: ParsedExport, account_map: dict[str, str]) -> None:
+    """Maparea codurilor de cont 1C pe conturile ContaHub (înainte de import / previzualizare)."""
+    if not account_map:
+        return
+    for a in parsed.accounts:
+        a.code = account_map.get(a.code, a.code)
+    for b in (*parsed.balances, *parsed.control):
+        b.account_code = account_map.get(b.account_code, b.account_code)
+
+
+def _import_articles(db: Session, org_id: uuid.UUID, rows: list[ArticleRow]) -> dict:
+    existing = {c.name.strip().lower(): c for c in db.scalars(select(CostItem).where(CostItem.organization_id == org_id))}
+    created = updated = 0
+    for r in rows:
+        key = r.name.strip().lower()
+        if key in existing:
+            if r.con5_article and not existing[key].con5_article:
+                existing[key].con5_article = r.con5_article
+                updated += 1
+        else:
+            item = CostItem(organization_id=org_id, name=r.name.strip(), con5_article=r.con5_article)
+            db.add(item)
+            existing[key] = item
+            created += 1
+    db.flush()
+    return {"created": created, "updated": updated, "existing": len(rows) - created - updated}
+
+
+def _import_documents(db: Session, org_id: uuid.UUID, run: OnecImportRun, user_id: uuid.UUID, rows: list[DocumentRow]) -> dict:
+    """Facturile primite devin ciorne (neînregistrate): contabilul le verifică și le înregistrează.
+    Idempotent: același GUID din 1C — sau același furnizor + număr + serie + dată — nu se dublează."""
+    created = skipped = 0
+    for r in rows:
+        guid = uuid.UUID(r.guid) if r.guid and _is_uuid(r.guid) else uuid.uuid5(
+            uuid.UUID(int=0), f"{org_id}|{r.counterparty_guid}|{r.series or ''}|{r.number.lower()}|{r.doc_date}"
+        )
+        if _mapped(db, org_id, DOCUMENT_INVOICE, guid) is not None:
+            skipped += 1
+            continue
+        link = _mapped(db, org_id, CATALOG_COUNTERPARTY, r.counterparty_guid)
+        cp = db.get(Counterparty, link.local_id) if link else None
+        if cp is None and r.counterparty_idno:
+            cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == org_id, Counterparty.idno == r.counterparty_idno))
+        if cp is None:
+            cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == org_id, func.lower(Counterparty.name) == r.counterparty_name.lower()))
+        if cp is None:
+            cp = Counterparty(organization_id=org_id, name=r.counterparty_name, idno=r.counterparty_idno)
+            db.add(cp)
+            db.flush()
+        if duplicate_invoice(db, organization_id=org_id, counterparty_id=cp.id, doc_number=r.number, doc_date=r.doc_date, series=r.series):
+            skipped += 1
+            continue
+        doc = Document(organization_id=org_id, type=DocumentType.invoice, doc_number=r.number, doc_date=r.doc_date,
+                       counterparty_id=cp.id, total_amount=r.amount, uploaded_by=user_id)  # fmt: skip
+        db.add(doc)
+        db.flush()
+        inv = Invoice(document_id=doc.id, series=r.series)
+        inv.lines = [InvoiceLine(position=0, description=r.description or f"Import 1C, factura {r.number}", amount=r.amount,
+                                 line_kind=LineKind.service)]  # fmt: skip
+        db.add(inv)
+        db.add(OnecIdMap(organization_id=org_id, onec_type=DOCUMENT_INVOICE, onec_guid=guid, local_table="documents",
+                         local_id=doc.id, import_run_id=run.id))  # fmt: skip
+        db.flush()
+        created += 1
+    return {"created": created, "skipped": skipped}
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+        return True
+    except ValueError:
+        return False
+
+
+def preview_parsed(db: Session, org_id: uuid.UUID, parsed: ParsedExport) -> dict:
+    """Previzualizare fără scriere: ce se creează / există deja, conturile necunoscute, erorile."""
+    accounts = _accounts_by_code(db, org_id)
+    known_cp = {c.idno for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org_id)) if c.idno}
+    known_cp_names = {c.name.lower() for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org_id))}
+    cost = {c.name.strip().lower() for c in db.scalars(select(CostItem).where(CostItem.organization_id == org_id))}
+    parsed_codes = {a.code for a in parsed.accounts}
+    unknown = sorted({b.account_code for b in parsed.balances} - set(accounts) - parsed_codes)
+    return {
+        "source": parsed.source,
+        "accounts": {"total": len(parsed.accounts), "new": sum(a.code not in accounts for a in parsed.accounts),
+                     "rows": [{"code": a.code, "name": a.name, "exists": a.code in accounts} for a in parsed.accounts[:200]]},  # fmt: skip
+        "counterparties": {"total": len(parsed.counterparties),
+                           "new": sum(not ((c.idno and c.idno in known_cp) or c.name.lower() in known_cp_names) for c in parsed.counterparties),
+                           "rows": [{"name": c.name, "idno": c.idno} for c in parsed.counterparties[:200]]},  # fmt: skip
+        "balances": {"total": len(parsed.balances), "date": parsed.balance_date.isoformat() if parsed.balance_date else None,
+                     "unknown_accounts": unknown, "debit": str(sum((b.debit for b in parsed.balances), Decimal(0))),
+                     "credit": str(sum((b.credit for b in parsed.balances), Decimal(0)))},  # fmt: skip
+        "articles": {"total": len(parsed.articles), "new": sum(a.name.strip().lower() not in cost for a in parsed.articles)},
+        "documents": {"total": len(parsed.documents), "amount": str(sum((d.amount for d in parsed.documents), Decimal(0))),
+                      "rows": [{"number": d.number, "date": d.doc_date.isoformat(), "counterparty": d.counterparty_name,
+                                "amount": str(d.amount)} for d in parsed.documents[:200]]},  # fmt: skip
+        "errors": parsed.errors,
+        "ok": not parsed.errors and not unknown,
+    }
+
+
 def run_import(
-    db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, text: str,
-    period_from: date | None = None, period_to: date | None = None,
+    db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, text: str | None = None,
+    parsed: ParsedExport | None = None, period_from: date | None = None, period_to: date | None = None,
 ) -> OnecImportRun:  # fmt: skip
     """O rulare de import: totul sau nimic (la eroare ruta face rollback și notează rularea eșuată)."""
-    parsed = parse_export(text)
-    run = OnecImportRun(organization_id=organization_id, source="xml", period_from=period_from, period_to=period_to,
+    if parsed is None:
+        parsed = parse_export(text or "")
+    run = OnecImportRun(organization_id=organization_id, source=parsed.source, period_from=period_from, period_to=period_to,
                         status=ImportStatus.running, started_by=user_id, started_at=datetime.now())  # fmt: skip
     db.add(run)
     db.flush()
     stats: dict = {"accounts": _import_accounts(db, organization_id, parsed.accounts)}
     stats["counterparties"] = _import_counterparties(db, organization_id, run, parsed.counterparties)
+    if parsed.articles:
+        stats["articles"] = _import_articles(db, organization_id, parsed.articles)
+    if parsed.documents:
+        stats["documents"] = _import_documents(db, organization_id, run, user_id, parsed.documents)
+    if parsed.errors:
+        stats["skipped_errors"] = parsed.errors[:200]
     if parsed.balance_date is not None:
         stats["opening_balances"] = _import_balances(db, organization_id, run, user_id, parsed)
     run.stats = stats

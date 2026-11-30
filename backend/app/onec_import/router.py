@@ -1,6 +1,8 @@
 """Migrarea din 1C: încărcarea exportului XML, rulările, soldurile inițiale, reconcilierea balanței."""
 
 import uuid
+import base64
+import binascii
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -15,7 +17,15 @@ from app.catalogs.models import Account
 from app.core.db import get_db
 from app.core.enums import ImportStatus
 from app.onec_import.models import OnecImportRun, OpeningBalance
-from app.onec_import.service import BalanceRow, ImportFormatError, reconcile, run_import
+from app.onec_import.formats import parse_file
+from app.onec_import.service import (
+    BalanceRow,
+    ImportFormatError,
+    apply_account_map,
+    preview_parsed,
+    reconcile,
+    run_import,
+)
 from app.posting.engine import PostingError
 
 router = APIRouter(prefix="/organizations/{organization_id}/onec-import", tags=["import 1C"])
@@ -27,6 +37,16 @@ class ImportIn(BaseModel):
     xml: str = Field(min_length=1, max_length=MAX_XML_CHARS)
     period_from: date | None = None
     period_to: date | None = None
+
+
+class FileIn(BaseModel):
+    """Fișier de export încărcat (conținut base64): XML, CSV sau Excel; `.dt` / `.1CD` sunt refuzate cu explicație."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1, max_length=MAX_XML_CHARS * 2)
+    account_map: dict[str, str] = Field(default_factory=dict, description="cod cont 1C → cod cont ContaHub")
+    balance_date: date | None = Field(default=None, description="data soldurilor, dacă fișierul nu o are")
+    skip_errors: bool = Field(default=False, description="importă doar rândurile valide")
 
 
 class RunOut(BaseModel):
@@ -84,6 +104,52 @@ def start_import(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
         now = datetime.now()
         db.add(OnecImportRun(organization_id=ctx.organization_id, source="xml", status=ImportStatus.failed,
                              stats={"error": reason}, started_by=ctx.user.id, started_at=now, finished_at=now))  # fmt: skip
+        db.commit()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, reason) from None
+    db.commit()
+    return run
+
+
+def _parse_upload(body: FileIn):
+    try:
+        content = base64.b64decode(body.content_base64, validate=False)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Conținutul fișierului nu poate fi decodat") from None
+    if len(content) > MAX_XML_CHARS:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Fișierul depășește 20 MB")
+    try:
+        parsed = parse_file(body.filename, content)
+    except ImportFormatError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    if body.balance_date and parsed.balances:
+        parsed.balance_date = body.balance_date
+        parsed.errors = [e for e in parsed.errors if not e.startswith("Soldurile nu au o dată")]
+    apply_account_map(parsed, {k.strip(): v.strip() for k, v in body.account_map.items() if k.strip() and v.strip()})
+    return parsed
+
+
+@router.post("/preview")
+def preview_file(body: FileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Previzualizare: ce conține fișierul, ce e nou, conturi necunoscute, erori pe rânduri. Nu scrie nimic."""
+    ctx.require(ADMIN_ROLES)
+    return preview_parsed(db, ctx.organization_id, _parse_upload(body))
+
+
+@router.post("/runs/file", response_model=RunOut, status_code=status.HTTP_201_CREATED)
+def start_file_import(body: FileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> OnecImportRun:
+    ctx.require(ADMIN_ROLES)
+    parsed = _parse_upload(body)
+    if parsed.errors and not body.skip_errors:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul are rânduri cu erori: " + "; ".join(parsed.errors[:10])
+                            + " — corectați-le sau importați doar rândurile valide")  # fmt: skip
+    try:
+        run = run_import(db, organization_id=ctx.organization_id, user_id=ctx.user.id, parsed=parsed)
+    except (ImportFormatError, PostingError, SQLAlchemyError) as exc:
+        db.rollback()
+        reason = str(exc) if not isinstance(exc, SQLAlchemyError) else "Date în conflict (de ex. aceeași contrapartidă cu GUID-uri diferite)"
+        now = datetime.now()
+        db.add(OnecImportRun(organization_id=ctx.organization_id, source=parsed.source, status=ImportStatus.failed,
+                             stats={"error": reason, "errors": parsed.errors[:200]}, started_by=ctx.user.id, started_at=now, finished_at=now))  # fmt: skip
         db.commit()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, reason) from None
     db.commit()
