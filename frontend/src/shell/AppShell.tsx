@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ROLE_LABELS, type OrganizationBrief, type Workspace } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
 import { AssistantScreen } from "../screens/AssistantScreen";
 import { SimpleJournal } from "../screens/SimpleJournal";
@@ -339,6 +340,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <CostItemsScreen />;
     case "features":
       return <FeaturesScreen />;
+    case "activity-kinds":
+      return <ActivityKindsScreen />;
     case "assistant":
       return <AssistantScreen />;
     case "simple-journal":

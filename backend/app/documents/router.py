@@ -23,6 +23,7 @@ class DocumentCreate(BaseModel):
     total_amount: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     counterparty_id: uuid.UUID | None = None
+    activity_kind_id: uuid.UUID | None = None
 
 
 class DocumentOut(BaseModel):
@@ -36,6 +37,7 @@ class DocumentOut(BaseModel):
     doc_date: date | None
     total_amount: Decimal | None
     currency: str | None
+    activity_kind_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -57,6 +59,10 @@ def create_document(
     body: DocumentCreate, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
 ) -> Document:
     ctx.require(POSTING_ROLES)
+    if body.activity_kind_id is not None:
+        from app.activity_kinds.router import ensure_kind
+
+        ensure_kind(db, ctx.organization_id, body.activity_kind_id)
     doc = Document(organization_id=ctx.organization_id, uploaded_by=ctx.user.id, **body.model_dump())
     db.add(doc)
     db.flush()

@@ -6,6 +6,7 @@ import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 /** Ajustarea perioadei: înregistrare Dt/Kt la sfârșitul perioadei, cu stornare automată în luna următoare (opțional). */
 export function PeriodAdjustments() {
@@ -99,8 +100,7 @@ export function PeriodAdjustments() {
                 </option>
               ))}
             </select>
-            <label htmlFor="aj-rev">Stornare în luna următoare</label>
-            <input id="aj-rev" type="checkbox" checked={reverse} onChange={(e) => setReverse(e.target.checked)} />
+            <Checkbox label="Stornare în luna următoare" checked={reverse} onChange={(e) => setReverse(e.target.checked)} />
           </div>
           <div className="bar">
             <button className="b primary" onClick={save} disabled={busy}>

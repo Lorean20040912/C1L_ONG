@@ -6,6 +6,7 @@ import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { Checkbox } from "../../components/Checkbox";
 
 /** Distribuirea stocurilor cumpărate din grant: Dt 716 — Kt 211 și Dt 537 (535) — Kt 616 (docs/11 §2.3). */
 export function StockDistributionScreen() {
@@ -134,8 +135,7 @@ export function StockDistributionScreen() {
             <input id="sd-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
             <label htmlFor="sd-desc">Descrierea</label>
             <input id="sd-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="ex. mobilier predat beneficiarilor" />
-            <label htmlFor="sd-def">Din venituri anticipate</label>
-            <input id="sd-def" type="checkbox" checked={deferred} onChange={(e) => setDeferred(e.target.checked)} />
+            <Checkbox label="Din venituri anticipate" checked={deferred} onChange={(e) => setDeferred(e.target.checked)} />
           </div>
           <div className="hint">Linia de buget nu se repetă: cheltuiala a fost numărată la achiziția stocului.</div>
           <div className="bar">

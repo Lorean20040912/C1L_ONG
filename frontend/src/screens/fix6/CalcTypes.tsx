@@ -4,6 +4,7 @@ import type { CalcType } from "../../api/fix6";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 const EMPTY = { code: "", name: "", kind: "accrual" as CalcType["kind"], taxable: true, social_base: true, is_active: true };
 
@@ -119,12 +120,9 @@ export function CalcTypes() {
               <option value="accrual">câștig (acumulare)</option>
               <option value="deduction">reținere</option>
             </select>
-            <label htmlFor="ct-tax">Impozabil</label>
-            <input id="ct-tax" type="checkbox" checked={form.taxable} onChange={(e) => setForm({ ...form, taxable: e.target.checked })} />
-            <label htmlFor="ct-soc">Bază pentru contribuții</label>
-            <input id="ct-soc" type="checkbox" checked={form.social_base} onChange={(e) => setForm({ ...form, social_base: e.target.checked })} />
-            <label htmlFor="ct-act">Activ</label>
-            <input id="ct-act" type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+            <Checkbox label="Impozabil" checked={form.taxable} onChange={(e) => setForm({ ...form, taxable: e.target.checked })} />
+            <Checkbox label="Bază pentru contribuții" checked={form.social_base} onChange={(e) => setForm({ ...form, social_base: e.target.checked })} />
+            <Checkbox label="Activ" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
           </div>
           <div className="bar">
             <button className="b primary" onClick={save} disabled={busy}>

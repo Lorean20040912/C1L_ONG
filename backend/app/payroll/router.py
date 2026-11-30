@@ -19,7 +19,15 @@ from app.core.db import get_db
 from app.core.enums import ContractType
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.payroll import ipc21, irm19
-from app.payroll.calc import active_contracts, ensure_budget_line, working_days
+from app.payroll.calc import (
+    CUMUL_BAZA,
+    CUMUL_EXTERN,
+    CUMUL_KINDS,
+    active_contracts,
+    cumul_kind_of,
+    ensure_budget_line,
+    working_days,
+)
 from app.month_close.depreciation import month_bounds
 from app.payroll.models import Contract, ContractFunding, ExemptionClaim, IndividualPayment, PayrollEntry, PayrollInput, Person
 from app.payroll.service import (
@@ -206,6 +214,9 @@ class ContractIn(BaseModel):
     person_id: uuid.UUID
     type: ContractType
     is_main_job: bool = False
+    # baza / intern / extern; dacă lipsește, se deduce din is_main_job (de bază ↔ extern)
+    cumul_kind: str | None = None
+    external_employer: str | None = None  # angajatorul de bază la cumul extern
     department_id: uuid.UUID | None = None
     special_function_code: str | None = None
     number: str | None = None
@@ -222,6 +233,8 @@ class ContractOut(BaseModel):
     person_name: str
     type: ContractType
     is_main_job: bool
+    cumul_kind: str | None
+    external_employer: str | None
     department_id: uuid.UUID | None
     special_function_code: str | None
     number: str | None
@@ -239,6 +252,8 @@ def _contract_out(c: Contract) -> ContractOut:
         person_name=c.person.full_name,
         type=c.type,
         is_main_job=bool(c.is_main_job),
+        cumul_kind=c.cumul_kind,
+        external_employer=c.external_employer,
         department_id=c.department_id,
         special_function_code=c.special_function_code,
         number=c.number,
@@ -350,9 +365,14 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
         )
     ) is None:
         raise _unprocessable("Subdiviziunea nu aparține organizației")
-    if body.type == ContractType.civil and body.is_main_job:
-        raise _unprocessable("Locul de muncă de bază există doar la CIM")
-    if body.is_main_job:
+    if body.type == ContractType.civil and (body.is_main_job or body.cumul_kind):
+        raise _unprocessable("Locul de muncă de bază și cumulul există doar la CIM")
+    if body.cumul_kind is not None and body.cumul_kind not in CUMUL_KINDS:
+        raise _unprocessable("Felul contractului: bază, cumul intern sau cumul extern")
+    kind = cumul_kind_of(body.type, body.is_main_job, body.cumul_kind)
+    if kind != CUMUL_EXTERN and body.external_employer:
+        raise _unprocessable("Angajatorul de bază se completează doar la cumul extern")
+    if kind == CUMUL_BAZA:
         others = db.scalars(
             _contracts_query(ctx).where(
                 Contract.person_id == body.person_id,
@@ -364,7 +384,7 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
         if any(_overlap(o.start_date, o.end_date, body.start_date, body.end_date) for o in others):
             raise _unprocessable("Persoana are deja un CIM de bază în aceeași perioadă (scutirea se acordă o singură dată)")
     # scutirile: doar la CIM, doar la locul de bază (CF art. 33–35)
-    if body.exemptions and not (body.type == ContractType.cim and body.is_main_job):
+    if body.exemptions and kind != CUMUL_BAZA:
         raise _unprocessable("Scutirile se acordă doar la contractul individual de muncă de bază")
     for e in body.exemptions:
         _validate_exemption(db, e)
@@ -387,8 +407,11 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
 
 
 def _apply_contract(contract: Contract, body: ContractIn) -> None:
-    for key in ("person_id", "type", "is_main_job", "department_id", "special_function_code", "number"):
+    for key in ("person_id", "type", "department_id", "special_function_code", "number"):
         setattr(contract, key, getattr(body, key))
+    contract.cumul_kind = cumul_kind_of(body.type, body.is_main_job, body.cumul_kind)
+    contract.is_main_job = contract.cumul_kind == CUMUL_BAZA
+    contract.external_employer = (body.external_employer or None) if contract.cumul_kind == CUMUL_EXTERN else None
     contract.start_date = body.start_date
     contract.end_date = body.end_date
     contract.gross_amount = body.gross_amount

@@ -6,6 +6,7 @@ import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 const MATCH: Record<string, string> = {
   exported_order: "ordin exportat",
@@ -167,12 +168,7 @@ export function BankImportScreen() {
                 <tr key={t.id}>
                   {saved && allowed && (
                     <td>
-                      <input
-                        type="checkbox"
-                        aria-label="Alege rândul"
-                        checked={!!picked[t.id]}
-                        onChange={(e) => setPicked({ ...picked, [t.id]: e.target.checked })}
-                      />
+                      <Checkbox aria-label="Alege rândul" checked={!!picked[t.id]} onChange={(e) => setPicked({ ...picked, [t.id]: e.target.checked })} />
                     </td>
                   )}
                   <td>{day(t.tx_date)}</td>

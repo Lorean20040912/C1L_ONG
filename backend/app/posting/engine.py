@@ -57,9 +57,29 @@ class LineInput:
     budget_line_id: uuid.UUID | None = None
     cost_item_id: uuid.UUID | None = None
     activity_type: str | None = None
+    activity_kind_id: uuid.UUID | None = None  # implicit: genul de activitate al documentului
     is_non_statutory: bool = False
     description: str | None = None
     analytics: list[AnalyticsInput] = field(default_factory=list)
+
+
+def _activity_kinds(db: Session, organization_id: uuid.UUID, doc: Document, lines: list["LineInput"]) -> dict:
+    """Genurile de activitate folosite (ale documentului și ale rândurilor), verificate pe organizație."""
+    from app.activity_kinds.models import ActivityKind
+
+    ids = {x.activity_kind_id for x in lines} | {doc.activity_kind_id}
+    ids.discard(None)
+    if not ids:
+        return {}
+    found = {
+        k.id: k
+        for k in db.scalars(
+            select(ActivityKind).where(ActivityKind.id.in_(ids), ActivityKind.organization_id == organization_id)
+        )
+    }
+    if ids - found.keys():
+        raise PostingError("Genul de activitate nu aparține organizației")
+    return found
 
 
 def _month_start(d: date) -> date:
@@ -232,8 +252,11 @@ def post_document(
     was_posted = bool(doc.is_posted)
     _remove_entries(db, doc)
 
+    kinds = _activity_kinds(db, organization_id, doc, lines)
     created: list[EntryLine] = []
     for i, line in enumerate(lines, start=1):
+        kind_id = line.activity_kind_id or doc.activity_kind_id
+        kind = kinds.get(kind_id)
         entry = EntryLine(
             organization_id=organization_id,
             document_id=doc.id,
@@ -250,7 +273,8 @@ def post_document(
             grant_id=line.grant_id,
             budget_line_id=line.budget_line_id,
             cost_item_id=line.cost_item_id,
-            activity_type=line.activity_type,
+            activity_type=line.activity_type or (kind.report_activity_type if kind else None),
+            activity_kind_id=kind_id,
             is_non_statutory=line.is_non_statutory,
             description=line.description,
         )

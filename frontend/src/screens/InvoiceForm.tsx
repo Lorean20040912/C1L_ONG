@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import { useDocumentActivityKind } from "../api/activityKinds";
 import { api } from "../api/client";
 import { LINE_KIND_LABELS, type BudgetWarning, type Counterparty, type Invoice, type InvoiceLine, type LineKind } from "../api/types";
 import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
 import { newId, useShell } from "../shell/tabs";
+import { ActivityKindSelect } from "./ActivityKindSelect";
 import { BudgetLineSelect } from "./BudgetLineSelect";
 import { CounterpartyField } from "./CounterpartyField";
+import { Checkbox } from "../components/Checkbox";
 
 interface Row {
   key: number;
@@ -65,6 +68,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const { orgId, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [documentId, setDocumentId] = useState(initialId);
+  const activity = useDocumentActivityKind(orgId, documentId);
   const [currentTab, setCurrentTab] = useState(tabId);
   const [docNumber, setDocNumber] = useState("");
   const [series, setSeries] = useState("");
@@ -173,6 +177,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       ? await api<Invoice>(`${base}/${documentId}`, { method: "PUT", body: payload })
       : await api<Invoice>(base, { method: "POST", body: payload });
     fill(inv);
+    await activity.save(inv.document_id);
     if (!documentId) {
       const id = `invoice:${inv.document_id}`;
       updateTab(currentTab, { id, params: { documentId: inv.document_id } });
@@ -300,6 +305,14 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       )}
 
       <div className="form">
+        <label htmlFor={`${tabId}-act`}>Genul de activitate</label>
+        <ActivityKindSelect
+          id={`${tabId}-act`}
+          kinds={activity.kinds}
+          value={activity.kindId}
+          disabled={ro}
+          onChange={(v) => (touch(), activity.setKindId(v))}
+        />
         <label htmlFor={`${tabId}-nr`}>Număr</label>
         <div className="pair">
           <input id={`${tabId}-series`} aria-label="Seria" placeholder="Seria" value={series} disabled={ro} onChange={(e) => (touch(), setSeries(e.target.value))} style={{ width: 70 }} />
@@ -437,8 +450,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                 )}
                 <td>
                   {(r.line_kind === "fixed_asset" || r.line_kind === "low_value_item") && (
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       aria-label={`Dat în exploatare rând ${i + 1}`}
                       checked={r.put_into_use}
                       disabled={ro}

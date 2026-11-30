@@ -38,6 +38,10 @@ class Contract(Base):
     person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("persons.id"))
     type: Mapped[ContractType] = mapped_column(contract_type)
     is_main_job: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    # baza = loc de muncă de bază; intern = cumul intern (același angajator); extern = cumul extern
+    # (alt angajator, scutirea se aplică acolo); NULL la contractul civil
+    cumul_kind: Mapped[str | None] = mapped_column(String)
+    external_employer: Mapped[str | None] = mapped_column(String)  # angajatorul de bază la cumul extern (denumire / IDNO)
     department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("departments.id"))
     special_function_code: Mapped[str | None] = mapped_column(String)
     number: Mapped[str | None] = mapped_column(String)

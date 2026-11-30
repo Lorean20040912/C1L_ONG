@@ -1,6 +1,7 @@
 """Importă toate modelele, ca SQLAlchemy și Alembic să vadă întreaga schemă."""
 
 from app.assistant.models import AiConversation, AiMessage
+from app.activity_kinds.models import ActivityKind
 from app.audit.models import AuditLog
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
 from app.auth.models import OrganizationMember, User, UserBackupCode
@@ -39,6 +40,7 @@ from app.taxes.models import TaxRate
 from app.workspaces.models import Organization, Workspace
 
 __all__ = [
+    "ActivityKind",
     "AiConversation",
     "AiMessage",
     "Account",

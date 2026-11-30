@@ -102,6 +102,7 @@ export function PayrollScreen() {
       <TimesheetPanel orgId={orgId} year={year} month={month} editable={editable && !sheet?.is_closed} />
       <div className="hint">
         Calculul e pasul „Calculul salariului” din închiderea lunii: CIM — CNAS, CNAM, impozit cu scutiri doar la locul de bază (cod SAL); contract
+        cumul intern (același angajator) — veniturile se adună în baza cumulată, scutirile rămân la contractul de bază; cumul extern (alt angajator) — fără scutiri, 12% pe baza proprie; contract
         civil — reținere fără scutiri (cod PL). Impozitul pe salarii e cumulativ anual: baza și scutirile se adună de la începutul anului, iar impozitul lunii = impozit cumulat − impozit reținut anterior. Cheltuielile se repartizează pe granturi după contract.
       </div>
       <Messages error={error} info={info} />
@@ -158,19 +159,41 @@ export function PayrollScreen() {
                   <td>{e.person_name}</td>
                   <td>
                     {e.contract_type === "cim" ? "CIM" : "civil"} {e.contract_number}
+                    {e.calc_details?.cumul_kind === "intern" && <span className="muted"> · cumul intern</span>}
+                    {e.calc_details?.cumul_kind === "extern" && (
+                      <span className="muted" title={e.calc_details.cumul_extern?.employer ?? undefined}> · cumul extern</span>
+                    )}
                   </td>
                   <td>{e.income_code}</td>
                   <td>
                     {day(e.period_start)} – {day(e.period_end)}
                   </td>
                   <td className="num">{money(e.gross)}</td>
-                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.base) : "—"}</td>
+                  <td className="num">
+                    {e.calc_details?.cumulative
+                      ? money(e.calc_details.cumulative.base)
+                      : e.calc_details?.internal
+                        ? money(e.calc_details.internal.base_cumulated)
+                        : "—"}
+                  </td>
                   <td className="num" title={e.calc_details?.exemption_warnings?.join("; ")}>
                     {money(Number(e.personal_exemption ?? 0) + Number(e.dependents_exemption ?? 0))}
                     {e.calc_details?.exemption_warnings?.length ? " ⚠" : ""}
                   </td>
-                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.cumulated_tax) : "—"}</td>
-                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.withheld_before) : "—"}</td>
+                  <td className="num">
+                    {e.calc_details?.cumulative
+                      ? money(e.calc_details.cumulative.cumulated_tax)
+                      : e.calc_details?.internal
+                        ? money(e.calc_details.internal.cumulated_internal_tax)
+                        : "—"}
+                  </td>
+                  <td className="num">
+                    {e.calc_details?.cumulative
+                      ? money(e.calc_details.cumulative.withheld_before)
+                      : e.calc_details?.internal
+                        ? money(e.calc_details.internal.withheld_before)
+                        : "—"}
+                  </td>
                   <td className="num">{money(e.cnam_employee)}</td>
                   <td className="num">{money(e.income_tax)}</td>
                   <td className="num">{money(e.net)}</td>

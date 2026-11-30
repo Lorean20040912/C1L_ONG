@@ -4,6 +4,7 @@ import { day, money, today } from "../lib/format";
 import { useAction } from "../lib/useAction";
 import { Messages } from "./admin/Messages";
 import { POSTING_ROLES, can, useShell } from "../shell/tabs";
+import { Checkbox } from "../components/Checkbox";
 
 interface Entry {
   id: number;
@@ -80,8 +81,7 @@ export function SimpleJournal() {
           <input id="sj-cat" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           <label htmlFor="sj-amt">Suma</label>
           <input id="sj-amt" value={form.amount} inputMode="decimal" onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <label htmlFor="sj-ded">Deductibilă</label>
-          <input id="sj-ded" type="checkbox" checked={form.is_deductible} onChange={(e) => setForm({ ...form, is_deductible: e.target.checked })} />
+          <Checkbox label="Deductibilă" checked={form.is_deductible} onChange={(e) => setForm({ ...form, is_deductible: e.target.checked })} />
           <button className="b primary" disabled={busy || !form.document_id || !form.category || !form.amount} onClick={add}>
             Adaugă
           </button>
