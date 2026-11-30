@@ -15,7 +15,10 @@ Profilul băncii (`bank_formats.layout`) alege parserul și spune ce coloană î
 - `fixed_width` — lățime fixă; câmpul = `[început, lungime]` (de la 0);
 - `dbf` — DBF (dbfread); coloanele prin nume;
 - `xml_rowdata` — `ROWDATA/ROW` cu atribute;
-- `client_bank_exchange` — 1CClientBankExchange (`CHEIE=valoare`, `DocStart … DocEnd`), formatul DBO.
+- `client_bank_exchange` — 1CClientBankExchange (`CHEIE=valoare`, `DocStart … DocEnd`), formatul DBO;
+- `agroindbank_xml` — extrasul XML Agroindbank (`AGRN….MDL.xml`): `<Extras><head>…</head><documents><document>…`;
+  se recunoaște singur după rădăcina `<Extras>` (autodetectare, oricare ar fi profilul XML ales) și se controlează
+  soldurile (sold inițial + rulaj credit − rulaj debit = sold final), rulajele și numărul documentelor din antet.
 
 Direcția: după un câmp D/C (`direction.field`) sau `{"mode": "by_account"}` — dacă plătitorul e contul
 nostru, plata e ieșire și contrapartida e beneficiarul (câmpurile `payer_*` / `receiver_*`).
@@ -36,6 +39,7 @@ from app.core.crypto_bank import normalize_iban
 from app.core.enums import PaymentDirection
 
 DEFAULT_DATE_FORMATS = ["%d.%m.%Y", "%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d", "%Y%m%d", "%d.%m.%y", "%y%m%d"]
+AGRO_DATE_FORMATS = [*DEFAULT_DATE_FORMATS, "%d.%m.%Y %H:%M:%S", "%d-%m-%Y %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"]
 
 # cheile standard ale formatului 1CClientBankExchange (folosite dacă profilul nu le schimbă)
 CLIENT_BANK_FIELDS = {
@@ -77,6 +81,7 @@ class StatementRow:
 class ParseResult:
     rows: list[StatementRow] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)  # {"line": n, "error": "..."}
+    control: dict | None = None  # antetul extrasului (conturi, solduri, rulaje), când formatul îl are
 
 
 # ───────────────────────── valori ─────────────────────────
@@ -198,6 +203,102 @@ def _records_client_bank(text: str) -> list[tuple[int, Any]]:
     return records
 
 
+# ───────────────────── extrasul XML Agroindbank ─────────────────────
+
+AGRO_ROOT = "Extras"
+
+
+def is_agroindbank_xml(data: bytes) -> bool:
+    """Autodetectare: rădăcina `<Extras>` cu `<head>` și `<documents>` (fără a citi tot fișierul)."""
+    head = data[:4096].lstrip(b"\xef\xbb\xbf").lstrip()
+    if not head.startswith(b"<"):
+        return False
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return b"<Extras" in head  # fișier defect, dar al băncii: parserul dă eroarea clară
+    return root.tag == AGRO_ROOT and root.find("head") is not None
+
+
+def _child(el: ET.Element, tag: str) -> str | None:
+    node = el.find(tag)
+    return _text(node.text) if node is not None else None
+
+
+def _records_agroindbank(data: bytes, our_iban: str | None) -> tuple[list[StatementRow], list[dict], dict]:
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ParseError(f"XML invalid: {exc}") from None
+    head = root.find("head")
+    docs = root.find("documents")
+    if root.tag != AGRO_ROOT or head is None or docs is None:
+        raise ParseError("nu este un extras Agroindbank (lipsește <Extras>/<head>/<documents>)")
+    control = {k: _child(head, k) for k in (
+        "cont", "bic", "da_extr", "etapa", "da_prec", "sold_start", "rulaj_debit", "rulaj_credit", "sold_end", "count_doc",
+    )}  # fmt: skip
+    account = normalize_iban(control["cont"]) or None
+    ours = normalize_iban(our_iban)
+    if account and ours and not (account == ours or ours.endswith(account) or account.endswith(ours)):
+        raise ParseError(f"extrasul este al contului {control['cont']}, nu al celui ales")
+    rows: list[StatementRow] = []
+    errors: list[dict] = []
+    total_d = total_c = Decimal(0)
+    elements = list(docs.findall("document"))
+    for i, el in enumerate(elements, start=1):
+        try:
+            debit = parse_amount(_child(el, "s_d") or "0")
+            credit = parse_amount(_child(el, "s_c") or "0")
+            total_d += debit
+            total_c += credit
+            if (debit == 0) == (credit == 0):
+                raise ParseError("documentul trebuie să aibă exact una dintre sumele s_d / s_c")
+            outgoing = debit != 0
+            tx_date = parse_date(_child(el, "da_dok") or _child(el, "da_extr"), AGRO_DATE_FORMATS)
+            if outgoing:  # debit din contul nostru → contrapartida e beneficiarul
+                iban = _child(el, "biban") or _child(el, "bcont")
+                idno, name = _child(el, "bkd_fisk"), _child(el, "bname")
+            else:  # credit → contrapartida e plătitorul
+                iban = _child(el, "pcont")
+                idno, name = _child(el, "pkd_fisk"), _child(el, "pname")
+            rows.append(
+                StatementRow(
+                    line_no=i, tx_date=tx_date,
+                    direction=PaymentDirection.outgoing if outgoing else PaymentDirection.incoming,
+                    amount=debit or credit, doc_number=_child(el, "nr_dok") or _child(el, "reference"),
+                    account=ours or None, counterparty_iban=normalize_iban(iban) or None, counterparty_idno=idno,
+                    counterparty_name=name, purpose=_child(el, "description"), tx_code=_child(el, "tr_code"),
+                )
+            )  # fmt: skip
+        except ParseError as exc:
+            errors.append({"line": i, "error": str(exc)})
+    _check_agroindbank_control(control, len(elements), total_d, total_c)
+    return rows, errors, control
+
+
+def _check_agroindbank_control(control: dict, count: int, total_d: Decimal, total_c: Decimal) -> None:
+    """Controlul antetului: numărul documentelor, rulajele și soldurile trebuie să se închidă."""
+    problems = []
+    try:
+        if control["count_doc"] is not None and int(control["count_doc"]) != count:
+            problems.append(f"antetul spune {control['count_doc']} documente, fișierul are {count}")
+        values = {k: parse_amount(control[k]) for k in ("sold_start", "rulaj_debit", "rulaj_credit", "sold_end")}
+    except (ParseError, ValueError, TypeError):
+        raise ParseError("antetul extrasului nu are soldurile și rulajele ca numere") from None
+    if values["rulaj_debit"] != total_d:
+        problems.append(f"rulaj debit din antet {values['rulaj_debit']} ≠ suma documentelor {total_d}")
+    if values["rulaj_credit"] != total_c:
+        problems.append(f"rulaj credit din antet {values['rulaj_credit']} ≠ suma documentelor {total_c}")
+    expected = values["sold_start"] + values["rulaj_credit"] - values["rulaj_debit"]
+    if expected != values["sold_end"]:
+        problems.append(
+            f"sold inițial {values['sold_start']} + credit {values['rulaj_credit']} − debit {values['rulaj_debit']} "
+            f"= {expected}, dar sold final din antet este {values['sold_end']}"
+        )
+    if problems:
+        raise ParseError("controlul extrasului nu se închide: " + "; ".join(problems))
+
+
 # ───────────────────────── normalizarea ─────────────────────────
 
 
@@ -287,6 +388,11 @@ def parse_statement(
     parser = layout.get("parser") or {"dbf": "dbf", "xml": "xml_rowdata", "dbo": "client_bank_exchange"}.get(
         file_type, "delimited"
     )
+    if parser in ("xml_rowdata", "auto") and is_agroindbank_xml(data):
+        parser = "agroindbank_xml"  # autodetectare după rădăcina <Extras>, oricare profil XML s-a ales
+    if parser == "agroindbank_xml":
+        rows, errors, control = _records_agroindbank(data, our_iban)
+        return ParseResult(rows=rows, errors=errors, control=control)
     if parser == "dbf":
         records = _records_dbf(data, layout, encoding)
     elif parser == "xml_rowdata":
