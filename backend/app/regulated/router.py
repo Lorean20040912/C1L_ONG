@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.audit.models import AuditLog
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
@@ -372,6 +373,57 @@ def _audit_export(db: Session, ctx: OrgContext, out: ReportOut, fmt: str) -> Non
         user_id=ctx.user.id, new_values={"format": fmt},
     )  # fmt: skip
     db.commit()
+
+
+class LastExport(BaseModel):
+    code: str
+    generated_at: datetime | None
+    period: str | None
+    format: str | None
+
+
+def _export_period(new_values: dict, report: TaxReport | None) -> str | None:
+    if new_values.get("period"):
+        return str(new_values["period"])  # IPC21 / IRM19: „MM.AAAA”
+    if new_values.get("year"):
+        return str(new_values["year"])  # RSF2
+    if report is not None:
+        months = (report.period_to.year - report.period_from.year) * 12 + report.period_to.month - report.period_from.month + 1
+        if months >= 12:
+            return str(report.period_from.year)
+        if months == 3:
+            return f"trim. {(report.period_from.month - 1) // 3 + 1} {report.period_from.year}"
+        return f"{report.period_from:%m.%Y}"
+    return None
+
+
+@router.get("/last-exports", response_model=list[LastExport])
+def last_exports(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[LastExport]:
+    """Ultima descărcare / generare pe formular (IPC21, IRM19, RSF2, ONG17, 5-CON), din jurnalul de audit.
+
+    Pentru fiecare cod de formular se întoarce cea mai recentă exportare a organizației; formularele
+    nedescărcate niciodată lipsesc din listă. Folosit de pagina „Rapoarte” (card „Ultima generare”).
+    """
+    rows = db.execute(
+        select(AuditLog)
+        .where(AuditLog.organization_id == ctx.organization_id, AuditLog.action == "export", AuditLog.entity == "tax_reports")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    ).scalars()
+    out: dict[str, LastExport] = {}
+    for row in rows:
+        values = row.new_values or {}
+        report = None
+        code = values.get("form")
+        if code is None and row.entity_id is not None:
+            report = db.scalar(
+                select(TaxReport).where(TaxReport.id == row.entity_id, TaxReport.organization_id == ctx.organization_id)
+            )
+            form = db.get(ReportForm, report.form_id) if report else None
+            code = form.code if form else None
+        if code is None or code in out:
+            continue
+        out[code] = LastExport(code=code, generated_at=row.created_at, period=_export_period(values, report), format=values.get("format"))
+    return sorted(out.values(), key=lambda x: x.code)
 
 
 @router.get("/calendar", response_model=list[CalendarItem])
