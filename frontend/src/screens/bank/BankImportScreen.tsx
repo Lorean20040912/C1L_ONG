@@ -13,6 +13,40 @@ const MATCH: Record<string, string> = {
   new_draft: "ciornă nouă",
 };
 
+interface FileReport {
+  index: number;
+  file_name: string | null;
+  status: "imported" | "partial" | "duplicate_file" | "duplicate_rows" | "error";
+  rows_total: number;
+  rows_created: number;
+  rows_duplicate: number;
+  rows_failed: number;
+  errors: unknown[];
+  date_from: string | null;
+  date_to: string | null;
+  opening_balance: string | null;
+  closing_balance: string | null;
+  balance_checked: boolean;
+  warnings: string[];
+  message: string | null;
+}
+interface BatchResult {
+  dry_run: boolean;
+  files: number;
+  imported: number;
+  duplicates: number;
+  failed: number;
+  rows_created: number;
+  reports: FileReport[];
+}
+const FILE_STATUS: Record<FileReport["status"], string> = {
+  imported: "importat",
+  partial: "importat cu erori",
+  duplicate_file: "fișier duplicat",
+  duplicate_rows: "rânduri existente",
+  error: "eroare",
+};
+
 function toBase64(buf: ArrayBuffer): string {
   let s = "";
   const bytes = new Uint8Array(buf);
@@ -29,6 +63,8 @@ export function BankImportScreen() {
   const [accountId, setAccountId] = useState("");
   const [formatId, setFormatId] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const [batch, setBatch] = useState<BatchResult | null>(null);
   const [result, setResult] = useState<BankImport | null>(null);
   const [choice, setChoice] = useState<Record<string, { grant?: string; cp?: string; rate?: string }>>({});
   const [picked, setPicked] = useState<Record<string, boolean>>({});
@@ -60,6 +96,21 @@ export function BankImportScreen() {
       return dryRun
         ? `Previzualizare: ${res.rows_created} rânduri noi, ${res.rows_skipped} duplicate.`
         : `Importat: ${res.rows_created} rânduri noi, ${res.rows_skipped} sărite (duplicate), ${res.rows_failed} cu erori.`;
+    });
+
+  const sendBatch = (dryRun: boolean) =>
+    run(async () => {
+      if (!accountId || !formatId || batchFiles.length === 0) throw new Error("Alegeți contul, formatul băncii și fișierele");
+      const files = await Promise.all(
+        batchFiles.map(async (f) => ({ file_name: f.name, content_base64: toBase64(await f.arrayBuffer()) })),
+      );
+      const res = await api<BatchResult>(`/organizations/${orgId}/bank-imports/batch`, {
+        method: "POST",
+        body: { bank_account_id: accountId, format_id: formatId, files, dry_run: dryRun },
+      });
+      setBatch(res);
+      if (!dryRun) loadHistory();
+      return `${dryRun ? "Previzualizare lot" : "Lot importat"}: ${res.imported} fișiere importate, ${res.duplicates} duplicate, ${res.failed} cu erori; ${res.rows_created} rânduri noi.`;
     });
 
   const open = (id: string) =>
@@ -133,7 +184,57 @@ export function BankImportScreen() {
               Importă
             </button>
           </div>
+          <label htmlFor="i-files">Lot de fișiere (mai multe luni)</label>
+          <input id="i-files" type="file" multiple onChange={(e) => setBatchFiles(Array.from(e.target.files ?? []))} />
+          <div className="bar">
+            <button className="b" disabled={busy} onClick={() => sendBatch(true)}>
+              Previzualizare lot
+            </button>
+            <button className="b primary" disabled={busy} onClick={() => sendBatch(false)}>
+              Importă lotul
+            </button>
+          </div>
         </div>
+      )}
+      {batch && (
+        <section>
+          <h2>{batch.dry_run ? "Previzualizare lot" : "Raportul lotului"}</h2>
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>Fișier</th>
+                <th>Stare</th>
+                <th>Perioada</th>
+                <th className="num">Rânduri</th>
+                <th className="num">Noi</th>
+                <th className="num">Duplicate</th>
+                <th className="num">Erori</th>
+                <th className="num">Sold inițial</th>
+                <th className="num">Sold final</th>
+                <th>Observații</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batch.reports.map((r) => (
+                <tr key={r.index}>
+                  <td>{r.file_name}</td>
+                  <td>{FILE_STATUS[r.status]}</td>
+                  <td>{r.date_from ? `${day(r.date_from)} – ${day(r.date_to)}` : ""}</td>
+                  <td className="num">{r.rows_total}</td>
+                  <td className="num">{r.rows_created}</td>
+                  <td className="num">{r.rows_duplicate}</td>
+                  <td className="num">{r.rows_failed}</td>
+                  <td className="num">{r.opening_balance ? money(r.opening_balance) : ""}</td>
+                  <td className="num">{r.closing_balance ? money(r.closing_balance) : ""}</td>
+                  <td className={r.status === "error" || r.warnings.length ? "error" : "muted"}>
+                    {[r.message, ...r.warnings, ...r.errors.map((e) => (typeof e === "string" ? e : JSON.stringify(e)))].filter(Boolean).join("; ")}
+                    {r.balance_checked && r.status !== "error" && !r.warnings.length && " sold controlat ✔"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
       {result && (
         <section>

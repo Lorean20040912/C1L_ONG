@@ -78,6 +78,9 @@ export type TabKind =
   | "vat"
   | "general-ledger"
   | "accounting-check"
+  | "stock-docs"
+  | "verifications"
+  | "verification-settings"
   | "reports-hub";
 
 export interface Tab {
@@ -187,6 +190,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   TVA: "vat",
   "Cartea mare": "general-ledger",
   "Verificarea contabilității": "accounting-check",
+  "Acte de stoc (intrare / casare)": "stock-docs",
+  "Verificări contabile": "verifications",
+  "Setări verificări": "verification-settings",
   "Toate rapoartele": "reports-hub",
   IRM19: "ipc21",
   "CNAM / CNAS": "payroll",
