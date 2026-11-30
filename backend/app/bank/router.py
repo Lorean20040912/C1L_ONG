@@ -21,6 +21,8 @@ from app.bank.service import (
     BankError,
     PostItem,
     create_batches,
+    BatchFile,
+    import_batch,
     import_statement,
     import_transactions,
     post_transactions,
@@ -248,6 +250,84 @@ def create_import(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db
                             "rows_skipped": outcome.bank_import.rows_skipped})  # fmt: skip
     db.commit()
     return result
+
+
+class StatementFileIn(BaseModel):
+    file_name: str | None = None
+    content_base64: str
+
+
+class StatementBatchIn(BaseModel):
+    bank_account_id: uuid.UUID
+    format_id: uuid.UUID
+    files: list[StatementFileIn] = Field(min_length=1, max_length=60)
+    dry_run: bool = Field(default=False, description="doar arată raportul; nu se salvează nimic")
+
+
+class FileReportOut(BaseModel):
+    index: int
+    file_name: str | None
+    status: str  # imported | partial | duplicate_file | duplicate_rows | error
+    import_id: uuid.UUID | None
+    rows_total: int
+    rows_created: int
+    rows_duplicate: int
+    rows_failed: int
+    errors: list
+    date_from: date | None
+    date_to: date | None
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    balance_checked: bool
+    warnings: list[str]
+    message: str | None
+
+
+class StatementBatchOut(BaseModel):
+    dry_run: bool
+    files: int
+    imported: int
+    duplicates: int
+    failed: int
+    rows_created: int
+    reports: list[FileReportOut]
+
+
+@router.post("/bank-imports/batch", response_model=StatementBatchOut, status_code=status.HTTP_201_CREATED)
+def create_import_batch(body: StatementBatchIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> StatementBatchOut:
+    """Importă mai multe extrase deodată (mai multe luni), cu raport per fișier; reimportul nu creează dubluri."""
+    ctx.require(POSTING_ROLES)
+    files = []
+    for f in body.files:
+        try:
+            data = base64.b64decode(f.content_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{f.file_name or 'Fișierul'}: conținutul nu este base64") from None
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{f.file_name or 'Fișierul'} este prea mare (max. 10 MB)")
+        files.append(BatchFile(f.file_name, data))
+    try:
+        reports = import_batch(
+            db, organization_id=ctx.organization_id, bank_account_id=body.bank_account_id, format_id=body.format_id,
+            files=files, user_id=ctx.user.id,
+        )  # fmt: skip
+    except BankError as exc:
+        db.rollback()
+        raise _error(exc) from None
+    out = StatementBatchOut(
+        dry_run=body.dry_run, files=len(reports),
+        imported=sum(r["status"] in ("imported", "partial") for r in reports),
+        duplicates=sum(r["status"] in ("duplicate_file", "duplicate_rows") for r in reports),
+        failed=sum(r["status"] == "error" for r in reports),
+        rows_created=sum(r["rows_created"] for r in reports), reports=[FileReportOut(**r) for r in reports],
+    )  # fmt: skip
+    if body.dry_run:
+        db.rollback()
+        return out
+    write_audit(db, action="create", entity="bank_imports", entity_id=None, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"batch": True, "files": out.files, "imported": out.imported, "rows_created": out.rows_created})  # fmt: skip
+    db.commit()
+    return out
 
 
 @router.get("/bank-imports", response_model=list[ImportOut])

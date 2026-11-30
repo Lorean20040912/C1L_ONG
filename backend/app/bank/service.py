@@ -11,7 +11,7 @@ import hashlib
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import or_, select
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.bank.exporters import ExportError, ExportOrder, clean_doc_number, export_orders
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, PaymentBatch
-from app.bank.parsers import ParseError, StatementRow, parse_statement
+from app.bank.parsers import ParseError, StatementRow, parse_amount, parse_statement
 from app.bank.rates import RateError, fresh_rate
 from app.catalogs.models import Counterparty
 from app.core.crypto_bank import normalize_iban
@@ -169,6 +169,9 @@ def _draft(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: Stat
 class ImportOutcome:
     bank_import: BankImport
     transactions: list[BankTransaction] = field(default_factory=list)
+    control: dict | None = None  # antetul extrasului (solduri, rulaje), când formatul îl are
+    date_from: date | None = None
+    date_to: date | None = None
 
 
 def import_statement(
@@ -200,7 +203,10 @@ def import_statement(
     db.add(record)
     db.flush()
     errors = list(parsed.errors)
-    outcome = ImportOutcome(record)
+    outcome = ImportOutcome(record, control=parsed.control)
+    if parsed.rows:
+        outcome.date_from = min(r.tx_date for r in parsed.rows)
+        outcome.date_to = max(r.tx_date for r in parsed.rows)
     seen: dict[str, int] = defaultdict(int)
     skipped = 0
     for row in parsed.rows:
@@ -446,3 +452,86 @@ def create_batches(
         batches.append(batch)
     db.flush()
     return batches
+
+
+# ───────────────────────── import în lot (mai multe fișiere / luni) ─────────────────────────
+
+
+@dataclass
+class BatchFile:
+    file_name: str | None
+    data: bytes
+
+
+def _balance(control: dict | None, key: str) -> Decimal | None:
+    try:
+        return parse_amount(control[key]) if control and control.get(key) not in (None, "") else None
+    except Exception:  # noqa: BLE001 - antet fără sold numeric: nu se controlează
+        return None
+
+
+def import_batch(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    bank_account_id: uuid.UUID,
+    format_id: uuid.UUID,
+    files: list[BatchFile],
+    user_id: uuid.UUID | None,
+) -> list[dict]:
+    """Importă un lot de fișiere (mai multe luni) pe același cont, fiecare în savepoint propriu: un fișier greșit nu
+    oprește celelalte. Raport per fișier: importate, duplicate, erori, solduri; continuitatea soldului final al unui
+    extras cu soldul inițial al următorului (în ordinea datelor) se controlează când fișierele au antet cu solduri."""
+    bank = bank_account_for(db, organization_id, bank_account_id)
+    format_for(db, organization_id, format_id, IMPORT)
+    known = set(db.scalars(select(BankImport.file_sha256).where(BankImport.bank_account_id == bank.id)))
+    seen_in_batch: set[str] = set()
+    reports: list[dict] = []
+    for index, f in enumerate(files, start=1):
+        report: dict = {
+            "index": index, "file_name": f.file_name, "status": "error", "import_id": None, "rows_total": 0,
+            "rows_created": 0, "rows_duplicate": 0, "rows_failed": 0, "errors": [], "date_from": None, "date_to": None,
+            "opening_balance": None, "closing_balance": None, "balance_checked": False, "warnings": [], "message": None,
+        }  # fmt: skip
+        reports.append(report)
+        sha = hashlib.sha256(f.data).hexdigest()
+        if not f.data:
+            report["message"] = "Fișierul este gol"
+            continue
+        if sha in known or sha in seen_in_batch:
+            report.update(status="duplicate_file", message="Fișier deja importat (același conținut) — nimic de făcut")
+            continue
+        savepoint = db.begin_nested()
+        try:
+            outcome = import_statement(
+                db, organization_id=organization_id, bank_account_id=bank.id, format_id=format_id,
+                file_name=f.file_name, data=f.data, user_id=user_id,
+            )  # fmt: skip
+        except BankError as exc:
+            savepoint.rollback()
+            report["message"] = str(exc)
+            continue
+        savepoint.commit()
+        seen_in_batch.add(sha)
+        rec = outcome.bank_import
+        report.update(
+            import_id=rec.id, rows_total=rec.rows_total or 0, rows_created=rec.rows_created or 0,
+            rows_duplicate=rec.rows_skipped or 0, rows_failed=rec.rows_failed or 0, errors=rec.errors or [],
+            date_from=outcome.date_from, date_to=outcome.date_to,
+            opening_balance=_balance(outcome.control, "sold_start"), closing_balance=_balance(outcome.control, "sold_end"),
+        )  # fmt: skip
+        report["balance_checked"] = report["opening_balance"] is not None and report["closing_balance"] is not None
+        if report["rows_created"] == 0 and report["rows_duplicate"] > 0 and not report["rows_failed"]:
+            report["status"] = "duplicate_rows"
+            report["message"] = "Toate rândurile existau deja — fără dubluri"
+        else:
+            report["status"] = "partial" if report["rows_failed"] else "imported"
+    # continuitatea soldurilor între extrase, în ordinea datelor
+    dated = sorted((r for r in reports if r["balance_checked"] and r["date_from"]), key=lambda r: (r["date_from"], r["index"]))
+    for prev, nxt in zip(dated, dated[1:]):
+        if prev["closing_balance"] != nxt["opening_balance"]:
+            nxt["warnings"].append(
+                f"Soldul inițial {nxt['opening_balance']} nu coincide cu soldul final {prev['closing_balance']} "
+                f"al extrasului {prev['file_name'] or prev['index']} — lipsește o perioadă sau un extras?"
+            )
+    return reports

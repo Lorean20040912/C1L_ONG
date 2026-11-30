@@ -87,6 +87,10 @@ export type TabKind =
   | "fund-formation"
   | "monthly-amortization"
   | "control-figures";
+  | "stock-docs"
+  | "verifications"
+  | "verification-settings"
+  | "reports-hub";
 
 export interface Tab {
   id: string;
@@ -195,6 +199,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   TVA: "vat",
   "Cartea mare": "general-ledger",
   "Verificarea contabilității": "accounting-check",
+  "Acte de stoc (intrare / casare)": "stock-docs",
+  "Verificări contabile": "verifications",
+  "Setări verificări": "verification-settings",
   "Toate rapoartele": "reports-hub",
   Finanțatori: "funders",
   "Intrare de finanțare": "funding-receipt",

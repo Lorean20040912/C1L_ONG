@@ -18,7 +18,7 @@ export const SECTIONS: Section[] = [
     icon: "↗",
     title: "Conducătorului",
     groups: {
-      Rapoarte: ["Execuția bugetului", "Balanța de verificare (OSV)", "Pachet pentru donator", "Verificarea contabilității"],
+      Rapoarte: ["Execuția bugetului", "Balanța de verificare (OSV)", "Pachet pentru donator", "Verificarea contabilității", "Verificări contabile"],
     },
   },
   {
@@ -53,7 +53,7 @@ export const SECTIONS: Section[] = [
     id: "stock",
     icon: "▦",
     title: "Depozit",
-    groups: { Documente: ["Distribuirea stocurilor"], Rapoarte: ["Analiza contului"] },
+    groups: { Documente: ["Acte de stoc (intrare / casare)", "Distribuirea stocurilor"], Rapoarte: ["Analiza contului", "Verificări contabile"] },
   },
   {
     id: "fa",
@@ -97,6 +97,9 @@ export const SECTIONS: Section[] = [
         "Repartizarea cheltuielilor",
       ],
       Rapoarte: ["Execuția bugetului", "Pachet pentru donator", "5-CON", "ONG17", "Cifre de control"],
+      Granturi: ["Proiecte / granturi", "Linii de buget", "Versiuni și tranșe", "Donatori"],
+      Documente: ["Finanțare primită", "Acte de stoc (intrare / casare)", "Distribuirea stocurilor", "Repartizarea cheltuielilor"],
+      Rapoarte: ["Execuția bugetului", "Pachet pentru donator", "5-CON", "ONG17"],
       Setări: ["Articole de cheltuieli", "Date pentru rapoarte"],
     },
   },
@@ -106,7 +109,7 @@ export const SECTIONS: Section[] = [
     title: "Operațiuni",
     groups: {
       Servicii: ["Închiderea lunii", "Operațiune manuală", "Ajustarea perioadei", "Asistent AI"],
-      Rapoarte: ["Verificarea contabilității"],
+      Rapoarte: ["Verificarea contabilității", "Verificări contabile"],
     },
   },
   {
@@ -128,7 +131,8 @@ export const SECTIONS: Section[] = [
         "Analiza contului",
         "Registru-jurnal (partidă simplă)",
       ],
-      Setări: ["Date pentru rapoarte"],
+      Verificare: ["Verificări contabile", "Verificarea contabilității"],
+      Setări: ["Date pentru rapoarte", "Setări verificări"],
     },
   },
   {
@@ -146,7 +150,7 @@ export const SECTIONS: Section[] = [
       Utilizatori: ["Utilizatori și drepturi"],
       Securitate: ["Securitatea contului", "Jurnal de audit"],
       Sarcini: ["Sarcini și termene"],
-      Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate", "Genuri de activitate"],
+      Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate", "Genuri de activitate", "Setări verificări"],
       Migrare: ["Import din 1C"],
     },
   },

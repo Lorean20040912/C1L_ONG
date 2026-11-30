@@ -66,6 +66,9 @@ import { ScannedDocuments } from "../screens/fix6/ScannedDocuments";
 import { VatScreen } from "../screens/fix8/VatScreen";
 import { GeneralLedger } from "../screens/fix8/GeneralLedger";
 import { AccountingCheck } from "../screens/fix8/AccountingCheck";
+import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
+import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
+import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
 import { TreasuryList } from "../screens/treasury/TreasuryList";
 import { TreasuryForm } from "../screens/treasury/TreasuryForm";
 import { SupplierDebts } from "../screens/treasury/SupplierDebts";
@@ -408,6 +411,12 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <GeneralLedger />;
     case "accounting-check":
       return <AccountingCheck />;
+    case "stock-docs":
+      return <StockDocsScreen />;
+    case "verifications":
+      return <VerificationsScreen />;
+    case "verification-settings":
+      return <VerificationSettingsScreen />;
     case "bank-receipts":
       return <TreasuryList kind="bank_receipt" />;
     case "bank-payments":
