@@ -6,6 +6,7 @@ import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 /** Exportul ordinelor de plată în bancă: loturi pe bancă și cont plătitor, cu descărcarea fișierului. */
 export function PaymentExportScreen() {
@@ -67,9 +68,7 @@ export function PaymentExportScreen() {
               </option>
             ))}
           </select>
-          <label>
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> exportă din nou cele exportate
-          </label>
+          <Checkbox label="exportă din nou cele exportate" checked={force} onChange={(e) => setForce(e.target.checked)} />
           <button className="b primary" disabled={busy || picked.size === 0} onClick={exportNow}>
             Exportă în bancă ({picked.size})
           </button>
@@ -91,12 +90,7 @@ export function PaymentExportScreen() {
           {orders.map((o) => (
             <tr key={o.document_id}>
               <td>
-                <input
-                  type="checkbox"
-                  aria-label={`Ordin ${o.doc_number ?? ""}`}
-                  checked={picked.has(o.document_id)}
-                  onChange={() => toggle(o.document_id)}
-                />
+                <Checkbox aria-label={`Ordin ${o.doc_number ?? ""}`} checked={picked.has(o.document_id)} onChange={() => toggle(o.document_id)} />
               </td>
               <td>{o.doc_number}</td>
               <td>{day(o.doc_date)}</td>

@@ -5,6 +5,7 @@ import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, today } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 const csvCell = (v: string) => `"${v.replace(/"/g, '""')}"`;
 
@@ -73,9 +74,7 @@ export function SupplierDebts() {
             </option>
           ))}
         </select>
-        <label>
-          <input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> doar cu sold
-        </label>
+        <Checkbox label="doar cu sold" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} />
         <button className="b" onClick={load}>
           Actualizează
         </button>

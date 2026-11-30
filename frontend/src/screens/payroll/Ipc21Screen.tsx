@@ -5,6 +5,7 @@ import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 /** Declarația IPC21 (docs/05): Tabelul 1 pe coduri, descifrarea, anexa pe subdiviziuni, Tabelul 2 nominal, verificări și XML. */
 export function Ipc21Screen() {
@@ -41,9 +42,7 @@ export function Ipc21Screen() {
         <button className="b" onClick={load} disabled={busy}>
           Actualizează
         </button>
-        <label className="muted">
-          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> toate rândurile
-        </label>
+        <Checkbox className="muted" label="toate rândurile" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
         <span className="sp" />
         {can(role, POSTING_ROLES) && (
           <button className="b primary" onClick={download} disabled={busy || !report || report.errors.length > 0}>

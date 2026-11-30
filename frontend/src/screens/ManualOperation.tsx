@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/client";
+import { useActivityKinds } from "../api/activityKinds";
+import { ActivityKindSelect } from "./ActivityKindSelect";
 import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { money, parseAmount, today } from "../lib/format";
@@ -12,10 +14,11 @@ interface Row {
   credit: string;
   amount: string;
   grant: string;
+  kind: string;
   description: string;
 }
 let n = 0;
-const empty = (): Row => ({ key: ++n, debit: "", credit: "", amount: "", grant: "", description: "" });
+const empty = (): Row => ({ key: ++n, debit: "", credit: "", amount: "", grant: "", kind: "", description: "" });
 
 /** Operațiune contabilă manuală: rânduri Dt/Kt scrise direct (corecții, solduri, cazuri fără document dedicat). */
 export function ManualOperation({ tabId }: { tabId: string }) {
@@ -26,6 +29,8 @@ export function ManualOperation({ tabId }: { tabId: string }) {
   const [rows, setRows] = useState<Row[]>([empty()]);
   const [posted, setPosted] = useState(false);
   const { busy, error, info, run } = useAction();
+  const { kinds } = useActivityKinds(orgId);
+  const defaultKind = kinds.find((k) => k.is_default)?.id ?? "";
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
   const set = (k: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)));
   const total = rows.reduce((s, r) => s + Number(parseAmount(r.amount) ?? 0), 0);
@@ -35,7 +40,7 @@ export function ManualOperation({ tabId }: { tabId: string }) {
       const lines = rows.map((r, i) => {
         const amount = parseAmount(r.amount);
         if (!r.debit || !r.credit || !amount) throw new Error(`Rândul ${i + 1}: completați Dt, Kt și suma`);
-        return { debit_account_id: r.debit, credit_account_id: r.credit, amount, grant_id: r.grant || null, description: r.description || null };
+        return { debit_account_id: r.debit, credit_account_id: r.credit, amount, grant_id: r.grant || null, activity_kind_id: r.kind || defaultKind || null, description: r.description || null };
       });
       const base = `/organizations/${orgId}/documents`;
       const doc = await api<{ id: string }>(base, { method: "POST", body: { type: "other", doc_number: number || null, doc_date: date } });
@@ -74,6 +79,7 @@ export function ManualOperation({ tabId }: { tabId: string }) {
             <th>Kt</th>
             <th className="num">Suma</th>
             <th>Grant</th>
+            <th>Gen de activitate</th>
             <th>Conținut</th>
             <th />
           </tr>
@@ -102,6 +108,9 @@ export function ManualOperation({ tabId }: { tabId: string }) {
                     <option key={g.id} value={g.id}>{g.code}</option>
                   ))}
                 </select>
+              </td>
+              <td>
+                <ActivityKindSelect label={`Gen de activitate rând ${i + 1}`} kinds={kinds} value={r.kind || defaultKind} disabled={posted} onChange={(v) => set(r.key, { kind: v })} />
               </td>
               <td>
                 <input aria-label={`Conținut rând ${i + 1}`} value={r.description} disabled={posted} onChange={(e) => set(r.key, { description: e.target.value })} />

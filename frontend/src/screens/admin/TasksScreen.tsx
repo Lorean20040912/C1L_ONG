@@ -4,6 +4,7 @@ import { day } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "./Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 interface Task {
   id: string;
@@ -105,9 +106,7 @@ export function TasksScreen() {
             </button>
           </>
         )}
-        <label>
-          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> arată și cele închise
-        </label>
+        <Checkbox label="arată și cele închise" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
       </div>
       <table className="grid">
         <thead>

@@ -6,6 +6,7 @@ import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 interface Form {
   person_id: string;
@@ -332,14 +333,12 @@ export function ContractsScreen() {
                               onChange={(ev) => setExemption(i, { dependent_income: ev.target.value || null })}
                             />
                             {e.kind === "spouse" && (
-                              <label className="muted">
-                                <input
-                                  type="checkbox"
-                                  checked={!!e.spouse_has_exemption}
-                                  onChange={(ev) => setExemption(i, { spouse_has_exemption: ev.target.checked })}
-                                />{" "}
-                                soțul/soția are scutire personală
-                              </label>
+                              <Checkbox
+                                className="muted"
+                                label="soțul/soția are scutire personală"
+                                checked={!!e.spouse_has_exemption}
+                                onChange={(ev) => setExemption(i, { spouse_has_exemption: ev.target.checked })}
+                              />
                             )}
                           </>
                         ) : null}

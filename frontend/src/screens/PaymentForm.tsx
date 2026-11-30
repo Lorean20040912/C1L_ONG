@@ -4,7 +4,9 @@ import type { Counterparty, Invoice, InvoiceListItem, PaymentDirection, PaymentO
 import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
+import { useDocumentActivityKind } from "../api/activityKinds";
 import { useShell } from "../shell/tabs";
+import { ActivityKindSelect } from "./ActivityKindSelect";
 import { CounterpartyField } from "./CounterpartyField";
 
 export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId: string; documentId?: string; invoiceId?: string }) {
@@ -32,6 +34,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
   const [info, setInfo] = useState<string | null>(null);
 
   const base = `/organizations/${orgId}/payment-orders`;
+  const activity = useDocumentActivityKind(orgId, documentId);
 
   const fill = useCallback((p: PaymentOrder) => {
     setDirection(p.direction);
@@ -120,6 +123,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
       ? await api<PaymentOrder>(`${base}/${documentId}`, { method: "PUT", body: payload })
       : await api<PaymentOrder>(base, { method: "POST", body: payload });
     fill(p);
+    await activity.save(p.document_id);
     const id = `payment:${p.document_id}`;
     if (!documentId) {
       updateTab(currentTab, { id, params: { documentId: p.document_id } });
@@ -235,6 +239,14 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
           <option value="outgoing">Plată (ieșire din cont)</option>
           <option value="incoming">Încasare pe cont</option>
         </select>
+        <label htmlFor={`${tabId}-act`}>Genul de activitate</label>
+        <ActivityKindSelect
+          id={`${tabId}-act`}
+          kinds={activity.kinds}
+          value={activity.kindId}
+          disabled={ro}
+          onChange={(v) => (touch(), activity.setKindId(v))}
+        />
         <label htmlFor={`${tabId}-nr`}>Număr</label>
         <input id={`${tabId}-nr`} value={docNumber} disabled={ro} onChange={(e) => (touch(), setDocNumber(e.target.value))} />
 

@@ -6,6 +6,7 @@ import { money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "./Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 const EMPTY_GRANT = {
   code: "",
@@ -146,10 +147,7 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         <input id="g-start" type="date" value={form.start_date} disabled={!editable} onChange={(e) => set({ start_date: e.target.value })} />
         <label htmlFor="g-end">Sfârșitul</label>
         <input id="g-end" type="date" value={form.end_date} disabled={!editable} onChange={(e) => set({ end_date: e.target.value })} />
-        <label htmlFor="g-closed">Închis</label>
-        <span>
-          <input id="g-closed" type="checkbox" checked={form.is_closed} disabled={!editable} onChange={(e) => set({ is_closed: e.target.checked })} />
-        </span>
+        <Checkbox label="Închis" checked={form.is_closed} disabled={!editable} onChange={(e) => set({ is_closed: e.target.checked })} />
       </div>
       <p className="footer-note">
         Sursa de finanțare decide formulele: grant → 716 + 537/616, cotizații → 717, activitate economică → 718.

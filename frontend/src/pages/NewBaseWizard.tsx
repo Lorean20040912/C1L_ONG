@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { ENTITY_LABELS, type EntityType, type Workspace } from "../api/types";
 import { today } from "../lib/format";
+import { Checkbox, CheckboxGroup } from "../components/Checkbox";
 
 interface Preview {
   accounting_method: "double_entry" | "single_entry";
@@ -128,27 +129,23 @@ export function NewBaseWizard({ onCreated }: { onCreated: (ws: Workspace) => voi
       {step === 2 && (
         <>
           <div className="field">
-            <label>
-              <input type="checkbox" checked={vat} onChange={(e) => setVat(e.target.checked)} /> Plătitor de TVA
-            </label>
+            <Checkbox label="Plătitor de TVA" checked={vat} onChange={(e) => setVat(e.target.checked)} />
             {vat && <input type="date" aria-label="De la data" value={vatFrom} onChange={(e) => setVatFrom(e.target.value)} />}
           </div>
           <div className="field">
             <label>Genuri de activitate</label>
-            {Object.entries(ACTIVITIES).map(([v, l]) => (
-              <label key={v} style={{ display: "block" }}>
-                <input type="checkbox" checked={activities.includes(v)} onChange={() => setActivities(toggle(activities, v))} /> {l}
-              </label>
-            ))}
+            <CheckboxGroup>
+              {Object.entries(ACTIVITIES).map(([v, l]) => (
+                <Checkbox key={v} label={l} checked={activities.includes(v)} onChange={() => setActivities(toggle(activities, v))} />
+              ))}
+            </CheckboxGroup>
           </div>
         </>
       )}
       {step === 3 && (
         <>
           <div className="field">
-            <label>
-              <input type="checkbox" checked={employees} onChange={(e) => setEmployees(e.target.checked)} /> Are salariați
-            </label>
+            <Checkbox label="Are salariați" checked={employees} onChange={(e) => setEmployees(e.target.checked)} />
           </div>
           <div className="field">
             <label htmlFor="nb-src">Sursa datelor</label>
@@ -184,17 +181,17 @@ export function NewBaseWizard({ onCreated }: { onCreated: (ws: Workspace) => voi
               </div>
               <div className="field">
                 <label>Vor fi pornite:</label>
-                {preview.features.map((f) => (
-                  <label key={f.code} style={{ display: "block" }}>
-                    <input
-                      type="checkbox"
+                <CheckboxGroup>
+                  {preview.features.map((f) => (
+                    <Checkbox
+                      key={f.code}
+                      label={f.name}
                       checked={selected.includes(f.code)}
                       disabled={f.code === "double_entry" || f.code === "single_entry"}
                       onChange={() => setSelected(toggle(selected, f.code))}
-                    />{" "}
-                    {f.name}
-                  </label>
-                ))}
+                    />
+                  ))}
+                </CheckboxGroup>
               </div>
             </>
           )}
