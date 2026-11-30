@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "check:links": "node scripts/check-links.mjs",
+    "test:reports": "node --experimental-strip-types --test scripts/reports.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
