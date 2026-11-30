@@ -262,6 +262,7 @@ export function ContractsScreen() {
                   <tr>
                     <th>Tipul</th>
                     <th className="num">Persoane întreținute</th>
+                    <th className="num">Venit anual al întreținutului / soțului</th>
                     <th>De la</th>
                     <th>Până la</th>
                     <th />
@@ -286,9 +287,34 @@ export function ContractsScreen() {
                           type="number"
                           min={0}
                           value={e.dependents_count}
-                          disabled={e.kind === "personal" || e.kind === "major_personal"}
+                          disabled={e.kind !== "dependents" && e.kind !== "disabled_dependents"}
                           onChange={(ev) => setExemption(i, { dependents_count: Number(ev.target.value) })}
                         />
+                      </td>
+                      <td>
+                        {e.kind === "spouse" || e.kind === "dependents" || e.kind === "disabled_dependents" ? (
+                          <>
+                            <input
+                              aria-label="Venitul anual"
+                              className="num"
+                              type="number"
+                              min={0}
+                              placeholder="max. 12 400"
+                              value={e.dependent_income ?? ""}
+                              onChange={(ev) => setExemption(i, { dependent_income: ev.target.value || null })}
+                            />
+                            {e.kind === "spouse" && (
+                              <label className="muted">
+                                <input
+                                  type="checkbox"
+                                  checked={!!e.spouse_has_exemption}
+                                  onChange={(ev) => setExemption(i, { spouse_has_exemption: ev.target.checked })}
+                                />{" "}
+                                soțul/soția are scutire personală
+                              </label>
+                            )}
+                          </>
+                        ) : null}
                       </td>
                       <td>
                         <input aria-label="De la" type="date" value={e.valid_from} onChange={(ev) => setExemption(i, { valid_from: ev.target.value })} />

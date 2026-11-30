@@ -25,6 +25,8 @@ export interface Exemption {
   dependents_count: number;
   valid_from: string;
   valid_to: string | null;
+  spouse_has_exemption?: boolean;
+  dependent_income?: string | null;
 }
 
 export interface Contract {
@@ -61,7 +63,24 @@ export interface PayrollEntry {
   taxable_income: string | null;
   income_tax: string | null;
   net: string | null;
-  calc_details: { funding?: { grant_code: string; share: string; gross: string }[] } | null;
+  calc_details: {
+    funding?: { grant_code: string; share: string; gross: string }[];
+    exemption_warnings?: string[];
+    cumulative?: CumulativeTax;
+  } | null;
+}
+
+/** Impozitul cumulativ anual (doar CIM de bază, cod SAL). */
+export interface CumulativeTax {
+  base: string;
+  personal_exemption: string;
+  spouse_exemption: string;
+  dependents_exemption: string;
+  taxable: string;
+  cumulated_tax: string;
+  withheld_before: string;
+  to_withhold: string;
+  ceiling_exceeded: boolean;
 }
 
 export interface PayrollPeriod {
@@ -151,9 +170,10 @@ export const TAX_KIND_LABELS: Record<string, string> = {
 
 export const EXEMPTION_LABELS: Record<string, string> = {
   personal: "Scutire personală",
-  major_personal: "Scutire personală majoră",
-  dependents: "Persoane întreținute",
-  disabled_dependents: "Persoane întreținute cu dizabilitate",
+  major_personal: "Scutire personală majorată (art. 33 alin. 2)",
+  spouse: "Soț / soție (art. 34 alin. 2)",
+  dependents: "Persoane întreținute (art. 35)",
+  disabled_dependents: "Persoane întreținute cu dizabilități severe / accentuate / congenitale",
 };
 
 export function monthPeriod(offset = -1): string {

@@ -102,7 +102,7 @@ export function PayrollScreen() {
       <TimesheetPanel orgId={orgId} year={year} month={month} editable={editable && !sheet?.is_closed} />
       <div className="hint">
         Calculul e pasul „Calculul salariului” din închiderea lunii: CIM — CNAS, CNAM, impozit cu scutiri doar la locul de bază (cod SAL); contract
-        civil — reținere fără scutiri (cod PL). Cheltuielile se repartizează pe granturi după contract.
+        civil — reținere fără scutiri (cod PL). Impozitul pe salarii e cumulativ anual: baza și scutirile se adună de la începutul anului, iar impozitul lunii = impozit cumulat − impozit reținut anterior. Cheltuielile se repartizează pe granturi după contract.
       </div>
       <Messages error={error} info={info} />
 
@@ -141,9 +141,12 @@ export function PayrollScreen() {
                 <th>Cod</th>
                 <th>Perioada</th>
                 <th className="num">Brut</th>
-                <th className="num">Scutiri</th>
+                <th className="num">Baza cumulată</th>
+                <th className="num">Scutiri aplicate (cumulat)</th>
+                <th className="num">Impozit cumulat</th>
+                <th className="num">Reținut anterior</th>
                 <th className="num">CNAM</th>
-                <th className="num">Impozit</th>
+                <th className="num">Impozit de reținut</th>
                 <th className="num">Net</th>
                 <th className="num">CNAS angajator</th>
                 <th>Granturi</th>
@@ -161,7 +164,13 @@ export function PayrollScreen() {
                     {day(e.period_start)} – {day(e.period_end)}
                   </td>
                   <td className="num">{money(e.gross)}</td>
-                  <td className="num">{money(Number(e.personal_exemption ?? 0) + Number(e.dependents_exemption ?? 0))}</td>
+                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.base) : "—"}</td>
+                  <td className="num" title={e.calc_details?.exemption_warnings?.join("; ")}>
+                    {money(Number(e.personal_exemption ?? 0) + Number(e.dependents_exemption ?? 0))}
+                    {e.calc_details?.exemption_warnings?.length ? " ⚠" : ""}
+                  </td>
+                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.cumulated_tax) : "—"}</td>
+                  <td className="num">{e.calc_details?.cumulative ? money(e.calc_details.cumulative.withheld_before) : "—"}</td>
                   <td className="num">{money(e.cnam_employee)}</td>
                   <td className="num">{money(e.income_tax)}</td>
                   <td className="num">{money(e.net)}</td>
@@ -174,6 +183,9 @@ export function PayrollScreen() {
               <tr>
                 <th colSpan={4}>Total</th>
                 <th className="num">{money(sheet.totals.gross)}</th>
+                <th />
+                <th />
+                <th />
                 <th />
                 <th className="num">{money(sheet.totals.cnam_employee)}</th>
                 <th className="num">{money(sheet.totals.income_tax)}</th>
