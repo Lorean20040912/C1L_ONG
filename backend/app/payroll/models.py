@@ -56,7 +56,7 @@ class Contract(Base):
 
 
 class ExemptionClaim(Base):
-    """Cererea de scutire (personală / majoră / persoane întreținute) — doar la CIM de bază."""
+    """Cererea de scutire (personală / majorată / soț-soție / persoane întreținute, cu sau fără dizabilități) — doar la CIM de bază."""
 
     __tablename__ = "exemption_claims"
 
@@ -68,6 +68,10 @@ class ExemptionClaim(Base):
     valid_from: Mapped[date] = mapped_column(Date)
     valid_to: Mapped[date | None] = mapped_column(Date)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    # kind = spouse: soțul/soția beneficiază de scutire personală (atunci scutirea pentru soț/soție nu se acordă)
+    spouse_has_exemption: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    # venitul anual declarat al persoanei întreținute / al soțului (fără alocațiile de stat pentru dizabilități)
+    dependent_income: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
 
     contract: Mapped[Contract] = relationship(back_populates="exemptions")
 

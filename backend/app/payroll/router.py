@@ -36,7 +36,7 @@ from app.taxes.models import TaxRate
 
 router = APIRouter(prefix="/organizations/{organization_id}", tags=["salarii"])
 
-EXEMPTION_KINDS = ("personal", "major_personal", "dependents", "disabled_dependents")
+EXEMPTION_KINDS = ("personal", "major_personal", "spouse", "dependents", "disabled_dependents")
 
 
 def _unprocessable(message: str) -> HTTPException:
@@ -192,10 +192,14 @@ class FundingIn(BaseModel):
 
 
 class ExemptionIn(BaseModel):
+    """Cererea de scutire: personală, majorată, soț/soție (art. 34), persoane întreținute (art. 35), cu sau fără dizabilități."""
+
     kind: str
     dependents_count: int = Field(default=0, ge=0, le=20)
     valid_from: date
     valid_to: date | None = None
+    spouse_has_exemption: bool = False  # soțul/soția beneficiază de scutire personală
+    dependent_income: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
 
 
 class ContractIn(BaseModel):
@@ -253,7 +257,8 @@ def _contract_out(c: Contract) -> ContractOut:
         ],
         exemptions=[
             ExemptionIn(
-                kind=e.kind, dependents_count=e.dependents_count or 0, valid_from=e.valid_from, valid_to=e.valid_to
+                kind=e.kind, dependents_count=e.dependents_count or 0, valid_from=e.valid_from, valid_to=e.valid_to,
+                spouse_has_exemption=bool(e.spouse_has_exemption), dependent_income=e.dependent_income,
             )
             for e in c.exemptions
         ],
@@ -278,6 +283,61 @@ def _get_contract(db: Session, ctx: OrgContext, contract_id: uuid.UUID) -> Contr
 
 def _overlap(a_from: date, a_to: date | None, b_from: date, b_to: date | None) -> bool:
     return a_from <= (b_to or date.max) and b_from <= (a_to or date.max)
+
+
+def _validate_exemption(db: Session, e: ExemptionIn) -> None:
+    if e.kind not in EXEMPTION_KINDS:
+        raise _unprocessable(f"Tip de scutire necunoscut: {e.kind}")
+    if e.valid_to and e.valid_to < e.valid_from:
+        raise _unprocessable("Scutirea: data de sfârșit e înaintea începutului")
+    if e.kind in ("dependents", "disabled_dependents") and e.dependents_count < 1:
+        raise _unprocessable("Indicați numărul persoanelor întreținute")
+    if e.kind == "spouse" and e.spouse_has_exemption:
+        raise _unprocessable(
+            "Scutirea pentru soț/soție se acordă doar dacă soțul/soția nu beneficiază de scutire personală (art. 34 alin. 2)"
+        )
+    if e.kind in ("spouse", "dependents", "disabled_dependents") and e.dependent_income is not None:
+        ceiling = db.scalar(
+            select(TaxRate.value)
+            .where(TaxRate.code == "DEPENDENT_INCOME_CEILING", TaxRate.valid_from <= e.valid_from)
+            .order_by(TaxRate.valid_from.desc())
+            .limit(1)
+        )
+        if ceiling is not None and e.dependent_income > ceiling:
+            raise _unprocessable(
+                f"Persoana întreținută are venit de {e.dependent_income} lei/an; limita este {ceiling} lei/an "
+                "(fără alocațiile de stat pentru dizabilități)"
+            )
+
+
+class ExemptionRulesOut(BaseModel):
+    year: int
+    amounts: dict[str, Decimal | None]  # valoarea anuală după tipul de scutire
+    income_ceiling: Decimal | None  # plafonul venitului anual pentru scutirile personale
+    dependent_income_ceiling: Decimal | None
+
+
+@router.get("/exemption-rules", response_model=ExemptionRulesOut)
+def exemption_rules(year: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Valorile scutirilor și plafoanele valabile în anul cerut (pentru formularul cererii de scutire)."""
+    from app.payroll.calc import CEILING_CODE, DEPENDENT_INCOME_CODE, EXEMPTION_KINDS as CODES
+
+    on = date(year, 12, 31)
+
+    def value(code: str) -> Decimal | None:
+        return db.scalar(
+            select(TaxRate.value)
+            .where(TaxRate.code == code, TaxRate.valid_from <= on, or_(TaxRate.valid_to.is_(None), TaxRate.valid_to >= on))
+            .order_by(TaxRate.valid_from.desc())
+            .limit(1)
+        )
+
+    return ExemptionRulesOut(
+        year=year,
+        amounts={kind: value(code) for kind, code in CODES.items()},
+        income_ceiling=value(CEILING_CODE),
+        dependent_income_ceiling=value(DEPENDENT_INCOME_CODE),
+    )
 
 
 def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_id: uuid.UUID | None) -> None:
@@ -307,10 +367,7 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
     if body.exemptions and not (body.type == ContractType.cim and body.is_main_job):
         raise _unprocessable("Scutirile se acordă doar la contractul individual de muncă de bază")
     for e in body.exemptions:
-        if e.kind not in EXEMPTION_KINDS:
-            raise _unprocessable(f"Tip de scutire necunoscut: {e.kind}")
-        if e.kind in ("dependents", "disabled_dependents") and e.dependents_count < 1:
-            raise _unprocessable("Indicați numărul persoanelor întreținute")
+        _validate_exemption(db, e)
     # finanțarea: granturile organizației, linia din grant, fără dublă finanțare (≤ 100% la orice dată)
     try:
         for f in body.funding:
@@ -398,6 +455,26 @@ def update_contract(
         old_values=old,
         new_values={"type": body.type.value, "gross_amount": str(body.gross_amount), "end_date": str(body.end_date)},
     )
+    db.commit()
+    return _contract_out(_get_contract(db, ctx, contract.id))
+
+
+@router.post("/contracts/{contract_id}/exemptions", response_model=ContractOut, status_code=status.HTTP_201_CREATED)
+def add_exemption(
+    contract_id: uuid.UUID, body: ExemptionIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+):
+    """Adaugă o cerere de scutire (personală, soț/soție, persoane întreținute) la CIM de bază."""
+    ctx.require(POSTING_ROLES)
+    contract = _get_contract(db, ctx, contract_id)
+    if not (contract.type == ContractType.cim and contract.is_main_job):
+        raise _unprocessable("Scutirile se acordă doar la contractul individual de muncă de bază")
+    _validate_exemption(db, body)
+    contract.exemptions.append(ExemptionClaim(person_id=contract.person_id, **body.model_dump()))
+    db.flush()
+    write_audit(
+        db, action="create", entity="exemption_claims", entity_id=contract.id, organization_id=ctx.organization_id,
+        user_id=ctx.user.id, new_values=body.model_dump(mode="json"),
+    )  # fmt: skip
     db.commit()
     return _contract_out(_get_contract(db, ctx, contract.id))
 

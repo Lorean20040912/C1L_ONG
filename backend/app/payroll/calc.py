@@ -9,7 +9,17 @@ Pentru fiecare contract activ în lună:
 - **contract civil**: onorariul lunar întreg, aceleași reținerea CNAM și
   contribuția CNAS, impozitul reținut la sursă **fără nicio scutire**; codul `PL`.
 
-Baza impozabilă = brut − CNAM − scutiri (nu poate fi negativă). Toate cotele vin
+**Impozitul pe venit din salariu e cumulativ anual**, ca la fisc (doar CIM de bază, cod SAL):
+pentru luna M, baza cumulată = Σ(brut − CNAM) din lunile 1..M, scutirile se aplică tot cumulat
+(anuala / 12 pentru fiecare lună în care cererea e activă), impozitul cumulat = 12% ×
+max(0, baza cumulată − scutiri cumulate), iar impozitul de reținut în lună = impozit cumulat −
+impozit reținut în lunile anterioare (≥ 0, în afară de recalcularea explicită cu `allow_refund`).
+Scutirea personală / majorată se pierde dacă venitul anual (brut − CNAM, cumulat) atinge plafonul
+`EXEMPTION_INCOME_CEILING`. CIM de cumul (nu de bază) și contractul civil (cod PL) nu intră niciodată
+în baza cumulată și nu primesc scutiri: impozitul lor e 12% × (brut − CNAM), lună de lună.
+Lunile anterioare se iau din rezultatele înghețate (`payroll_entries`), iar cele necalculate se
+calculează din contracte; recalcularea unei luni refă și lunile următoare (`month_close.service`).
+Toate cotele vin
 din `tax_rates`, valabile la ultima zi a lunii; ce cotă s-a folosit rămâne în
 `calc_details`. Sumele se repartizează pe granturi după `contract_funding`
 (cotele valabile în lună trebuie să dea 100%); diferența de rotunjire merge la
@@ -28,7 +38,7 @@ from app.core.enums import ContractType, SubcontoType
 from app.documents.posting import funding_of
 from app.grants.models import BudgetLine, Grant
 from app.month_close.depreciation import month_bounds
-from app.payroll.models import Contract, PayrollInput, Person
+from app.payroll.models import Contract, PayrollEntry, PayrollInput, PayrollPeriod, Person
 from app.posting.engine import AnalyticsInput, PostingError
 from app.posting.rules import GeneratedLine, OperationInput, build_lines
 from app.taxes.models import TaxRate
@@ -44,9 +54,12 @@ AMOUNTS = ("gross", "cnas", "cnam", "income_tax", "net")
 EXEMPTION_KINDS = {
     "personal": "PERSONAL_EXEMPTION_YEAR",
     "major_personal": "MAJOR_PERSONAL_EXEMPTION_YEAR",
+    "spouse": "SPOUSE_EXEMPTION_YEAR",
     "dependents": "DEPENDENT_EXEMPTION_YEAR",
     "disabled_dependents": "DISABLED_DEPENDENT_EXEMPTION_YEAR",
 }
+CEILING_CODE = "EXEMPTION_INCOME_CEILING"  # plafonul venitului anual pentru scutirile personale (art. 33)
+DEPENDENT_INCOME_CODE = "DEPENDENT_INCOME_CEILING"  # venitul maxim al persoanei întreținute (art. 35)
 
 
 def money(value: Decimal) -> Decimal:
@@ -96,6 +109,228 @@ def _active(valid_from: date, valid_to: date | None, start: date, end: date) -> 
     return valid_from <= end and (valid_to is None or valid_to >= start)
 
 
+# ───────────────────────── impozitul cumulativ anual ─────────────────────────
+
+
+@dataclass
+class YtdState:
+    """Starea cumulată de la începutul anului, înainte de luna curentă."""
+
+    gross: Decimal = Decimal(0)
+    cnam: Decimal = Decimal(0)
+    personal: Decimal = Decimal(0)  # scutirea personală / majorată cumulată (înainte de plafon)
+    spouse: Decimal = Decimal(0)
+    dependents: Decimal = Decimal(0)
+    withheld: Decimal = Decimal(0)  # impozitul deja reținut
+
+
+@dataclass
+class YtdResult:
+    base: Decimal  # brut − CNAM, cumulat (inclusiv luna curentă)
+    personal: Decimal  # scutirile aplicate (cumulat) — după plafon
+    spouse: Decimal
+    dependents: Decimal
+    taxable: Decimal  # baza impozabilă cumulată după scutiri
+    cumulated_tax: Decimal
+    withheld_before: Decimal
+    to_withhold: Decimal
+    ceiling_exceeded: bool
+    state: YtdState  # starea după luna curentă (pentru lanțul lunilor următoare)
+
+
+def ytd_step(
+    prev: YtdState,
+    *,
+    gross: Decimal,
+    cnam: Decimal,
+    personal: Decimal,
+    spouse: Decimal,
+    dependents: Decimal,
+    tax_rate: TaxRate,
+    ceiling: Decimal | None = None,
+    allow_refund: bool = False,
+    withheld_this_month: Decimal | None = None,
+) -> YtdResult:
+    """Un pas al impozitului cumulativ; `personal`/`spouse`/`dependents` = scutirile LUNII.
+
+    `withheld_this_month` — impozitul realmente reținut în lună (lună înghețată), care intră în
+    starea următoare în locul celui calculat.
+    """
+    state = YtdState(
+        gross=prev.gross + gross,
+        cnam=prev.cnam + cnam,
+        personal=prev.personal + personal,
+        spouse=prev.spouse + spouse,
+        dependents=prev.dependents + dependents,
+        withheld=prev.withheld,
+    )
+    base = state.gross - state.cnam
+    exceeded = ceiling is not None and base >= ceiling
+    applied_personal = Decimal(0) if exceeded else state.personal
+    taxable = max(Decimal(0), base - applied_personal - state.spouse - state.dependents)
+    cumulated = _percent(taxable, tax_rate)
+    due = cumulated - prev.withheld
+    if due < 0 and not allow_refund:
+        due = Decimal(0)
+    result = YtdResult(
+        base=base,
+        personal=applied_personal,
+        spouse=state.spouse,
+        dependents=state.dependents,
+        taxable=taxable,
+        cumulated_tax=cumulated,
+        withheld_before=prev.withheld,
+        to_withhold=due,
+        ceiling_exceeded=exceeded,
+        state=state,
+    )
+    state.withheld = prev.withheld + (due if withheld_this_month is None else withheld_this_month)
+    return result
+
+
+def _claim_amounts(db: Session, contract: Contract, start: date, end: date, details: dict | None) -> dict[str, Decimal]:
+    """Scutirile LUNII (anuala / 12) din cererile active; contractul trebuie să fie CIM de bază."""
+    out = {"personal": Decimal(0), "spouse": Decimal(0), "dependents": Decimal(0)}
+    if not exemption_allowed(contract):
+        return out
+    year_rates: dict[str, Decimal] = {}
+
+    def monthly(kind: str) -> Decimal:
+        code = EXEMPTION_KINDS[kind]
+        if code not in year_rates:
+            r = rate_in_force(db, code, contract.type, end)
+            year_rates[code] = money(r.value / 12)
+            if details is not None:
+                details["rates"][code] = {"id": str(r.id), "value": str(r.value), "legal_basis": r.legal_basis}
+        return year_rates[code]
+
+    try:
+        dep_ceiling = rate_in_force(db, DEPENDENT_INCOME_CODE, contract.type, end).value
+    except PostingError:
+        dep_ceiling = None
+    for claim in contract.exemptions:
+        if claim.kind not in EXEMPTION_KINDS or not _active(claim.valid_from, claim.valid_to, start, end):
+            continue
+        if claim.kind == "spouse" and getattr(claim, "spouse_has_exemption", False):
+            if details is not None:
+                details.setdefault("exemption_warnings", []).append(
+                    "soțul/soția beneficiază de scutire personală — scutirea pentru soț/soție nu se acordă"
+                )
+            continue
+        if claim.kind in ("dependents", "disabled_dependents", "spouse") and dep_ceiling is not None:
+            declared = getattr(claim, "dependent_income", None)
+            if declared is not None and declared > dep_ceiling:
+                if details is not None:
+                    details.setdefault("exemption_warnings", []).append(
+                        f"veniturile persoanei întreținute ({declared}) depășesc {dep_ceiling} lei/an — scutirea nu se acordă"
+                    )
+                continue
+        amount = monthly(claim.kind)
+        if claim.kind in ("personal", "major_personal"):
+            out["personal"] = max(out["personal"], amount)  # scutirea majorată înlocuiește scutirea personală
+        elif claim.kind == "spouse":
+            out["spouse"] += amount
+        else:
+            out["dependents"] += amount * (claim.dependents_count or 0)
+        if details is not None:
+            details.setdefault("exemptions", []).append(
+                {"kind": claim.kind, "count": claim.dependents_count, "amount": str(amount)}
+            )
+    return out
+
+
+def _gross_cim(db: Session, contract: Contract, year: int, month: int) -> Decimal | None:
+    """Brutul CIM al lunii (None dacă contractul nu e activ), fără repartizarea pe granturi."""
+    month_no = month
+    start, end = month_bounds(year, month)
+    if not _active(contract.start_date, contract.end_date, start, end):
+        return None
+    period_start = max(start, contract.start_date)
+    period_end = min(end, contract.end_date) if contract.end_date else end
+    entry_input = db.scalar(
+        select(PayrollInput).where(
+            PayrollInput.contract_id == contract.id, PayrollInput.year == year, PayrollInput.month == month
+        )
+    )
+    month_days = working_days(start, end)
+    worked = working_days(period_start, period_end)
+    if entry_input is not None and entry_input.worked_days is not None and entry_input.worked_days <= worked:
+        worked = entry_input.worked_days
+    return money(contract.gross_amount * worked / month_days) if month_days else Decimal(0)
+
+
+def ytd_before(
+    db: Session, contract: Contract, year: int, month: int, tax_rate: TaxRate, details: dict | None = None
+) -> YtdState:
+    """Starea cumulată pe lunile 1..month-1 la locurile de muncă de bază ale persoanei.
+
+    Lunile calculate (payroll_entries) se iau ca atare; cele necalculate se calculează din contracte.
+    """
+    mains = list(
+        db.scalars(
+            select(Contract)
+            .where(Contract.person_id == contract.person_id, Contract.type == ContractType.cim, Contract.is_main_job.is_(True))
+            .options(selectinload(Contract.exemptions))
+            .order_by(Contract.start_date)
+        )
+    )
+    if contract.id not in {c.id for c in mains}:
+        mains.append(contract)
+    stored = {
+        (e.contract_id, p.month): e
+        for e, p in db.execute(
+            select(PayrollEntry, PayrollPeriod)
+            .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+            .where(
+                PayrollPeriod.organization_id == db.scalar(select(Person.organization_id).where(Person.id == contract.person_id)),
+                PayrollPeriod.year == year,
+                PayrollPeriod.month < month,
+                PayrollEntry.contract_id.in_([c.id for c in mains]),
+                PayrollEntry.income_code == "SAL",
+            )
+        )
+    }
+    state = YtdState()
+    for m in range(1, month):
+        start, end = month_bounds(year, m)
+        gross = cnam = Decimal(0)
+        personal = spouse = dependents = Decimal(0)
+        withheld: Decimal | None = None
+        for c in mains:
+            entry = stored.get((c.id, m))
+            if entry is not None:
+                gross += entry.gross
+                cnam += entry.cnam_employee or Decimal(0)
+                withheld = (withheld or Decimal(0)) + (entry.income_tax or Decimal(0))
+            else:
+                g = _gross_cim(db, c, year, m)
+                if g is None:
+                    continue
+                gross += g
+                cnam += _percent(g, rate_in_force(db, "CNAM_EMPLOYEE", ContractType.cim, end))
+            if _active(c.start_date, c.end_date, start, end):
+                amounts = _claim_amounts(db, c, start, end, None)
+                personal, spouse, dependents = (
+                    max(personal, amounts["personal"]), spouse + amounts["spouse"], dependents + amounts["dependents"]
+                )
+        if gross == 0 and withheld is None and personal == spouse == dependents == 0:
+            continue
+        step = ytd_step(
+            state,
+            gross=gross, cnam=cnam, personal=personal, spouse=spouse, dependents=dependents,
+            tax_rate=tax_rate, ceiling=_ceiling(db, end), withheld_this_month=withheld,
+        )  # fmt: skip
+        state = step.state
+    return state
+
+
+def _ceiling(db: Session, on_date: date) -> Decimal | None:
+    try:
+        return rate_in_force(db, CEILING_CODE, ContractType.cim, on_date).value
+    except PostingError:
+        return None  # plafon nedefinit pentru perioadă: scutirea nu se pierde
+
+
 @dataclass
 class FundingPart:
     grant: Grant
@@ -116,7 +351,7 @@ class ContractCalc:
     cnas_tariff: Decimal
     cnam: Decimal
     personal_exemption: Decimal
-    dependents_exemption: Decimal
+    dependents_exemption: Decimal  # soț/soție + persoane întreținute (cumulat)
     taxable: Decimal
     income_tax: Decimal
     net: Decimal
@@ -126,7 +361,9 @@ class ContractCalc:
     sick_benefit: Decimal = Decimal(0)  # plătită de CNAS: doar se raportează (IPC21 c10), nu intră în brut
 
 
-def calculate_contract(db: Session, contract: Contract, year: int, month: int) -> ContractCalc | None:
+def calculate_contract(
+    db: Session, contract: Contract, year: int, month: int, allow_refund: bool = False
+) -> ContractCalc | None:
     """Calculul unui contract pentru lună; None dacă contractul nu e activ în lună."""
     start, end = month_bounds(year, month)
     if not _active(contract.start_date, contract.end_date, start, end):
@@ -169,24 +406,41 @@ def calculate_contract(db: Session, contract: Contract, year: int, month: int) -
     cnas = _percent(gross, cnas_rate)
     cnam = _percent(gross, rate("CNAM_EMPLOYEE"))
 
-    personal = dependents = Decimal(0)
-    if ctype == ContractType.cim and contract.is_main_job:
-        claims = [c for c in contract.exemptions if _active(c.valid_from, c.valid_to, start, end)]
-        details["exemptions"] = []
-        for claim in claims:
-            code = EXEMPTION_KINDS.get(claim.kind)
-            if code is None:
-                continue
-            monthly = money(rate(code).value / 12)
-            if claim.kind in ("personal", "major_personal"):
-                personal = max(personal, monthly)  # scutirea majoră înlocuiește scutirea personală
-                amount = monthly
-            else:
-                amount = monthly * (claim.dependents_count or 0)
-                dependents += amount
-            details["exemptions"].append({"kind": claim.kind, "count": claim.dependents_count, "amount": str(amount)})
-    taxable = max(Decimal(0), gross - cnam - personal - dependents)
-    income_tax = _percent(taxable, rate("INCOME_TAX"))
+    personal = spouse = dependents = Decimal(0)
+    income_rate = rate("INCOME_TAX")
+    if exemption_allowed(contract):
+        monthly = _claim_amounts(db, contract, start, end, details)
+        state = ytd_before(db, contract, year, month, income_rate)
+        step = ytd_step(
+            state,
+            gross=gross, cnam=cnam, personal=monthly["personal"], spouse=monthly["spouse"],
+            dependents=monthly["dependents"], tax_rate=income_rate, ceiling=_ceiling(db, end),
+            allow_refund=allow_refund,
+        )  # fmt: skip
+        personal, spouse, dependents = step.personal, step.spouse, step.dependents
+        taxable, income_tax = step.taxable, step.to_withhold
+        details["cumulative"] = {
+            "gross": str(step.state.gross),
+            "cnam": str(step.state.cnam),
+            "base": str(step.base),
+            "personal_exemption": str(personal),
+            "spouse_exemption": str(spouse),
+            "dependents_exemption": str(dependents),
+            "taxable": str(taxable),
+            "cumulated_tax": str(step.cumulated_tax),
+            "withheld_before": str(step.withheld_before),
+            "to_withhold": str(income_tax),
+            "ceiling_exceeded": step.ceiling_exceeded,
+        }
+        if step.ceiling_exceeded:
+            details["exemption_warnings"] = [
+                *details.get("exemption_warnings", []),
+                "venitul anual a atins plafonul — scutirile personale se pierd (impozitul cumulat se recalculează)",
+            ]
+    else:
+        # CIM de cumul și contractul civil: fără scutiri, fără bază cumulată — doar 12% din (brut − CNAM)
+        taxable = max(Decimal(0), gross - cnam)
+        income_tax = _percent(taxable, income_rate)
     net = gross - cnam - income_tax
 
     calc = ContractCalc(
@@ -200,7 +454,7 @@ def calculate_contract(db: Session, contract: Contract, year: int, month: int) -
         cnas_tariff=cnas_rate.value,
         cnam=cnam,
         personal_exemption=personal,
-        dependents_exemption=dependents,
+        dependents_exemption=dependents + spouse,
         taxable=taxable,
         income_tax=income_tax,
         net=net,
@@ -316,14 +570,14 @@ def active_contracts(db: Session, organization_id: uuid.UUID, start: date, end: 
     )
 
 
-def plan(db: Session, organization_id: uuid.UUID, year: int, month: int) -> PayrollPlan:
+def plan(db: Session, organization_id: uuid.UUID, year: int, month: int, allow_refund: bool = False) -> PayrollPlan:
     """Calculul lunii fără să scrie nimic (previzualizare); `run` îl înregistrează."""
     start, end = month_bounds(year, month)
     result = PayrollPlan(year, month)
     for contract in active_contracts(db, organization_id, start, end):
         who = f"{contract.person.full_name} ({contract.number or contract.type.value})"
         try:
-            calc = calculate_contract(db, contract, year, month)
+            calc = calculate_contract(db, contract, year, month, allow_refund)
         except PostingError as exc:
             result.errors.append(f"{who}: {exc}")
             continue

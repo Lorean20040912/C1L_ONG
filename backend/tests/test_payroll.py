@@ -122,9 +122,10 @@ def test_cim_de_baza_cu_scutire_personala(db, ong):
     r = calc_of(db, c)
     assert r.income_code == "SAL"
     assert (r.gross, r.cnas, r.cnam) == (Decimal("10000.00"), Decimal("2400.00"), Decimal("900.00"))
-    assert r.personal_exemption == Decimal("2475.00")
-    assert r.taxable == Decimal("6625.00")  # 10 000 − 900 − 2 475
-    assert r.income_tax == Decimal("795.00")
+    # impozit cumulativ: în noiembrie baza cumulată = 11 × (10 000 − 900), scutirea cumulată = 11 × 2 475
+    assert r.personal_exemption == Decimal("27225.00")
+    assert r.taxable == Decimal("72875.00")  # 100 100 − 27 225
+    assert r.income_tax == Decimal("795.00")  # (8 745 cumulat − 7 950 reținut în lunile 1–10)
     assert r.net == Decimal("8305.00")
     assert set(r.details["rates"]) >= {"CNAS_EMPLOYER", "CNAM_EMPLOYEE", "INCOME_TAX", "PERSONAL_EXEMPTION_YEAR"}
 
@@ -156,8 +157,8 @@ def test_scutirea_pentru_persoane_intretinute(db, ong):
     exempt(db, c)
     exempt(db, c, "dependents", 2)
     r = calc_of(db, c)
-    assert r.dependents_exemption == Decimal("1650.00")  # 2 × 9 900 / 12
-    assert r.taxable == Decimal("4975.00")
+    assert r.dependents_exemption == Decimal("18150.00")  # 11 luni × 2 × 9 900 / 12
+    assert r.taxable == Decimal("54725.00")  # 100 100 − 27 225 − 18 150
 
 
 def test_baza_impozabila_nu_e_negativa(db, ong):
@@ -455,9 +456,9 @@ def test_cotele_confirmate_nu_mai_sunt_marcate_de_verificat(db):
         ("CNAM_EMPLOYEE", None): "9",
         ("CNAS_EMPLOYER", None): "24",
         ("PERSONAL_EXEMPTION_YEAR", "cim"): "29700",
-        ("MAJOR_PERSONAL_EXEMPTION_YEAR", "cim"): "30000",
+        ("MAJOR_PERSONAL_EXEMPTION_YEAR", "cim"): "34620",  # fixd_0001: 2026
         ("DEPENDENT_EXEMPTION_YEAR", "cim"): "9900",
-        ("DISABLED_DEPENDENT_EXEMPTION_YEAR", "cim"): "30000",
+        ("DISABLED_DEPENDENT_EXEMPTION_YEAR", "cim"): "21780",  # fixd_0001: 2026
         ("WITHHOLDING_FOL", None): "7",
     }.items():
         assert rows[key].value == Decimal(value)

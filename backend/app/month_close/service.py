@@ -225,6 +225,7 @@ def run_step(
     step: str,
     user_id: uuid.UUID | None,
     params: dict | None = None,
+    cascade: bool = True,
 ) -> StepResult:
     run = _ensure_run(db, organization_id, year, month, user_id)
     payroll_plan = allocations = None
@@ -273,7 +274,30 @@ def run_step(
     run.run_at = datetime.now()
     _set_step(run, step, **values)
     db.flush()
+    if step == "payroll" and cascade:
+        result.warnings += _recalculate_following_payroll(db, organization_id, year, month, user_id)
+        if result.warnings:
+            saved = {k: v for k, v in _step(run, step).items() if k != "step"}
+            _set_step(run, step, **saved, warnings=result.warnings)
     return result
+
+
+def _recalculate_following_payroll(
+    db: Session, organization_id: uuid.UUID, year: int, month: int, user_id: uuid.UUID | None
+) -> list[str]:
+    """Impozitul pe salarii e cumulativ: recalcularea unei luni schimbă reținerile lunilor următoare,
+    deci cele deja calculate se refac în ordine; ce nu se poate reface (lună închisă, plăți cumulate)
+    rămâne ca avertisment."""
+    warnings: list[str] = []
+    for m in range(month + 1, 13):
+        if _step(get_run(db, organization_id, year, m), "payroll").get("status") != "done":
+            continue
+        try:
+            with db.begin_nested():
+                run_step(db, organization_id, year, m, "payroll", user_id, cascade=False)
+        except PostingError as exc:
+            warnings.append(f"Luna {m:02d}.{year} nu a putut fi recalculată (impozitul cumulat s-a schimbat): {exc}")
+    return warnings
 
 
 def revert_step(
