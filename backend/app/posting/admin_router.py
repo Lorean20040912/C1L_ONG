@@ -46,6 +46,9 @@ class PolicyIn(BaseModel):
         account = value.get("closing_account")
         if account is not None and not (isinstance(account, str) and re.fullmatch(r"33\d*(\.\d+)?", account)):
             raise ValueError("closing_account: cod de cont 33x")
+        method = value.get("nko_expense_method")
+        if method is not None and method not in ("cash", "accrual"):
+            raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")
         threshold = value.get("fa_threshold")
         if threshold is not None:
             try:

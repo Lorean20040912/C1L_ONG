@@ -37,6 +37,7 @@ class GrantIn(BaseModel):
     start_date: date
     end_date: date
     is_closed: bool = False
+    accrue_funding_debt: bool = False  # NKO: „Calculează datorie de finanțare”
 
     @model_validator(mode="after")
     def dates(self) -> "GrantIn":
@@ -62,6 +63,7 @@ class GrantDetail(BaseModel):
     start_date: date
     end_date: date
     is_closed: bool | None
+    accrue_funding_debt: bool | None = None
 
     model_config = {"from_attributes": True}
 
@@ -77,6 +79,7 @@ class BudgetLineIn(BaseModel):
     cofinancing_amount: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
     cost_item_id: uuid.UUID | None = None
     parent_id: uuid.UUID | None = None
+    income_kind: str | None = Field(default=None, pattern="^(cash|non_cash)$")  # 5-CON: numerar / non-numerar
 
     @model_validator(mode="after")
     def cofinancing(self) -> "BudgetLineIn":
@@ -99,6 +102,7 @@ class BudgetLineDetail(BaseModel):
     cofinancing_amount: Decimal | None
     cost_item_id: uuid.UUID | None
     parent_id: uuid.UUID | None
+    income_kind: str | None = None
     budget_version_id: uuid.UUID | None = None
     in_use: bool = False
 
@@ -165,6 +169,11 @@ def _in_use(db: Session, line_id: uuid.UUID) -> bool:
     )
 
 
+def _has_documents(db: Session, grant_id: uuid.UUID) -> bool:
+    """Proiectul are înregistrări (pe proiect sau pe liniile lui bugetare)?"""
+    return bool(db.scalar(select(exists().where(EntryLine.grant_id == grant_id))))
+
+
 def _unique_code(db: Session, ctx: OrgContext, code: str, except_id: uuid.UUID | None = None) -> None:
     query = select(Grant.id).where(Grant.organization_id == ctx.organization_id, Grant.code == code)
     if except_id:
@@ -205,7 +214,15 @@ def update_grant(
     _unique_code(db, ctx, body.code, except_id=grant.id)
     _check_refs(db, ctx, account_id=body.account_id)
     old = GrantDetail.model_validate(grant).model_dump(mode="json", exclude={"id"})
-    for key, value in body.model_dump().items():
+    values = body.model_dump()
+    if "accrue_funding_debt" not in body.model_fields_set:  # clienții vechi nu trimit câmpul: rămâne cum era
+        values["accrue_funding_debt"] = bool(grant.accrue_funding_debt)
+    if bool(values["accrue_funding_debt"]) != bool(grant.accrue_funding_debt) and _has_documents(db, grant.id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "„Calculează datorie de finanțare” se schimbă doar cât timp proiectul nu are documente înregistrate",
+        )
+    for key, value in values.items():
         setattr(grant, key, value.upper() if key == "currency" else value)
     db.flush()
     write_audit(
