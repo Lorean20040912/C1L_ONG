@@ -1,3 +1,4 @@
+import re
 import uuid
 from decimal import Decimal
 
@@ -62,6 +63,32 @@ def list_counterparties(
         like = f"%{q.strip()}%"
         query = query.where(or_(Counterparty.name.ilike(like), Counterparty.idno.like(like)))
     return list(db.scalars(query.order_by(Counterparty.name).limit(200)))
+
+
+class LookupOut(BaseModel):
+    matches: list[CounterpartyOut]
+    exact: bool  # IDNO complet (13 cifre) găsit exact
+    external_source: bool = False  # nu există sursă externă configurată în cod → se permite crearea rapidă
+
+
+@router.get("/counterparties/lookup", response_model=LookupOut)
+def lookup_counterparty(
+    q: str = "", ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+) -> LookupOut:
+    """Autocompletare: la 13 cifre caută IDNO exact; altfel potrivire parțială pe denumire (și pe IDNO parțial)."""
+    q = q.strip()
+    if len(q) < 2:
+        return LookupOut(matches=[], exact=False)
+    base = select(Counterparty).where(Counterparty.organization_id == ctx.organization_id)
+    if re.fullmatch(r"\d{13}", q):
+        found = list(db.scalars(base.where(Counterparty.idno == q)))
+        return LookupOut(matches=found, exact=bool(found))
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    cond = Counterparty.name.ilike(like, escape="\\")
+    if q.isdigit():
+        cond = or_(cond, Counterparty.idno.like(like, escape="\\"))
+    rows = db.scalars(base.where(cond).order_by(Counterparty.name).limit(10))
+    return LookupOut(matches=list(rows), exact=False)
 
 
 @router.post("/counterparties", response_model=CounterpartyOut, status_code=status.HTTP_201_CREATED)
