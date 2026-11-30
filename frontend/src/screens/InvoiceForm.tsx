@@ -19,6 +19,7 @@ interface Row {
   cost_item_id: string;
   account_id: string;
   put_into_use: boolean;
+  vat_rate: string; // "" = fără TVA, "0.00" = scutit
   fixed_asset_id?: string | null;
 }
 
@@ -34,6 +35,7 @@ const emptyRow = (): Row => ({
   cost_item_id: "",
   account_id: "",
   put_into_use: true,
+  vat_rate: "",
 });
 
 const toRow = (l: InvoiceLine): Row => ({
@@ -47,6 +49,7 @@ const toRow = (l: InvoiceLine): Row => ({
   cost_item_id: l.cost_item_id ?? "",
   account_id: l.account_id ?? "",
   put_into_use: l.put_into_use,
+  vat_rate: l.vat_rate === null || l.vat_rate === undefined ? "" : Number(l.vat_rate).toFixed(2),
   fixed_asset_id: l.fixed_asset_id,
 });
 
@@ -76,6 +79,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<BudgetWarning[]>([]);
+  const [vatRates, setVatRates] = useState<string[]>([]);
 
   const base = `/organizations/${orgId}/invoices`;
 
@@ -96,6 +100,12 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       .then(fill)
       .catch((e: Error) => setError(e.message));
   }, [base, initialId, fill]);
+
+  useEffect(() => {
+    api<{ rates: string[] }>(`${base}/vat-rates?on_date=${docDate}`)
+      .then((r) => setVatRates(r.rates.map((v) => Number(v).toFixed(2))))
+      .catch(() => setVatRates([]));
+  }, [base, docDate]);
 
   useEffect(() => {
     updateTab(currentTab, { dirty });
@@ -149,6 +159,8 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
           cost_item_id: r.cost_item_id || null,
           account_id: r.account_id || null,
           put_into_use: r.put_into_use,
+          // furnizor neplătitor de TVA: fără TVA (câmpul nu se cere și nu se trimite)
+          vat_rate: supplierPaysVat && r.vat_rate !== "" ? r.vat_rate : null,
         };
       }),
     };
@@ -223,6 +235,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   };
 
   const counterparties = [...catalogs.counterparties, ...extraCounterparties];
+  const supplierPaysVat = Boolean(counterparties.find((c) => c.id === counterpartyId)?.vat_code?.trim());
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
   const ro = posted || busy;
 
@@ -300,7 +313,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
           value={counterpartyId}
           options={counterparties}
           disabled={ro}
-          onChange={(id) => (touch(), setCounterpartyId(id))}
+          onChange={(id) => (touch(), setCounterpartyId(id), setRows((rs) => rs.map((r) => ({ ...r, vat_rate: "" }))))}
           onCreated={(cp) => {
             setExtraCounterparties((x) => [...x, cp]);
             touch();
@@ -338,6 +351,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
               <th>Linie de buget</th>
               <th title="Articolul de cheltuieli: rândul 5-CON">Articol</th>
               <th>Cont</th>
+              {supplierPaysVat && <th title="Cota TVA inclusă în sumă; „Fără TVA” sau „Scutit” dacă nu se aplică">TVA</th>}
               <th>În exploatare</th>
               <th />
             </tr>
@@ -408,6 +422,19 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                     ))}
                   </select>
                 </td>
+                {supplierPaysVat && (
+                  <td>
+                    <select aria-label={`Cota TVA rând ${i + 1}`} value={r.vat_rate} disabled={ro} onChange={(e) => setRow(r.key, { vat_rate: e.target.value })}>
+                      <option value="">Fără TVA</option>
+                      <option value="0.00">Scutit (0%)</option>
+                      {vatRates.filter((v) => Number(v) > 0).map((v) => (
+                        <option key={v} value={v}>
+                          {Number(v)}%
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                )}
                 <td>
                   {(r.line_kind === "fixed_asset" || r.line_kind === "low_value_item") && (
                     <input
