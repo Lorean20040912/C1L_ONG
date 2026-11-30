@@ -5,6 +5,9 @@ export interface Section {
   id: string;
   icon: string;
   title: string;
+  /** legături afișate deasupra grupurilor (ex. „Toate rapoartele”) */
+  top?: string[];
+  /** grupuri pliabile; un grup fără legături se afișează gol, cu o notă */
   groups?: Record<string, string[]>;
 }
 
@@ -96,10 +99,21 @@ export const SECTIONS: Section[] = [
     id: "rep",
     icon: "▥",
     title: "Rapoarte",
+    top: ["Toate rapoartele"],
     groups: {
-      Standard: ["Balanța de verificare (OSV)", "Fișa contului", "Analiza contului", "Cartea mare", "Registru-jurnal (partidă simplă)"],
-      Fiscale: ["IPC21", "ONG17", "RSF2", "TVA"],
-      Statistice: ["5-CON"],
+      Salarii: ["IPC21", "IRM19", "Stat de plată", "Fișa de salariu", "CNAM / CNAS", "Plăți către persoane fizice"],
+      "Impozite și declarații fiscale": ["IPC21", "IRM19", "5-CON", "ONG17", "RSF2", "TVA"],
+      "Taxe locale": [],
+      Financiare: [
+        "Bilanț",
+        "Cont de profit și pierdere",
+        "Cartea mare",
+        "Balanța de verificare (OSV)",
+        "Rulaje pe conturi",
+        "Fișa contului",
+        "Analiza contului",
+        "Registru-jurnal (partidă simplă)",
+      ],
       Setări: ["Date pentru rapoarte"],
     },
   },

@@ -76,7 +76,8 @@ export type TabKind =
   | "customer-balances"
   | "vat"
   | "general-ledger"
-  | "accounting-check";
+  | "accounting-check"
+  | "reports-hub";
 
 export interface Tab {
   id: string;
@@ -184,7 +185,28 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   TVA: "vat",
   "Cartea mare": "general-ledger",
   "Verificarea contabilității": "accounting-check",
+  "Toate rapoartele": "reports-hub",
+  IRM19: "ipc21",
+  "CNAM / CNAS": "payroll",
+  Bilanț: "rsf2",
+  "Cont de profit și pierdere": "rsf2",
+  "Rulaje pe conturi": "account-analysis",
 };
+
+// parametrii cu care se deschide ecranul unei legături (același ecran, secțiuni diferite)
+export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
+  Bilanț: { section: "table2" },
+  "Cont de profit și pierdere": { section: "table3" },
+};
+
+/** Fila pentru o legătură din meniu / card; fără ecran — „în lucru”. */
+export function tabForLink(title: string, scope = "meniu"): Tab {
+  const kind = SCREEN_LINKS[title];
+  if (kind === "manual") return { id: newId("manual"), title, kind };
+  if (!kind) return { id: `screen:${scope}:${title}`, title, kind: "placeholder" };
+  const params = SCREEN_PARAMS[title];
+  return params ? { id: `${kind}:${Object.values(params).join(":")}`, title, kind, params } : { id: kind, title, kind };
+}
 
 export const ADMIN_ROLES: UserRole[] = ["admin", "chief_accountant"];
 export const POSTING_ROLES: UserRole[] = ["admin", "chief_accountant", "accountant"];

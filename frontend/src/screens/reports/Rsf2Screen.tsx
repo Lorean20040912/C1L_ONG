@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, download } from "../../api/client";
 import { useAction } from "../../lib/useAction";
 import { useShell } from "../../shell/tabs";
@@ -13,16 +13,25 @@ interface Preview {
 const fmt = (n: number) => n.toLocaleString("ro-RO");
 
 /** RSF2 — situațiile financiare anuale ale asociației obștești: XML din contabilitate, în formatul fiscului. */
-export function Rsf2Screen() {
+export function Rsf2Screen({ section }: { section?: string }) {
   const { orgId } = useShell();
   const [year, setYear] = useState(new Date().getFullYear() - 1);
   const { busy, error, info, run } = useAction();
   const [preview, setPreview] = useState<Preview | null>(null);
   const failed = preview?.checks.filter((c) => !c.ok) ?? [];
+  // „Bilanț” / „Cont de profit și pierdere” deschid același ecran, doar cu anexa respectivă
+  const shown = preview?.sections.filter((s) => !section || s.id === section) ?? [];
+  const heading = section === "table2" ? "Bilanțul (RSF2, Anexa 1)" : section === "table3" ? "Contul de profit și pierdere (RSF2, Anexa 2)" : "RSF2 — situații financiare anuale";
+
+  // anexa cerută din „Rapoarte” se arată imediat
+  useEffect(() => {
+    if (section) run(async () => setPreview(await api<Preview>(`/organizations/${orgId}/reports/rsf2/preview?year=${year}`)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, year, orgId]);
 
   return (
     <>
-      <h1>RSF2 — situații financiare anuale</h1>
+      <h1>{heading}</h1>
       <Messages error={error} info={info} />
       <section>
         <p>
@@ -58,7 +67,7 @@ export function Rsf2Screen() {
               formular înainte de depunere.
             </div>
           )}
-          {preview.sections.map((sec) => (
+          {shown.map((sec) => (
             <section key={sec.id}>
               <h2>{sec.title}</h2>
               <table>

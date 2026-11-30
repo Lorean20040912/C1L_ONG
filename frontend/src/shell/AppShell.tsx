@@ -74,7 +74,8 @@ import { PlaceholderScreen } from "./PlaceholderScreen";
 import { ProfileContext, useProfileLoader } from "./profile";
 import { SECTIONS } from "./sections";
 import { SectionPanel } from "./SectionPanel";
-import { SCREEN_LINKS, ShellContext, type ShellApi, type Tab } from "./tabs";
+import { ReportsScreen } from "../screens/reports/ReportsScreen";
+import { SCREEN_LINKS, ShellContext, tabForLink, type ShellApi, type Tab } from "./tabs";
 
 const HOME: Tab = { id: "home", title: "Pagina inițială", kind: "home", fixed: true };
 
@@ -98,10 +99,10 @@ export function AppShell() {
   useEffect(() => {
     // „Importă din 1C” din Bazele mele deschide direct ecranul respectiv
     const title = (location.state as { open?: string } | null)?.open;
-    const kind = title ? SCREEN_LINKS[title] : undefined;
-    if (title && kind) {
-      setTabs([HOME, { id: kind, title, kind, key: kind }]);
-      setActive(kind);
+    if (title && SCREEN_LINKS[title]) {
+      const tab = tabForLink(title);
+      setTabs([HOME, { ...tab, key: tab.id }]);
+      setActive(tab.id);
       return;
     }
     setTabs([HOME]);
@@ -325,7 +326,9 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "ong17":
       return <RegulatedReport code="ONG17" periodFrom={p.periodFrom} />;
     case "rsf2":
-      return <Rsf2Screen />;
+      return <Rsf2Screen section={p.section} />;
+    case "reports-hub":
+      return <ReportsScreen />;
     case "con5":
       return <RegulatedReport code="5-CON" periodFrom={p.periodFrom} />;
     case "account-card":
