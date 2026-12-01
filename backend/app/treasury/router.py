@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.bank.models import BankAccount
+from app.cashfin.models import CashFlowItem
 from app.catalogs.models import Account, Counterparty
 from app.core.db import get_db
 from app.core.enums import DocumentType
@@ -55,6 +56,12 @@ class DocIn(BaseModel):
     grant_id: uuid.UUID | None = None
     purpose: str | None = Field(default=None, max_length=210)
     basis: str | None = Field(default=None, max_length=210)
+    cash_flow_item_id: uuid.UUID | None = None
+    bank_account_to_id: uuid.UUID | None = None
+    amount_to: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
+    exchange_rate_to: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=4)
+    payee_name: str | None = Field(default=None, max_length=200)
+    payee_id_doc: str | None = Field(default=None, max_length=200)
     lines: list[LineIn] = []
     version: int | None = None
 
@@ -81,6 +88,12 @@ class DocOut(BaseModel):
     basis: str | None
     is_posted: bool | None
     version: int | None
+    cash_flow_item_id: uuid.UUID | None = None
+    bank_account_to_id: uuid.UUID | None = None
+    amount_to: Decimal | None = None
+    exchange_rate_to: Decimal | None = None
+    payee_name: str | None = None
+    payee_id_doc: str | None = None
     lines: list[LineIn] = []
 
 
@@ -160,7 +173,9 @@ def _out(db: Session, doc: Document, td: TreasuryDoc) -> DocOut:
         amount=doc.total_amount, currency=doc.currency, exchange_rate=td.exchange_rate,
         bank_account_id=td.bank_account_id, counterparty_id=doc.counterparty_id, counterparty_name=cp,
         person_id=td.person_id, person_name=pn, account_id=td.account_id, grant_id=td.grant_id, purpose=td.purpose,
-        basis=td.basis, is_posted=doc.is_posted, version=doc.version,
+        basis=td.basis, is_posted=doc.is_posted, version=doc.version, cash_flow_item_id=td.cash_flow_item_id,
+        bank_account_to_id=td.bank_account_to_id, amount_to=td.amount_to, exchange_rate_to=td.exchange_rate_to,
+        payee_name=td.payee_name, payee_id_doc=td.payee_id_doc,
         lines=[LineIn(description=ln.description, amount=ln.amount, line_kind=ln.line_kind, quantity=ln.quantity,
                       account_id=ln.account_id, budget_line_id=ln.budget_line_id, cost_item_id=ln.cost_item_id)
                for ln in td.lines],
@@ -215,6 +230,8 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
     if existing and kind != td.kind:
         raise _bad("Tipul documentului nu se poate schimba")
     for model, ids, label in (
+        (BankAccount, {body.bank_account_id, body.bank_account_to_id}, "Contul bancar"),
+        (CashFlowItem, {body.cash_flow_item_id}, "Articolul de mișcare"),
         (BankAccount, {body.bank_account_id}, "Contul bancar"), (Counterparty, {body.counterparty_id}, "Contrapartida"),
         (Person, {body.person_id}, "Persoana"), (Account, {body.account_id} | {ln.account_id for ln in body.lines}, "Contul"),
         (Grant, {body.grant_id}, "Grantul"), (BudgetLine, {ln.budget_line_id for ln in body.lines}, "Linia de buget"),
@@ -245,7 +262,7 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
             raise _bad("Indicați suma")
         for need in opdef.needs:
             value = {"bank": body.bank_account_id, "counterparty": body.counterparty_id, "person": body.person_id,
-                     "grant": body.grant_id, "account": body.account_id}[need]
+                     "grant": body.grant_id, "account": body.account_id, "bank_to": body.bank_account_to_id}[need]
             if value is None:
                 raise _bad(f"Operațiunea „{opdef.label}” cere {service.NEED_LABELS[need]}")
         if body.bank_account_id:
@@ -253,10 +270,27 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
             currency = bank.currency
             if currency != "MDL" and not body.exchange_rate:
                 raise _bad(f"Contul bancar e în {currency}: indicați cursul BNM")
+        elif kind in service.CASH_KINDS and "bank" not in opdef.needs:
+            currency = (body.currency or "MDL").upper()  # casă în valută: moneda documentului
+            if currency != "MDL" and not body.exchange_rate:
+                raise _bad(f"Casa în {currency}: indicați cursul BNM")
         else:
             currency = "MDL"
         if kind in service.CASH_KINDS and "bank" not in opdef.needs and body.bank_account_id:
             raise _bad("Documentul de casă nu folosește cont bancar")
+        if kind == "bank_transfer":
+            bank_to = db.get(BankAccount, body.bank_account_to_id)
+            if body.bank_account_id == body.bank_account_to_id:
+                raise _bad("Contul sursă și cel de destinație trebuie să difere")
+            if body.amount_to is None:
+                raise _bad("Indicați suma de primit în contul de destinație")
+            if bank_to.currency != "MDL" and not body.exchange_rate_to:
+                raise _bad(f"Contul de destinație e în {bank_to.currency}: indicați cursul BNM")
+        item = db.get(CashFlowItem, body.cash_flow_item_id) if body.cash_flow_item_id else None
+        if item is not None:
+            inflow = kind in ("bank_receipt", "cash_receipt")
+            if kind != "bank_transfer" and item.direction != "both" and item.direction != ("in" if inflow else "out"):
+                raise _bad(f"Articolul „{item.name}” nu se folosește pentru {'încasări' if inflow else 'plăți'}")
     doc.doc_number = (body.doc_number or "").strip() or _next_number(db, org, kind, body.doc_date)
     doc.doc_date = body.doc_date
     doc.total_amount = amount
@@ -269,6 +303,13 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
     td.account_id = body.account_id
     td.grant_id = body.grant_id
     td.exchange_rate = body.exchange_rate if currency != "MDL" else None
+    td.cash_flow_item_id = body.cash_flow_item_id
+    td.bank_account_to_id = body.bank_account_to_id if kind == "bank_transfer" else None
+    td.amount_to = body.amount_to if kind == "bank_transfer" else None
+    to_bank = db.get(BankAccount, body.bank_account_to_id) if kind == "bank_transfer" else None
+    td.exchange_rate_to = body.exchange_rate_to if to_bank is not None and to_bank.currency != "MDL" else None
+    td.payee_name = (body.payee_name or "").strip() or None
+    td.payee_id_doc = (body.payee_id_doc or "").strip() or None
     td.purpose = body.purpose
     td.basis = body.basis
     td.organization_id = org

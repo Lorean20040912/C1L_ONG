@@ -28,9 +28,10 @@ KINDS = {
     "cash_payment": "Plată în numerar",
     "advance_report": "Decont de avans",
     "service_act": "Act de servicii primite",
+    "bank_transfer": "Transfer / conversie între conturi proprii",
 }
 PREFIX = {"bank_receipt": "ÎC", "bank_payment": "PC", "cash_receipt": "ÎN", "cash_payment": "PN",
-          "advance_report": "DA", "service_act": "AS"}
+          "advance_report": "DA", "service_act": "AS", "bank_transfer": "TC"}
 LINE_KINDS = {"service", "material", "goods", "low_value_item"}
 CASH_CODE = "241"
 
@@ -56,6 +57,14 @@ OPS: dict[str, dict[str, OpDef]] = {
         "cash_deposit": OpDef("Depunere numerar în cont", ("bank_receipt", "cash_deposit"), "D", needs=("bank",)),
         "customer": OpDef("Încasare de la client", ("bank_receipt", "customer_payment"), "D",
                           needs=("bank", "counterparty"), analytics=("K", "counterparty")),
+        "loan": OpDef("Împrumut primit", None, "D", needs=("bank", "account"), explicit="K",
+                      optional=("counterparty", "grant")),
+        "interest": OpDef("Dobânzi bancare încasate", None, "D", needs=("bank", "account"), explicit="K",
+                          optional=("grant",)),
+        "pos_card": OpDef("Încasări prin card (terminal POS)", None, "D", needs=("bank", "account"), explicit="K",
+                          optional=("counterparty", "grant")),
+        "advance_return": OpDef("Restituire avans de la persoană", None, "D", needs=("bank", "person", "account"),
+                                analytics=("K", "person"), explicit="K"),
         "other": OpDef("Alt cont (se alege contul creditor)", None, "D", needs=("bank", "account"), explicit="K",
                        optional=("counterparty", "grant")),
     },
@@ -70,6 +79,13 @@ OPS: dict[str, dict[str, OpDef]] = {
         "budget": OpDef("Plăți către buget", ("bank_payment", "budget"), "K", needs=("bank",), optional=("grant",)),
         "grant_refund": OpDef("Restituire grant către donator", ("payment_order", "grant_refund"), "K",
                               needs=("bank", "grant")),
+        "bank_fee": OpDef("Comision bancar", None, "K", needs=("bank", "account"), explicit="D", optional=("grant",)),
+        "loan_repay": OpDef("Rambursare împrumut", None, "K", needs=("bank", "account"), explicit="D",
+                            optional=("counterparty",)),
+        "advance_issue": OpDef("Avans către persoană (virament)", None, "K", needs=("bank", "person", "account"),
+                               analytics=("D", "person"), explicit="D"),
+        "card_payment": OpDef("Plată prin card bancar", None, "K", needs=("bank", "account"), explicit="D",
+                              optional=("counterparty", "grant")),
         "other": OpDef("Alt cont (se alege contul debitor)", None, "K", needs=("bank", "account"), explicit="D",
                        optional=("counterparty", "grant")),
     },
@@ -80,6 +96,12 @@ OPS: dict[str, dict[str, OpDef]] = {
                           needs=("counterparty",), analytics=("K", "counterparty")),
         "advance_return": OpDef("Restituire avans de la persoană", None, cash="D", needs=("person", "account"),
                                 analytics=("K", "person"), explicit="K"),
+        "fiscal_register": OpDef("Încasări de la registrator fiscal", None, cash="D", needs=("account",), explicit="K",
+                                 optional=("grant",)),
+        "donation": OpDef("Donații / sponsorizări în numerar", None, cash="D", needs=("account",), explicit="K",
+                          optional=("grant",)),
+        "loan": OpDef("Împrumut primit", None, cash="D", needs=("account",), explicit="K",
+                      optional=("counterparty",)),
         "other": OpDef("Alt cont (se alege contul creditor)", None, cash="D", needs=("account",), explicit="K",
                        optional=("counterparty", "grant")),
     },
@@ -91,15 +113,24 @@ OPS: dict[str, dict[str, OpDef]] = {
         "to_bank": OpDef("Depunere numerar în cont", ("bank_receipt", "cash_deposit"), "D", needs=("bank",)),
         "advance_issue": OpDef("Avans către persoană", None, cash="K", needs=("person", "account"),
                                analytics=("D", "person"), explicit="D"),
+        "budget": OpDef("Plăți către buget", ("bank_payment", "budget"), cash="K", optional=("grant",)),
+        "social": OpDef("Contribuții sociale / medicale", ("bank_payment", "social"), cash="K", optional=("grant",)),
+        "loan_repay": OpDef("Rambursare împrumut", None, cash="K", needs=("account",), explicit="D",
+                            optional=("counterparty",)),
         "other": OpDef("Alt cont (se alege contul debitor)", None, cash="K", needs=("account",), explicit="D",
                        optional=("counterparty", "grant")),
+    },
+    "bank_transfer": {
+        "own_accounts": OpDef("Transfer între conturi proprii", None, needs=("bank", "bank_to")),
+        "conversion": OpDef("Conversie valutară (vânzare / cumpărare de valută)", None, needs=("bank", "bank_to"),
+                            optional=("account",)),
     },
 }
 CASH_KINDS = {"cash_receipt", "cash_payment"}
 LINE_DOCS = {"advance_report", "service_act"}
 DOC_TYPE = {"advance_report": "receipt", "service_act": "act"}
 
-NEED_LABELS = {"bank": "contul bancar", "counterparty": "contrapartida", "person": "persoana", "grant": "grantul",
+NEED_LABELS = {"bank": "contul bancar", "bank_to": "contul bancar de destinație", "counterparty": "contrapartida", "person": "persoana", "grant": "grantul",
                "account": "contul contabil"}
 
 
@@ -137,6 +168,22 @@ def cash_balance(db: Session, org: uuid.UUID, on_date, exclude_document: uuid.UU
     debit = db.scalar(q.where(EntryLine.debit_account_id == code_id))
     credit = db.scalar(q.where(EntryLine.credit_account_id == code_id))
     return Decimal(debit) - Decimal(credit)
+
+
+def cash_balance_fx(db: Session, org: uuid.UUID, on_date, currency: str, exclude_document: uuid.UUID | None = None) -> Decimal:
+    """Soldul casei într-o valută străină (suma în valută a mișcărilor pe 241 cu acea valută)."""
+    code_id = db.scalar(select(Account.id).where(Account.organization_id == org, Account.code == CASH_CODE))
+    if code_id is None:
+        return Decimal(0)
+
+    def total(col):
+        q = select(func.coalesce(func.sum(EntryLine.currency_amount), 0)).where(
+            EntryLine.organization_id == org, EntryLine.entry_date <= on_date, EntryLine.currency == currency, col == code_id)
+        if exclude_document:
+            q = q.where(EntryLine.document_id != exclude_document)
+        return Decimal(db.scalar(q))
+
+    return total(EntryLine.debit_account_id) - total(EntryLine.credit_account_id)
 
 
 def person_balance(db: Session, org: uuid.UUID, person_id: uuid.UUID, account_id: uuid.UUID, on_date) -> Decimal:
@@ -185,9 +232,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
             raise PostingError("Contul bancar nu aparține organizației")
     if "bank" in opdef.needs and (bank is None or bank.account_id is None):
         raise PostingError("Alegeți contul bancar (legat de un cont contabil)")
-    currency = doc.currency if bank is not None and opdef.bank else None
-    if td.kind in CASH_KINDS and doc.currency not in (None, "MDL") and "bank" not in opdef.needs:
-        raise PostingError("Casa se ține în MDL")
+    cash_fx = bool(opdef.cash) and "bank" not in opdef.needs and doc.currency not in (None, "MDL")
+    currency = doc.currency if (bank is not None and opdef.bank) or cash_fx else None
     amount, currency_amount = _mdl(doc.total_amount, currency, td.exchange_rate)
     grant_id = td.grant_id or (bank.grant_id if bank else None)
     debit_id = credit_id = None
@@ -254,14 +300,57 @@ def _line_doc_rows(c: _Ctx) -> list[Row]:
     return [Row(g.line, f"{g.rule.id} ({g.rule.source_ref})", g.rule.source_ref) for g in generated]
 
 
+def _transfer_rows(c: _Ctx) -> list[Row]:
+    """Transfer între conturi proprii / conversie valutară: Dt contul destinație, Kt contul sursă;
+    diferența de curs (dacă valorile în MDL diferă) se duce în contul ales de contabil (ONG: 537)."""
+    doc, td = c.doc, c.td
+    src = c.db.get(BankAccount, td.bank_account_id) if td.bank_account_id else None
+    dst = c.db.get(BankAccount, td.bank_account_to_id) if td.bank_account_to_id else None
+    if src is None or dst is None or src.organization_id != c.org or dst.organization_id != c.org:
+        raise PostingError("Alegeți ambele conturi bancare ale organizației")
+    if src.account_id is None or dst.account_id is None:
+        raise PostingError("Conturile bancare trebuie legate de conturi contabile")
+    if src.id == dst.id:
+        raise PostingError("Contul sursă și cel de destinație trebuie să difere")
+    if doc.total_amount is None or doc.total_amount <= 0 or td.amount_to is None or td.amount_to <= 0:
+        raise PostingError("Indicați sumele de debitat și de creditat")
+    src_mdl, src_fx = _mdl(doc.total_amount, src.currency, td.exchange_rate)
+    dst_mdl, dst_fx = _mdl(td.amount_to, dst.currency, td.exchange_rate_to)
+    fx = dict(currency=src.currency if src_fx is not None else (dst.currency if dst_fx is not None else None),
+              currency_amount=src_fx if src_fx is not None else dst_fx)
+    grant_id = td.grant_id or src.grant_id or dst.grant_id
+    base = dict(entry_date=doc.doc_date, grant_id=grant_id, description=td.purpose, **fx)
+    rows = [Row(LineInput(debit_account_id=dst.account_id, credit_account_id=src.account_id,
+                          amount=min(src_mdl, dst_mdl), **base), "transfer între conturi proprii", "Transfer / conversie")]
+    diff = dst_mdl - src_mdl
+    if diff != 0:
+        if td.account_id is None:
+            raise PostingError("Valorile în lei diferă: alegeți contul diferențelor de curs")
+        if diff > 0:  # câștig: Dt cont destinație / Kt cont diferențe
+            line = LineInput(debit_account_id=dst.account_id, credit_account_id=td.account_id, amount=diff,
+                             entry_date=doc.doc_date, grant_id=grant_id, description="Diferență de curs")
+        else:  # pierdere: Dt cont diferențe / Kt cont sursă
+            line = LineInput(debit_account_id=td.account_id, credit_account_id=src.account_id, amount=-diff,
+                             entry_date=doc.doc_date, grant_id=grant_id, description="Diferență de curs")
+        rows.append(Row(line, "diferență de curs la conversie", "Diferență de curs"))
+    return rows
+
+
 def build_rows(db: Session, org: uuid.UUID, doc: Document, td: TreasuryDoc) -> list[Row]:
     c = _Ctx(db, org, doc, td)
+    if td.kind == "bank_transfer":
+        return _transfer_rows(c)
     rows = _line_doc_rows(c) if td.kind in LINE_DOCS else _money_rows(c)
     if td.kind in CASH_KINDS:
         cash_id = c.account_by_code(CASH_CODE)
-        spent = sum((r.line.amount for r in rows if r.line.credit_account_id == cash_id), Decimal(0))
-        if spent and cash_balance(db, org, doc.doc_date, exclude_document=doc.id) < spent:
-            raise PostingError("Soldul casei este insuficient pentru această plată")
+        if doc.currency not in (None, "MDL") and "bank" not in OPS[td.kind][td.operation].needs:
+            spent = sum((r.line.currency_amount or Decimal(0) for r in rows if r.line.credit_account_id == cash_id), Decimal(0))
+            if spent and cash_balance_fx(db, org, doc.doc_date, doc.currency, exclude_document=doc.id) < spent:
+                raise PostingError(f"Soldul casei în {doc.currency} este insuficient pentru această plată")
+        else:
+            spent = sum((r.line.amount for r in rows if r.line.credit_account_id == cash_id), Decimal(0))
+            if spent and cash_balance(db, org, doc.doc_date, exclude_document=doc.id) < spent:
+                raise PostingError("Soldul casei este insuficient pentru această plată")
     return rows
 
 
@@ -271,4 +360,5 @@ def post_treasury(db: Session, org: uuid.UUID, doc: Document, td: TreasuryDoc, u
                          rule_refs=[r.ref for r in rows])
 
 
-__all__ = ["KINDS", "OPS", "build_rows", "post_treasury", "unpost_document", "person_balance", "cash_balance"]
+__all__ = ["KINDS", "OPS", "build_rows", "post_treasury", "unpost_document", "person_balance", "cash_balance",
+           "cash_balance_fx"]
