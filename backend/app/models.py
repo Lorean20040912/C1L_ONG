@@ -14,6 +14,14 @@ from app.sales.models import SalesInvoice, SalesInvoiceLine, SalesSettlement  # 
 from app.fix6.models import DocumentSource, FixedAssetEvent, PayrollCalcType, PeriodAdjustment, ScannedFile
 from app.fixed_assets.models import FixedAsset
 from app.ffx.models import FfxDocument, FfxDocumentLine, Funder  # noqa: F401
+from app.l6.models import (  # noqa: F401
+    ManualOperation,
+    OperationTemplate,
+    VatInvoice,
+    VatSettlement,
+    WriteoffItem,
+    YearCloseRun,
+)
 from app.grants.models import Allocation, BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor, GrantTranche
 from app.month_close.models import MonthCloseRun
 from app.efactura.models import EfacturaMessage
