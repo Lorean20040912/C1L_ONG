@@ -115,3 +115,4 @@ __all__ = [
     "UserBackupCode",
     "Workspace",
 ]
+from app.mf.models import FaDocument, FaDocumentLine, FaOutput  # noqa: F401
