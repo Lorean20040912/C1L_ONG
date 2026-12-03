@@ -122,6 +122,18 @@ app.include_router(treasury_settlements_router)
 app.include_router(scans_router)
 app.include_router(donor_package_router)
 
+from app.service_admin.ledger_setup_router import router as l8_ledger_router  # noqa: E402
+from app.service_admin.org_router import router as l8_org_router  # noqa: E402
+
+app.include_router(l8_org_router)
+app.include_router(l8_ledger_router)
+
+from app.service_admin.extras_router import router as l8_extras_router  # noqa: E402
+from app.service_admin.service_router import router as l8_service_router  # noqa: E402
+
+app.include_router(l8_extras_router)
+app.include_router(l8_service_router)
+
 
 @app.get("/health", tags=["sistem"])
 def health(db: Session = Depends(get_db)) -> dict:

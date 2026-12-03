@@ -111,6 +111,18 @@ def _ensure_periods_open(db: Session, organization_id: uuid.UUID, dates: set[dat
         raise PostingError(f"Perioada închisă: {names}")
 
 
+def ensure_modification_allowed(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID | None, dates) -> None:
+    """Data interzicerii modificării datelor (service, 1C 12.2.4): nu se înregistrează / anulează la sau înainte de ea."""
+    from app.service_admin.service_router import effective_ban
+
+    dates = [d for d in dates if d is not None]
+    if not dates:
+        return
+    ban = effective_ban(db, organization_id, user_id)
+    if ban is not None and min(dates) <= ban:
+        raise PostingError(f"Modificarea datelor până la {ban.strftime('%d.%m.%Y')} inclusiv este interzisă")
+
+
 def _ensure_owned(db: Session, model, organization_id: uuid.UUID, ids: set[uuid.UUID], label: str) -> None:
     ids.discard(None)
     if not ids:
@@ -248,6 +260,7 @@ def post_document(
     _ensure_owned(db, CostItem, organization_id, {x.cost_item_id for x in lines}, "Articolul de cheltuieli")
     _ensure_owned(db, Department, organization_id, {x.department_id for x in lines}, "Subdiviziunea")
     _ensure_periods_open(db, organization_id, dates)
+    ensure_modification_allowed(db, organization_id, user_id, dates)
 
     was_posted = bool(doc.is_posted)
     _remove_entries(db, doc)
@@ -318,6 +331,7 @@ def unpost_document(
     doc = _lock_document(db, organization_id, document_id)
     if not doc.is_posted:
         raise PostingError("Documentul nu este înregistrat")
+    ensure_modification_allowed(db, organization_id, user_id, [doc.doc_date])
     removed = _remove_entries(db, doc)
     doc.is_posted = False
     doc.version = (doc.version or 1) + 1
