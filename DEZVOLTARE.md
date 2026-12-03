@@ -115,6 +115,28 @@ Migrarea `svf_0001` (head Alembic; revizuiește `cgb_0002`): `stock_items`, `sto
 **C. Import extrase în lot**: `POST …/bank-imports/batch {bank_account_id, format_id, files:[{file_name, content_base64}], dry_run}` (max. 60 fișiere). Fiecare fișier în savepoint propriu (un fișier greșit nu oprește lotul); raport per fișier: `status` (`imported` / `partial` / `duplicate_file` / `duplicate_rows` / `error`), rânduri create / duplicate / cu erori, perioada, `opening_balance` / `closing_balance` (Agroindbank XML: antetul se verifică deja la citire) și avertisment când soldul inițial al unui extras nu continuă soldul final al celui anterior (în ordinea datelor). Fără dubluri: același conținut (sha256) pe același cont → `duplicate_file`; rândurile existente se recunosc după `dedup_key` (cont + dată + nr. + sumă + D/C + IBAN). Ecran: „Import extras bancar” → „Lot de fișiere”.
 - **Limite**: verificarea 5 compară grupurile de proiecte ale plății și ale facturii doar pentru plățile legate de facturi (`invoice_settlements`); regula 3 nu distinge un bun „în folosință” de unul nedecontat dacă actul de utilizare nu s-a înregistrat pe același cont 21x.
 
+## Modelul ONG după instrucțiunea 1C (lotul `nko`)
+
+Sursa: `docs/referinte-1c/nko-instructiune-1c.txt`. Migrarea `nko_0001` (head Alembic), cod în `backend/app/nko/` (`models.py`, `service.py`, `router.py` sub `/organizations/{id}/nko/…`), ecrane în `frontend/src/screens/nko/`, teste cu exemple numerice în `backend/tests/test_nko.py`. „Proiect” 1C = `grants`; „linie bugetară” = `budget_lines`.
+
+| Punct din instrucțiune | Stare |
+|---|---|
+| 1. Principiu 425 / 537 / 716→537/616 | exista (reguli `invoice`, `grant_income`, pasul „venituri 537/616”); **nou**: închiderea Dt 425 — Kt 537 (pct. 8) |
+| 2. Proiect: donori cu % și sumă, tip finanțare, valută, închis | exista; **nou**: câmpul `accrue_funding_debt` în API, blocat dacă proiectul are înregistrări (409) |
+| 3. Linie bugetară: articol, părinte; **nou**: `income_kind` (numerar / non_cash, 5-CON), curs istoric `nko_budget_line_rates` (valabil de la dată), linia salariilor `nko_payroll_budget_lines` |
+| 4. Politica ONG | **nou**: `settings.nko_expense_method` = `cash` / `accrual` (implicit), cu dată, în politica contabilă (validat) |
+| 5. „Calcul surse țintă” | **nou**: Dt 234.4 (MDL) / 234.4.1 (valută) — Kt contul proiectului, per donor; stingerea = încasarea țintă Dt 24x — Kt 234.4 (soldul se arată în document) |
+| 6. Încasare țintă, conversie, reevaluare 243 / 425.2 | exista (`ffx`: intrare de finanțare, trecere/vânzare valută, reevaluare); registrul „Executarea proiectelor” e dedus din înregistrări |
+| 7. Distribuirea pe proiecte | **nou** (4 metode, proiecte închise excluse): Dt 716 pe linie — Kt 824.2 și Dt 537 — Kt 616; „Repartizarea cheltuielilor” (coeficienți manuali) rămâne |
+| 8. Închiderea 537 | **nou**: în limita 716 acumulat pe linii, a soldului Dt 537 și a soldului Kt al contului proiectului; valuta la cursul liniei |
+| 9. Rapoarte | **nou**: „Fișa pe proiecte” și pe linii bugetare, coloane și variante salvate; Execuția bugetului și 5-CON rămân |
+| 10. Salarii | **nou**: prioritatea tip de calcul → angajat → subdiviziune → organizație → subdiviziune–linie, aplicată când contractul nu are repartizare pe granturi sau linia lipsește |
+| 11. Fonduri fixe din surse țintă | exista (`ffx`: Dt 537 / 425 — Kt 341.2 prin regula `fixed_asset_fund`); nu s-a duplicat |
+
+Decizii: registrele „Cheltuieli pe proiecte” / „Executarea proiectelor” nu sunt tabele, ci `service.project_movements` (încasare = Dt 24x — Kt 537/425/234.4; consum la angajamente = Dt 716; de casă = plăți de ieșire marcate „pe proiect”, `PUT /nko/payments/{doc}/project`), deci nu pot ieși din sincron. Conturile `824.2` și `234.4.1` (1C) lipsesc din planul oficial: regulile le citesc din Setări (`acc_nko_pool`, `acc_nko_debt_fx`; ex. `824`, `234.4`). Documentele (distribuire, închidere, calcul surse țintă) se refac / anulează fără duplicate.
+
+Rămas deschis: integrarea distribuirii și a închiderii 537 ca pași în „Închiderea lunii” (acum rute proprii); ecran pentru curs istoric de linie, linii pe salarii și marcarea plăților „pe proiect” (doar API); varianta „proiect = subdiviziune” în Calcul/Concediu/Boală și salariul în valută (curs × salariu) — nu s-au implementat; ștampilarea „Calculează datorie” pe documentele existente; stingerea automată a datoriei din încasarea țintă (acum prin soldul 234.4).
+
 ## Puncte rămase deschise
 
 1. **Cote salarizare**: valorile din `tax_rates` (CNAS, CNAM, impozit, scutiri) trebuie confirmate de contabilul-șef înainte de folosirea în producție.
