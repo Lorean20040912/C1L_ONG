@@ -95,7 +95,7 @@ export const SECTIONS: Section[] = [
     icon: "♡",
     title: "Granturi și ONG",
     groups: {
-      Granturi: ["Proiecte / granturi", "Linii de buget", "Versiuni și tranșe", "Donatori", "Finanțatori"],
+      Granturi: ["Proiecte / granturi", "Linii de buget", "Cursul liniei bugetare", "Linii bugetare pe salarii", "Versiuni și tranșe", "Donatori", "Finanțatori"],
       Documente: [
         "Finanțare primită",
         "Intrare de finanțare",
@@ -107,6 +107,7 @@ export const SECTIONS: Section[] = [
         "Calcul surse țintă",
         "Distribuirea cheltuielilor pe proiecte",
         "Închiderea contului 537",
+        "Plăți pe proiect",
       ],
       Rapoarte: ["Fișa pe proiecte", "Execuția bugetului", "Pachet pentru donator", "5-CON", "ONG17", "Cifre de control"],
       Setări: ["Articole de cheltuieli", "Date pentru rapoarte"],

@@ -104,3 +104,24 @@ def test_reevaluarea_243_si_425_pe_finantator(db):
     # pasul generic nu mai reevaluează 243 / 425 când există finanțatori
     r = mc.preview_step(db, org.id, 2026, 3, "fx_difference")
     assert not r.lines and not r.errors
+
+
+def test_lista_platilor_pe_proiect(client, db, ong):  # noqa: F811
+    from app.core.enums import PaymentDirection
+    from app.documents.models import PaymentOrder
+    from app.posting.engine import LineInput
+    from tests.conftest import auth_headers
+    from tests.test_nko import post
+
+    user, org, acc, (a, b, _), bl, _ = ong
+    pay = post(db, org, user, "PL1", [LineInput(debit_account_id=acc["521"].id, credit_account_id=acc["242"].id, amount=Decimal("120"))])
+    pay.total_amount = Decimal("120")
+    db.add(PaymentOrder(document_id=pay.id, direction=PaymentDirection.outgoing, beneficiary_name="Chirie SRL"))
+    db.flush()
+    h, base = auth_headers(user), f"/organizations/{org.id}/nko"
+    rows = client.get(f"{base}/payments", params={"marked": "false"}, headers=h).json()
+    assert [(r["doc_number"], r["amount"], r["grant_id"]) for r in rows] == [("PL1", "120.00", None)]
+    assert client.get(f"{base}/payments", params={"marked": "true"}, headers=h).json() == []
+    client.put(f"{base}/payments/{pay.id}/project", json={"grant_id": str(b.id), "budget_line_id": str(bl["B1"].id)}, headers=h)
+    rows = client.get(f"{base}/payments", params={"marked": "true"}, headers=h).json()
+    assert rows[0]["grant_id"] == str(b.id) and rows[0]["budget_line_id"] == str(bl["B1"].id)

@@ -136,7 +136,9 @@ Sursa: `docs/referinte-1c/nko-instructiune-1c.txt`. Migrarea `nko_0001` (head Al
 
 Decizii: registrele „Cheltuieli pe proiecte” / „Executarea proiectelor” nu sunt tabele, ci `service.project_movements` (încasare = Dt 24x — Kt 537/425/234.4; consum la angajamente = Dt 716; de casă = plăți de ieșire marcate „pe proiect”, `PUT /nko/payments/{doc}/project`), deci nu pot ieși din sincron. Conturile `824.2` și `234.4.1` (1C) lipsesc din planul oficial: regulile le citesc din Setări (`acc_nko_pool`, `acc_nko_debt_fx`; ex. `824`, `234.4`). Documentele (distribuire, închidere, calcul surse țintă) se refac / anulează fără duplicate.
 
-Rămas deschis: integrarea distribuirii și a închiderii 537 ca pași în „Închiderea lunii” (acum rute proprii); ecran pentru curs istoric de linie, linii pe salarii și marcarea plăților „pe proiect” (doar API); varianta „proiect = subdiviziune” în Calcul/Concediu/Boală și salariul în valută (curs × salariu) — nu s-au implementat; ștampilarea „Calculează datorie” pe documentele existente; stingerea automată a datoriei din încasarea țintă (acum prin soldul 234.4).
+**Lotul `nko2`** (migrarea `nk2_0001`, head Alembic; analiza în `docs/analiza-gap/nko2.md`, teste în `tests/test_nko2_inchidere.py`): asistentul „Închiderea lunii” are pașii `nko_distribution`, `nko_reval` (243 + 425.x pe finanțator, diferența în 537; pasul generic „Diferențe de curs” omite 243/425 când există finanțatori), `nko_closing_537` și `nko_checks` (616 = 716, 123 − 124 = 341); ecrane noi „Cursul liniei bugetare”, „Linii bugetare pe salarii”, „Plăți pe proiect” (`GET /nko/payments`).
+
+Rămas deschis: varianta „proiect = subdiviziune” în Calcul/Concediu/Boală și salariul în valută (curs × salariu) — nu s-au implementat; ștampilarea „Calculează datorie” pe documentele existente; stingerea automată a datoriei din încasarea țintă (acum prin soldul 234.4).
 
 ## Puncte rămase deschise
 
