@@ -83,6 +83,9 @@ export function GeneralLedger() {
         <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/reports/general-ledger.xlsx?${params()}`, "cartea-mare.xlsx"))}>
           Excel
         </button>
+        <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/rpt/general-ledger.pdf?${params()}`, "cartea-mare.pdf"))}>
+          PDF
+        </button>
       </div>
       {error && <div className="error">{error}</div>}
       {data && data.accounts.length === 0 && <p className="muted">Nicio mișcare în perioadă.</p>}

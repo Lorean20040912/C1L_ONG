@@ -89,7 +89,10 @@ export type TabKind =
   | "control-figures"
   | "stock-docs"
   | "verifications"
-  | "verification-settings";
+  | "verification-settings"
+  | "rpt"
+  | "obligations"
+  | "dashboard";
 
 export interface Tab {
   id: string;
@@ -215,12 +218,30 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Bilanț: "rsf2",
   "Cont de profit și pierdere": "rsf2",
   "Rulaje pe conturi": "account-analysis",
+  "Balanța pe conturi cu analitică": "rpt",
+  "Extras pe subconto": "rpt",
+  "Jurnal-ordin": "rpt",
+  "Jurnal de documente": "rpt",
+  "Cartea de achiziții": "rpt",
+  "Cartea de vânzări": "rpt",
+  "Decont TVA": "rpt",
+  "Contribuții CNAS / CNAM": "rpt",
+  "Sarcinile contabilului": "obligations",
+  "Panou conducător": "dashboard",
 };
 
 // parametrii cu care se deschide ecranul unei legături (același ecran, secțiuni diferite)
 export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
   Bilanț: { section: "table2" },
   "Cont de profit și pierdere": { section: "table3" },
+  "Balanța pe conturi cu analitică": { code: "osv-analytics" },
+  "Extras pe subconto": { code: "subconto-statement" },
+  "Jurnal-ordin": { code: "journal-order" },
+  "Jurnal de documente": { code: "document-journal" },
+  "Cartea de achiziții": { code: "vat-purchases" },
+  "Cartea de vânzări": { code: "vat-sales" },
+  "Decont TVA": { code: "vat-return" },
+  "Contribuții CNAS / CNAM": { code: "contributions" },
 };
 
 /** Fila pentru o legătură din meniu / card; fără ecran — „în lucru”. */

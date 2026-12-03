@@ -198,6 +198,21 @@ export const REPORTS: ReportEntry[] = [
   },
 ];
 
+const L7: [string, string, string, ReportGroupId[], string[]][] = [
+  ["Balanța pe conturi cu analitică", "Pe fiecare cont, soldurile și rulajele pe contrapartidă, grant, linie de buget, persoană, mijloc fix.", "Balanța pe conturi cu analitică", ["financiare"], ["analitica", "subconto", "balanta analitica"]],
+  ["Extras pe subconto", "Mișcările unui subconto document cu document, cu sold curent.", "Extras pe subconto", ["financiare"], ["subconto", "extras", "contrapartida"]],
+  ["Jurnal-ordin", "Corespondențele unui cont cu celelalte conturi, pe luni.", "Jurnal-ordin", ["financiare"], ["jurnal ordin", "corespondente"]],
+  ["Jurnal de documente", "Documentele perioadei cu tip, număr, contrapartidă, sumă și stare.", "Jurnal de documente", ["financiare"], ["documente", "registru documente"]],
+  ["Cartea de achiziții", "Facturile primite cu TVA dedusă, pe cote.", "Cartea de achiziții", ["fiscale"], ["tva", "achizitii", "carte de achizitii"]],
+  ["Cartea de vânzări", "Facturile emise cu TVA colectată, pe cote.", "Cartea de vânzări", ["fiscale"], ["tva", "vanzari", "carte de vanzari"]],
+  ["Decont TVA", "TVA colectată, dedusă și de plată / de recuperat.", "Decont TVA", ["fiscale"], ["tva12", "decont"]],
+  ["Contribuții CNAS / CNAM", "CNAS, CNAM și impozit pe salarii pe luni, cu control față de IPC21.", "Contribuții CNAS / CNAM", ["salarii", "fiscale"], ["bass", "cnas", "cnam", "contributii", "asigurari sociale"]],
+  ["Panou conducător", "Solduri, venituri și cheltuieli, surse țintă, termene.", "Panou conducător", ["financiare"], ["conducator", "dashboard", "director"]],
+  ["Sarcinile contabilului", "Calendarul termenelor fiscale cu stare și marcare „făcut”.", "Sarcinile contabilului", ["fiscale"], ["termene", "calendar", "obligatii", "scadente"]],
+];
+for (const [code, description, link, groups, keywords] of L7)
+  REPORTS.push({ code, title: code, description, link, groups, period: "none", keywords });
+
 /** fără diacritice, litere mici: „Fișa” ≈ „fisa” */
 export function normalize(text: string): string {
   return text

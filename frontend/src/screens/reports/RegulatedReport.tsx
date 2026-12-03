@@ -144,6 +144,11 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
             Excel
           </button>
         )}
+        {report && (
+          <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.pdf`, `${fileName}.pdf`))} title="Tipar cu sumele de control">
+            PDF
+          </button>
+        )}
         {report?.xml_export && (
           <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.xml`, `${fileName}.xml`))}>
             XML (BNS)

@@ -25,7 +25,9 @@ import { GrantAdvancedScreen } from "../screens/grants/GrantAdvancedScreen";
 import { StockDistributionScreen } from "../screens/grants/StockDistributionScreen";
 import { BudgetExecution } from "../screens/BudgetExecution";
 import { ManualOperation } from "../screens/ManualOperation";
-import { TrialBalance } from "../screens/TrialBalance";
+import { ManagerDashboard } from "../screens/l7/ManagerDashboard";
+import { ObligationsScreen } from "../screens/l7/ObligationsScreen";
+import { ReportViewer } from "../screens/l7/ReportViewer";
 import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
@@ -314,7 +316,13 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "accounts":
       return <AccountsScreen />;
     case "trial-balance":
-      return <TrialBalance />;
+      return <ReportViewer key={tab.id} code="osv" preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+    case "rpt":
+      return <ReportViewer key={tab.id} code={p.code} preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+    case "obligations":
+      return <ObligationsScreen />;
+    case "dashboard":
+      return <ManagerDashboard />;
     case "manual":
       return <ManualOperation tabId={tab.id} />;
     case "onec-import":
@@ -340,9 +348,9 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "con5":
       return <RegulatedReport code="5-CON" periodFrom={p.periodFrom} />;
     case "account-card":
-      return <AccountReports mode="card" accountId={p.accountId} />;
+      return <AccountReports mode="card" accountId={p.accountId} preset={p} />;
     case "account-analysis":
-      return <AccountReports mode="analysis" accountId={p.accountId} />;
+      return <AccountReports mode="analysis" accountId={p.accountId} preset={p} />;
     case "cost-items":
       return <CostItemsScreen />;
     case "features":
