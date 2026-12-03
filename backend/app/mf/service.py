@@ -44,6 +44,8 @@ L4_ACCOUNTS = {
     "l4_acc_anm": ("112", "Active nemateriale"),
     "l4_acc_anm_depr": ("113", "Amortizarea activelor nemateriale"),
     "l4_acc_supplier": ("521", "Datorii comerciale curente"),
+    "l4_acc_surplus": ("617", "Alte venituri (excedent la inventariere)"),
+    "l4_acc_deficit": ("717", "Alte cheltuieli (deficit la inventariere)"),
 }
 PREFIX = {
     "receipt": "IMF",
@@ -60,6 +62,7 @@ PREFIX = {
     "anm_acceptance": "AAN",
     "anm_transfer": "TAN",
     "anm_writeoff": "CAN",
+    "inventory_surplus": "EXI",
 }
 KINDS = {
     "receipt": "Intrare MF (fără instalare)",
@@ -76,6 +79,14 @@ KINDS = {
     "anm_acceptance": "Acceptare spre contabilizare ANM",
     "anm_transfer": "Transmitere ANM",
     "anm_writeoff": "Casare ANM",
+    "inventory_surplus": "Excedent la inventariere",
+}
+WRITEOFF_REASONS = {
+    "wear": "Uzură fizică / morală",
+    "damage": "Deteriorare, avarie",
+    "deficit": "Deficit la inventariere",
+    "disposal": "Ieșire (vânzare, transmitere)",
+    "other": "Alt motiv",
 }
 
 
@@ -577,6 +588,90 @@ def modernize(
     )  # fmt: skip
 
 
+# ───────────────────────── casarea / ieșirea ─────────────────────────
+
+
+def writeoff(
+    db: Session, organization_id: uuid.UUID, user_id, *, asset_id: uuid.UUID, doc_date: date, reason: str = "wear",
+    reason_text: str | None = None, loss_account: str | None = None, sale_amount: Decimal | None = None,
+    receivable_account: str | None = None, income_account: str | None = None, commission: str | None = None,
+    note: str | None = None, _inventory: bool = False,
+) -> FaDocument:
+    """Casarea MF / ANM (act de casare): amortizarea acumulată Dt 124 (113) — Kt 123.5 (112), valoarea rămasă:
+    - cu fond de imobilizări (ONG): Dt 341 — Kt 123.5 (fondul se regularizează odată cu obiectul);
+    - fără fond: Dt contul de cheltuieli ales (`loss_account`; la deficit — `l4_acc_deficit`) — Kt 123.5.
+    La ieșire (vânzare) cu `sale_amount`: venitul `Dt receivable_account — Kt income_account` (conturi alese de utilizator)."""
+    _check_date(doc_date)
+    if reason not in WRITEOFF_REASONS:
+        raise PostingError("Motivul casării nu este valid")
+    asset = asset_of(db, organization_id, asset_id)
+    if asset.status == "written_off":
+        raise PostingError("Obiectul este deja casat")
+    if asset.status not in ("in_use", "suspended") or asset.asset_stage == "equipment":
+        raise PostingError("Se casează doar obiectele în exploatare sau din investiții")
+    if asset.commissioning_date and doc_date < asset.commissioning_date:
+        raise PostingError("Data casării nu poate preceda darea în exploatare")
+    if reason == "other" and not (reason_text or "").strip():
+        raise PostingError("Descrieți motivul casării")
+    is_anm = asset.asset_kind == "anm"
+    acc = accumulated(db, organization_id, [asset.id]).get(asset.id, Decimal(0)) if asset.status == "in_use" else Decimal(0)
+    book = asset.initial_cost - acc
+    if book < 0:
+        raise PostingError("Amortizarea acumulată depășește valoarea obiectului; verificați fișa")
+    if not asset.account_id:
+        raise PostingError("Fișa nu are contul mijlocului fix")
+    if acc > 0 and not asset.depreciation_account_id:
+        raise PostingError("Fișa nu are contul amortizării")
+    fund = bool(asset.fund_managed) and asset.status == "in_use"
+    loss = None
+    if book > 0 and not fund:
+        code = loss_account or (l4_settings(db, organization_id, doc_date)["l4_acc_deficit"] if reason == "deficit" else None)
+        if not code:
+            raise PostingError("Alegeți contul de cheltuieli pentru valoarea rămasă")
+        loss = account(db, organization_id, code)
+    if sale_amount is not None:
+        sale_amount = money(sale_amount)
+        if sale_amount <= 0 or not (receivable_account and income_account):
+            raise PostingError("La ieșire indicați suma, contul debitor și contul de venituri")
+    number = next_number(db, organization_id, "anm_writeoff" if is_anm else "writeoff")
+    acc_doc = _acc_doc(db, organization_id, user_id, "writeoff", doc_date, asset.initial_cost, number)
+    common = dict(grant_id=asset.grant_id, department_id=asset.department_id,
+                  description=f"Casare {asset.inventory_no} {asset.name}")  # fmt: skip
+    lines: list[LineInput] = []
+    if fund:
+        lines = [g.line for g in ffx.writeoff_lines(db, organization_id, asset, doc_date, acc, book)]
+    else:
+        if acc > 0:
+            lines.append(LineInput(asset.depreciation_account_id, asset.account_id, acc, **common,
+                                   analytics=[_on_asset("D", asset), _on_asset("K", asset)]))  # fmt: skip
+        if book > 0:
+            lines.append(LineInput(loss.id, asset.account_id, book, **common, analytics=[_on_asset("K", asset)]))
+    if sale_amount:
+        lines.append(LineInput(account(db, organization_id, receivable_account).id,
+                               account(db, organization_id, income_account).id, sale_amount, grant_id=asset.grant_id,
+                               description=f"Ieșire (vânzare) {asset.inventory_no}"))  # fmt: skip
+    post_document(db, organization_id=organization_id, document_id=acc_doc.id, user_id=user_id, lines=lines)
+    previous = asset.status
+    event = FixedAssetEvent(
+        organization_id=organization_id, fixed_asset_id=asset.id, kind="writeoff", event_date=doc_date,
+        reason=reason_text or WRITEOFF_REASONS[reason], document_id=acc_doc.id, loss_account_id=loss.id if loss else None,
+        amount=book, previous_status=previous, created_by=user_id,
+    )  # fmt: skip
+    db.add(event)
+    db.flush()
+    asset.status = "written_off"
+    return new_fa_document(
+        db, organization_id, user_id, "anm_writeoff" if is_anm else "writeoff", doc_date, number=number,
+        document_id=acc_doc.id, event_id=event.id, fixed_asset_id=asset.id, amount=asset.initial_cost,
+        grant_id=asset.grant_id, funder_id=asset.funder_id if fund else None, credit_account=loss.code if loss else None,
+        note=note, payload={
+            "reason": reason, "reason_text": reason_text, "accumulated": str(acc), "book_value": str(book),
+            "fund": fund, "previous_status": previous, "sale_amount": str(sale_amount) if sale_amount else None,
+            "commission": commission, "from_inventory": _inventory,
+        },
+    )  # fmt: skip
+
+
 # ───────────────────────── parametri de amortizare ─────────────────────────
 
 
@@ -716,7 +811,7 @@ def cancel(db: Session, organization_id: uuid.UUID, user_id, doc_id: uuid.UUID) 
         raise PostingError("Documentul este deja anulat")
     kind = header.kind
     asset = asset_of(db, organization_id, header.fixed_asset_id) if header.fixed_asset_id else None
-    if kind in ("receipt", "equipment_receipt", "construction_receipt", "anm_receipt"):
+    if kind in ("receipt", "equipment_receipt", "construction_receipt", "anm_receipt", "inventory_surplus"):
         later = db.scalar(select(FaDocument.id).where(
             FaDocument.fixed_asset_id == asset.id, FaDocument.status == "posted", FaDocument.id != header.id,
         )) or db.scalar(select(FaDocument.id).where(
@@ -759,6 +854,14 @@ def cancel(db: Session, organization_id: uuid.UUID, user_id, doc_id: uuid.UUID) 
                 if ev is not None:
                     ev.status = "cancelled"
     elif kind == "movement" or kind == "anm_transfer":
+        newer = db.scalar(select(FaDocument.id).where(
+            FaDocument.fixed_asset_id == asset.id, FaDocument.kind.in_(["movement", "anm_transfer"]),
+            FaDocument.status == "posted", FaDocument.id != header.id,
+            (FaDocument.doc_date > header.doc_date) | ((FaDocument.doc_date == header.doc_date)
+                                                         & (FaDocument.created_at > header.created_at)),
+        ))  # fmt: skip
+        if newer is not None:
+            raise PostingError("Există o mișcare mai nouă a obiectului; anulați-o întâi")
         payload = header.payload or {}
         asset.department_id = header.department_from_id
         asset.responsible_person_id = header.person_from_id
@@ -785,8 +888,27 @@ def cancel(db: Session, organization_id: uuid.UUID, user_id, doc_id: uuid.UUID) 
         for k, v in old.items():
             setattr(asset, k, None if v == "None" else (Decimal(v) if k in ("depreciation_rate", "residual_value",
                     "total_output") else (int(v) if k == "useful_life_months" else v)))  # fmt: skip
-    elif kind in ("inventory",):
-        pass
+    elif kind in ("writeoff", "anm_writeoff"):
+        if asset.status != "written_off":
+            raise PostingError("Obiectul nu este casat")
+        _unpost(db, organization_id, user_id, header.document_id)
+        asset.status = (header.payload or {}).get("previous_status") or "in_use"
+        if header.event_id:
+            ev = db.get(FixedAssetEvent, header.event_id)
+            if ev is not None:
+                ev.status = "cancelled"
+    elif kind == "inventory":
+        payload = header.payload or {}
+        if header.status == "posted":
+            for child_id in reversed(payload.get("children") or []):
+                child = db.get(FaDocument, uuid.UUID(child_id))
+                if child is not None and child.status == "posted":
+                    cancel(db, organization_id, user_id, child.id)
+            for r in payload.get("relocations") or []:
+                a = asset_of(db, organization_id, uuid.UUID(r["asset"]))
+                a.department_id = uuid.UUID(r["department"]) if r["department"] else None
+                a.responsible_person_id = uuid.UUID(r["person"]) if r["person"] else None
+                a.location = r["location"]
     else:
         raise PostingError("Acest document se anulează din ecranul de casare")
     header.status = "cancelled"
@@ -848,25 +970,88 @@ def inventory_differences(header: FaDocument) -> dict:
 
 
 def close_inventory(
-    db: Session, organization_id: uuid.UUID, user_id, header: FaDocument, apply_relocations: bool = True
+    db: Session, organization_id: uuid.UUID, user_id, header: FaDocument, apply_relocations: bool = True,
+    post_differences: bool = True, deficit_account: str | None = None, surplus_account: str | None = None,
 ) -> FaDocument:
+    """Închide inventarierea: mutările constatate se aplică, excedentul se înregistrează (fișă nouă în investiții,
+    `Dt 121.3 / 111 — Kt 617`), deficitul se casează (motiv „deficit”: fond 341 sau `Dt 717`). Documentele create
+    se păstrează în `payload.children` pentru anulare."""
     if header.kind != "inventory" or header.status != "draft":
         raise PostingError("Inventarierea nu este în lucru")
     diff = inventory_differences(header)
     if diff["pending"]:
         raise PostingError(f"{len(diff['pending'])} obiecte nu au fost marcate (găsit / lipsă)")
+    for ln in diff["surplus"]:
+        if ln.surplus_value is None or ln.surplus_value <= 0:
+            raise PostingError(f"Excedentul „{ln.description}” cere valoarea de piață / justă (pozitivă)")
+    relocations = []
     if apply_relocations:
         for ln in diff["relocated"]:
             asset = asset_of(db, organization_id, ln.fixed_asset_id)
             check_refs(db, organization_id, department_id=ln.actual_department_id, person_id=ln.actual_person_id)
+            relocations.append({"asset": str(asset.id), "department": str(asset.department_id or ""),
+                                "person": str(asset.responsible_person_id or ""), "location": asset.location})  # fmt: skip
             if ln.actual_department_id:
                 asset.department_id = ln.actual_department_id
             if ln.actual_person_id:
                 asset.responsible_person_id = ln.actual_person_id
             if ln.actual_location:
                 asset.location = ln.actual_location
+    children: list[str] = []
+    if post_differences:
+        kind = (header.payload or {}).get("asset_kind", "mf")
+        for ln in diff["missing"]:
+            if ln.fixed_asset_id is None:
+                continue
+            doc = writeoff(
+                db, organization_id, user_id, asset_id=ln.fixed_asset_id, doc_date=header.doc_date, reason="deficit",
+                loss_account=deficit_account, note=f"Deficit la inventariere {header.number}", _inventory=True,
+            )
+            children.append(str(doc.id))
+        for ln in diff["surplus"]:
+            doc = _inventory_surplus(db, organization_id, user_id, header, ln, kind, surplus_account)
+            children.append(str(doc.id))
     header.status = "posted"
     header.payload = {**(header.payload or {}), "missing": len(diff["missing"]), "surplus": len(diff["surplus"]),
-                      "relocated": len(diff["relocated"])}  # fmt: skip
+                      "relocated": len(diff["relocated"]), "children": children, "relocations": relocations,
+                      "posted_differences": post_differences}  # fmt: skip
     db.flush()
     return header
+
+
+def _inventory_surplus(db, organization_id, user_id, header: FaDocument, line: FaDocumentLine, kind: str,
+                       surplus_account: str | None) -> FaDocument:  # fmt: skip
+    value = money(line.surplus_value)
+    limit = threshold(db, organization_id, header.doc_date)
+    if kind == "mf" and value <= limit:
+        raise PostingError(
+            f"Excedentul „{line.description}” ({value}) nu depășește pragul de {limit} lei: se înregistrează în 213, nu ca MF"
+        )
+    is_anm = kind == "anm"
+    debit = configured(db, organization_id, header.doc_date, "l4_acc_anm_invest" if is_anm else "l4_acc_equipment")
+    credit = account(db, organization_id, surplus_account or l4_settings(db, organization_id, header.doc_date)["l4_acc_surplus"])
+    check_refs(db, organization_id, department_id=line.actual_department_id, person_id=line.actual_person_id)
+    asset = FixedAsset(
+        organization_id=organization_id, inventory_no=next_inventory_no(db, organization_id, "anm" if is_anm else "mf"),
+        name=line.description, initial_cost=value, status="suspended", asset_kind=kind, asset_stage="asset",
+        account_id=debit.id, acquired_date=header.doc_date, depreciation_method="linear", residual_value=Decimal(0),
+        department_id=line.actual_department_id, responsible_person_id=line.actual_person_id,
+        location=line.actual_location,
+    )  # fmt: skip
+    db.add(asset)
+    db.flush()
+    number = next_number(db, organization_id, "inventory_surplus")
+    acc_doc = _acc_doc(db, organization_id, user_id, "inventory_surplus", header.doc_date, value, number)
+    post_document(
+        db, organization_id=organization_id, document_id=acc_doc.id, user_id=user_id,
+        lines=[LineInput(debit.id, credit.id, value, department_id=asset.department_id,
+                         description=f"Excedent la inventariere {asset.inventory_no} {asset.name}",
+                         analytics=[_on_asset("D", asset)])],
+    )  # fmt: skip
+    asset.document_id = acc_doc.id
+    line.fixed_asset_id = asset.id
+    return new_fa_document(
+        db, organization_id, user_id, "inventory_surplus", header.doc_date, number=number, document_id=acc_doc.id,
+        fixed_asset_id=asset.id, amount=value, credit_account=credit.code, note=f"Inventarierea {header.number}",
+        payload={"new_card": True, "inventory": str(header.id)},
+    )  # fmt: skip
