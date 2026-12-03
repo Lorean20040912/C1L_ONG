@@ -261,9 +261,19 @@ def _gross_cim(db: Session, contract: Contract, year: int, month: int) -> Decima
     )
     month_days = working_days(start, end)
     worked = working_days(period_start, period_end)
+    from app.l5.payhooks import month_adjust, monthly_base
+
+    adjust = month_adjust(db, contract.id, year, month)
     if entry_input is not None and entry_input.worked_days is not None and entry_input.worked_days <= worked:
         worked = entry_input.worked_days
-    return money(contract.gross_amount * worked / month_days) if month_days else Decimal(0)
+    elif adjust.working_days_off:
+        worked = max(0, worked - adjust.working_days_off)
+    try:
+        base_amount, _ = monthly_base(db, db.scalar(select(Person.organization_id).where(Person.id == contract.person_id)), contract, end)
+    except PostingError:
+        base_amount = contract.gross_amount
+    gross = money(base_amount * worked / month_days) if month_days else Decimal(0)
+    return money(gross + adjust.extra_gross)
 
 
 def ytd_before(
@@ -486,9 +496,24 @@ def calculate_contract(
     sick_benefit = money(entry_input.sick_benefit) if entry_input and entry_input.sick_benefit else Decimal(0)
     if sick_benefit:
         details["sick_benefit"] = str(sick_benefit)
+    from app.l5.payhooks import month_adjust, monthly_base
+
+    base_amount, fx = monthly_base(db, contract.person.organization_id, contract, end)
+    if fx:
+        details["salary_fx"] = fx
+    adjust = month_adjust(db, contract.id, year, month)
+    if adjust.cnas_benefit:
+        sick_benefit = money(sick_benefit + adjust.cnas_benefit)
+        details["sick_benefit"] = str(sick_benefit)
+    if adjust.extra_gross:
+        details["absence_extra_gross"] = str(adjust.extra_gross)
     if ctype == ContractType.cim:
         month_days = working_days(start, end)
         worked = working_days(period_start, period_end)
+        if entry_input is None or entry_input.worked_days is None:
+            worked = max(0, worked - adjust.working_days_off)  # concediu / boală / fără plată: zile scoase din pontaj
+            if adjust.working_days_off:
+                details["absence_days_off"] = adjust.working_days_off
         if entry_input is not None and entry_input.worked_days is not None:
             if entry_input.worked_days > worked:  # contractul s-a scurtat după pontaj: se limitează, cu avertisment
                 details["timesheet_warning"] = (
@@ -498,9 +523,10 @@ def calculate_contract(
                 worked = entry_input.worked_days
             details["timesheet"] = True
         details["working_days"] = {"month": month_days, "worked": worked}
-        gross = money(contract.gross_amount * worked / month_days) if month_days else Decimal(0)
+        gross = money(base_amount * worked / month_days) if month_days else Decimal(0)
+        gross = money(gross + adjust.extra_gross)
     else:
-        gross = money(contract.gross_amount)
+        gross = money(base_amount + adjust.extra_gross)
 
     cnas_rate = rate("CNAS_EMPLOYER")
     cnas = _percent(gross, cnas_rate)
