@@ -48,6 +48,10 @@ class Contract(Base):
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
     gross_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    # salariu în valută (L5): curs BNM la ultima zi a lunii × suma în valută = brutul lunii în MDL
+    salary_currency: Mapped[str | None] = mapped_column(String(3))
+    salary_currency_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    position: Mapped[str | None] = mapped_column(String)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
 
     person: Mapped[Person] = relationship()
