@@ -388,3 +388,61 @@ def test_rol_auditor_nu_scrie(client, db, firm):
     assert client.post(f"{base}/docs", json=dict(kind="additional_costs", doc_date="2026-11-10", counterparty_id=str(firm["sup"].id),
                                                  lines=[L("x")]), headers=h).status_code == 403
     assert client.put(f"{base}/settings", json={"accounts": {}}, headers=h).status_code == 403
+
+
+# ───────────── e-Factura emisă ─────────────
+
+
+def test_efactura_emisa_xml_tva_storno_lot_si_registru(client, db, firm):
+    import io
+    import zipfile
+
+    h = auth_headers(firm["user"])
+    org = f"/organizations/{firm['org'].id}"
+    ef = f"{org}/efactura"
+    sales = f"{org}/sales"
+    r = client.post(f"{sales}/invoices", headers=h, json=dict(doc_date="2026-11-05", counterparty_id=str(firm["cli"].id),
+                    lines=[dict(description="Training", amount="1000.00", vat_rate="20")]))
+    assert r.status_code == 201, r.text
+    did = r.json()["document_id"]
+    chk = client.get(f"{ef}/sales/{did}/check", headers=h).json()
+    assert chk["ok"] is False and "Factura nu este înregistrată" in chk["problems"]
+    assert client.post(f"{ef}/sales/{did}/export", headers=h).status_code == 422
+    assert client.post(f"{sales}/invoices/{did}/post", headers=h).status_code == 200
+    chk = client.get(f"{ef}/sales/{did}/check", headers=h).json()
+    assert chk["ok"] is True, chk
+    m = client.post(f"{ef}/sales/{did}/export", headers=h)
+    assert m.status_code == 201, m.text
+    xml = client.get(f"{ef}/messages/{m.json()['id']}/xml", headers=h).text
+    assert "<cbc:InvoiceTypeCode>380" in xml and 'TaxAmount currencyID="MDL">200.00' in xml and "PayableAmount>1200.00" in xml
+    # regenerare cât e „draft”, apoi blocat după trimitere
+    assert client.post(f"{ef}/sales/{did}/export", headers=h).status_code == 201
+    # nota de stornare → cod 381
+    cn = client.post(f"{sales}/invoices/{did}/credit-note", headers=h, json=dict(doc_date="2026-11-12"))
+    assert cn.status_code == 201, cn.text
+    cdid = cn.json()["document_id"]
+    assert client.post(f"{sales}/invoices/{cdid}/post", headers=h).status_code == 200
+    zr = client.post(f"{ef}/sales/export-batch", headers=h, json={"document_ids": [did, cdid]})
+    assert zr.status_code == 200
+    names = zipfile.ZipFile(io.BytesIO(zr.content)).namelist()
+    assert len(names) == 2
+    xml2 = zipfile.ZipFile(io.BytesIO(zr.content)).read(names[0]).decode() + zipfile.ZipFile(io.BytesIO(zr.content)).read(names[1]).decode()
+    assert "<cbc:InvoiceTypeCode>381" in xml2 and "BillingReference" in xml2
+    out = client.get(f"{ef}/outbox", headers=h).json()
+    assert len(out) == 2 and {o["status"] for o in out} == {"draft"}
+    assert client.put(f"{ef}/messages/{m.json()['id']}/status", json={"status": "sent"}, headers=h).status_code == 200
+    assert client.post(f"{ef}/sales/{did}/export", headers=h).status_code == 422
+    assert len(client.get(f"{ef}/outbox?status_filter=sent", headers=h).json()) == 1
+
+
+def test_efactura_izolare(client, db, firm):
+    h = auth_headers(firm["user"])
+    r = client.post(f"/organizations/{firm['org'].id}/sales/invoices", headers=h, json=dict(
+        doc_date="2026-11-05", counterparty_id=str(firm["cli"].id), lines=[dict(description="x", amount="10.00")]))
+    did = r.json()["document_id"]
+    other = make_user(db, "alt2@exemplu.md")
+    org2 = make_org(db, other, "Org2")
+    h2 = auth_headers(other)
+    assert client.get(f"/organizations/{org2.id}/efactura/sales/{did}/check", headers=h2).json()["ok"] is False
+    assert client.post(f"/organizations/{org2.id}/efactura/sales/{did}/export", headers=h2).status_code == 422
+    assert client.get(f"/organizations/{org2.id}/efactura/outbox", headers=h2).json() == []
