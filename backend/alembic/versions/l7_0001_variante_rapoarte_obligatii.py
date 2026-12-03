@@ -16,12 +16,12 @@ down_revision = "mrg_0011"
 branch_labels = None
 depends_on = None
 
-TABLES = ("report_variants", "obligation_marks")
+TABLES = ("l7_report_variants", "obligation_marks")
 
 
 def upgrade() -> None:
     op.create_table(
-        "report_variants",
+        "l7_report_variants",
         sa.Column("id", pg.UUID, primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("organization_id", pg.UUID, sa.ForeignKey("organizations.id"), nullable=False),
         sa.Column("user_id", pg.UUID, sa.ForeignKey("users.id"), nullable=False),
@@ -30,7 +30,7 @@ def upgrade() -> None:
         sa.Column("params", pg.JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")),
         sa.Column("is_default", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.UniqueConstraint("organization_id", "user_id", "report_code", "name", name="uq_report_variants_name"),
+        sa.UniqueConstraint("organization_id", "user_id", "report_code", "name", name="uq_l7_report_variants_name"),
     )
     op.create_table(
         "obligation_marks",

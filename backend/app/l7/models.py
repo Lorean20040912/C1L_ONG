@@ -13,8 +13,8 @@ from app.core.db import Base
 class ReportVariant(Base):
     """Setările unui raport (perioadă, grupări, selecții...) salvate de un utilizator sub un nume."""
 
-    __tablename__ = "report_variants"
-    __table_args__ = (UniqueConstraint("organization_id", "user_id", "report_code", "name", name="uq_report_variants_name"),)
+    __tablename__ = "l7_report_variants"
+    __table_args__ = (UniqueConstraint("organization_id", "user_id", "report_code", "name", name="uq_l7_report_variants_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))

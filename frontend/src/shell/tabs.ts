@@ -119,7 +119,7 @@ export type TabKind =
   | "verification-settings"
   | "rpt"
   | "obligations"
-  | "dashboard";
+  | "dashboard"
   | "org-info"
   | "chart"
   | "opening-balances"

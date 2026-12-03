@@ -171,7 +171,7 @@ def _out(v: ReportVariant) -> VariantOut:
     return VariantOut(id=v.id, report_code=v.report_code, name=v.name, params=v.params or {}, is_default=bool(v.is_default))
 
 
-@router.get("/report-variants", response_model=list[VariantOut])
+@router.get("/saved-report-variants", response_model=list[VariantOut])
 def list_variants(report_code: str | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[VariantOut]:
     stmt = select(ReportVariant).where(ReportVariant.organization_id == ctx.organization_id, ReportVariant.user_id == ctx.user.id).order_by(ReportVariant.name)
     if report_code:
@@ -179,7 +179,7 @@ def list_variants(report_code: str | None = None, ctx: OrgContext = Depends(get_
     return [_out(v) for v in db.scalars(stmt)]
 
 
-@router.put("/report-variants", response_model=VariantOut)
+@router.put("/saved-report-variants", response_model=VariantOut)
 def save_variant(body: VariantIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> VariantOut:
     """Creează sau înlocuiește varianta cu același nume a utilizatorului curent."""
     name = body.name.strip()
@@ -197,12 +197,12 @@ def save_variant(body: VariantIn, ctx: OrgContext = Depends(get_org_context), db
             o.is_default = False
     v.is_default = body.is_default
     db.flush()
-    write_audit(db, action="save", entity="report_variants", organization_id=ctx.organization_id, user_id=ctx.user.id, entity_id=v.id, new_values={"report": body.report_code, "name": name})
+    write_audit(db, action="save", entity="l7_report_variants", organization_id=ctx.organization_id, user_id=ctx.user.id, entity_id=v.id, new_values={"report": body.report_code, "name": name})
     db.commit()
     return _out(v)
 
 
-@router.delete("/report-variants/{variant_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/saved-report-variants/{variant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_variant(variant_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> None:
     v = db.scalar(select(ReportVariant).where(ReportVariant.id == variant_id, ReportVariant.organization_id == ctx.organization_id, ReportVariant.user_id == ctx.user.id))
     if v is None:

@@ -169,7 +169,7 @@ def test_variante_per_utilizator(client, db):
     db.add(OrganizationMember(organization_id=org.id, user_id=other.id, role=UserRole.accountant))
     db.flush()
     h2 = auth_headers(other)
-    url = f"/organizations/{org.id}/report-variants"
+    url = f"/organizations/{org.id}/saved-report-variants"
     body = {"report_code": "osv", "name": "Anual 3 cifre", "params": {"group": "3"}, "is_default": True}
     assert client.put(url, json=body, headers=h).status_code == 200
     body["params"] = {"group": "2"}

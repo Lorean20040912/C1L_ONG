@@ -57,7 +57,7 @@ export function ReportViewer({ code, preset }: { code: string; preset?: Record<s
 
   // variantele utilizatorului; cea implicită se aplică la deschidere dacă raportul nu vine cu setări (decriptare)
   useEffect(() => {
-    api<Variant[]>(`${base}/report-variants?report_code=${code}`)
+    api<Variant[]>(`${base}/saved-report-variants?report_code=${code}`)
       .then((list) => {
         setVariants(list);
         const def0 = list.find((v) => v.is_default);
@@ -99,8 +99,8 @@ export function ReportViewer({ code, preset }: { code: string; preset?: Record<s
     const name = asNew || !current ? window.prompt("Numele variantei de raport:", current?.name ?? "") : current.name;
     if (!name) return;
     run(async () => {
-      const saved = await api<Variant>(`${base}/report-variants`, { method: "PUT", body: { report_code: code, name, params, is_default: current?.is_default && !asNew ? true : false } });
-      setVariants((await api<Variant[]>(`${base}/report-variants?report_code=${code}`)));
+      const saved = await api<Variant>(`${base}/saved-report-variants`, { method: "PUT", body: { report_code: code, name, params, is_default: current?.is_default && !asNew ? true : false } });
+      setVariants((await api<Variant[]>(`${base}/saved-report-variants?report_code=${code}`)));
       setVariantId(saved.id);
       return `Varianta „${name}” a fost salvată`;
     });
@@ -109,15 +109,15 @@ export function ReportViewer({ code, preset }: { code: string; preset?: Record<s
     run(async () => {
       const v = variants.find((x) => x.id === variantId);
       if (!v) return;
-      await api(`${base}/report-variants`, { method: "PUT", body: { report_code: code, name: v.name, params, is_default: true } });
-      setVariants(await api<Variant[]>(`${base}/report-variants?report_code=${code}`));
+      await api(`${base}/saved-report-variants`, { method: "PUT", body: { report_code: code, name: v.name, params, is_default: true } });
+      setVariants(await api<Variant[]>(`${base}/saved-report-variants?report_code=${code}`));
       return "Varianta va fi aplicată la deschiderea raportului";
     });
   const removeVariant = () =>
     run(async () => {
       if (!variantId || !window.confirm("Ștergeți varianta selectată?")) return;
-      await api(`${base}/report-variants/${variantId}`, { method: "DELETE" });
-      setVariants(await api<Variant[]>(`${base}/report-variants?report_code=${code}`));
+      await api(`${base}/saved-report-variants/${variantId}`, { method: "DELETE" });
+      setVariants(await api<Variant[]>(`${base}/saved-report-variants?report_code=${code}`));
       setVariantId("");
     });
 
