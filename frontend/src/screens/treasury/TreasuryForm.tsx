@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../api/client";
+import { api, openFile } from "../../api/client";
 import type { Person } from "../../api/payroll";
 import type { Counterparty } from "../../api/types";
 import type { KindMeta, OpMeta, TreasuryDoc, TreasuryKind, TreasuryLine, TreasuryPostResult } from "../../api/treasury";
@@ -41,6 +41,14 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
   const [accountId, setAccountId] = useState("");
   const [grantId, setGrantId] = useState("");
   const [purpose, setPurpose] = useState("");
+  const [cfItemId, setCfItemId] = useState("");
+  const [cfItems, setCfItems] = useState<{ id: string; code: string; name: string; direction: string; is_active: boolean }[]>([]);
+  const [payeeName, setPayeeName] = useState("");
+  const [payeeIdDoc, setPayeeIdDoc] = useState("");
+  const [bankToId, setBankToId] = useState("");
+  const [amountTo, setAmountTo] = useState("");
+  const [rateTo, setRateTo] = useState("");
+  const [cashCur, setCashCur] = useState("MDL");
   const [basis, setBasis] = useState("");
   const [lines, setLines] = useState<TreasuryLine[]>([emptyLine()]);
   const [version, setVersion] = useState<number | null>(null);
@@ -60,13 +68,18 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
       setOperation((cur) => cur || ops[0]?.code || "");
     }, (e: Error) => setError(e.message));
     api<Person[]>(`/organizations/${orgId}/persons`).then(setPersons, () => setPersons([]));
+    api<typeof cfItems>(`/organizations/${orgId}/cashfin/cash-flow-items`).then(setCfItems, () => setCfItems([]));
   }, [base, kind, orgId]);
 
   const op = meta.find((o) => o.code === operation);
   const wants = (field: string) => isLines ? false : !!op && (op.needs.includes(field) || op.optional.includes(field));
   const needs = (field: string) => !!op && op.needs.includes(field);
   const bank = catalogs.bankAccounts.find((b) => b.id === bankId);
-  const foreign = !!bank && bank.currency !== "MDL";
+  const bankTo = catalogs.bankAccounts.find((b) => b.id === bankToId);
+  const foreignTo = !!bankTo && bankTo.currency !== "MDL";
+  const cashFx = isCash && !wants("bank") && cashCur !== "MDL";
+  const foreign = (!!bank && bank.currency !== "MDL") || cashFx;
+  const flowDir = kind === "bank_receipt" || kind === "cash_receipt" ? "in" : kind === "bank_transfer" ? "" : "out";
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
   const cps = [...catalogs.counterparties, ...extraCp.filter((c) => !catalogs.counterparties.some((x) => x.id === c.id))];
   const touch = () => setDirty(true);
@@ -92,6 +105,13 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
     setGrantId(d.grant_id ?? "");
     setPurpose(d.purpose ?? "");
     setBasis(d.basis ?? "");
+    setCfItemId(d.cash_flow_item_id ?? "");
+    setPayeeName(d.payee_name ?? "");
+    setPayeeIdDoc(d.payee_id_doc ?? "");
+    setBankToId(d.bank_account_to_id ?? "");
+    setAmountTo(d.amount_to ?? "");
+    setRateTo(d.exchange_rate_to ?? "");
+    setCashCur(!d.bank_account_id && d.currency ? d.currency : "MDL");
     setLines(d.lines.length ? d.lines : [emptyLine()]);
     setVersion(d.version);
     setPosted(Boolean(d.is_posted));
@@ -121,7 +141,11 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
       kind, doc_number: docNumber.trim() || null, doc_date: docDate, counterparty_id: counterpartyId || null,
       person_id: personId || null, account_id: accountId || null, grant_id: grantId || null,
       purpose: purpose.trim() || null, basis: basis.trim() || null, bank_account_id: bankId || null, version,
-      exchange_rate: foreign && rate ? rate.replace(",", ".") : null, currency: bank?.currency ?? null,
+      exchange_rate: foreign && rate ? rate.replace(",", ".") : null, currency: bank?.currency ?? (cashFx ? cashCur : null),
+      cash_flow_item_id: cfItemId || null, payee_name: payeeName.trim() || null, payee_id_doc: payeeIdDoc.trim() || null,
+      bank_account_to_id: kind === "bank_transfer" ? bankToId || null : null,
+      amount_to: kind === "bank_transfer" && amountTo ? amountTo.replace(",", ".") : null,
+      exchange_rate_to: kind === "bank_transfer" && foreignTo && rateTo ? rateTo.replace(",", ".") : null,
     };
     if (isLines) {
       const out = lines.map((l, i) => {
@@ -134,7 +158,8 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
     }
     const value = parseAmount(amount);
     if (!value || Number(value) <= 0) throw new Error("Suma trebuie să fie pozitivă, cu cel mult 2 zecimale");
-    if (foreign && !rate) throw new Error(`Contul bancar e în ${bank?.currency}: indicați cursul BNM`);
+    if (foreign && !rate) throw new Error(`Valuta ${bank?.currency ?? cashCur}: indicați cursul BNM`);
+    if (kind === "bank_transfer" && !(Number((amountTo || "").replace(",", ".")) > 0)) throw new Error("Indicați suma de primit în contul de destinație");
     return { ...common, operation, amount: value, lines: [] };
   }
 
@@ -213,6 +238,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
     const title = {
       cash_receipt: "ORDIN DE ÎNCASARE ÎN NUMERAR", cash_payment: "ORDIN DE PLATĂ ÎN NUMERAR", advance_report: "DECONT DE AVANS",
       service_act: "ACT DE PRIMIRE A SERVICIILOR", bank_receipt: "ÎNCASARE PE CONT", bank_payment: "PLATĂ DIN CONT",
+      bank_transfer: "TRANSFER / CONVERSIE ÎNTRE CONTURI PROPRII",
     }[kind];
     const ok = printDocument({
       title, organization: org, fields,
@@ -263,6 +289,11 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
         <button className="b" onClick={onDtKt} disabled={busy || !editable}>
           Dt/Kt
         </button>
+        {documentId && (
+          <button className="b" disabled={busy} onClick={() => openFile(`/organizations/${orgId}/cashfin/print/${documentId}`).catch((e: Error) => setError(e.message))}>
+            Formular (server)
+          </button>
+        )}
         <button className="b" onClick={onPrint} disabled={busy}>
           Tipărire
         </button>
@@ -315,6 +346,54 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
             </select>
             <label htmlFor={id("rate")}>Curs BNM</label>
             <input id={id("rate")} className="num" value={rate} disabled={ro || !foreign} placeholder={foreign ? "obligatoriu" : "—"} onChange={(e) => (touch(), setRate(e.target.value))} />
+          </>
+        )}
+
+        {wants("bank_to") && (
+          <>
+            <label htmlFor={id("bankto")}>Cont bancar de destinație *</label>
+            <select id={id("bankto")} value={bankToId} disabled={ro} onChange={(e) => (touch(), setBankToId(e.target.value))}>
+              <option value="">— alegeți —</option>
+              {catalogs.bankAccounts.filter((b) => b.id !== bankId).map((b) => (
+                <option key={b.id} value={b.id}>{b.bank_name ?? "Bancă"} {b.iban} ({b.currency})</option>
+              ))}
+            </select>
+            <label htmlFor={id("amtto")}>Suma de primit{bankTo ? ` (${bankTo.currency})` : ""}</label>
+            <input id={id("amtto")} className="num" inputMode="decimal" value={amountTo} disabled={ro} onChange={(e) => (touch(), setAmountTo(e.target.value))} />
+            <label htmlFor={id("rateto")}>Curs BNM destinație</label>
+            <input id={id("rateto")} className="num" value={rateTo} disabled={ro || !foreignTo} placeholder={foreignTo ? "obligatoriu" : "—"} onChange={(e) => (touch(), setRateTo(e.target.value))} />
+          </>
+        )}
+
+        {isCash && !wants("bank") && (
+          <>
+            <label htmlFor={id("cashcur")}>Valuta casei</label>
+            <select id={id("cashcur")} value={cashCur} disabled={ro} onChange={(e) => (touch(), setCashCur(e.target.value))}>
+              {["MDL", "EUR", "USD", "RON", "UAH", "RUB", "GBP"].map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <label htmlFor={id("cashrate")}>Curs BNM</label>
+            <input id={id("cashrate")} className="num" value={rate} disabled={ro || !cashFx} placeholder={cashFx ? "obligatoriu" : "—"} onChange={(e) => (touch(), setRate(e.target.value))} />
+          </>
+        )}
+
+        {isCash && (
+          <>
+            <label htmlFor={id("payee")}>{kind === "cash_receipt" ? "Primit de la" : "Se eliberează către"}</label>
+            <input id={id("payee")} value={payeeName} disabled={ro} onChange={(e) => (touch(), setPayeeName(e.target.value))} />
+            <label htmlFor={id("payeeid")}>Act de identitate</label>
+            <input id={id("payeeid")} value={payeeIdDoc} disabled={ro} onChange={(e) => (touch(), setPayeeIdDoc(e.target.value))} />
+          </>
+        )}
+
+        {!isLines && (
+          <>
+            <label htmlFor={id("cfi")}>Articol de mișcare</label>
+            <select id={id("cfi")} value={cfItemId} disabled={ro} onChange={(e) => (touch(), setCfItemId(e.target.value))}>
+              <option value="">— fără —</option>
+              {cfItems.filter((i) => i.is_active && (!flowDir || i.direction === "both" || i.direction === flowDir)).map((i) => (
+                <option key={i.id} value={i.id}>{i.code} {i.name}</option>
+              ))}
+            </select>
           </>
         )}
 

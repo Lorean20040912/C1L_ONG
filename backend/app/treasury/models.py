@@ -28,6 +28,12 @@ class TreasuryDoc(Base):
     exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     purpose: Mapped[str | None] = mapped_column(String)
     basis: Mapped[str | None] = mapped_column(String)
+    cash_flow_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cash_flow_items.id"))
+    bank_account_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bank_accounts.id"))  # transfer / conversie
+    amount_to: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    exchange_rate_to: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    payee_name: Mapped[str | None] = mapped_column(String)  # „Primit de la” / „Se eliberează”
+    payee_id_doc: Mapped[str | None] = mapped_column(String)  # act de identitate
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
     lines: Mapped[list["TreasuryDocLine"]] = relationship(

@@ -68,6 +68,16 @@ export type TabKind =
   | "bank-profiles"
   | "scans"
   | "bank-receipts"
+  | "currencies"
+  | "cash-flow-items"
+  | "cash-book"
+  | "money-register"
+  | "bank-statement"
+  | "advances-outstanding"
+  | "money-docs"
+  | "fiscal-registers"
+  | "cash-flow-report"
+  | "bank-transfers"
   | "bank-payments"
   | "cash-receipts"
   | "cash-payments"
@@ -194,6 +204,16 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Profiluri bănci": "bank-profiles",
   "Documente scanate (AI)": "scans",
   "Încasări pe cont": "bank-receipts",
+  Valute: "currencies",
+  "Articole de mișcare": "cash-flow-items",
+  "Registru de casă": "cash-book",
+  "Registrul documentelor bănești": "money-register",
+  "Extras de cont": "bank-statement",
+  "Avansuri nejustificate": "advances-outstanding",
+  "Documente bănești (bonuri, timbre)": "money-docs",
+  "Registratoare fiscale (Z)": "fiscal-registers",
+  "Mișcarea mijloacelor pe articole": "cash-flow-report",
+  "Transferuri și conversii": "bank-transfers",
   "Plăți din cont": "bank-payments",
   "Încasări numerar": "cash-receipts",
   "Plăți numerar": "cash-payments",

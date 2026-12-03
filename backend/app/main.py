@@ -13,6 +13,8 @@ from app.auth.members_router import router as members_router
 from app.auth.router import router as auth_router
 from app.auth.security_router import router as security_router
 from app.bank.router import router as bank_router
+from app.cashfin.router import router as cashfin_router
+from app.cashfin.moneydocs import router as moneydocs_router
 from app.catalogs.router import router as catalogs_router
 from app.core.config import get_settings
 from app.core.db import assert_rls_role, get_db
@@ -119,6 +121,8 @@ app.include_router(sales_router)
 app.include_router(sales_reports_router)
 app.include_router(accounting_check_router)
 app.include_router(treasury_router)
+app.include_router(cashfin_router)
+app.include_router(moneydocs_router)
 app.include_router(treasury_reports_router)
 app.include_router(treasury_settlements_router)
 app.include_router(scans_router)

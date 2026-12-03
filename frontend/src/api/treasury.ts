@@ -1,6 +1,6 @@
 // Tipurile documentelor de bancă și casă, decontului de avans, actelor de servicii și ale rapoartelor de achiziții.
 
-export type TreasuryKind = "bank_receipt" | "bank_payment" | "cash_receipt" | "cash_payment" | "advance_report" | "service_act";
+export type TreasuryKind = "bank_receipt" | "bank_payment" | "cash_receipt" | "cash_payment" | "advance_report" | "service_act" | "bank_transfer";
 
 export interface TreasuryLine {
   description: string;
@@ -34,6 +34,12 @@ export interface TreasuryDoc {
   basis: string | null;
   is_posted: boolean | null;
   version: number | null;
+  cash_flow_item_id: string | null;
+  bank_account_to_id: string | null;
+  amount_to: string | null;
+  exchange_rate_to: string | null;
+  payee_name: string | null;
+  payee_id_doc: string | null;
   lines: TreasuryLine[];
 }
 

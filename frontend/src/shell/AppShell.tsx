@@ -70,6 +70,7 @@ import { AccountingCheck } from "../screens/fix8/AccountingCheck";
 import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
 import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
 import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
+import { AdvancesScreen, BankStatementScreen, CashBookScreen, CashFlowItemsScreen, CashFlowReportScreen, CurrenciesScreen, FiscalRegistersScreen, MoneyDocsScreen, MoneyRegisterScreen } from "../screens/cashfin/CashFinScreens";
 import { TreasuryList } from "../screens/treasury/TreasuryList";
 import { TreasuryForm } from "../screens/treasury/TreasuryForm";
 import { SupplierDebts } from "../screens/treasury/SupplierDebts";
@@ -436,6 +437,26 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <TreasuryList kind="cash_payment" />;
     case "advance-reports":
       return <TreasuryList kind="advance_report" />;
+    case "bank-transfers":
+      return <TreasuryList kind="bank_transfer" />;
+    case "currencies":
+      return <CurrenciesScreen />;
+    case "cash-flow-items":
+      return <CashFlowItemsScreen />;
+    case "cash-book":
+      return <CashBookScreen />;
+    case "money-register":
+      return <MoneyRegisterScreen />;
+    case "bank-statement":
+      return <BankStatementScreen />;
+    case "advances-outstanding":
+      return <AdvancesScreen />;
+    case "money-docs":
+      return <MoneyDocsScreen />;
+    case "fiscal-registers":
+      return <FiscalRegistersScreen />;
+    case "cash-flow-report":
+      return <CashFlowReportScreen />;
     case "service-acts":
       return <TreasuryList kind="service_act" />;
     case "treasury-doc":
