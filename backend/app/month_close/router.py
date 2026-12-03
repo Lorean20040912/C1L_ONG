@@ -272,7 +272,10 @@ def update_fixed_asset(
 
 # ───────────── ceilalți pași (venituri, verificări) ─────────────
 
-GENERIC_STEPS = ("payroll", "grant_allocation", "fx_difference", "special_purpose_income", "account_closing", "checks")
+GENERIC_STEPS = (
+    "payroll", "grant_allocation", "fx_difference", "special_purpose_income", "account_closing", "checks",
+    "omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup",
+)
 
 
 class StepRowOut(BaseModel):

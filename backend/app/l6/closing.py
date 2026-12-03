@@ -139,7 +139,8 @@ def year_plan(db: Session, organization_id: uuid.UUID, year: int) -> tuple[dict,
             errors.append(f"Contul {code} nu este închis la 31.12.{year} (rulaj Dt {d}, Kt {c}): rulați „Închiderea conturilor” în decembrie")
     unposted = db.scalar(select(func.count()).select_from(Document).where(
         Document.organization_id == organization_id, Document.doc_date.between(date(year, 1, 1), end),
-        Document.is_posted.is_not(True), Document.deletion_mark.is_not(True)))  # fmt: skip
+        Document.is_posted.is_not(True), Document.deletion_mark.is_not(True),
+        Document.doc_number.not_like("ÎL-%")))  # documentele pașilor fără înregistrări nu sunt „uitate”
     if unposted:
         errors.append(f"Există {unposted} documente neînregistrate în anul {year}")
     d, c = _net(db, organization_id, "336", None, end, None)
