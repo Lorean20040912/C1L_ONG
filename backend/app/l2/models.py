@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -109,4 +109,4 @@ class L2DocumentLine(Base):
     doc: Mapped[L2Document] = relationship(back_populates="lines")
 
 
-__all__ = ["CounterpartyAgreement", "CounterpartyBankAccount", "L2Document", "L2DocumentLine", "L2Settings", "UniqueConstraint"]
+__all__ = ["CounterpartyAgreement", "CounterpartyBankAccount", "L2Document", "L2DocumentLine", "L2Settings"]
