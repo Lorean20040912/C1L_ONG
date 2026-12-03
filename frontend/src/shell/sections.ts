@@ -144,8 +144,11 @@ export const SECTIONS: Section[] = [
     icon: "⚙",
     title: "Administrare",
     groups: {
+      Organizație: ["Informații despre organizație", "Parametri de contabilizare", "Solduri inițiale", "Directoare"],
       Contabilitate: ["Politica contabilă", "Reguli de înregistrare", "Perioade închise", "Conturi bancare"],
-      Utilizatori: ["Utilizatori și drepturi"],
+      Utilizatori: ["Utilizatori și drepturi", "Drepturi pe roluri", "Setări personale", "Utilizatori activi", "Blocarea activității"],
+      Service: ["Service și administrare", "Ștergerea obiectelor marcate", "Căutarea duplicatelor", "Data interzicerii modificării", "Copie de rezervă și restabilire", "Verificarea integrității", "Sarcini de fundal", "Convoluția bazei"],
+      Tipar: ["Machete de tipar", "Variante de rapoarte", "Setări de sincronizare"],
       Securitate: ["Securitatea contului", "Jurnal de audit"],
       Sarcini: ["Sarcini și termene"],
       Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate", "Genuri de activitate", "Setări verificări"],

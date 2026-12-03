@@ -5,6 +5,15 @@ import { onDocumentsChanged } from "../lib/events";
 import { day, money } from "../lib/format";
 import { newId, useShell } from "../shell/tabs";
 import { StatusIcon } from "./StatusIcon";
+import { ColumnChooser } from "./l8/ColumnChooser";
+import { useColumnPrefs, type ColumnDef } from "./l8/useColumnPrefs";
+
+const COLUMNS: ColumnDef[] = [
+  { key: "number", label: "Număr" },
+  { key: "date", label: "Data" },
+  { key: "counterparty", label: "Contrapartidă" },
+  { key: "amount", label: "Suma, lei" },
+];
 
 export function InvoiceList() {
   const { orgId, openTab } = useShell();
@@ -12,6 +21,7 @@ export function InvoiceList() {
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const cols = useColumnPrefs(orgId, "invoice-list", COLUMNS);
 
   const load = useCallback(() => {
     setError(null);
@@ -65,7 +75,8 @@ export function InvoiceList() {
           Actualizează
         </button>
         <span className="sp" />
-        <input className="b" placeholder="Căutare" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Căutare în listă" />
+        <ColumnChooser prefs={cols} />
+        <input className="b" placeholder="Filtru" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Căutare în listă" />
       </div>
       {error && <div className="error">{error}</div>}
       {rows === null && !error && <p className="muted">Se încarcă…</p>}
@@ -74,10 +85,11 @@ export function InvoiceList() {
           <thead>
             <tr>
               <th style={{ width: 24 }} />
-              <th>Număr</th>
-              <th>Data</th>
-              <th>Contrapartidă</th>
-              <th className="num">Suma, lei</th>
+              {cols.visible.map((c) => (
+                <th key={c.key} className={c.key === "amount" ? "num" : undefined}>
+                  {c.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -93,15 +105,24 @@ export function InvoiceList() {
                 <td>
                   <StatusIcon posted={r.is_posted} deleted={r.deletion_mark} />
                 </td>
-                <td>{[r.series, r.doc_number].filter(Boolean).join(" ")}</td>
-                <td>{day(r.doc_date)}</td>
-                <td>{r.counterparty_name}</td>
-                <td className="num">{money(r.total_amount)}</td>
+                {cols.visible.map((c) =>
+                  c.key === "number" ? (
+                    <td key={c.key}>{[r.series, r.doc_number].filter(Boolean).join(" ")}</td>
+                  ) : c.key === "date" ? (
+                    <td key={c.key}>{day(r.doc_date)}</td>
+                  ) : c.key === "counterparty" ? (
+                    <td key={c.key}>{r.counterparty_name}</td>
+                  ) : (
+                    <td key={c.key} className="num">
+                      {money(r.total_amount)}
+                    </td>
+                  ),
+                )}
               </tr>
             ))}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={cols.visible.length + 1} className="muted">
                   Nu sunt facturi. Apăsați „Creare” sau Insert.
                 </td>
               </tr>

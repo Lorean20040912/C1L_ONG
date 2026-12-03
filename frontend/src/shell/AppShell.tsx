@@ -5,6 +5,14 @@ import { ROLE_LABELS, type OrganizationBrief, type Workspace } from "../api/type
 import { useAuth } from "../auth/AuthContext";
 import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
+import { ChartScreen } from "../screens/l8/ChartScreen";
+import { DirectoriesScreen, PrintTemplatesScreen, ReportVariantsScreen, SyncSettingsScreen } from "../screens/l8/ConfigScreens";
+import { GlobalSearch } from "../screens/l8/GlobalSearch";
+import { OpeningBalancesScreen } from "../screens/l8/OpeningBalancesScreen";
+import { OrganizationInfoScreen } from "../screens/l8/OrganizationInfoScreen";
+import { PersonalSettingsScreen } from "../screens/l8/PersonalSettingsScreen";
+import { RightsScreen } from "../screens/l8/RightsScreen";
+import { ServiceScreen } from "../screens/l8/ServiceScreen";
 import { AssistantScreen } from "../screens/AssistantScreen";
 import { SimpleJournal } from "../screens/SimpleJournal";
 import { AccountsScreen } from "../screens/admin/AccountsScreen";
@@ -130,6 +138,8 @@ export function AppShell() {
   // i s-a schimbat id-ul (document nou salvat), înainte de următoarea randare
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const closeTab = useCallback((id: string, options?: { force?: boolean }) => {
     const current = tabsRef.current;
@@ -168,6 +178,31 @@ export function AppShell() {
     return () => document.removeEventListener("keydown", onKey);
   }, [active, tabs, closeTab]);
 
+  // utilizatori activi (service): bătaie de inimă la fiecare minut, cu ecranul curent; sesiunea încheiată de administrator ieșe din cont
+  useEffect(() => {
+    let key = "";
+    try {
+      key = sessionStorage.getItem("contahub.session") ?? "";
+      if (!key) {
+        key = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).replace(/-/g, "");
+        sessionStorage.setItem("contahub.session", key);
+      }
+    } catch {
+      key = String(Date.now()) + "00000000";
+    }
+    const beat = () =>
+      api<{ terminated: boolean }>(`/organizations/${orgId}/service/heartbeat`, {
+        method: "POST",
+        body: { session_key: key.padEnd(8, "0").slice(0, 64), screen: tabsRef.current.find((t) => t.id === activeRef.current)?.title ?? null },
+      })
+        .then((r) => r.terminated && logout())
+        .catch(() => undefined);
+    beat();
+    const t = setInterval(beat, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId]);
+
   const shell: ShellApi = useMemo(
     () => ({ orgId, role: org?.role, openTab, closeTab, updateTab }),
     [orgId, org?.role, openTab, closeTab, updateTab],
@@ -192,9 +227,7 @@ export function AppShell() {
               </option>
             ))}
           </select>
-          <div className="search">
-            <input placeholder="Căutare (Ctrl+F)" aria-label="Căutare" />
-          </div>
+          <GlobalSearch />
           <span className="user" title={user?.email}>
             {user?.full_name}
             {org ? ` · ${ROLE_LABELS[org.role]}` : ""}
@@ -347,6 +380,26 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <CostItemsScreen />;
     case "features":
       return <FeaturesScreen />;
+    case "org-info":
+      return <OrganizationInfoScreen initialTab={p.section} />;
+    case "chart":
+      return <ChartScreen />;
+    case "opening-balances":
+      return <OpeningBalancesScreen />;
+    case "personal-settings":
+      return <PersonalSettingsScreen />;
+    case "service":
+      return <ServiceScreen initialTab={p.tab} />;
+    case "rights":
+      return <RightsScreen />;
+    case "directories":
+      return <DirectoriesScreen />;
+    case "print-templates":
+      return <PrintTemplatesScreen />;
+    case "report-variants":
+      return <ReportVariantsScreen />;
+    case "sync-settings":
+      return <SyncSettingsScreen />;
     case "activity-kinds":
       return <ActivityKindsScreen />;
     case "assistant":
