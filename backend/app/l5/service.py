@@ -85,6 +85,8 @@ def _check_months_open(db: Session, org: uuid.UUID, start: date, end: date) -> N
 
 
 def check_param(db: Session, org: uuid.UUID, p: AccountingParam) -> None:
+    p.method = p.method or "accrual"
+    p.ref_key = p.ref_key or ""
     if p.scope not in PARAM_SCOPES:
         raise PostingError("Aplicarea: tip de calcul, angajat, subdiviziune sau organizație")
     if p.scope == "organization":
@@ -429,6 +431,9 @@ def garnishment_amount(g: Garnishment, net_available: Decimal) -> Decimal:
 
 
 def check_garnishment(db: Session, org: uuid.UUID, g: Garnishment) -> None:
+    g.kind = g.kind or "debt"
+    g.max_percent = g.max_percent if g.max_percent is not None else Decimal(50)
+    g.withheld = g.withheld if g.withheld is not None else Decimal(0)
     _person(db, org, g.person_id)
     if g.method not in ("percent", "fixed"):
         raise PostingError("Metoda reținerii: procent sau sumă fixă")
@@ -444,6 +449,7 @@ def check_garnishment(db: Session, org: uuid.UUID, g: Garnishment) -> None:
 
 
 def check_salary_project(db: Session, org: uuid.UUID, p: SalaryProject) -> None:
+    p.file_format = p.file_format or "csv"
     bank = db.get(BankAccount, p.bank_account_id)
     if bank is None or bank.organization_id != org:
         raise PostingError("Contul bancar nu aparține organizației")

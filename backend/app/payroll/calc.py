@@ -467,6 +467,11 @@ class ContractCalc:
     parts: list[FundingPart] = field(default_factory=list)
     error: str | None = None
     sick_benefit: Decimal = Decimal(0)  # plătită de CNAS: doar se raportează (IPC21 c10), nu intră în brut
+    # parametri de contabilizare L5 (9.2): contul de cheltuială ales, articolul de cheltuieli, linia bugetară
+    expense_account_id: uuid.UUID | None = None
+    cost_item_id: uuid.UUID | None = None
+    param_budget_line_id: uuid.UUID | None = None
+    param_line_grant_id: uuid.UUID | None = None
 
 
 def calculate_contract(
@@ -595,7 +600,26 @@ def calculate_contract(
         sick_benefit=sick_benefit,
     )
     _split_funding(db, calc, start, end)
+    _apply_accounting_params(db, calc, end)
     return calc
+
+
+def _apply_accounting_params(db: Session, calc: ContractCalc, on_date: date) -> None:
+    """L5 9.2: contul de cheltuială / articolul / linia bugetară din „Parametrii de contabilizare a salariului”."""
+    from app.l5.service import resolve_param
+    from app.l6.service import account_by_code
+
+    org = calc.person.organization_id
+    param = resolve_param(db, org, on_date, income_code=calc.income_code, person_id=calc.person.id,
+                          department_id=calc.contract.department_id)
+    if param is None:
+        return
+    calc.expense_account_id = account_by_code(db, org, param.expense_account).id
+    calc.cost_item_id = param.cost_item_id
+    calc.param_budget_line_id = param.budget_line_id
+    if param.budget_line_id:
+        calc.param_line_grant_id = db.scalar(select(BudgetLine.grant_id).where(BudgetLine.id == param.budget_line_id))
+    calc.details["accounting_param"] = {"account": param.expense_account, "scope": param.scope, "valid_from": param.valid_from.isoformat()}
 
 
 def _nko_line(db: Session, calc: "ContractCalc", on_date: date) -> uuid.UUID | None:
@@ -695,13 +719,20 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
         funding = funding_of(part.grant)
         a = part.amounts
 
-        def op(operation: str, amount: Decimal, analytics: list, what: str, part=part, funding=funding):
+        line_id = part.budget_line_id
+        if line_id is None and calc.param_budget_line_id is not None:
+            line_id = calc.param_budget_line_id if calc.param_line_grant_id == part.grant.id else None
+
+        def op(operation: str, amount: Decimal, analytics: list, what: str, part=part, funding=funding, line_id=line_id):
+            expense = operation in ("salary_expense", "employer_contribution")
             return OperationInput(
                 operation=operation,
                 amount=amount,
                 attributes={"funding": funding, "income_code": calc.income_code},
                 grant_id=part.grant.id,
-                budget_line_id=part.budget_line_id,
+                budget_line_id=line_id,
+                cost_item_id=calc.cost_item_id if expense else None,
+                debit_account_id=calc.expense_account_id if expense else None,
                 description=f"{what}: {label}",
                 analytics=list(analytics),
             )

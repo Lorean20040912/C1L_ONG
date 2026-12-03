@@ -28,7 +28,7 @@ class AccountingParam(Base):
     ref_key: Mapped[str] = mapped_column(String, server_default=text("''"))
     valid_from: Mapped[date] = mapped_column(Date)
     expense_account: Mapped[str] = mapped_column(String)  # cod cont (ex. 713, 716, 7161)
-    method: Mapped[str] = mapped_column(String, server_default=text("'accrual'"))  # accrual (la calcul) / cash (la plată)
+    method: Mapped[str] = mapped_column(String, default="accrual", server_default=text("'accrual'"))  # accrual (la calcul) / cash (la plată)
     cost_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cost_items.id"))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
     note: Mapped[str | None] = mapped_column(String)
@@ -110,17 +110,17 @@ class Garnishment(Base):
     person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("persons.id"))
     number: Mapped[str | None] = mapped_column(String)
     issuer: Mapped[str | None] = mapped_column(String)  # executor judecătoresc / instanța
-    kind: Mapped[str] = mapped_column(String, server_default=text("'debt'"))  # alimony / debt / fine
+    kind: Mapped[str] = mapped_column(String, default="debt", server_default=text("'debt'"))  # alimony / debt / fine
     method: Mapped[str] = mapped_column(String)  # percent / fixed
     value: Mapped[Decimal] = mapped_column(Numeric(15, 2))  # % din net sau suma lunară
-    max_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), server_default=text("50"))
+    max_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(50), server_default=text("50"))
     total_limit: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))  # datoria totală de reținut
-    withheld: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    withheld: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal(0), server_default=text("0"))
     valid_from: Mapped[date] = mapped_column(Date)
     valid_to: Mapped[date | None] = mapped_column(Date)
     beneficiary_name: Mapped[str | None] = mapped_column(String)
     beneficiary_iban: Mapped[str | None] = mapped_column(String)
-    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
 class SalaryProject(Base):
@@ -136,8 +136,8 @@ class SalaryProject(Base):
     agreement_number: Mapped[str | None] = mapped_column(String)
     agreement_date: Mapped[date | None] = mapped_column(Date)
     commission_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
-    file_format: Mapped[str] = mapped_column(String, server_default=text("'csv'"))
-    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    file_format: Mapped[str] = mapped_column(String, default="csv", server_default=text("'csv'"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
 class PersonAccount(Base):
@@ -153,7 +153,7 @@ class PersonAccount(Base):
     iban: Mapped[str] = mapped_column(String)
     card_number: Mapped[str | None] = mapped_column(String)
     opened_on: Mapped[date | None] = mapped_column(Date)
-    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
 class PaySheet(Base):
@@ -168,7 +168,7 @@ class PaySheet(Base):
     month: Mapped[int] = mapped_column(Integer)
     number: Mapped[str | None] = mapped_column(String)
     sheet_date: Mapped[date] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String, server_default=text("'draft'"))  # draft / issued / paid / closed
+    status: Mapped[str] = mapped_column(String, default="draft", server_default=text("'draft'"))  # draft / issued / paid / closed
     project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("l5_salary_projects.id"))
     bank_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bank_accounts.id"))
     department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("departments.id"))
@@ -188,7 +188,7 @@ class PaySheetLine(Base):
     garnishment: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
     garnishment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("l5_garnishments.id"))
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))  # de plătit = net − poprire − deja plătit
-    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"))  # pending / paid / deposited
+    status: Mapped[str] = mapped_column(String, default="pending", server_default=text("'pending'"))  # pending / paid / deposited
     iban: Mapped[str | None] = mapped_column(String)
     paid_date: Mapped[date | None] = mapped_column(Date)
     payment_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
