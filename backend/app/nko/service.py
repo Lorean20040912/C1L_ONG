@@ -393,6 +393,13 @@ class DistPlan:
     errors: list[str] = field(default_factory=list)
 
 
+def pool_account(db: Session, organization_id: uuid.UUID, on_date: date) -> Account | None:
+    """Contul costurilor fără proiect: `acc_nko_pool` din politică (implicit 824.2 din 1C)."""
+    policy = policy_in_force(db, organization_id, on_date)
+    code = ((policy.settings or {}).get("acc_nko_pool") if policy else None) or "824.2"
+    return _account_by_code(db, organization_id, code)
+
+
 def _account_by_code(db: Session, organization_id: uuid.UUID, code: str) -> Account | None:
     return db.scalar(select(Account).where(Account.organization_id == organization_id, Account.code == code))
 
@@ -401,9 +408,9 @@ def distribution_pool(
     db: Session, organization_id: uuid.UUID, end: date, cost_item_id: uuid.UUID, exclude: uuid.UUID | None
 ) -> Decimal:
     """Soldul debitor al lui 824.2 pe articolul de cheltuieli (costuri fără proiect), până la sfârșitul lunii."""
-    acc = _account_by_code(db, organization_id, "824.2")
+    acc = pool_account(db, organization_id, end)
     if acc is None:
-        raise PostingError("Contul 824.2 lipsește din planul de conturi")
+        raise PostingError("Contul costurilor fără proiect (824.2) lipsește din planul de conturi; alegeți altul în Setări")
     base = (
         EntryLine.organization_id == organization_id, EntryLine.cost_item_id == cost_item_id, EntryLine.entry_date <= end,
     )  # fmt: skip
@@ -538,7 +545,7 @@ def distribute(
     if plan.errors:
         raise PostingError("; ".join(plan.errors))
     _, end = month_bounds(year, month)
-    acc = _account_by_code(db, organization_id, "824.2")
+    acc = pool_account(db, organization_id, end)
     generated = []
     for row in plan.rows:
         common = dict(amount=row.amount, grant_id=row.grant.id, description=f"Distribuire {row.grant.code} / {row.line.code}")

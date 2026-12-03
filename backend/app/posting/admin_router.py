@@ -46,6 +46,10 @@ class PolicyIn(BaseModel):
         account = value.get("closing_account")
         if account is not None and not (isinstance(account, str) and re.fullmatch(r"33\d*(\.\d+)?", account)):
             raise ValueError("closing_account: cod de cont 33x")
+        for key in ("acc_nko_pool", "acc_nko_debt_fx"):
+            code = value.get(key)
+            if code is not None and not (isinstance(code, str) and re.fullmatch(r"\d{3}(\.\d{1,2}){0,2}", code)):
+                raise ValueError(f"{key}: cod de cont de forma 824.2 sau 234.4.1")
         method = value.get("nko_expense_method")
         if method is not None and method not in ("cash", "accrual"):
             raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")

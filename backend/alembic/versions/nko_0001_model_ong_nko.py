@@ -26,8 +26,8 @@ GRANT = {"required": ["grant"], "activity_type": "special_purpose"}
 RULES = [
     # (tip document, operațiune, condiții, Dt, Kt, analitică)
     ("nko.funding_accrual", "accrual", {"currency_kind": "mdl"}, "234.4", "425", {"required": ["grant"]}),
-    ("nko.funding_accrual", "accrual", {"currency_kind": "fx"}, "234.4.1", "425", {"required": ["grant"]}),
-    ("nko.cost_distribution", "distribution", None, "716", "824.2", {**GRANT, "required": ["grant", "budget_line"]}),
+    ("nko.funding_accrual", "accrual", {"currency_kind": "fx"}, "{nko_debt_fx}", "425", {"required": ["grant"]}),
+    ("nko.cost_distribution", "distribution", None, "716", "{nko_pool}", {**GRANT, "required": ["grant", "budget_line"]}),
     ("nko.cost_distribution", "income_recognition", None, "537", "616", {**GRANT, "budget_line": "drop"}),
     ("nko.closing_537", "close", None, "425", "537", {"required": ["grant"]}),
 ]
