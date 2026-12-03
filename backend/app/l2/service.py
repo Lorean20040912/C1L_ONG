@@ -75,6 +75,7 @@ PREFIX = {
 # documentele cu rânduri negative (ajustări) permit sume < 0
 SIGNED_KINDS = {"intake_adjustment", "sales_adjustment"}
 # documentele care cer contrapartida în antet
+SALES_KINDS = {"multi_service_sale", "sales_adjustment", "commission_sale", "retail_sale", "payment_invoice_out"}
 NEEDS_COUNTERPARTY = set(KINDS) - {"retail_sale", "multi_service_sale", "inventory_act", "power_of_attorney"}
 
 

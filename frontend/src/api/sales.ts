@@ -7,6 +7,7 @@ export interface SalesLine {
   unit_price: string | null;
   amount: string;
   vat_rate: string;
+  vat_regime?: "taxable" | "zero" | "exempt";
   vat_amount?: string;
   total?: string;
   revenue_type: string;
