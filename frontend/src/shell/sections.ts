@@ -106,7 +106,16 @@ export const SECTIONS: Section[] = [
     icon: "Dt",
     title: "Operațiuni",
     groups: {
-      Servicii: ["Închiderea lunii", "Operațiune manuală", "Ajustarea perioadei", "Asistent AI"],
+      Servicii: [
+        "Închiderea lunii",
+        "Închiderea anului",
+        "Operațiune manuală",
+        "Operațiuni manuale și șabloane",
+        "Contabilizarea fiscală TVA",
+        "Casări liniare (OMVSD, anvelope, ANM)",
+        "Ajustarea perioadei",
+        "Asistent AI",
+      ],
       Rapoarte: ["Verificarea contabilității", "Verificări contabile"],
     },
   },

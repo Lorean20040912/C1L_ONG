@@ -58,6 +58,10 @@ export type TabKind =
   | "donor-package"
   | "calc-types"
   | "period-adjustments"
+  | "l6-operations"
+  | "l6-vat"
+  | "l6-writeoff"
+  | "l6-year"
   | "counterparties"
   | "departments"
   | "doc-sources"
@@ -180,6 +184,10 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Pachet pentru donator": "donor-package",
   "Tipuri de calcul": "calc-types",
   "Ajustarea perioadei": "period-adjustments",
+  "Operațiuni manuale și șabloane": "l6-operations",
+  "Contabilizarea fiscală TVA": "l6-vat",
+  "Casări liniare (OMVSD, anvelope, ANM)": "l6-writeoff",
+  "Închiderea anului": "l6-year",
   "Contrapartide": "counterparties",
   "Subdiviziuni": "departments",
   "Surse de documente (Drive / folder)": "doc-sources",
