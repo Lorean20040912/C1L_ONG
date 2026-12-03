@@ -7,12 +7,13 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.efactura.models import EfacturaMessage
+from app.efactura.l2_export import export_l2_sale, is_l2_sale, l2_sale_problems
 from app.efactura.service import (
     STATUSES,
     TRANSITIONS,
@@ -129,29 +130,46 @@ class BatchIn(BaseModel):
     document_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
 
 
-def _export_sales(db: Session, ctx: OrgContext, document_id: uuid.UUID) -> EfacturaMessage:
+def _export_sales(db: Session, ctx: OrgContext, document_id: uuid.UUID) -> list[EfacturaMessage]:
+    """Factura emisă (un mesaj) sau documentul L2 de vânzare (un mesaj pe client)."""
+    if is_l2_sale(db, ctx.organization_id, document_id):
+        return export_l2_sale(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id)
     org = db.get(Organization, ctx.organization_id)
     assert org is not None
-    return export_sales_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id,
-                                supplier_name=org.name, supplier_idno=org.idno, supplier_vat=org.vat_code)  # fmt: skip
+    return [export_sales_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id,
+                                 supplier_name=org.name, supplier_idno=org.idno, supplier_vat=org.vat_code)]  # fmt: skip
 
 
 @router.get("/sales/{document_id}/check")
 def check_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
-    problems = sales_invoice_problems(db, ctx.organization_id, document_id)
+    problems = (l2_sale_problems if is_l2_sale(db, ctx.organization_id, document_id) else sales_invoice_problems)(
+        db, ctx.organization_id, document_id)  # fmt: skip
     return {"ok": not problems, "problems": problems}
 
 
 @router.post("/sales/{document_id}/export", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
 def export_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EfacturaMessage:
-    """XML e-Factura pentru o factură emisă / notă de stornare (se poate regenera cât timp e „draft”)."""
+    """XML e-Factura pentru o factură emisă / notă de stornare (se poate regenera cât timp e „draft”).
+    La prestările multi-contrapartidă vezi `/sales/{id}/export-all` (un XML pe client); aici se întoarce primul."""
     ctx.require(POSTING_ROLES)
     try:
-        msg = _export_sales(db, ctx, document_id)
+        msgs = _export_sales(db, ctx, document_id)
     except EfacturaError as exc:
         raise _fail(db, exc) from None
     db.commit()
-    return msg
+    return msgs[0]
+
+
+@router.post("/sales/{document_id}/export-all", response_model=list[MessageOut], status_code=status.HTTP_201_CREATED)
+def export_sales_all(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[EfacturaMessage]:
+    """Toate mesajele documentului (un XML pe client la prestări către mai multe contrapartide)."""
+    ctx.require(POSTING_ROLES)
+    try:
+        msgs = _export_sales(db, ctx, document_id)
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msgs
 
 
 @router.post("/sales/export-batch")
@@ -162,7 +180,7 @@ def export_sales_batch(body: BatchIn, ctx: OrgContext = Depends(get_org_context)
     errors: dict[str, str] = {}
     for did in body.document_ids:
         try:
-            msgs.append(_export_sales(db, ctx, did))
+            msgs.extend(_export_sales(db, ctx, did))
         except EfacturaError as exc:
             errors[str(did)] = str(exc)
     if errors:
@@ -185,7 +203,7 @@ def outbox(status_filter: str | None = None, ctx: OrgContext = Depends(get_org_c
 
     q = (select(EfacturaMessage, Document, Counterparty)
          .join(Document, Document.id == EfacturaMessage.document_id)
-         .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+         .outerjoin(Counterparty, Counterparty.id == func.coalesce(EfacturaMessage.counterparty_id, Document.counterparty_id))
          .where(EfacturaMessage.organization_id == ctx.organization_id, EfacturaMessage.direction == "sent"))  # fmt: skip
     if status_filter:
         q = q.where(EfacturaMessage.status == status_filter)

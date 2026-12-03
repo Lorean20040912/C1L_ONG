@@ -2,7 +2,7 @@
 
 from tests.test_l2 import Api, L, firm  # noqa: F401  (fixture reutilizat)
 import pytest
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, make_org, make_user
 
 
 @pytest.fixture
@@ -165,3 +165,63 @@ def test_verificare_registru_tva(client, db, api, firm):
     db.flush()
     chk = next(c for c in client.get(url, headers=h).json()["checks"] if c["code"] == "vat_register")
     assert chk["severity"] == "error" and chk["count"] == 1 and "lipsește din registru" in chk["items"][0]["message"]
+
+
+# ───────────── e-Factura emisă pentru documentele L2 ─────────────
+
+
+def test_efactura_prestari_cate_un_xml_pe_client(client, api, firm):
+    h = auth_headers(firm["user"])
+    ef = f"/organizations/{firm['org'].id}/efactura"
+    lines = [L("Training A", "1000.00", vat_rate="20", counterparty_id=str(firm["cli"].id)),
+             L("Cotizație", "500.00", vat_regime="exempt", counterparty_id=str(firm["cli2"].id)),
+             L("Training B", "200.00", vat_rate="20", counterparty_id=str(firm["cli"].id))]
+    r = api.doc("multi_service_sale", lines, cp=None)
+    did = r.json()["document_id"]
+    assert client.get(f"{ef}/sales/{did}/check", headers=h).json()["ok"] is False  # încă neînregistrat
+    assert api.c.post(f"{api.base}/docs/{did}/post", headers=api.h).status_code == 200
+    assert client.get(f"{ef}/sales/{did}/check", headers=h).json()["ok"] is True
+    ms = client.post(f"{ef}/sales/{did}/export-all", headers=h)
+    assert ms.status_code == 201, ms.text
+    assert len(ms.json()) == 2
+    xmls = [client.get(f"{ef}/messages/{m['id']}/xml", headers=h).text for m in ms.json()]
+    a = next(x for x in xmls if "SRL Client" in x)
+    b = next(x for x in xmls if "SA Client 2" in x)
+    assert "PayableAmount>1440.00" in a and "<cbc:InvoiceTypeCode>380" in a  # 1200 × 1,2
+    assert "<cbc:ID>E</cbc:ID>" in b and "Livrare fără drept de deducere" in b and "PayableAmount>500.00" in b
+    # regenerare cât e „draft”; aceleași mesaje (idempotent)
+    assert {m["id"] for m in client.post(f"{ef}/sales/{did}/export-all", headers=h).json()} == {m["id"] for m in ms.json()}
+    out = client.get(f"{ef}/outbox", headers=h).json()
+    assert {o["counterparty"] for o in out} == {"SRL Client", "SA Client 2"}
+    zr = client.post(f"{ef}/sales/export-batch", headers=h, json={"document_ids": [did]})
+    assert zr.status_code == 200 and zr.headers["content-type"] == "application/zip"
+
+
+def test_efactura_ajustare_reducere_381_cu_referinta(client, api, firm):
+    h = auth_headers(firm["user"])
+    ef = f"/organizations/{firm['org'].id}/efactura"
+    base = api.posted("multi_service_sale", [L("x", "1000.00", counterparty_id=str(firm["cli"].id))], cp=None)
+    adj = api.posted("sales_adjustment", [L("Reducere", "-100.00", vat_rate="20")], cp="cli", related_document_id=base)
+    m = client.post(f"{ef}/sales/{adj}/export", headers=h)
+    assert m.status_code == 201, m.text
+    xml = client.get(f"{ef}/messages/{m.json()['id']}/xml", headers=h).text
+    assert "<cbc:InvoiceTypeCode>381" in xml and "BillingReference" in xml
+    assert "LineExtensionAmount currencyID=\"MDL\">100.00" in xml and "PayableAmount>120.00" in xml
+    # majorare → 383; semne mixte → refuzat
+    up = api.posted("sales_adjustment", [L("Majorare", "50.00")], cp="cli", related_document_id=base)
+    xml2 = client.get(f"{ef}/messages/{client.post(f'{ef}/sales/{up}/export', headers=h).json()['id']}/xml", headers=h).text
+    assert "<cbc:InvoiceTypeCode>383" in xml2
+    mixed = api.posted("sales_adjustment", [L("a", "50.00"), L("b", "-20.00")], cp="cli", related_document_id=base)
+    r = client.post(f"{ef}/sales/{mixed}/export", headers=h)
+    assert r.status_code == 422 and "semne diferite" in r.text
+
+
+def test_efactura_l2_izolare_si_rol(client, db, api, firm):
+    h = auth_headers(firm["user"])
+    did = api.posted("multi_service_sale", [L("x", "10.00", counterparty_id=str(firm["cli"].id))], cp=None)
+    other = make_user(db, "alt3@exemplu.md")
+    org2 = make_org(db, other, "Org3")
+    h2 = auth_headers(other)
+    assert client.get(f"/organizations/{org2.id}/efactura/sales/{did}/check", headers=h2).json()["ok"] is False
+    assert client.post(f"/organizations/{org2.id}/efactura/sales/{did}/export-all", headers=h2).status_code == 422
+    assert client.get(f"/organizations/{org2.id}/efactura/outbox", headers=h2).json() == []

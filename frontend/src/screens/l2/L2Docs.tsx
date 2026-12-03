@@ -130,6 +130,12 @@ export function L2Docs({ kind }: { kind: string }) {
       load();
       return andPost && posts ? "Documentul a fost salvat și înregistrat." : "Documentul a fost salvat.";
     });
+  const exportEfactura = (d: Doc) =>
+    run(async () => {
+      const msgs = await api<unknown[]>(`/organizations/${orgId}/efactura/sales/${d.document_id}/export-all`, { method: "POST" });
+      return `${msgs.length} XML e-Factura generate (vezi „e-Factura emise”, câte unul pe client).`;
+    });
+
   const act = (d: Doc, what: "post" | "unpost" | "preview" | "convert-to-invoice" | "generate-adjustments" | "delete") =>
     run(async () => {
       if (what === "delete") {
@@ -348,6 +354,9 @@ export function L2Docs({ kind }: { kind: string }) {
                 {editable && d.is_posted && <button className="b" onClick={() => act(d, "unpost")} disabled={busy}>Anulează înregistrarea</button>}
                 {editable && (kind === "payment_invoice_in" || kind === "payment_invoice_out") && d.status !== "converted" && (
                   <button className="b" onClick={() => act(d, "convert-to-invoice")} disabled={busy}>Convertește în factură</button>
+                )}
+                {editable && d.is_posted && (kind === "multi_service_sale" || kind === "sales_adjustment") && (
+                  <button className="b" onClick={() => exportEfactura(d)} disabled={busy}>XML e-Factura</button>
                 )}
                 {editable && kind === "inventory_act" && <button className="b" onClick={() => act(d, "generate-adjustments")} disabled={busy}>Generează ajustări</button>}
                 {editable && !d.is_posted && d.status !== "converted" && <button className="b" onClick={() => act(d, "delete")} disabled={busy}>Șterge</button>}
