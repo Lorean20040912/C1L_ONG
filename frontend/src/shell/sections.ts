@@ -58,7 +58,10 @@ export const SECTIONS: Section[] = [
     id: "stock",
     icon: "▦",
     title: "Depozit",
-    groups: { Documente: ["Acte de stoc (intrare / casare)", "Distribuirea stocurilor"], Rapoarte: ["Analiza contului", "Verificări contabile"] },
+    groups: {
+      Documente: ["Acte de stoc (intrare / casare)", "Acte de depozit", "OMVSD și transport", "Producție", "Distribuirea stocurilor"],
+      Cataloage: ["Nomenclator și prețuri", "Obiecte în exploatare"],
+      Rapoarte: ["Analiza contului", "Verificări contabile"] },
   },
   {
     id: "fa",

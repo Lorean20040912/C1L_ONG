@@ -43,6 +43,10 @@ def _account(db: Session, organization_id: uuid.UUID, code: str) -> Account:
 def line_account(db: Session, cfg: Config, sdoc: StockDoc, line: StockDocLine, item: StockItem) -> Account:
     """Contul 21x al rândului: cel ales pe rând, apoi cel al materialului, apoi primul cont de bunuri."""
     account_id = line.account_id or item.account_id
+    if not account_id and item.group_id:  # contul grupei de nomenclator (L3)
+        from app.depozit.service import item_stock_account
+
+        account_id = item_stock_account(db, item, cfg.codes("stock_accounts")[0])
     acc = db.get(Account, account_id) if account_id else _account(db, sdoc.organization_id, cfg.codes("stock_accounts")[0])
     if acc is None or acc.organization_id != sdoc.organization_id:
         raise PostingError(f"Rândul {line.position + 1}: contul nu aparține organizației")

@@ -106,6 +106,11 @@ export type TabKind =
   | "monthly-amortization"
   | "control-figures"
   | "stock-docs"
+  | "depozit-docs"
+  | "depozit-omvsd"
+  | "depozit-productie"
+  | "depozit-nomenclator"
+  | "depozit-assets"
   | "verifications"
   | "verification-settings";
 
@@ -253,6 +258,11 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Cartea mare": "general-ledger",
   "Verificarea contabilității": "accounting-check",
   "Acte de stoc (intrare / casare)": "stock-docs",
+  "Acte de depozit": "depozit-docs",
+  "OMVSD și transport": "depozit-omvsd",
+  "Producție": "depozit-productie",
+  "Nomenclator și prețuri": "depozit-nomenclator",
+  "Obiecte în exploatare": "depozit-assets",
   "Verificări contabile": "verifications",
   "Setări verificări": "verification-settings",
   "Toate rapoartele": "reports-hub",

@@ -2,6 +2,7 @@
 
 from app.assistant.models import AiConversation, AiMessage
 from app.activity_kinds.models import ActivityKind
+from app.depozit.models import DepAsset, DepDoc, DepLine, ItemGroup, ItemPrice, PriceType, Settings as DepSettings, Warehouse  # noqa: F401
 from app.stocks.models import StockDoc, StockDocLine, StockItem, VerificationSettings
 from app.audit.models import AuditLog
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
