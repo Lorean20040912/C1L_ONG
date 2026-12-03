@@ -126,6 +126,9 @@ app.include_router(moneydocs_router)
 app.include_router(treasury_reports_router)
 app.include_router(treasury_settlements_router)
 app.include_router(scans_router)
+from app.l2.router import router as l2_router  # noqa: E402
+
+app.include_router(l2_router)
 app.include_router(donor_package_router)
 
 

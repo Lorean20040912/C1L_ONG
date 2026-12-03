@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, UniqueConstraint, text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -61,3 +61,14 @@ class Counterparty(Base):
     address: Mapped[str | None] = mapped_column(String)
     default_budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
     onec_guid: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    # lotul L2: fișa completă a contrapartidei
+    kind: Mapped[str | None] = mapped_column(String, server_default=text("'both'"))  # supplier | customer | both
+    director: Mapped[str | None] = mapped_column(String)
+    accountant: Mapped[str | None] = mapped_column(String)
+    phone: Mapped[str | None] = mapped_column(String)
+    email: Mapped[str | None] = mapped_column(String)
+    is_resident: Mapped[bool | None] = mapped_column(Boolean, server_default=text("true"))
+    country: Mapped[str | None] = mapped_column(String(2))
+    group_name: Mapped[str | None] = mapped_column(String)
+    notes: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool | None] = mapped_column(Boolean, server_default=text("true"))

@@ -252,3 +252,103 @@ def export_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
                 user_id=user_id, new_values={"efactura_id": efactura_id})  # fmt: skip
     db.flush()
     return msg
+
+
+# ───────────────────────── facturi emise (modulul vânzări) ─────────────────────────
+
+
+def sales_invoice_problems(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> list[str]:
+    """Verificările de dinaintea trimiterii către SFS (aceleași pentru export individual și în lot)."""
+    from app.sales.models import SalesInvoice
+    from app.workspaces.models import Organization
+
+    doc = db.scalar(select(Document).where(Document.id == document_id, Document.organization_id == organization_id))
+    inv = db.scalar(select(SalesInvoice).where(SalesInvoice.document_id == document_id)) if doc else None
+    if doc is None or inv is None:
+        return ["Factura emisă nu a fost găsită"]
+    out: list[str] = []
+    if inv.status == "cancelled":
+        out.append("Factura este anulată")
+    if not doc.is_posted:
+        out.append("Factura nu este înregistrată")
+    org = db.get(Organization, organization_id)
+    if org is None or not org.idno:
+        out.append("Organizația nu are IDNO")
+    cp = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
+    if cp is None or not (cp.idno or "").strip():
+        out.append("Clientul nu are IDNO")
+    if any(Decimal(ln.vat_rate or 0) > 0 for ln in inv.lines) and not (org and org.vat_code):
+        out.append("Factura are TVA, dar organizația nu are cod TVA")
+    return out
+
+
+def export_sales_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, document_id: uuid.UUID,
+                         supplier_name: str, supplier_idno: str | None, supplier_vat: str | None = None) -> EfacturaMessage:  # fmt: skip
+    """XML UBL 2.1 al unei facturi emise (sau note de stornare, cod 381), cu TVA pe rând și pe total."""
+    from app.sales.models import SalesInvoice
+
+    problems = sales_invoice_problems(db, organization_id, document_id)
+    if problems:
+        raise EfacturaError("; ".join(problems))
+    doc = db.get(Document, document_id)
+    inv = db.scalar(select(SalesInvoice).where(SalesInvoice.document_id == document_id))
+    assert doc is not None and inv is not None
+    customer = db.get(Counterparty, doc.counterparty_id)
+    assert customer is not None
+    efactura_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"efactura:{organization_id}:{document_id}"))
+    cur = doc.currency or "MDL"
+    root = ET.Element(f"{{{NS['inv']}}}Invoice")
+    _sub(root, "cbc:ID", f"{inv.series}{inv.number}")
+    _sub(root, "cbc:UUID", efactura_id)
+    _sub(root, "cbc:IssueDate", doc.doc_date.isoformat())
+    if inv.due_date:
+        _sub(root, "cbc:DueDate", inv.due_date.isoformat())
+    _sub(root, "cbc:InvoiceTypeCode", "381" if inv.kind == "credit_note" else "380")
+    _sub(root, "cbc:DocumentCurrencyCode", cur)
+    if inv.kind == "credit_note" and inv.storno_of_id:
+        base = db.get(SalesInvoice, inv.storno_of_id)
+        if base is not None:
+            _sub(_sub(_sub(root, "cac:BillingReference"), "cac:InvoiceDocumentReference"), "cbc:ID", f"{base.series}{base.number}")
+    for tag, name, idno, vat in (("cac:AccountingSupplierParty", supplier_name, supplier_idno, supplier_vat),
+                                 ("cac:AccountingCustomerParty", customer.name, customer.idno, customer.vat_code)):  # fmt: skip
+        party = _sub(_sub(root, tag), "cac:Party")
+        if vat:
+            _sub(_sub(party, "cac:PartyTaxScheme"), "cbc:CompanyID", vat)
+        legal = _sub(party, "cac:PartyLegalEntity")
+        _sub(legal, "cbc:RegistrationName", name)
+        if idno:
+            _sub(legal, "cbc:CompanyID", idno)
+    net = tax = Decimal(0)
+    for i, ln in enumerate(inv.lines, start=1):
+        line = _sub(root, "cac:InvoiceLine")
+        _sub(line, "cbc:ID", str(i))
+        if ln.quantity is not None:
+            _sub(line, "cbc:InvoicedQuantity", str(ln.quantity), **({"unitCode": ln.unit} if ln.unit else {}))
+        _sub(line, "cbc:LineExtensionAmount", str(ln.amount), currencyID=cur)
+        item = _sub(line, "cac:Item")
+        _sub(item, "cbc:Name", ln.description)
+        _sub(_sub(item, "cac:ClassifiedTaxCategory"), "cbc:Percent", str(ln.vat_rate))
+        if ln.unit_price is not None:
+            _sub(_sub(line, "cac:Price"), "cbc:PriceAmount", str(ln.unit_price))
+        net += Decimal(ln.amount)
+        tax += Decimal(ln.vat_amount)
+    _sub(_sub(root, "cac:TaxTotal"), "cbc:TaxAmount", str(tax), currencyID=cur)
+    totals = _sub(root, "cac:LegalMonetaryTotal")
+    _sub(totals, "cbc:LineExtensionAmount", str(net))
+    _sub(totals, "cbc:TaxExclusiveAmount", str(net))
+    _sub(totals, "cbc:PayableAmount", str(net + tax))
+    xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+    msg = db.scalar(select(EfacturaMessage).where(EfacturaMessage.organization_id == organization_id,
+                                                  EfacturaMessage.efactura_id == efactura_id))  # fmt: skip
+    if msg is None:
+        msg = EfacturaMessage(organization_id=organization_id, direction="sent", efactura_id=efactura_id, status="draft",
+                              document_id=doc.id)  # fmt: skip
+        db.add(msg)
+    elif msg.status not in (None, "draft", "rejected"):
+        raise EfacturaError("Factura a fost deja trimisă; XML-ul nu se mai regenerează")
+    msg.payload_xml, msg.status = xml, "draft"
+    write_audit(db, action="export_efactura", entity="documents", entity_id=doc.id, organization_id=organization_id,
+                user_id=user_id, new_values={"efactura_id": efactura_id, "kind": inv.kind})  # fmt: skip
+    db.flush()
+    return msg

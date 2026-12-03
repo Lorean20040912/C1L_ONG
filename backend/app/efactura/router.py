@@ -1,6 +1,8 @@
 """e-Factura: import XML → factură primită, export XML al facturii, statutul mesajelor."""
 
+import io
 import uuid
+import zipfile
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -11,7 +13,15 @@ from sqlalchemy.orm import Session
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.efactura.models import EfacturaMessage
-from app.efactura.service import STATUSES, TRANSITIONS, EfacturaError, export_invoice, import_invoice
+from app.efactura.service import (
+    STATUSES,
+    TRANSITIONS,
+    EfacturaError,
+    export_invoice,
+    export_sales_invoice,
+    import_invoice,
+    sales_invoice_problems,
+)
 from app.workspaces.models import Organization
 
 router = APIRouter(prefix="/organizations/{organization_id}/efactura", tags=["e-Factura"])
@@ -110,3 +120,76 @@ def set_status(message_id: uuid.UUID, body: StatusIn, ctx: OrgContext = Depends(
     msg.status, msg.synced_at = body.status, datetime.now()
     db.commit()
     return msg
+
+
+# ───────── facturi emise (vânzări): XML către SFS ─────────
+
+
+class BatchIn(BaseModel):
+    document_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+def _export_sales(db: Session, ctx: OrgContext, document_id: uuid.UUID) -> EfacturaMessage:
+    org = db.get(Organization, ctx.organization_id)
+    assert org is not None
+    return export_sales_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id,
+                                supplier_name=org.name, supplier_idno=org.idno, supplier_vat=org.vat_code)  # fmt: skip
+
+
+@router.get("/sales/{document_id}/check")
+def check_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    problems = sales_invoice_problems(db, ctx.organization_id, document_id)
+    return {"ok": not problems, "problems": problems}
+
+
+@router.post("/sales/{document_id}/export", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
+def export_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EfacturaMessage:
+    """XML e-Factura pentru o factură emisă / notă de stornare (se poate regenera cât timp e „draft”)."""
+    ctx.require(POSTING_ROLES)
+    try:
+        msg = _export_sales(db, ctx, document_id)
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msg
+
+
+@router.post("/sales/export-batch")
+def export_sales_batch(body: BatchIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """ZIP cu XML-urile facturilor emise alese; dacă una nu e gata, nu se exportă nimic (se întoarce lista de probleme)."""
+    ctx.require(POSTING_ROLES)
+    msgs: list[EfacturaMessage] = []
+    errors: dict[str, str] = {}
+    for did in body.document_ids:
+        try:
+            msgs.append(_export_sales(db, ctx, did))
+        except EfacturaError as exc:
+            errors[str(did)] = str(exc)
+    if errors:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(f"{k}: {v}" for k, v in errors.items()))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for m in msgs:
+            z.writestr(f"{m.efactura_id}.xml", m.payload_xml or "")
+    db.commit()
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="e-factura.zip"'})  # fmt: skip
+
+
+@router.get("/outbox")
+def outbox(status_filter: str | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Registrul e-Facturilor emise (trimise) cu numărul, clientul și statutul."""
+    from app.catalogs.models import Counterparty
+    from app.documents.models import Document
+
+    q = (select(EfacturaMessage, Document, Counterparty)
+         .join(Document, Document.id == EfacturaMessage.document_id)
+         .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+         .where(EfacturaMessage.organization_id == ctx.organization_id, EfacturaMessage.direction == "sent"))  # fmt: skip
+    if status_filter:
+        q = q.where(EfacturaMessage.status == status_filter)
+    rows = db.execute(q.order_by(Document.doc_date.desc()).limit(500)).all()
+    return [{"id": m.id, "efactura_id": m.efactura_id, "status": m.status, "document_id": m.document_id,
+             "doc_number": d.doc_number, "doc_date": d.doc_date, "total": d.total_amount,
+             "counterparty": c.name if c else None, "synced_at": m.synced_at} for m, d, c in rows]  # fmt: skip

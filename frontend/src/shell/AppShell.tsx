@@ -58,6 +58,10 @@ import { GrantPurchases } from "../screens/fix6/GrantPurchases";
 import { FundingReceived } from "../screens/fix6/FundingReceived";
 import { DonorPackage } from "../screens/fix6/DonorPackage";
 import { CalcTypes } from "../screens/fix6/CalcTypes";
+import { L2Docs } from "../screens/l2/L2Docs";
+import { Settlements } from "../screens/l2/Settlements";
+import { CounterpartyCard } from "../screens/l2/CounterpartyCard";
+import { EfacturaOutbox } from "../screens/l2/EfacturaOutbox";
 import { PeriodAdjustments } from "../screens/fix6/PeriodAdjustments";
 import { CounterpartiesScreen } from "../screens/fix6/CounterpartiesScreen";
 import { DepartmentsScreen } from "../screens/fix6/DepartmentsScreen";
@@ -405,6 +409,14 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <CalcTypes />;
     case "period-adjustments":
       return <PeriodAdjustments />;
+    case "l2-docs":
+      return <L2Docs key={p.kind} kind={p.kind} />;
+    case "l2-settlements":
+      return <Settlements />;
+    case "l2-counterparty":
+      return <CounterpartyCard />;
+    case "l2-efactura":
+      return <EfacturaOutbox />;
     case "counterparties":
       return <CounterpartiesScreen />;
     case "departments":

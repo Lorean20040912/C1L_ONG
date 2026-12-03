@@ -38,8 +38,9 @@ export const SECTIONS: Section[] = [
     icon: "⬆",
     title: "Vânzări",
     groups: {
-      Documente: ["Facturi emise", "Încasări pe cont", "Încasări numerar"],
+      Documente: ["Facturi emise", "Facturi de plată către cumpărători", "Prestări către mai multe contrapartide", "Ajustarea comercializării", "Vânzări prin comision", "Comerț cu amănuntul", "Încasări pe cont", "Încasări numerar"],
       Rapoarte: ["Sold clienți", "TVA", "Cartea mare"],
+      "e-Factura": ["e-Factura emise"],
     },
   },
   {
@@ -47,7 +48,8 @@ export const SECTIONS: Section[] = [
     icon: "⬇",
     title: "Achiziții",
     groups: {
-      Documente: ["Facturi primite", "Plăți către persoane fizice", "Servicii primite (acte)"],
+      Documente: ["Facturi primite", "Facturi de plată de la furnizori", "Procuri", "Cheltuieli suplimentare", "Mărfuri importate", "Returnări către furnizori", "Ajustarea intrării", "Achiziții prin comision", "Plăți către persoane fizice", "Servicii primite (acte)"],
+      Decontări: ["Decontări cu contrapartide", "Compensarea avansurilor acordate", "Compensarea avansurilor primite", "TVA pe avans primit", "TVA pe avans acordat", "Ajustarea creanței", "Act de verificare a decontărilor", "Act de inventariere a decontărilor"],
       Jurnale: ["Documente scanate (AI)", "Facturi fiscale primite"],
       Rapoarte: ["Datorii față de furnizori", "Achiziții pe granturi"],
     },
@@ -143,7 +145,7 @@ export const SECTIONS: Section[] = [
     id: "cat",
     icon: "☰",
     title: "Cataloage",
-    groups: { Contabilitate: ["Planul de conturi", "Contrapartide", "Subdiviziuni", "Articole de cheltuieli"] },
+    groups: { Contabilitate: ["Planul de conturi", "Contrapartide", "Fișa contrapartidei", "Subdiviziuni", "Articole de cheltuieli"] },
   },
   {
     id: "adm",

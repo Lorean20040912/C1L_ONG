@@ -151,10 +151,20 @@ export async function apiDownload(path: string, fileName: string): Promise<void>
 export const download = apiDownload;
 
 /** Descarcă un fișier (cu jetonul de acces); numele vine din Content-Disposition. */
-export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+export async function downloadFile(
+  path: string,
+  fallbackName: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<void> {
   const send = () => {
     const token = read(ACCESS);
-    return fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(`${BASE}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
   };
   let res = await send();
   if (res.status === 401) {
