@@ -59,6 +59,10 @@ export type TabKind =
   | "calc-types"
   | "period-adjustments"
   | "counterparties"
+  | "l2-docs"
+  | "l2-settlements"
+  | "l2-counterparty"
+  | "l2-efactura"
   | "departments"
   | "doc-sources"
   | "bank-profiles"
@@ -181,6 +185,28 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Tipuri de calcul": "calc-types",
   "Ajustarea perioadei": "period-adjustments",
   "Contrapartide": "counterparties",
+  "Decontări cu contrapartide": "l2-settlements",
+  "Fișa contrapartidei": "l2-counterparty",
+  "e-Factura emise": "l2-efactura",
+  "Compensarea avansurilor acordate": "l2-docs",
+  "Compensarea avansurilor primite": "l2-docs",
+  "TVA pe avans primit": "l2-docs",
+  "TVA pe avans acordat": "l2-docs",
+  "Ajustarea creanței": "l2-docs",
+  "Act de verificare a decontărilor": "l2-docs",
+  "Act de inventariere a decontărilor": "l2-docs",
+  "Facturi de plată de la furnizori": "l2-docs",
+  "Procuri": "l2-docs",
+  "Cheltuieli suplimentare": "l2-docs",
+  "Mărfuri importate": "l2-docs",
+  "Returnări către furnizori": "l2-docs",
+  "Ajustarea intrării": "l2-docs",
+  "Achiziții prin comision": "l2-docs",
+  "Facturi de plată către cumpărători": "l2-docs",
+  "Prestări către mai multe contrapartide": "l2-docs",
+  "Ajustarea comercializării": "l2-docs",
+  "Vânzări prin comision": "l2-docs",
+  "Comerț cu amănuntul": "l2-docs",
   "Subdiviziuni": "departments",
   "Surse de documente (Drive / folder)": "doc-sources",
   "Profiluri bănci": "bank-profiles",
@@ -219,6 +245,25 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
 
 // parametrii cu care se deschide ecranul unei legături (același ecran, secțiuni diferite)
 export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
+  "Compensarea avansurilor acordate": { kind: "advance_offset_given" },
+  "Compensarea avansurilor primite": { kind: "advance_offset_received" },
+  "TVA pe avans primit": { kind: "vat_advance_received" },
+  "TVA pe avans acordat": { kind: "vat_advance_given" },
+  "Ajustarea creanței": { kind: "receivable_adjustment" },
+  "Act de verificare a decontărilor": { kind: "reconciliation_act" },
+  "Act de inventariere a decontărilor": { kind: "inventory_act" },
+  "Facturi de plată de la furnizori": { kind: "payment_invoice_in" },
+  "Procuri": { kind: "power_of_attorney" },
+  "Cheltuieli suplimentare": { kind: "additional_costs" },
+  "Mărfuri importate": { kind: "import_goods" },
+  "Returnări către furnizori": { kind: "supplier_return" },
+  "Ajustarea intrării": { kind: "intake_adjustment" },
+  "Achiziții prin comision": { kind: "commission_purchase" },
+  "Facturi de plată către cumpărători": { kind: "payment_invoice_out" },
+  "Prestări către mai multe contrapartide": { kind: "multi_service_sale" },
+  "Ajustarea comercializării": { kind: "sales_adjustment" },
+  "Vânzări prin comision": { kind: "commission_sale" },
+  "Comerț cu amănuntul": { kind: "retail_sale" },
   Bilanț: { section: "table2" },
   "Cont de profit și pierdere": { section: "table3" },
 };
