@@ -75,6 +75,9 @@ app.include_router(activity_kinds_router)
 from app.stocks.router import router as stocks_router  # noqa: E402
 
 app.include_router(stocks_router)
+from app.depozit.router import router as depozit_router  # noqa: E402
+
+app.include_router(depozit_router)
 from app.verifications.router import router as verifications_router  # noqa: E402
 
 app.include_router(verifications_router)

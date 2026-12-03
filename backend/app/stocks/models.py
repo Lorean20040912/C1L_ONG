@@ -24,6 +24,15 @@ class StockItem(Base):
     unit: Mapped[str] = mapped_column(String, server_default=text("'buc'"))
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))  # contul 21x implicit
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # nomenclatorul extins (lotul L3, 6.1.1)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("dep_item_groups.id"))
+    item_kind: Mapped[str] = mapped_column(String, server_default=text("'material'"))
+    barcode: Mapped[str | None] = mapped_column(String)
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    expense_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    income_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    min_stock: Mapped[Decimal | None] = mapped_column(Numeric(15, 3))
+    description: Mapped[str | None] = mapped_column(String)
 
 
 class StockDoc(Base):
