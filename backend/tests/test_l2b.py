@@ -148,3 +148,20 @@ def test_registru_tva_factura_manuala_are_prioritate(client, db, api, firm):
     if man.status_code == 201:  # schema acceptă source_document_id
         assert api.c.post(f"{api.base}/docs/{r}/post", headers=api.h).status_code == 200
         assert [x.number for x in _reg(db, uuid.UUID(r))] == ["M1"]
+
+
+def test_verificare_registru_tva(client, db, api, firm):
+    import uuid
+    h = auth_headers(firm["user"])
+    url = f"/organizations/{firm['org'].id}/verifications?date_from=2026-11-01&date_to=2026-11-30"
+    did = api.posted("retail_sale", [L("Ziua", "1200.00", vat_rate="20")], cp=None)
+    rep = client.get(url, headers=h)
+    assert rep.status_code == 200, rep.text
+    chk = next(c for c in rep.json()["checks"] if c["code"] == "vat_register")
+    assert chk["severity"] == "ok"
+    # registrul „ruinat” (ex. rând anulat manual) → regula îl semnalează
+    for r in _reg(db, uuid.UUID(did)):
+        r.status = "cancelled"
+    db.flush()
+    chk = next(c for c in client.get(url, headers=h).json()["checks"] if c["code"] == "vat_register")
+    assert chk["severity"] == "error" and chk["count"] == 1 and "lipsește din registru" in chk["items"][0]["message"]

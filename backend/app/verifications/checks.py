@@ -381,8 +381,49 @@ def check_cash_and_bank(ctx: Ctx) -> Check:
                   "error", items)  # fmt: skip
 
 
+# ───────────────────────── 9. registrul TVA vs. contul TVA (L2b) ─────────────────────────
+
+
+def check_vat_register(ctx: Ctx) -> Check:
+    """Documentele de vânzări / L2 înregistrate: TVA din contul 534.4 trebuie să coincidă cu TVA din registrul TVA
+    (altfel declarația TVA omite documentul sau îl numără greșit)."""
+    from app.l2.models import L2Document
+    from app.l2.service import get_settings
+    from app.l6.models import VatInvoice
+    from app.sales.models import SalesInvoice
+
+    vat_codes = {get_settings(ctx.db, ctx.org)["vat_output"], get_settings(ctx.db, ctx.org)["vat_input"]}
+    vat_ids = set(account_ids(ctx.db, ctx.org, list(vat_codes)))
+    if not vat_ids:
+        return _check("vat_register", "Registrul TVA = contul TVA", "Documentele cu TVA apar în registrul TVA cu aceeași sumă.", "warning", [])
+    docs = list(ctx.db.scalars(
+        select(Document).where(
+            Document.organization_id == ctx.org, Document.is_posted.is_(True), Document.doc_date.between(ctx.date_from, ctx.date_to),
+            Document.id.in_(select(SalesInvoice.document_id).where(SalesInvoice.organization_id == ctx.org)
+                            .union(select(L2Document.document_id).where(L2Document.organization_id == ctx.org))))))  # fmt: skip
+    items = []
+    for d in docs:
+        ledger = ZERO
+        for e in ctx.db.scalars(select(EntryLine).where(EntryLine.document_id == d.id)):
+            if e.credit_account_id in vat_ids:
+                ledger += Decimal(e.amount)
+            if e.debit_account_id in vat_ids:
+                ledger -= Decimal(e.amount)
+        register = ZERO
+        for r in ctx.db.scalars(select(VatInvoice).where(VatInvoice.source_document_id == d.id, VatInvoice.status == "posted")):
+            sign = -1 if r.kind == "advance_applied" else 1
+            register += (1 if r.direction == "issued" else -1) * sign * Decimal(r.vat_amount)
+        if abs(ledger - register) > ctx.cfg.tolerance:
+            items.append(ctx.item(f"TVA în contul TVA = {ledger}, în registrul TVA = {register}"
+                                  + (" (documentul lipsește din registru)" if register == 0 else ""),
+                                  document_id=d.id, amount=ledger - register, entry_date=d.doc_date))  # fmt: skip
+    return _check("vat_register", "Registrul TVA = contul TVA",
+                  "Documentele de vânzări / achiziții cu TVA trebuie să apară în registrul TVA cu aceeași sumă; altfel declarația TVA e greșită.",
+                  "error", items)  # fmt: skip
+
+
 def run_all(db: Session, org: uuid.UUID, cfg: Config, date_from: date, date_to: date) -> Report:
     ctx = Ctx(db, org, cfg, date_from, date_to)
     checks = [check_stock_account(ctx), check_fixed_asset_threshold(ctx), check_stock_without_act(ctx), check_old_receivables(ctx),
-              check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx), check_cash_and_bank(ctx)]  # fmt: skip
+              check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx), check_cash_and_bank(ctx), check_vat_register(ctx)]  # fmt: skip
     return Report(date_from=date_from, date_to=date_to, ok=all(c.severity in ("ok", "info") for c in checks), checks=checks)
