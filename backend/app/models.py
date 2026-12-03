@@ -21,6 +21,14 @@ from app.nko.models import (  # noqa: F401
 )
 from app.l2.models import CounterpartyAgreement, CounterpartyBankAccount, L2Document, L2DocumentLine, L2Settings  # noqa: F401
 from app.ffx.models import FfxDocument, FfxDocumentLine, Funder  # noqa: F401
+from app.l6.models import (  # noqa: F401
+    ManualOperation,
+    OperationTemplate,
+    VatInvoice,
+    VatSettlement,
+    WriteoffItem,
+    YearCloseRun,
+)
 from app.grants.models import Allocation, BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor, GrantTranche
 from app.month_close.models import MonthCloseRun
 from app.efactura.models import EfacturaMessage

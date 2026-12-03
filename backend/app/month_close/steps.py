@@ -153,7 +153,7 @@ def closing_plan(
     rows = db.execute(
         select(Account, union.c.grant_id, func.sum(union.c.amount))
         .join(Account, Account.id == union.c.account_id)
-        .where(Account.organization_id == organization_id, Account.code.like("6%") | Account.code.like("7%"))
+        .where(Account.organization_id == organization_id, Account.code.like("6%") | Account.code.like("7%") | Account.code.like("81%") | Account.code.like("82%"))
         .group_by(Account.id, union.c.grant_id)
         .order_by(Account.code)
     ).all()

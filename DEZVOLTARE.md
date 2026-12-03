@@ -59,6 +59,7 @@ Verificat cap-coadă prin API (uvicorn + PostgreSQL + Redis locale; același flu
 | Securitate (2FA, blocare la parole/2FA, RLS pe toate tabelele, parola inițială de schimbat, dezactivarea conturilor fără organizații) | gata, cu teste în `test_security.py`; punctele de revizuire sunt închise |
 | Vânzări (facturi emise, TVA colectată, stornare, încasări legate, sold clienți) | gata (lotul `fixa`) |
 | Finanțatori, surse finanțate (valută), fonduri fixe cu fond de imobilizări, cifre de control, prag 12000 | gata (lotul `ffx`) |
+| Operațiuni manuale + stornare + șabloane + certificate-decontări, TVA fiscală (facturi fiscale, avansuri, proporție, reglementare), casări liniare (OMVSD / anvelope / ANM / cheltuieli anticipate), adaos comercial, închiderea conturilor 81x/82x, închiderea anului | gata (lotul `l6`; `backend/app/l6/`, migrarea `l6_0001`, analiza în `docs/analiza-gap/l6.md`) |
 | Stocarea externă (Drive) și OCR | neîncepute (adaptoare externe) |
 | Ecrane din lotul `fix6` (mijloace fixe din factură, punere în funcțiune, casare, amortizarea și achizițiile pe granturi, finanțare primită, pachet donator, tipuri de calcul, ajustarea perioadei, contrapartide, subdiviziuni, surse de documente, profiluri bănci, documente scanate AI) | gata: backend în `app/fix6/` (migrarea `fix6_0001`, teste în `tests/test_fix6.py`), ecrane în `frontend/src/screens/fix6/` |
 

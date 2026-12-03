@@ -31,12 +31,18 @@ STEPS = [
     ("grant_allocation", "Repartizarea cheltuielilor pe granturi", True),
     ("fx_difference", "Diferențe de curs valutar", True),
     ("special_purpose_income", "Recunoașterea veniturilor din mijloace cu destinație specială", True),
-    ("account_closing", "Închiderea conturilor", True),
+    ("omvsd_writeoff", "Casarea costului OMVSD (metoda liniară)", True),
+    ("tire_depreciation", "Amortizarea anvelopelor și bateriilor", True),
+    ("anm_depreciation", "Amortizarea activelor nemateriale", True),
+    ("deferred_expenses", "Casarea cheltuielilor anticipate", True),
+    ("trade_markup", "Adaos comercial pentru mărfurile vândute", True),
+    ("account_closing", "Închiderea conturilor (6/7, 811/812/821/824)", True),
     ("checks", "Verificări (Dt = Kt, solduri negative, documente neînregistrate)", True),
 ]
 
 
-OPTIONAL_STEPS = {"grant_allocation"}
+L6_STEPS = ("omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup")
+OPTIONAL_STEPS = {"grant_allocation", *L6_STEPS}
 
 
 def get_run(db: Session, organization_id: uuid.UUID, year: int, month: int, lock: bool = False) -> MonthCloseRun | None:
@@ -148,6 +154,11 @@ STEP_DOCUMENT_SUFFIX = {
     "grant_allocation": "REP",
     "fx_difference": "CV",
     "account_closing": "INC",
+    "omvsd_writeoff": "OMV",
+    "tire_depreciation": "ANV",
+    "anm_depreciation": "ANM",
+    "deferred_expenses": "CHA",
+    "trade_markup": "ADC",
 }
 
 
@@ -211,6 +222,13 @@ def preview_step(
     if step == "fx_difference":
         saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
         return fx_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)
+    if step in L6_STEPS:
+        from app.l6 import closing as l6
+
+        if step == "trade_markup":
+            saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
+            return l6.markup_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)
+        return l6.writeoff_plan(db, organization_id, year, month, step)
     if step == "account_closing":
         saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
         return closing_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)
@@ -246,6 +264,9 @@ def run_step(
             if ok and code not in OPTIONAL_STEPS and code not in ("account_closing", "checks")
             and _step(run, code).get("status") != "done"
         ]
+        for code in L6_STEPS:
+            if _step(run, code).get("status") != "done" and preview_step(db, organization_id, year, month, code).lines:
+                pending.append(dict((c, t) for c, t, _ in STEPS)[code])
         if pending:
             raise PostingError("Închideți conturile după ceilalți pași; neexecutați: " + ", ".join(pending))
     values: dict = {"status": "done", "entries": len(result.lines), "total": str(result.total)}

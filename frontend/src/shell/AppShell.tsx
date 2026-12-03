@@ -30,6 +30,7 @@ import { TrialBalance } from "../screens/TrialBalance";
 import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
+import { ManualOperations, VatAccounting, WriteoffItems, YearClose } from "../screens/l6/L6Screens";
 import { MonthCloseScreen } from "../screens/MonthCloseScreen";
 import { PaymentForm } from "../screens/PaymentForm";
 import { PaymentList } from "../screens/PaymentList";
@@ -410,6 +411,14 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <DonorPackage />;
     case "calc-types":
       return <CalcTypes />;
+    case "l6-operations":
+      return <ManualOperations />;
+    case "l6-vat":
+      return <VatAccounting />;
+    case "l6-writeoff":
+      return <WriteoffItems />;
+    case "l6-year":
+      return <YearClose />;
     case "period-adjustments":
       return <PeriodAdjustments />;
     case "l2-docs":

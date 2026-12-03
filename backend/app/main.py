@@ -118,6 +118,9 @@ app.include_router(assistant_router)
 app.include_router(fix6_router)
 app.include_router(ffx_router)
 app.include_router(nko_router)
+from app.l6.router import router as l6_router  # noqa: E402
+
+app.include_router(l6_router)
 app.include_router(vat_router)
 app.include_router(ledger_router)
 app.include_router(sales_router)
