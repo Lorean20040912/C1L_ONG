@@ -13,6 +13,7 @@ from app.treasury.models import TreasuryDoc, TreasuryDocLine  # noqa: F401
 from app.sales.models import SalesInvoice, SalesInvoiceLine, SalesSettlement  # noqa: F401
 from app.fix6.models import DocumentSource, FixedAssetEvent, PayrollCalcType, PeriodAdjustment, ScannedFile
 from app.fixed_assets.models import FixedAsset
+from app.l7.models import ObligationMark, ReportVariant  # noqa: F401
 from app.ffx.models import FfxDocument, FfxDocumentLine, Funder  # noqa: F401
 from app.grants.models import Allocation, BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor, GrantTranche
 from app.month_close.models import MonthCloseRun
