@@ -125,6 +125,9 @@ app.include_router(nko_router)
 from app.l6.router import router as l6_router  # noqa: E402
 
 app.include_router(l6_router)
+from app.l5.router import router as l5_router  # noqa: E402
+
+app.include_router(l5_router)
 app.include_router(vat_router)
 app.include_router(ledger_router)
 app.include_router(sales_router)
