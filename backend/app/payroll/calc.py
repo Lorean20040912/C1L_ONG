@@ -572,12 +572,47 @@ def calculate_contract(
     return calc
 
 
+def _nko_line(db: Session, calc: "ContractCalc", on_date: date) -> uuid.UUID | None:
+    from app.nko.service import resolve_payroll_line
+
+    return resolve_payroll_line(
+        db, calc.person.organization_id, on_date,
+        income_code=calc.income_code, person_id=calc.person.id, department_id=calc.contract.department_id,
+    )  # fmt: skip
+
+
+def _nko_line_in_grant(db: Session, calc: "ContractCalc", on_date: date, grant_id: uuid.UUID) -> uuid.UUID | None:
+    """Linia determinată de NKO, dacă aparține grantului contractului (altfel rămâne gol)."""
+    line_id = _nko_line(db, calc, on_date)
+    if line_id is None:
+        return None
+    return db.scalar(select(BudgetLine.id).where(BudgetLine.id == line_id, BudgetLine.grant_id == grant_id))
+
+
+def _nko_whole_month(db: Session, calc: "ContractCalc", on_date: date) -> bool:
+    """Contract fără finanțare: proiectul rezultă din linia bugetară a salariilor (100% pe ea)."""
+    line_id = _nko_line(db, calc, on_date)
+    if line_id is None:
+        return False
+    line = db.get(BudgetLine, line_id)
+    grant = db.get(Grant, line.grant_id)
+    calc.parts = [FundingPart(grant, line.id, HUNDRED)]
+    for name in AMOUNTS:
+        calc.parts[0].amounts[name] = getattr(calc, name)
+    return True
+
+
 def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> None:
     """Cotele se ponderează cu zilele pe care le acoperă în perioada lucrată a lunii, deci
     finanțarea se poate schimba de la un grant la altul în mijlocul lunii; în fiecare zi
     suma cotelor trebuie să fie 100%."""
     first, last = calc.period_start, calc.period_end
     rows = [f for f in calc.contract.funding if _active(f.valid_from, f.valid_to, first, last)]
+    if not rows:
+        # fără repartizare pe granturi: linia bugetară a salariilor din setările ONG (NKO), cu prioritatea din 1C
+        if _nko_whole_month(db, calc, last):
+            _record_funding(calc)
+            return
     day, uncovered = first, []
     while day <= last:
         total = sum((f.share_percent for f in rows if _active(f.valid_from, f.valid_to, day, day)), Decimal(0))
@@ -598,12 +633,21 @@ def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> N
         weights.append(f.share_percent * days)
     grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.id.in_({f.grant_id for f in rows})))}
     calc.parts = [
-        FundingPart(grants[f.grant_id], f.budget_line_id, money(w / period_days)) for f, w in zip(rows, weights, strict=True)
+        FundingPart(
+            grants[f.grant_id],
+            f.budget_line_id or _nko_line_in_grant(db, calc, last, f.grant_id),
+            money(w / period_days),
+        )
+        for f, w in zip(rows, weights, strict=True)
     ]
     shares = weights
     for name in AMOUNTS:
         for part, value in zip(calc.parts, split(getattr(calc, name), shares), strict=True):
             part.amounts[name] = value
+    _record_funding(calc)
+
+
+def _record_funding(calc: ContractCalc) -> None:
     calc.details["funding"] = [
         {
             "grant_id": str(p.grant.id),

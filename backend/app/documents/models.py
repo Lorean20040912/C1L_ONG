@@ -114,6 +114,9 @@ class PaymentOrder(Base):
     tax_kind: Mapped[str | None] = mapped_column(String)
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("payment_batches.id"))
     bank_status: Mapped[str | None] = mapped_column(String, server_default=text("'draft'"))
+    # „Cheltuieli pe proiect” (metoda de casă): proiectul și linia bugetară a plății
+    nko_grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
+    nko_budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
 
     lines: Mapped[list["PaymentOrderLine"]] = relationship(back_populates="payment_order", cascade="all, delete-orphan")
 

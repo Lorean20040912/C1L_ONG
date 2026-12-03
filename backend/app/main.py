@@ -23,6 +23,7 @@ from app.efactura.router import router as efactura_router
 from app.features.router import router as features_router
 from app.fix6.router import router as fix6_router
 from app.ffx.router import router as ffx_router
+from app.nko.router import router as nko_router
 from app.fix8.check import router as accounting_check_router
 from app.fix8.ledger import router as ledger_router
 from app.fix8.vat import router as vat_router
@@ -111,6 +112,7 @@ app.include_router(efactura_router)
 app.include_router(assistant_router)
 app.include_router(fix6_router)
 app.include_router(ffx_router)
+app.include_router(nko_router)
 app.include_router(vat_router)
 app.include_router(ledger_router)
 app.include_router(sales_router)

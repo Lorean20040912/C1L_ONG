@@ -43,6 +43,9 @@ SETTING_ACCOUNTS = {
     "ffx_fa_in_use": ("acc_fa_in_use", "123.5"),
     "ffx_fund": ("acc_fa_fund", "341.2"),
     "ffx_depr": ("acc_fa_depr", "124"),
+    # NKO: contul costurilor fără proiect (824.2 în 1C; în planul oficial 824) și datoria de finanțare în valută
+    "nko_pool": ("acc_nko_pool", "824.2"),
+    "nko_debt_fx": ("acc_nko_debt_fx", "234.4.1"),
 }
 
 # opțiunile politicii contabile care devin atribute pentru condiții
