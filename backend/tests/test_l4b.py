@@ -178,3 +178,71 @@ def test_izolare_pe_organizatie(db, env):
     db.flush()
     with pytest.raises(PostingError, match="nu aparține"):
         mf.writeoff(db, other.id, other_user.id, asset_id=asset.id, doc_date=date(2026, 6, 1))
+
+
+# ───────────── API și tipărituri ─────────────
+
+from tests.conftest import auth_headers  # noqa: E402
+
+
+def test_api_flux_complet_si_tipărituri(client, db, env):
+    h, base = auth_headers(env.user), f"/organizations/{env.org.id}/mf"
+    r = client.post(f"{base}/receipts", headers=h, json={
+        "kind": "receipt", "doc_date": "2026-03-04", "name": "Laptop Dell", "cost": "20499.00",
+        "card": {"depreciation_rate": "20", "serial_no": "SN-1"}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    asset_id = r.json()["fixed_asset_id"]
+    r = client.post(f"{base}/receipts", headers=h, json={"kind": "receipt", "doc_date": "2026-03-04", "name": "Mic",
+                    "cost": "12000.00"})  # fmt: skip
+    assert r.status_code == 422 and "pragul" in r.json()["detail"]
+    r = client.post(f"{base}/acceptances", headers=h, json={"asset_id": asset_id, "act_date": "2026-03-05",
+                    "funder_id": str(env.funder.id)})  # fmt: skip
+    assert r.status_code == 201, r.text
+    act = r.json()
+    html = client.get(f"{base}/documents/{act['id']}/print", headers=h)
+    assert html.status_code == 200 and "Act de dare în exploatare" in html.text and "Laptop Dell" in html.text
+    assert "537" in html.text and "341.2" in html.text
+    card = client.get(f"{base}/assets/{asset_id}/print", headers=h)
+    assert "Fișa mijlocului fix" in card.text and "SN-1" in card.text
+    r = client.post(f"{base}/movements", headers=h, json={"asset_id": asset_id, "doc_date": "2026-04-01",
+                    "department_id": str(env.d1.id), "location": "Et. 2"})  # fmt: skip
+    assert r.status_code == 201
+    r = client.post(f"{base}/writeoffs", headers=h, json={"asset_id": asset_id, "doc_date": "2026-05-01", "reason": "damage"})
+    assert r.status_code == 201, r.text
+    wo = r.json()
+    assert "Act de casare" in client.get(f"{base}/documents/{wo['id']}/print", headers=h).text
+    detail = client.get(f"{base}/assets/{asset_id}", headers=h).json()
+    assert detail["status"] == "written_off" and len(detail["documents"]) == 4
+    assert client.post(f"{base}/documents/{wo['id']}/cancel", headers=h).json()["status"] == "cancelled"
+    assert client.get(f"{base}/assets/{asset_id}", headers=h).json()["status"] == "in_use"
+    control(db, env)
+
+
+def test_api_inventar_si_izolare(client, db, env):
+    h, base = auth_headers(env.user), f"/organizations/{env.org.id}/mf"
+    asset, _ = commissioned(db, env)
+    inv = client.post(f"{base}/inventories", headers=h, json={"doc_date": "2026-06-30", "commission": "Popescu, Rusu"})
+    assert inv.status_code == 201, inv.text
+    inv = inv.json()
+    r = client.post(f"{base}/inventories/{inv['id']}/close", headers=h)
+    assert r.status_code == 422 and "nu au fost marcate" in r.json()["detail"]
+    line = inv["lines"][0]
+    assert client.patch(f"{base}/inventories/{inv['id']}/lines/{line['id']}", headers=h, json={"found": False}).status_code == 200
+    r = client.post(f"{base}/inventories/{inv['id']}/surplus", headers=h, json={"description": "Tabletă", "surplus_value": "500"})
+    assert r.status_code == 201
+    r = client.post(f"{base}/inventories/{inv['id']}/close", headers=h)  # excedentul sub prag
+    assert r.status_code == 422 and "pragul" in r.json()["detail"]
+    surplus_line = [ln for ln in client.get(f"{base}/inventories/{inv['id']}", headers=h).json()["lines"] if ln["surplus"]][0]
+    client.patch(f"{base}/inventories/{inv['id']}/lines/{surplus_line['id']}", headers=h, json={"surplus_value": "12500"})
+    r = client.post(f"{base}/inventories/{inv['id']}/close", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["payload"]["missing"] == 1 and r.json()["payload"]["surplus"] == 1
+    assert "Fișa de inventariere" in client.get(f"{base}/documents/{inv['id']}/print", headers=h).text
+    control(db, env)
+    # altă organizație nu vede documentele
+    other_user = make_user(db, "x@test.md")
+    other = make_org(db, other_user, "AO X")
+    oh, obase = auth_headers(other_user), f"/organizations/{other.id}/mf"
+    assert client.get(f"{obase}/documents", headers=oh).json() == []
+    assert client.get(f"{obase}/documents/{inv['id']}/print", headers=oh).status_code == 404
+    assert client.get(f"{obase}/assets/{asset.id}", headers=oh).status_code == 404
