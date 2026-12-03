@@ -66,6 +66,9 @@ import { ScannedDocuments } from "../screens/fix6/ScannedDocuments";
 import { VatScreen } from "../screens/fix8/VatScreen";
 import { GeneralLedger } from "../screens/fix8/GeneralLedger";
 import { AccountingCheck } from "../screens/fix8/AccountingCheck";
+import { DepozitAssets } from "../screens/depozit/DepozitAssets";
+import { DepozitDocsScreen } from "../screens/depozit/DepozitDocsScreen";
+import { DepozitNomenclator } from "../screens/depozit/DepozitNomenclator";
 import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
 import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
 import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
@@ -413,6 +416,16 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <AccountingCheck />;
     case "stock-docs":
       return <StockDocsScreen />;
+    case "depozit-docs":
+      return <DepozitDocsScreen group="depozit" />;
+    case "depozit-omvsd":
+      return <DepozitDocsScreen group="omvsd" />;
+    case "depozit-productie":
+      return <DepozitDocsScreen group="productie" />;
+    case "depozit-nomenclator":
+      return <DepozitNomenclator />;
+    case "depozit-assets":
+      return <DepozitAssets />;
     case "verifications":
       return <VerificationsScreen />;
     case "verification-settings":
