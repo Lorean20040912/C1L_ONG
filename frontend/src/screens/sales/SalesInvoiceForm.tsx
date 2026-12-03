@@ -12,7 +12,7 @@ import { CounterpartyField } from "../CounterpartyField";
 import { Messages } from "../admin/Messages";
 import { printSalesInvoice } from "./printSalesInvoice";
 
-const emptyLine = (): SalesLine => ({ description: "", unit: null, quantity: null, unit_price: null, amount: "", vat_rate: "0", revenue_type: "economic", account_id: null, grant_id: null });
+const emptyLine = (): SalesLine => ({ description: "", unit: null, quantity: null, unit_price: null, amount: "", vat_rate: "0", vat_regime: "taxable", revenue_type: "economic", account_id: null, grant_id: null });
 const num = (v: string | null | undefined) => (v === null || v === undefined || v === "" ? 0 : Number(String(v).replace(",", ".")));
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -123,6 +123,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
         unit_price: r.unit_price || null,
         amount,
         vat_rate: r.vat_rate || "0",
+        vat_regime: r.vat_regime ?? "taxable",
         revenue_type: r.revenue_type,
         account_id: r.account_id || null,
         grant_id: r.grant_id || null,
@@ -389,6 +390,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
               <th className="num">Suma fără TVA</th>
               <th>Cota TVA</th>
               <th className="num">TVA</th>
+              <th>Regim TVA</th>
               <th>Tip venit</th>
               <th>Cont venit</th>
               <th>Proiect</th>
@@ -426,6 +428,13 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                     </select>
                   </td>
                   <td className="num">{money(round2((a * num(r.vat_rate)) / 100))}</td>
+                  <td>
+                    <select aria-label="Regim TVA" value={r.vat_regime ?? "taxable"} disabled={ro} onChange={(e) => setRow(i, { vat_regime: e.target.value as SalesLine["vat_regime"], ...(e.target.value !== "taxable" ? { vat_rate: "0" } : {}) })}>
+                      <option value="taxable">Impozabilă</option>
+                      <option value="zero">Cota 0% (cu drept de deducere)</option>
+                      <option value="exempt">Fără drept de deducere</option>
+                    </select>
+                  </td>
                   <td>
                     <select aria-label="Tip venit" value={r.revenue_type} disabled={ro} onChange={(e) => setRow(i, { revenue_type: e.target.value })}>
                       {Object.entries(meta?.revenue_types ?? { economic: "Activitate economică (618)", organization: "Venituri ale organizației (617)" }).map(([k, v]) => (

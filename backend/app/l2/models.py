@@ -98,6 +98,7 @@ class L2DocumentLine(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))  # fără TVA, în valuta documentului (poate fi negativ la ajustări)
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), server_default=text("0"))
     vat_deductible: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    vat_regime: Mapped[str] = mapped_column(String, server_default=text("'taxable'"))  # vânzări: taxable | zero | exempt
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     counterparty_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counterparties.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))

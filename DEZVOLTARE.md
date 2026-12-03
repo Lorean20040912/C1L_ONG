@@ -234,3 +234,9 @@ Analiza gap: `docs/analiza-gap/l5.md`. Migrarea `l5_0001` (head Alembic după `m
 - **API** `/organizations/{id}/l5/…`: `accounting-params` (+ `/resolve`), `hr-orders`, `absences` (+ `/preview`), `garnishments`, `salary-projects`, `person-accounts`, `pay-sheets` (+ `issue`, `pay`, `deposit`, `payments/{doc}/cancel`, `file`), `reports/{statement,payslip,contributions,cost-by-project,unpaid}`.
 - **Conturi**: plata salariului Dt 531 (analitic persoană) / Kt 241 (casă) sau Kt contul bancar al proiectului; poprirea Dt 531 / Kt 544. Nu s-au inventat conturi.
 - **De confirmat cu contabilul-șef**: procentele indemnizației de boală după stagiu, baza mediei zilnice (concediu pe zile lucrate, boală pe zile calendaristice), tratamentul fiscal al ajutorului material (acum impozitat integral).
+## Lotul L2b — achiziții / vânzări: legături între module
+
+Cod în `backend/app/l2/vat_register.py`, `backend/app/efactura/l2_export.py`, `check_vat_register` în `verifications/checks.py`; migrările `l2b_0001` (`vat_regime` pe rândurile de vânzare) și `l2b_0002` (`efactura_messages.counterparty_id`); teste în `backend/tests/test_l2b.py`; analiza în `docs/analiza-gap/l2.md`.
+- Documentele de vânzare / L2 cu TVA alimentează automat registrul TVA (`vat_invoices`, `note = 'auto:l2b'`) la înregistrare, din aceleași sume ca Dt/Kt (`Ctx.reg` în `l2/service.py`, `register_rows` în `sales/service.py`); deînregistrarea scoate rândurile; luna cu reglementarea TVA închisă blochează operația.
+- Orice formulă L2 nouă cu TVA trebuie să apeleze `c.reg(...)`, altfel verificarea `vat_register` o va semnala.
+- `vat_regime = exempt` (livrare fără drept de deducere) → rând `exempt` în registru → proporția din declarația TVA.

@@ -21,4 +21,5 @@ class EfacturaMessage(Base):
     status: Mapped[str | None] = mapped_column(String)  # draft / sent / signed / accepted / rejected
     payload_xml: Mapped[str | None] = mapped_column(Text)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    counterparty_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counterparties.id"))  # clientul (la prestări multi-contrapartidă)
     synced_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)

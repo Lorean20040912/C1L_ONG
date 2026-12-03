@@ -43,6 +43,7 @@ class LineIn(BaseModel):
     unit_price: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=4)
     amount: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=2, description="fără TVA")
     vat_rate: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=5, decimal_places=2)
+    vat_regime: str = Field(default="taxable", pattern=r"^(taxable|zero|exempt)$")
     revenue_type: str = "economic"
     account_id: uuid.UUID | None = None
     grant_id: uuid.UUID | None = None
@@ -202,7 +203,7 @@ def _out_item(db: Session, doc: Document, inv: SalesInvoice, client: Counterpart
 def _out(db: Session, doc: Document, inv: SalesInvoice) -> InvoiceOut:
     client = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
     lines = [
-        LineOut(**{k: getattr(ln, k) for k in ("description", "unit", "quantity", "unit_price", "amount", "vat_rate",
+        LineOut(**{k: getattr(ln, k) for k in ("description", "unit", "quantity", "unit_price", "amount", "vat_rate", "vat_regime",
                                                  "revenue_type", "account_id", "grant_id", "vat_amount")},
                 total=Decimal(ln.amount) + Decimal(ln.vat_amount))
         for ln in inv.lines
@@ -262,6 +263,8 @@ def _prepare_lines(db: Session, ctx: OrgContext, body_lines: list[LineIn], doc_d
         if amount <= 0:
             raise _bad(f"Rândul {i}: suma trebuie să fie pozitivă")
         rate = ln.vat_rate.quantize(Decimal("0.01"))
+        if ln.vat_regime != "taxable" and rate != 0:
+            raise _bad(f"Rândul {i}: livrarea cu cota 0% sau fără drept de deducere nu are TVA (cota 0)")
         if rate not in allowed:
             raise _bad(f"Rândul {i}: cota TVA {rate}% nu există în cotele în vigoare "
                        f"({', '.join(str(r) for r in sorted(allowed))})")
@@ -269,7 +272,7 @@ def _prepare_lines(db: Session, ctx: OrgContext, body_lines: list[LineIn], doc_d
             raise _bad(f"Rândul {i}: contul de venit trebuie să fie din clasa 6")
         out.append(SalesInvoiceLine(
             organization_id=ctx.organization_id, position=i - 1, description=ln.description, unit=ln.unit,
-            quantity=ln.quantity, unit_price=ln.unit_price, amount=amount, vat_rate=rate,
+            quantity=ln.quantity, unit_price=ln.unit_price, amount=amount, vat_rate=rate, vat_regime=ln.vat_regime,
             vat_amount=service.vat_of(amount, rate), revenue_type=ln.revenue_type, account_id=ln.account_id,
             grant_id=ln.grant_id,
         ))  # fmt: skip
@@ -537,8 +540,8 @@ def credit_note(document_id: uuid.UUID, body: CreditNoteIn, ctx: OrgContext = De
         raise _bad("Se stornează doar o factură înregistrată și neanulată", status.HTTP_409_CONFLICT)
     lines = body.lines or [
         LineIn(description=ln.description, unit=ln.unit, quantity=ln.quantity, unit_price=ln.unit_price,
-               amount=ln.amount, vat_rate=ln.vat_rate, revenue_type=ln.revenue_type, account_id=ln.account_id,
-               grant_id=ln.grant_id)
+               amount=ln.amount, vat_rate=ln.vat_rate, vat_regime=ln.vat_regime, revenue_type=ln.revenue_type,
+               account_id=ln.account_id, grant_id=ln.grant_id)
         for ln in inv.lines
     ]
     payload = InvoiceIn(

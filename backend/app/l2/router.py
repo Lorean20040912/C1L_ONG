@@ -21,6 +21,7 @@ from app.l2 import service
 from app.l2.models import CounterpartyAgreement, CounterpartyBankAccount, L2Document, L2DocumentLine, L2Settings
 from app.posting.engine import PostingError, post_document, unpost_document
 from app.posting.router import http_error
+from app.l2.vat_register import clear_register, replace_register
 from app.sales.models import SalesInvoice, SalesInvoiceLine
 
 router = APIRouter(prefix="/organizations/{organization_id}/l2", tags=["achiziții și vânzări (L2)"])
@@ -399,6 +400,7 @@ class LineIn(BaseModel):
     amount: Decimal = Field(max_digits=15, decimal_places=2)
     vat_rate: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=5, decimal_places=2)
     vat_deductible: bool = True
+    vat_regime: str = Field(default="taxable", pattern=r"^(taxable|zero|exempt)$")
     account_id: uuid.UUID | None = None
     counterparty_id: uuid.UUID | None = None
     grant_id: uuid.UUID | None = None
@@ -440,7 +442,7 @@ def _doc_out(db: Session, doc: Document, l2: L2Document) -> dict:
         "exchange_rate": l2.exchange_rate, "payload": l2.payload, "notes": l2.notes, "status": l2.status,
         "is_posted": bool(doc.is_posted), "net": net, "vat": vat, "gross": net + vat,
         "lines": [{"id": ln.id, "description": ln.description, "unit": ln.unit, "quantity": ln.quantity, "unit_price": ln.unit_price,
-                   "amount": ln.amount, "vat_rate": ln.vat_rate, "vat_deductible": ln.vat_deductible, "account_id": ln.account_id,
+                   "amount": ln.amount, "vat_rate": ln.vat_rate, "vat_deductible": ln.vat_deductible, "vat_regime": ln.vat_regime, "account_id": ln.account_id,
                    "counterparty_id": ln.counterparty_id, "grant_id": ln.grant_id, "budget_line_id": ln.budget_line_id,
                    "cost_item_id": ln.cost_item_id, "revenue_type": ln.revenue_type, "extra": ln.extra} for ln in l2.lines],
     }  # fmt: skip
@@ -506,6 +508,10 @@ def _validate(db: Session, ctx: OrgContext, kind: str, body: DocIn) -> None:
     if ci and set(db.scalars(select(CostItem.id).where(CostItem.id.in_(ci), CostItem.organization_id == org))) != ci:
         raise _422("Articolul de cheltuieli nu aparține organizației")
     for ln in body.lines:
+        if ln.vat_regime != "taxable" and ln.vat_rate != 0:
+            raise _422("Livrarea cu cota 0% sau fără drept de deducere nu poate avea TVA calculată (cota trebuie să fie 0)")
+        if ln.vat_regime != "taxable" and kind not in service.SALES_KINDS:
+            raise _422("Regimul „fără drept de deducere” / cota 0% se alege doar la vânzări")
         if kind in service.SIGNED_KINDS:
             if ln.amount == 0:
                 raise _422("Suma rândului nu poate fi 0")
@@ -616,8 +622,9 @@ def post(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db:
     ctx.require(POSTING_ROLES)
     doc, l2 = _get(db, ctx, document_id, lock=True)
     try:
-        lines = service.build_lines(db, ctx.organization_id, doc, l2)
+        lines, reg = service.build(db, ctx.organization_id, doc, l2)
         entries = post_document(db, organization_id=ctx.organization_id, document_id=doc.id, lines=lines, user_id=ctx.user.id)
+        replace_register(db, ctx.organization_id, ctx.user.id, doc, doc.doc_number or "", reg)
     except PostingError as exc:
         db.rollback()
         raise http_error(exc) from None
@@ -632,6 +639,7 @@ def unpost(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
     ctx.require(POSTING_ROLES)
     doc, l2 = _get(db, ctx, document_id, lock=True)
     try:
+        clear_register(db, ctx.organization_id, doc)
         unpost_document(db, organization_id=ctx.organization_id, document_id=doc.id, user_id=ctx.user.id)
     except PostingError as exc:
         db.rollback()
@@ -681,7 +689,7 @@ def convert_to_invoice(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org
                           exchange_rate=l2.exchange_rate)  # fmt: skip
         si.lines = [SalesInvoiceLine(organization_id=ctx.organization_id, position=i, description=ln.description, unit=ln.unit,
                                      quantity=ln.quantity, unit_price=ln.unit_price, amount=ln.amount, vat_rate=ln.vat_rate,
-                                     vat_amount=service.vat_of(ln.amount, ln.vat_rate), revenue_type=ln.revenue_type or "economic",
+                                     vat_regime=ln.vat_regime, vat_amount=service.vat_of(ln.amount, ln.vat_rate), revenue_type=ln.revenue_type or "economic",
                                      account_id=ln.account_id, grant_id=ln.grant_id) for i, ln in enumerate(l2.lines)]  # fmt: skip
         db.add(si)
         kind = "sales_invoice"

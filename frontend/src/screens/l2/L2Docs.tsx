@@ -12,6 +12,7 @@ interface Line {
   amount: string;
   vat_rate: string;
   vat_deductible: boolean;
+  vat_regime: string;
   counterparty_id: string;
   revenue_type: string;
 }
@@ -40,10 +41,11 @@ interface Preview {
   amount: string;
   description: string | null;
 }
-const emptyLine = (): Line => ({ description: "", amount: "", vat_rate: "0", vat_deductible: true, counterparty_id: "", revenue_type: "economic" });
+const emptyLine = (): Line => ({ description: "", amount: "", vat_rate: "0", vat_deductible: true, vat_regime: "taxable", counterparty_id: "", revenue_type: "economic" });
 
 const SIGNED = new Set(["intake_adjustment", "sales_adjustment"]);
 const NO_HEADER_CP = new Set(["retail_sale", "multi_service_sale", "inventory_act", "power_of_attorney"]);
+const SALES = new Set(["multi_service_sale", "sales_adjustment", "commission_sale", "retail_sale"]);
 const PRINCIPAL = new Set(["commission_purchase", "commission_sale"]);
 const PURCHASE = new Set(["additional_costs", "supplier_return", "intake_adjustment", "import_goods", "commission_purchase", "payment_invoice_in", "advance_offset_given", "vat_advance_given"]);
 const SUBTYPES: Record<string, string> = { write_off: "Scoatere din evidență (creanță nerecuperabilă)", offset: "Compensare datorii / creanțe", reclass: "Reclasificare Dt/Kt" };
@@ -112,7 +114,7 @@ export function L2Docs({ kind }: { kind: string }) {
       .map((l) => {
         const amount = SIGNED.has(kind) ? l.amount.replace(",", ".").trim() : parseAmount(l.amount);
         if (!l.description.trim() || !amount || Number(amount) === 0) throw new Error("Fiecare rând cere descriere și sumă");
-        return { description: l.description.trim(), amount, vat_rate: l.vat_rate || "0", vat_deductible: l.vat_deductible,
+        return { description: l.description.trim(), amount, vat_rate: l.vat_rate || "0", vat_deductible: l.vat_deductible, vat_regime: SALES.has(kind) ? l.vat_regime : "taxable",
           counterparty_id: l.counterparty_id || null, revenue_type: kind === "multi_service_sale" || kind === "retail_sale" ? l.revenue_type : null };
       });
     const pl = Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== ""));
@@ -128,6 +130,12 @@ export function L2Docs({ kind }: { kind: string }) {
       load();
       return andPost && posts ? "Documentul a fost salvat și înregistrat." : "Documentul a fost salvat.";
     });
+  const exportEfactura = (d: Doc) =>
+    run(async () => {
+      const msgs = await api<unknown[]>(`/organizations/${orgId}/efactura/sales/${d.document_id}/export-all`, { method: "POST" });
+      return `${msgs.length} XML e-Factura generate (vezi „e-Factura emise”, câte unul pe client).`;
+    });
+
   const act = (d: Doc, what: "post" | "unpost" | "preview" | "convert-to-invoice" | "generate-adjustments" | "delete") =>
     run(async () => {
       if (what === "delete") {
@@ -265,6 +273,7 @@ export function L2Docs({ kind }: { kind: string }) {
                 <th className="num">{kind === "retail_sale" ? "Suma (cu TVA)" : SIGNED.has(kind) ? "Suma (±)" : "Suma fără TVA"}</th>
                 <th className="num">TVA %</th>
                 {PURCHASE.has(kind) && <th>TVA deductibil</th>}
+                {SALES.has(kind) && <th>Regim TVA</th>}
                 <th />
               </tr>
             </thead>
@@ -285,6 +294,15 @@ export function L2Docs({ kind }: { kind: string }) {
                   )}
                   <td><input aria-label="Suma" className="num" inputMode="decimal" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} /></td>
                   <td><input aria-label="TVA" className="num" value={l.vat_rate} onChange={(e) => setLine(i, { vat_rate: e.target.value })} /></td>
+                  {SALES.has(kind) && (
+                    <td>
+                      <select aria-label="Regim TVA" value={l.vat_regime} onChange={(e) => setLine(i, { vat_regime: e.target.value, ...(e.target.value !== "taxable" ? { vat_rate: "0" } : {}) })}>
+                        <option value="taxable">Impozabilă</option>
+                        <option value="zero">Cota 0% (cu drept de deducere)</option>
+                        <option value="exempt">Fără drept de deducere</option>
+                      </select>
+                    </td>
+                  )}
                   {PURCHASE.has(kind) && (
                     <td><Checkbox label="" checked={l.vat_deductible} onChange={(e) => setLine(i, { vat_deductible: e.target.checked })} /></td>
                   )}
@@ -336,6 +354,9 @@ export function L2Docs({ kind }: { kind: string }) {
                 {editable && d.is_posted && <button className="b" onClick={() => act(d, "unpost")} disabled={busy}>Anulează înregistrarea</button>}
                 {editable && (kind === "payment_invoice_in" || kind === "payment_invoice_out") && d.status !== "converted" && (
                   <button className="b" onClick={() => act(d, "convert-to-invoice")} disabled={busy}>Convertește în factură</button>
+                )}
+                {editable && d.is_posted && (kind === "multi_service_sale" || kind === "sales_adjustment") && (
+                  <button className="b" onClick={() => exportEfactura(d)} disabled={busy}>XML e-Factura</button>
                 )}
                 {editable && kind === "inventory_act" && <button className="b" onClick={() => act(d, "generate-adjustments")} disabled={busy}>Generează ajustări</button>}
                 {editable && !d.is_posted && d.status !== "converted" && <button className="b" onClick={() => act(d, "delete")} disabled={busy}>Șterge</button>}

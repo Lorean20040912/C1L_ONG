@@ -4,7 +4,7 @@ Documentele L2 își transformă rândurile direct în `LineInput` (conturile im
 trec prin `post_document`, deci rulajele, perioadele închise și auditul rămân cele ale motorului."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.catalogs.models import Account, Counterparty
 from app.core.enums import SubcontoType
 from app.documents.models import Document
+from app.l2.vat_register import RegRow
 from app.l2.models import CounterpartyAgreement, L2Document, L2DocumentLine, L2Settings
 from app.posting.engine import AnalyticsInput, LineInput, PostingError
 from app.workspaces.models import Organization
@@ -75,6 +76,7 @@ PREFIX = {
 # documentele cu rânduri negative (ajustări) permit sume < 0
 SIGNED_KINDS = {"intake_adjustment", "sales_adjustment"}
 # documentele care cer contrapartida în antet
+SALES_KINDS = {"multi_service_sale", "sales_adjustment", "commission_sale", "retail_sale", "payment_invoice_out"}
 NEEDS_COUNTERPARTY = set(KINDS) - {"retail_sale", "multi_service_sale", "inventory_act", "power_of_attorney"}
 
 
@@ -110,6 +112,12 @@ class Ctx:
     rate: Decimal
     currency: str | None
     vat_payer: bool
+    register: list = field(default_factory=list)  # rânduri pentru registrul TVA (vezi vat_register.py)
+
+    def reg(self, direction: str, kind: str, cp: uuid.UUID | None, rate, base: Decimal, vat: Decimal) -> None:
+        """Rând de registru TVA (sume în valuta documentului, convertite la curs ca și înregistrările)."""
+        if vat or base:
+            self.register.append(RegRow(direction, kind, cp, Decimal(rate or 0), self.mdl(base), self.mdl(vat)))
 
     def acc(self, key: str) -> uuid.UUID:
         code = self.agreement_accounts.get(key) or self.settings[key]
@@ -183,6 +191,11 @@ def _cost(c: Ctx, ln: L2DocumentLine) -> tuple[Decimal, Decimal]:
 
 
 def build_lines(db: Session, org_id: uuid.UUID, doc: Document, l2: L2Document) -> list[LineInput]:
+    return build(db, org_id, doc, l2)[0]
+
+
+def build(db: Session, org_id: uuid.UUID, doc: Document, l2: L2Document) -> tuple[list[LineInput], list[RegRow]]:
+    """Înregistrările contabile + rândurile registrului TVA, din aceleași sume."""
     spec = KINDS.get(l2.kind)
     if spec is None or not spec["posts"]:
         raise PostingError("Acest document nu are înregistrări contabile")
@@ -218,7 +231,7 @@ def build_lines(db: Session, org_id: uuid.UUID, doc: Document, l2: L2Document) -
     out = BUILDERS[l2.kind](c)
     if not out:
         raise PostingError("Documentul nu produce înregistrări (sume zero)")
-    return out
+    return out, c.register
 
 
 def _signed(c: Ctx, debit: uuid.UUID, credit: uuid.UUID, amount: Decimal, ln, *, cp_d=None, cp_k=None, label="") -> list[LineInput]:
@@ -240,6 +253,7 @@ def _b_advance_offset_given(c: Ctx) -> list[LineInput]:
                           label=f"Compensare avans: {ln.description}"))  # fmt: skip
         if vat and _deductible(c, ln):  # TVA din avans se stornează (TVA facturii intră prin factura primită)
             out.append(c.line(c.acc("advance_given"), c.acc("vat_input"), vat, ln, cp_d=cp.id, label="Stornare TVA pe avans acordat"))
+            c.reg("received", "advance_applied", cp.id, ln.vat_rate, net + vat, vat)
     return out
 
 
@@ -253,6 +267,7 @@ def _b_advance_offset_received(c: Ctx) -> list[LineInput]:
                           label=f"Compensare avans primit: {ln.description}"))  # fmt: skip
         if vat:
             out.append(c.line(c.acc("vat_output"), c.acc("advance_received"), vat, ln, cp_k=cp.id, label="Stornare TVA pe avans primit"))
+            c.reg("issued", "advance_applied", cp.id, ln.vat_rate, net + vat, vat)
     return out
 
 
@@ -264,6 +279,7 @@ def _b_vat_advance_received(c: Ctx) -> list[LineInput]:
         if vat:
             out.append(c.line(c.acc("advance_received"), c.acc("vat_output"), vat, ln, cp_d=cp.id,
                               label=f"TVA pe avans primit: {ln.description}"))  # fmt: skip
+            c.reg("issued", "advance", cp.id, ln.vat_rate, Decimal(ln.amount), vat)
     return out
 
 
@@ -277,6 +293,7 @@ def _b_vat_advance_given(c: Ctx) -> list[LineInput]:
         if vat:
             out.append(c.line(c.acc("vat_input"), c.acc("advance_given"), vat, ln, cp_k=cp.id,
                               label=f"TVA pe avans acordat: {ln.description}"))  # fmt: skip
+            c.reg("received", "advance", cp.id, ln.vat_rate, Decimal(ln.amount), vat)
     return out
 
 
@@ -313,6 +330,7 @@ def _b_additional_costs(c: Ctx) -> list[LineInput]:
         out.append(c.line(target, c.acc("payable"), base, ln, cp_k=cp.id, label=f"Cheltuieli suplimentare: {ln.description}"))
         if vat:
             out.append(c.line(c.acc("vat_input"), c.acc("payable"), vat, ln, cp_k=cp.id, label="TVA deductibilă"))
+            c.reg("received", "regular", cp.id, ln.vat_rate, base, vat)
     return out
 
 
@@ -339,6 +357,9 @@ def _b_import_goods(c: Ctx) -> list[LineInput]:
     if imp_vat:
         if c.vat_payer and all(ln.vat_deductible for ln in c.l2.lines):
             out.append(LineInput(c.acc("vat_input"), uuid.UUID(customs_acc), imp_vat, description="TVA la import"))
+            base_mdl = c.mdl(goods_total) + duty  # taxa vamală și TVA de import sunt deja în lei
+            c.register.append(RegRow("received", "regular", cp.id, (imp_vat * 100 / base_mdl).quantize(CENT) if base_mdl else ZERO,
+                                     base_mdl, imp_vat))  # fmt: skip
         else:  # TVA nedeductibilă → în costul mărfurilor (primul rând)
             first = c.l2.lines[0]
             out.append(LineInput(first.account_id or c.acc("stock"), uuid.UUID(customs_acc), imp_vat,
@@ -355,6 +376,7 @@ def _b_supplier_return(c: Ctx) -> list[LineInput]:
                           label=f"Returnare furnizor: {ln.description}"))  # fmt: skip
         if vat:
             out.append(c.line(c.acc("payable"), c.acc("vat_input"), vat, ln, cp_d=cp.id, label="Stornare TVA deductibilă"))
+            c.reg("received", "regular", cp.id, ln.vat_rate, -base, -vat)
     return out
 
 
@@ -369,6 +391,8 @@ def _b_intake_adjustment(c: Ctx) -> list[LineInput]:
             net, vat = net + vat, ZERO
         out += _signed(c, ln.account_id or c.acc("stock"), c.acc("payable"), net, ln, cp_k=cp.id, label=f"Ajustare intrare: {ln.description}")
         out += _signed(c, c.acc("vat_input"), c.acc("payable"), vat, ln, cp_k=cp.id, label="Ajustare TVA deductibilă")
+        if vat:
+            c.reg("received", "regular", cp.id, ln.vat_rate, net, vat)
     return out
 
 
@@ -389,6 +413,11 @@ def _revenue_account(c: Ctx, ln: L2DocumentLine) -> uuid.UUID:
     return c.acc("revenue_organization" if ln.revenue_type == "organization" else "revenue_economic")
 
 
+def _sale_kind(ln: L2DocumentLine) -> str:
+    """Livrare fără drept de deducere → `exempt`; impozabilă sau cota 0% (cu drept de deducere) → `regular`."""
+    return "exempt" if ln.vat_regime == "exempt" else "regular"
+
+
 def _b_multi_service_sale(c: Ctx) -> list[LineInput]:
     out = []
     for ln in c.l2.lines:
@@ -400,6 +429,7 @@ def _b_multi_service_sale(c: Ctx) -> list[LineInput]:
         out.append(c.line(c.acc("receivable"), _revenue_account(c, ln), net, ln, cp_d=client.id, label=ln.description))
         if vat:
             out.append(c.line(c.acc("receivable"), c.acc("vat_output"), vat, ln, cp_d=client.id, label="TVA colectată"))
+        c.reg("issued", _sale_kind(ln), client.id, ln.vat_rate, net, vat)
     return out
 
 
@@ -410,6 +440,7 @@ def _b_sales_adjustment(c: Ctx) -> list[LineInput]:
         net = Decimal(ln.amount)
         out += _signed(c, c.acc("receivable"), _revenue_account(c, ln), net, ln, cp_d=client.id, label=f"Ajustare vânzare: {ln.description}")
         out += _signed(c, c.acc("receivable"), c.acc("vat_output"), vat_of(net, ln.vat_rate), ln, cp_d=client.id, label="Ajustare TVA colectată")
+        c.reg("issued", _sale_kind(ln), client.id, ln.vat_rate, net, vat_of(net, ln.vat_rate))
     return out
 
 
@@ -434,6 +465,7 @@ def _b_commission_sale(c: Ctx) -> list[LineInput]:
                           label=f"Comision: {ln.description}"))  # fmt: skip
         if vat:
             out.append(c.line(c.acc("payable"), c.acc("vat_output"), vat, ln, cp_d=principal.id, label="TVA pe comision"))
+        c.reg("issued", "regular", principal.id, vat_rate, commission, vat)
     return out
 
 
@@ -447,6 +479,7 @@ def _b_retail_sale(c: Ctx) -> list[LineInput]:
         out.append(c.line(money_acc, _revenue_account(c, ln), gross - vat, ln, label=f"Vânzare cu amănuntul: {ln.description}"))
         if vat:
             out.append(c.line(money_acc, c.acc("vat_output"), vat, ln, label="TVA colectată"))
+        c.reg("issued", _sale_kind(ln), None, ln.vat_rate, gross - vat, vat)
     return out
 
 

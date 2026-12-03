@@ -54,6 +54,7 @@ class SalesInvoiceLine(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))  # fără TVA, în valuta facturii
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), server_default=text("0"))
     vat_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    vat_regime: Mapped[str] = mapped_column(String, server_default=text("'taxable'"))  # taxable | zero | exempt (fără drept de deducere)
     revenue_type: Mapped[str] = mapped_column(String, server_default=text("'economic'"))  # economic | organization
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
