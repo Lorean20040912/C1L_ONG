@@ -16,6 +16,8 @@ down_revision = "mrg_0011"
 branch_labels = None
 depends_on = None
 
+KINDS_OLD = "('bank_receipt','bank_payment','cash_receipt','cash_payment','advance_report','service_act')"
+KINDS_NEW = "('bank_receipt','bank_payment','cash_receipt','cash_payment','advance_report','service_act','bank_transfer')"
 TABLES = ("currencies", "cash_flow_items", "money_doc_types", "money_doc_movements", "fiscal_registers", "fiscal_reports")
 
 
@@ -99,12 +101,17 @@ def upgrade() -> None:
     op.add_column("treasury_docs", sa.Column("exchange_rate_to", sa.Numeric(12, 4)))
     op.add_column("treasury_docs", sa.Column("payee_name", sa.String()))
     op.add_column("treasury_docs", sa.Column("payee_id_doc", sa.String()))
+    op.drop_constraint("ck_treasury_docs_kind", "treasury_docs", type_="check")
+    op.create_check_constraint("ck_treasury_docs_kind", "treasury_docs", "kind in " + KINDS_NEW)
     for table in TABLES:
         for stmt in enable_rls_sql(table):
             op.execute(stmt)
 
 
 def downgrade() -> None:
+    op.execute("DELETE FROM treasury_docs WHERE kind = 'bank_transfer'")
+    op.drop_constraint("ck_treasury_docs_kind", "treasury_docs", type_="check")
+    op.create_check_constraint("ck_treasury_docs_kind", "treasury_docs", "kind in " + KINDS_OLD)
     for table in TABLES:
         for stmt in disable_rls_sql(table):
             op.execute(stmt)

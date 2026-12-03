@@ -70,7 +70,7 @@ def api(client, ong):
 
 def test_meta_si_numerotare_automata(api):
     meta = api.c.get(f"{api.base}/meta", headers=api.h).json()
-    assert [k["kind"] for k in meta] == ["bank_receipt", "bank_payment", "cash_receipt", "cash_payment", "advance_report", "service_act"]
+    assert [k["kind"] for k in meta] == ["bank_receipt", "bank_payment", "cash_receipt", "cash_payment", "advance_report", "service_act", "bank_transfer"]
     ops = {o["code"] for k in meta if k["kind"] == "bank_payment" for o in k["operations"]}
     assert {"supplier", "cash_withdrawal", "salary", "other"} <= ops
     bank = str(api.o["bank"].id)
