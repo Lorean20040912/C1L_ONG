@@ -21,6 +21,7 @@ from app.l2 import service
 from app.l2.models import CounterpartyAgreement, CounterpartyBankAccount, L2Document, L2DocumentLine, L2Settings
 from app.posting.engine import PostingError, post_document, unpost_document
 from app.posting.router import http_error
+from app.l2.vat_register import clear_register, replace_register
 from app.sales.models import SalesInvoice, SalesInvoiceLine
 
 router = APIRouter(prefix="/organizations/{organization_id}/l2", tags=["achiziții și vânzări (L2)"])
@@ -621,8 +622,9 @@ def post(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db:
     ctx.require(POSTING_ROLES)
     doc, l2 = _get(db, ctx, document_id, lock=True)
     try:
-        lines = service.build_lines(db, ctx.organization_id, doc, l2)
+        lines, reg = service.build(db, ctx.organization_id, doc, l2)
         entries = post_document(db, organization_id=ctx.organization_id, document_id=doc.id, lines=lines, user_id=ctx.user.id)
+        replace_register(db, ctx.organization_id, ctx.user.id, doc, doc.doc_number or "", reg)
     except PostingError as exc:
         db.rollback()
         raise http_error(exc) from None
@@ -637,6 +639,7 @@ def unpost(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
     ctx.require(POSTING_ROLES)
     doc, l2 = _get(db, ctx, document_id, lock=True)
     try:
+        clear_register(db, ctx.organization_id, doc)
         unpost_document(db, organization_id=ctx.organization_id, document_id=doc.id, user_id=ctx.user.id)
     except PostingError as exc:
         db.rollback()

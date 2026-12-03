@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import SubcontoType
 from app.documents.models import Document
 from app.documents.posting import _mdl
+from app.l2.vat_register import RegRow, clear_register, replace_register
 from app.posting.engine import AnalyticsInput, PostingError, post_document, unpost_document
 from app.posting.models import EntryLine
 from app.posting.rules import GeneratedLine, OperationInput, build_lines
@@ -146,12 +147,24 @@ def preview(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice
     )
 
 
+def register_rows(doc: Document, invoice: SalesInvoice) -> list[RegRow]:
+    """Rândurile registrului TVA ale facturii (nota de stornare = sume negative); sume în lei, ca în înregistrări."""
+    sign = -1 if invoice.kind == "credit_note" else 1
+    return [
+        RegRow("issued", "exempt" if ln.vat_regime == "exempt" else "regular", doc.counterparty_id, Decimal(ln.vat_rate),
+               sign * to_mdl(ln.amount, doc, invoice), sign * to_mdl(ln.vat_amount, doc, invoice))
+        for ln in invoice.lines
+    ]  # fmt: skip
+
+
 def post(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice, user_id):
     generated = preview(db, org_id, doc, invoice)
-    return post_document(
+    created = post_document(
         db, organization_id=org_id, document_id=doc.id, lines=[g.line for g in generated], user_id=user_id,
         rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated],
     )
+    replace_register(db, org_id, user_id, doc, f"{invoice.series}{invoice.number}", register_rows(doc, invoice))
+    return created
 
 
 def unpost(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice, user_id) -> None:
@@ -164,6 +177,7 @@ def unpost(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice,
         )
         if credited:
             raise PostingError("Factura are note de stornare înregistrate; anulați-le întâi")
+    clear_register(db, org_id, doc)
     unpost_document(db, organization_id=org_id, document_id=doc.id, user_id=user_id)
 
 
