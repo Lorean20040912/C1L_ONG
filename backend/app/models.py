@@ -5,6 +5,7 @@ from app.activity_kinds.models import ActivityKind
 from app.depozit.models import DepAsset, DepDoc, DepLine, ItemGroup, ItemPrice, PriceType, Settings as DepSettings, Warehouse  # noqa: F401
 from app.stocks.models import StockDoc, StockDocLine, StockItem, VerificationSettings
 from app.audit.models import AuditLog
+from app.service_admin.models import *  # noqa: F401,F403 — lotul L8
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
 from app.auth.models import OrganizationMember, User, UserBackupCode
 from app.catalogs.models import Account, AccountAnalytics, Counterparty, Department

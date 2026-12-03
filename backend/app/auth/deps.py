@@ -69,6 +69,20 @@ class OrgContext:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Rolul nu permite această acțiune")
 
 
+def _check_access(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID, role: UserRole) -> None:
+    """Utilizator blocat în organizație sau activitatea blocată pentru mentenanță (service, 1C 12.2.10)."""
+    from datetime import datetime
+
+    from app.service_admin.models import MemberBlock, OrgLock
+
+    set_rls_context(db, organization_id, user_id)
+    if db.scalar(select(MemberBlock.id).where(MemberBlock.organization_id == organization_id, MemberBlock.user_id == user_id)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Contul dvs. este blocat în această organizație")
+    lock = db.get(OrgLock, organization_id)
+    if lock is not None and lock.is_locked and role != UserRole.admin and (lock.unlock_at is None or lock.unlock_at > datetime.utcnow()):
+        raise HTTPException(status.HTTP_423_LOCKED, lock.message or "Activitatea utilizatorilor este blocată temporar (mentenanță)")
+
+
 def get_org_context(
     organization_id: uuid.UUID,
     user: User = Depends(get_current_user),
@@ -83,6 +97,7 @@ def get_org_context(
     if role is None:
         # 404, nu 403: nu confirmăm că organizația altcuiva există
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organizația nu a fost găsită")
+    _check_access(db, organization_id, user.id, role)
     # Row-Level Security: de aici încolo tranzacțiile cererii văd doar această organizație
     set_rls_context(db, organization_id, user.id)
     return OrgContext(organization_id=organization_id, user=user, role=role)

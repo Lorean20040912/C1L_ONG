@@ -127,10 +127,10 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 }
 
 /** Descarcă un fișier generat de API (ex. XML-ul IPC21), cu jetonul de acces. */
-export async function apiDownload(path: string, fileName: string): Promise<void> {
+export async function apiDownload(path: string, fileName: string, method = "GET"): Promise<void> {
   const send = () => {
     const token = read(ACCESS);
-    return fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return fetch(`${BASE}${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {} });
   };
   let res = await send();
   if (res.status === 401) {

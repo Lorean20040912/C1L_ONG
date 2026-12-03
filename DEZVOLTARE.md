@@ -220,3 +220,10 @@ Analiza gap: `docs/analiza-gap/l7.md`. Migrarea `l7_0001` (head Alembic `l7_0001
 - **Sarcinile contabilului**: `GET /accountant/obligations?date_from&date_to` (catalog în `l7/obligations.py`: IPC21, IRM19, plata impozitului/contribuțiilor, TVA12 doar la plătitori de TVA, 5-CON și ONG17 doar la ONG, RSF2; termenele după regulile din `report_forms` — ziua 25 a lunii următoare, ONG17 25.03, RSF2 31.03 *de confirmat*), starea vine din marcaj sau din raportul depus; `POST /accountant/obligations/mark`. Sarcinile proprii (`tasks`) apar alături. Ecran: listă și calendar lunar.
 - **Panou conducător**: `GET /dashboard?date_to=` — solduri 241/242/243, creanțe 221, datorii 521, venituri (cl. 6) / cheltuieli (cl. 7) pe luni, surse țintă 425/537 pe grant, termene apropiate și restante, cu decriptare.
 - **Limite**: nu există format XML oficial TVA12 (nu e în `docs/exemple-fisc`; nu s-a inventat); fără taxe locale; BASS/CNAS/CNAM există doar ca raport de control, nu ca declarație separată; coloanele rapoartelor nu sunt configurabile (ca în designerul 1C).
+## Lot L8 — setări, administrare, service
+Cod în `backend/app/service_admin/` (`org_router`, `ledger_setup_router`, `service_router`, `extras_router`, `backup.py`), ecrane în `frontend/src/screens/l8/`. Detalii: `docs/analiza-gap/l8.md`.
+- Data interzicerii modificării: `posting.engine.ensure_modification_allowed(db, org, user, dates)` — apelați-o din orice rută care modifică documente înregistrate.
+- Blocările (utilizator / mentenanță) sunt verificate în `get_org_context` (423 / 403).
+- Drepturi fine: `service_admin.extras_router.has_permission / require_permission` (matricea implicită derivă din roluri; suprascrieri în `access_rights`).
+- Tabelă nouă cu `organization_id` → intră automat în backup / restabilire (`backup.scoped_tables`); pentru excluderi: `backup.EXCLUDED`.
+

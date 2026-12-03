@@ -120,6 +120,16 @@ export type TabKind =
   | "rpt"
   | "obligations"
   | "dashboard";
+  | "org-info"
+  | "chart"
+  | "opening-balances"
+  | "personal-settings"
+  | "service"
+  | "rights"
+  | "directories"
+  | "print-templates"
+  | "report-variants"
+  | "sync-settings";
 
 export interface Tab {
   id: string;
@@ -153,6 +163,25 @@ export function useShell(): ShellApi {
 
 // linkurile din panourile secțiunilor care au deja ecran
 export const SCREEN_LINKS: Record<string, TabKind> = {
+  "Informații despre organizație": "org-info",
+  "Parametri de contabilizare": "org-info",
+  "Solduri inițiale": "opening-balances",
+  "Setări personale": "personal-settings",
+  "Service și administrare": "service",
+  "Ștergerea obiectelor marcate": "service",
+  "Căutarea duplicatelor": "service",
+  "Data interzicerii modificării": "service",
+  "Copie de rezervă și restabilire": "service",
+  "Verificarea integrității": "service",
+  "Sarcini de fundal": "service",
+  "Utilizatori activi": "service",
+  "Blocarea activității": "service",
+  "Convoluția bazei": "service",
+  "Drepturi pe roluri": "rights",
+  Directoare: "directories",
+  "Machete de tipar": "print-templates",
+  "Variante de rapoarte": "report-variants",
+  "Setări de sincronizare": "sync-settings",
   "Facturi primite": "invoice-list",
   "Ordine de plată": "payment-list",
   "Execuția bugetului": "budget",
@@ -168,7 +197,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Curs BNM": "exchange-rates",
   "Utilizatori și drepturi": "members",
   "Perioade închise": "periods",
-  "Planul de conturi": "accounts",
+  "Planul de conturi": "chart",
   "Balanța de verificare (OSV)": "trial-balance",
   "Operațiune manuală": "manual",
   "Persoane fizice": "persons",
@@ -323,6 +352,16 @@ export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
   "Ajustarea comercializării": { kind: "sales_adjustment" },
   "Vânzări prin comision": { kind: "commission_sale" },
   "Comerț cu amănuntul": { kind: "retail_sale" },
+  "Parametri de contabilizare": { section: "params" },
+  "Ștergerea obiectelor marcate": { tab: "marked" },
+  "Căutarea duplicatelor": { tab: "duplicates" },
+  "Data interzicerii modificării": { tab: "ban" },
+  "Copie de rezervă și restabilire": { tab: "backup" },
+  "Verificarea integrității": { tab: "integrity" },
+  "Sarcini de fundal": { tab: "jobs" },
+  "Utilizatori activi": { tab: "active" },
+  "Blocarea activității": { tab: "lock" },
+  "Convoluția bazei": { tab: "convolution" },
   Bilanț: { section: "table2" },
   "Cont de profit și pierdere": { section: "table3" },
   "Balanța pe conturi cu analitică": { code: "osv-analytics" },
