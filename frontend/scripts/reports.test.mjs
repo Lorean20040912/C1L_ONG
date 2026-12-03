@@ -40,7 +40,7 @@ test("codurile din catalog sunt unice și grupurile există", () => {
 });
 
 test("meniul Rapoarte are grupurile cerute și pagina „Toate rapoartele”", () => {
-  assert.deepEqual(Object.keys(menu).filter((g) => g !== "top"), ["Salarii", "Impozite și declarații fiscale", "Taxe locale", "Financiare", "Verificare", "Setări"]);
+  assert.deepEqual(Object.keys(menu).filter((g) => g !== "top"), ["Salarii", "Impozite și declarații fiscale", "Taxe locale", "Financiare", "Conducător și termene", "Verificare", "Setări"]);
   assert.deepEqual(top, ["Toate rapoartele"]);
   assert.equal(links["Toate rapoartele"], "reports-hub");
   assert.ok(cases.has("reports-hub"));
@@ -103,4 +103,38 @@ test("rapoartele cu XML au perioadă și cod pentru „ultima generare”", () =
     assert.ok(r.lastCode, `${r.code}: fără lastCode`);
   }
   assert.deepEqual(REPORTS.filter((r) => r.xml).map((r) => r.code).sort(), ["5-CON", "IPC21", "IRM19", "ONG17", "RSF2"]);
+});
+
+// ───── L7: definițiile rapoartelor standard ─────
+const defs = await import("../src/screens/l7/definitions.ts");
+
+test("L7: fiecare raport L7 din meniu are definiție, cod în SCREEN_PARAMS și ecran", () => {
+  const params = tabs.slice(tabs.indexOf("export const SCREEN_PARAMS"));
+  for (const d of defs.REPORT_DEFS) assert.ok(d.fields.length > 0, d.code);
+  for (const title of ["Balanța pe conturi cu analitică", "Extras pe subconto", "Jurnal-ordin", "Jurnal de documente", "Cartea de achiziții", "Cartea de vânzări", "Decont TVA", "Contribuții CNAS / CNAM"]) {
+    assert.equal(links[title], "rpt", title);
+    assert.ok(inMenu(title), `${title} lipsește din meniu`);
+    const code = new RegExp(`"${title}": \\{ code: "([\\w-]+)" \\}`).exec(params)?.[1];
+    assert.ok(code && defs.defOf(code), `${title}: cod necunoscut`);
+  }
+  assert.equal(links["Sarcinile contabilului"], "obligations");
+  assert.equal(links["Panou conducător"], "dashboard");
+  for (const k of ["rpt", "obligations", "dashboard"]) assert.ok(cases.has(k), k);
+});
+
+test("L7: valori implicite, șir de interogare și sumarea automată", () => {
+  const p = defs.defaultParams(defs.defOf("osv"), new Date(2026, 5, 7));
+  assert.equal(p.date_from, "2026-01-01");
+  assert.equal(p.date_to, "2026-06-07");
+  assert.equal(p.group, "full");
+  assert.equal(defs.queryString({ a: "1", b: "", c: "x y" }), "a=1&c=x+y");
+  assert.deepEqual(defs.sumSelection(["1 234,50", 10, null, "", "x"]), { count: 2, sum: 1244.5, avg: 622.25 });
+  assert.deepEqual(defs.sumSelection([]), { count: 0, sum: 0, avg: 0 });
+});
+
+test("L7: căutarea în pagina „Toate rapoartele” găsește rapoartele noi", () => {
+  assert.ok(searchReports("bass").some((r) => r.code === "Contribuții CNAS / CNAM"));
+  assert.ok(searchReports("tva12").some((r) => r.code === "Decont TVA"));
+  assert.ok(searchReports("termene").some((r) => r.code === "Sarcinile contabilului"));
+  assert.ok(searchReports("subconto").length >= 2);
 });

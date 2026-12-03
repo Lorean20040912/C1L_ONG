@@ -50,6 +50,9 @@ export function Rsf2Screen({ section }: { section?: string }) {
           >
             Descarcă XML
           </button>
+          <button className="b" disabled={busy} onClick={() => run(() => download(`/organizations/${orgId}/rpt/rsf2.pdf?year=${year}`, `rsf2_${year}.pdf`))}>
+            PDF cu sume de control
+          </button>
           <button
             className="b"
             disabled={busy}

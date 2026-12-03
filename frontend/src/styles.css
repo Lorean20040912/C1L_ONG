@@ -758,3 +758,110 @@ code {
 .report-last {
   font-size: 0.9em;
 }
+
+/* ───── rapoarte L7 ───── */
+.report-grid tbody tr.subtotal td {
+  background: #f1f4f8;
+}
+.report-grid tbody tr.bold td {
+  font-weight: 600;
+}
+.report-grid td.sel-cell {
+  background: var(--sel) !important;
+  outline: 1px solid #7aa2d6;
+}
+.report-grid td.num {
+  white-space: nowrap;
+}
+.sumbar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  margin-top: 10px;
+  background: #f7f9fc;
+  border: 1px solid var(--line);
+}
+.checks ul {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 10px;
+}
+.checks li.ok {
+  color: #2d7a3a;
+}
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.dash-card {
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 10px 12px;
+}
+.dash-card .v {
+  font-size: 22px;
+  font-weight: 600;
+}
+.dash-bars {
+  display: grid;
+  gap: 4px;
+}
+.dash-bar {
+  display: grid;
+  grid-template-columns: 70px 1fr 110px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.dash-bar .track {
+  height: 10px;
+  background: #eef1f5;
+  position: relative;
+}
+.dash-bar .track i {
+  display: block;
+  height: 100%;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.cal-cell {
+  min-height: 78px;
+  border: 1px solid var(--line);
+  padding: 3px 4px;
+  font-size: 11px;
+  background: #fff;
+}
+.cal-cell.out {
+  background: #f6f6f6;
+  color: #aaa;
+}
+.cal-cell .it {
+  display: block;
+  margin-top: 2px;
+  padding: 1px 3px;
+  background: #e8f0fb;
+  border-left: 3px solid #4a7fc1;
+}
+.cal-cell .it.overdue {
+  background: #fdeaea;
+  border-color: #c0392b;
+}
+.cal-cell .it.due_soon {
+  background: #fff4de;
+  border-color: #d9901a;
+}
+.cal-cell .it.done {
+  background: #e8f5ea;
+  border-color: #2d7a3a;
+  text-decoration: line-through;
+}
+.checks li.bad{color:#b3261e;font-weight:600}
+.bad{color:#b3261e}

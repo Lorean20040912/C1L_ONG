@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, download } from "../../api/client";
 import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
-import { useShell } from "../../shell/tabs";
+import { tabForLink, useShell } from "../../shell/tabs";
 
 interface Row {
   document_id: string;
@@ -76,6 +76,12 @@ export function VatScreen() {
         <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/reports/vat.xlsx?${params()}`, "jurnal-tva.xlsx"))}>
           Excel
         </button>
+        <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/rpt/vat.pdf?${params()}`, "jurnal-tva.pdf"))}>
+          PDF
+        </button>
+        <button className="b" onClick={() => openTab(tabForLink("Cartea de achiziții"))}>Cartea de achiziții</button>
+        <button className="b" onClick={() => openTab(tabForLink("Cartea de vânzări"))}>Cartea de vânzări</button>
+        <button className="b" onClick={() => openTab(tabForLink("Decont TVA"))}>Decont TVA</button>
       </div>
       {error && <div className="error">{error}</div>}
       {data && !data.vat_payer && <p className="muted">Organizația nu este înregistrată plătitoare de TVA (data se setează în „Date pentru rapoarte”); cifrele sunt orientative.</p>}
