@@ -38,3 +38,17 @@ class FixedAsset(Base):
     funder_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("funders.id"))
     invest_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     fund_managed: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    # lotul l4: directorul MF / ANM
+    asset_kind: Mapped[str | None] = mapped_column(String, server_default=text("'mf'"))  # mf / anm
+    asset_stage: Mapped[str | None] = mapped_column(String, server_default=text("'asset'"))  # asset / equipment / construction
+    asset_code: Mapped[str | None] = mapped_column(String)  # codul din clasificator (clasă / grupă)
+    responsible_person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("persons.id"))
+    location: Mapped[str | None] = mapped_column(String)
+    serial_no: Mapped[str | None] = mapped_column(String)
+    manufacture_year: Mapped[int | None] = mapped_column(Integer)
+    acquired_date: Mapped[date | None] = mapped_column(Date)
+    supplier_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counterparties.id"))
+    modernization_total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    total_output: Mapped[Decimal | None] = mapped_column(Numeric(15, 3))  # volumul total de producție (metoda pe unități)
+    output_unit: Mapped[str | None] = mapped_column(String)
+    installed_into_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("fixed_assets.id"))
