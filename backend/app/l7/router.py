@@ -129,11 +129,6 @@ def catalog(ctx: OrgContext = Depends(get_org_context)) -> list[dict]:
     return [{"code": c, "title": s["title"], "params": s["params"]} for c, s in REGISTRY.items()]
 
 
-@router.get("/rpt/{code}")
-def report_json(code: str, request: Request, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
-    return _build(db, ctx, code, dict(request.query_params)).to_json()
-
-
 def _file(content: bytes, media: str, name: str) -> Response:
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -147,6 +142,11 @@ def report_xlsx(code: str, request: Request, ctx: OrgContext = Depends(get_org_c
 def report_pdf(code: str, request: Request, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
     org = db.get(Organization, ctx.organization_id)
     return _file(to_pdf(_build(db, ctx, code, dict(request.query_params)), org.name if org else ""), "application/pdf", f"{code}.pdf")
+
+
+@router.get("/rpt/{code}")
+def report_json(code: str, request: Request, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    return _build(db, ctx, code, dict(request.query_params)).to_json()
 
 
 # ───────── variante salvate ─────────
