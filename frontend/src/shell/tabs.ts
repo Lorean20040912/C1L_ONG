@@ -43,6 +43,10 @@ export type TabKind =
   | "donors"
   | "grant-advanced"
   | "stock-distribution"
+  | "nko-statement"
+  | "nko-distribution"
+  | "nko-closing"
+  | "nko-accrual"
   | "security"
   | "audit"
   | "tasks"
@@ -164,6 +168,10 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Donatori: "donors",
   "Versiuni și tranșe": "grant-advanced",
   "Distribuirea stocurilor": "stock-distribution",
+  "Fișa pe proiecte": "nko-statement",
+  "Distribuirea cheltuielilor pe proiecte": "nko-distribution",
+  "Închiderea contului 537": "nko-closing",
+  "Calcul surse țintă": "nko-accrual",
   "Repartizarea cheltuielilor": "month-close",
   "Securitatea contului": "security",
   "Jurnal de audit": "audit",
