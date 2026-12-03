@@ -119,9 +119,12 @@ def run_depreciation(
         )
     elif doc.is_posted:
         unpost_document(db, organization_id=organization_id, document_id=doc.id, user_id=user_id)
+    from app.mf.service import run_fund_amortization  # mijloacele cu fond: document lunar ffx (lotul l4)
+
+    fund_total = run_fund_amortization(db, organization_id, user_id, year, month)
     run.run_by = user_id
     run.run_at = datetime.now()
-    _set_step(run, "depreciation", status="done", entries=len(result.lines), total=str(result.total))
+    _set_step(run, "depreciation", status="done", entries=len(result.lines), total=str(result.total + fund_total))
     db.flush()
     return result
 
@@ -136,6 +139,9 @@ def revert_depreciation(
     doc = db.get(Document, run.document_id) if run.document_id else None
     if doc is not None and doc.is_posted:
         unpost_document(db, organization_id=organization_id, document_id=doc.id, user_id=user_id)
+    from app.mf.service import revert_fund_amortization
+
+    revert_fund_amortization(db, organization_id, user_id, year, month)
     _set_step(run, "depreciation", status="reverted", entries=0, total="0")
     db.flush()
 

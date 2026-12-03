@@ -800,6 +800,19 @@ def amortization_plan(
             row.error = "lipsește norma de amortizare în fișă"
             plan.rows.append(row)
             continue
+        from app.mf.service import special_amount  # metodele degresivă / pe volum (lotul l4)
+
+        try:
+            special = special_amount(db, asset, row.accumulated_before, year, month)
+        except PostingError as exc:
+            row.error = str(exc)
+            plan.rows.append(row)
+            continue
+        if special is not None:
+            if special > 0:
+                row.amount = special
+                plan.rows.append(row)
+            continue
         monthly = (base * asset.depreciation_rate / Decimal(1200)).quantize(CENT, rounding=ROUND_HALF_UP)
         row.amount = min(monthly, remaining)
         # ultima lună: restul, ca suma totală să fie exactă

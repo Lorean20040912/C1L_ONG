@@ -135,9 +135,22 @@ def plan(
             row.error = "lipsește durata de utilizare (luni)"
             result.rows.append(row)
             continue
+        from app.mf.service import special_amount  # metodele degresivă / pe volum (lotul l4)
+
+        try:
+            special = special_amount(db, asset, row.accumulated_before, year, month)
+        except PostingError as exc:
+            row.error = str(exc)
+            result.rows.append(row)
+            continue
         monthly = (base / asset.useful_life_months).quantize(CENT, rounding=ROUND_HALF_UP)
         last_month = _months_between(asset.depreciation_start, start) >= asset.useful_life_months
-        row.amount = remaining if last_month else min(monthly, remaining)
+        if special is not None:
+            row.amount = special
+        else:
+            row.amount = remaining if last_month else min(monthly, remaining)
+        if row.amount <= 0:
+            continue
 
         grant = grants.get(asset.grant_id)
         funding = funding_of(grant) if grant else None
