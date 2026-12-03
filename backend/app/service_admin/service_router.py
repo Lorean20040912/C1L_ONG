@@ -474,7 +474,7 @@ def integrity_checks(db: Session, org_id: uuid.UUID) -> list[dict]:
     add("group_account", "Nicio înregistrare pe conturi sintetice (grupă)", q("""
         SELECT e.id FROM entry_lines e JOIN accounts a ON a.id IN (e.debit_account_id, e.credit_account_id) WHERE e.organization_id=:o AND a.is_group"""))
     add("posted_without_lines", "Documentele înregistrate au înregistrări", q("""
-        SELECT d.id FROM documents d WHERE d.organization_id=:o AND d.is_posted AND NOT EXISTS (SELECT 1 FROM entry_lines e WHERE e.document_id=d.id AND e.organization_id=:o)"""))
+        SELECT d.id FROM documents d WHERE d.organization_id=:o AND d.is_posted AND (d.doc_date IS NULL OR d.doc_date > coalesce((SELECT max(closed_up_to) FROM year_closings y WHERE y.organization_id=:o), date '0001-01-01')) AND NOT EXISTS (SELECT 1 FROM entry_lines e WHERE e.document_id=d.id AND e.organization_id=:o)"""))
     add("lines_unposted", "Înregistrările aparțin doar documentelor înregistrate", q("""
         SELECT e.id FROM entry_lines e JOIN documents d ON d.id=e.document_id WHERE e.organization_id=:o AND NOT coalesce(d.is_posted,false)"""))
     add("nonpositive_amount", "Sume pozitive în înregistrări", q("SELECT id FROM entry_lines WHERE organization_id=:o AND amount <= 0"))
