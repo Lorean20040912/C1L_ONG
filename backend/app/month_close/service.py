@@ -19,6 +19,7 @@ from app.documents.models import Document
 from app.grants import allocation as grant_allocation
 from app.month_close.depreciation import DepreciationPlan, month_bounds, plan
 from app.month_close.models import MonthCloseRun
+from app.month_close import nko_steps
 from app.month_close.steps import StepResult, StepRow, checks, closing_plan, income_plan
 from app.payroll import calc as payroll_calc
 from app.payroll.service import clear_entries, store_entries
@@ -29,6 +30,8 @@ STEPS = [
     ("depreciation", "Calculul amortizării", True),
     ("payroll", "Calculul salariului", True),
     ("grant_allocation", "Repartizarea cheltuielilor pe granturi", True),
+    ("nko_distribution", "ONG: distribuirea costurilor din 824.2 pe proiecte", True),
+    ("nko_reval", "ONG: reevaluarea soldurilor valutare 243 și 425.x pe finanțator", True),
     ("fx_difference", "Diferențe de curs valutar", True),
     ("special_purpose_income", "Recunoașterea veniturilor din mijloace cu destinație specială", True),
     ("omvsd_writeoff", "Casarea costului OMVSD (metoda liniară)", True),
@@ -36,13 +39,15 @@ STEPS = [
     ("anm_depreciation", "Amortizarea activelor nemateriale", True),
     ("deferred_expenses", "Casarea cheltuielilor anticipate", True),
     ("trade_markup", "Adaos comercial pentru mărfurile vândute", True),
+    ("nko_closing_537", "ONG: închiderea contului 537 pe contul proiectului", True),
     ("account_closing", "Închiderea conturilor (6/7, 811/812/821/824)", True),
+    ("nko_checks", "ONG: cifre de control 616 = 716 și 123 − 124 = 341", True),
     ("checks", "Verificări (Dt = Kt, solduri negative, documente neînregistrate)", True),
 ]
 
 
 L6_STEPS = ("omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup")
-OPTIONAL_STEPS = {"grant_allocation", *L6_STEPS}
+OPTIONAL_STEPS = {"grant_allocation", *L6_STEPS, *nko_steps.NKO_STEPS}
 
 
 def get_run(db: Session, organization_id: uuid.UUID, year: int, month: int, lock: bool = False) -> MonthCloseRun | None:
@@ -211,6 +216,16 @@ def preview_step(
         return grant_allocation.plan(db, organization_id, year, month, params or saved.get("params"), doc_id)[0]
     if step == "payroll":
         return _payroll(db, organization_id, year, month)[0]
+    if step == "nko_distribution":
+        saved = _step(get_run(db, organization_id, year, month), step)
+        method = (params or saved.get("params") or {}).get("method")
+        return nko_steps.distribution_step(db, organization_id, year, month, method)[0]
+    if step == "nko_reval":
+        return nko_steps.reval_step(db, organization_id, year, month)
+    if step == "nko_closing_537":
+        return nko_steps.closing_step(db, organization_id, year, month)
+    if step == "nko_checks":
+        return nko_steps.checks_step(db, organization_id, year, month)
     if step == "checks":
         run = get_run(db, organization_id, year, month)
         own = {run.document_id} if run and run.document_id else set()
@@ -246,6 +261,8 @@ def run_step(
     cascade: bool = True,
 ) -> StepResult:
     run = _ensure_run(db, organization_id, year, month, user_id)
+    if step in nko_steps.NKO_STEPS:
+        return _run_nko_step(db, run, organization_id, year, month, step, user_id, params)
     payroll_plan = allocations = None
     if step == "grant_allocation":
         saved = _step(run, step)
@@ -303,6 +320,32 @@ def run_step(
     return result
 
 
+def _run_nko_step(db, run, organization_id, year, month, step, user_id, params) -> StepResult:
+    """Pașii ONG își țin documentele proprii (distribuire, reevaluare, închidere 537); aici se păstrează doar urma lor."""
+    saved = _step(run, step)
+    if step == "nko_checks":
+        result = nko_steps.checks_step(db, organization_id, year, month)
+        values = {"status": "error" if result.errors else "done", "entries": 0, "total": "0", "issues": result.errors}
+    else:
+        if step == "nko_distribution":
+            method = (params or saved.get("params") or {}).get("method")
+            result, extra = nko_steps.run_distribution(db, organization_id, year, month, user_id, method)
+            # distribuirea rescrie documentele existente: se păstrează id-urile curente
+            extra["distribution_ids"] = [
+                str(h.id) for h in nko_steps._existing_distributions(db, organization_id, year, month).values()
+            ]
+        elif step == "nko_reval":
+            result, extra = nko_steps.run_reval(db, organization_id, year, month, user_id)
+        else:
+            result, extra = nko_steps.run_closing(db, organization_id, year, month, user_id)
+        values = {"status": "done", "entries": len(result.rows) if extra else 0, "total": str(result.total if extra else 0), **extra}
+    run.run_by = user_id
+    run.run_at = datetime.now()
+    _set_step(run, step, **values)
+    db.flush()
+    return result
+
+
 def _recalculate_following_payroll(
     db: Session, organization_id: uuid.UUID, year: int, month: int, user_id: uuid.UUID | None
 ) -> list[str]:
@@ -331,6 +374,12 @@ def revert_step(
         raise PostingError("Pasul nu a fost executat")
     if step == "payroll":
         clear_entries(db, organization_id, year, month)
+    if step == "nko_distribution":
+        nko_steps.revert_distribution(db, organization_id, saved, user_id)
+    if step == "nko_reval":
+        nko_steps.revert_reval(db, organization_id, saved, user_id)
+    if step == "nko_closing_537":
+        nko_steps.revert_closing(db, organization_id, saved, user_id)
     if step == "grant_allocation" and saved.get("document_id"):
         grant_allocation.clear(db, uuid.UUID(saved["document_id"]))
     if saved.get("document_id"):

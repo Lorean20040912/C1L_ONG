@@ -275,6 +275,7 @@ def update_fixed_asset(
 GENERIC_STEPS = (
     "payroll", "grant_allocation", "fx_difference", "special_purpose_income", "account_closing", "checks",
     "omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup",
+    "nko_distribution", "nko_reval", "nko_closing_537", "nko_checks",
 )
 
 
