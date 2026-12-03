@@ -4,6 +4,7 @@ from app.assistant.models import AiConversation, AiMessage
 from app.activity_kinds.models import ActivityKind
 from app.stocks.models import StockDoc, StockDocLine, StockItem, VerificationSettings
 from app.audit.models import AuditLog
+from app.service_admin.models import *  # noqa: F401,F403 — lotul L8
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
 from app.auth.models import OrganizationMember, User, UserBackupCode
 from app.catalogs.models import Account, AccountAnalytics, Counterparty, Department
