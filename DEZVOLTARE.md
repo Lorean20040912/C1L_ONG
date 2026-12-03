@@ -227,3 +227,10 @@ Cod în `backend/app/service_admin/` (`org_router`, `ledger_setup_router`, `serv
 - Drepturi fine: `service_admin.extras_router.has_permission / require_permission` (matricea implicită derivă din roluri; suprascrieri în `access_rights`).
 - Tabelă nouă cu `organization_id` → intră automat în backup / restabilire (`backup.scoped_tables`); pentru excluderi: `backup.EXCLUDED`.
 
+
+## Lotul L5 — Salariu și cadre (cap. 9 din ghidul 1C)
+Analiza gap: `docs/analiza-gap/l5.md`. Migrarea `l5_0001` (head Alembic după `mrg_0012`), cod în `backend/app/l5/` (`models`, `service`, `payhooks`, `reports`, `router`), ecrane în `frontend/src/screens/l5/L5Screens.tsx`, teste `backend/tests/test_l5.py`.
+- **Legătura cu calculul** (`payroll/calc.py`): `l5.payhooks.month_adjust` (absențele lunii: zile scoase din pontaj, adaos în brut, indemnizația CNAS) și `monthly_base` (salariu în valută × curs BNM); `_apply_accounting_params` aplică contul de cheltuială / articolul / linia din `l5_accounting_params` (suprascrie contul formulei prin `OperationInput.debit_account_id`).
+- **API** `/organizations/{id}/l5/…`: `accounting-params` (+ `/resolve`), `hr-orders`, `absences` (+ `/preview`), `garnishments`, `salary-projects`, `person-accounts`, `pay-sheets` (+ `issue`, `pay`, `deposit`, `payments/{doc}/cancel`, `file`), `reports/{statement,payslip,contributions,cost-by-project,unpaid}`.
+- **Conturi**: plata salariului Dt 531 (analitic persoană) / Kt 241 (casă) sau Kt contul bancar al proiectului; poprirea Dt 531 / Kt 544. Nu s-au inventat conturi.
+- **De confirmat cu contabilul-șef**: procentele indemnizației de boală după stagiu, baza mediei zilnice (concediu pe zile lucrate, boală pe zile calendaristice), tratamentul fiscal al ajutorului material (acum impozitat integral).

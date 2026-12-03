@@ -85,9 +85,15 @@ export const SECTIONS: Section[] = [
     icon: "👤",
     title: "Salarii și personal",
     groups: {
-      Documente: ["Angajare", "Calcul salariu", "Plată către persoană fizică", "Contracte civile", "Cereri de scutire"],
-      Rapoarte: ["Stat de plată", "Fișa de salariu", "IPC21"],
-      Cataloage: ["Persoane fizice", "Tipuri de calcul"],
+      Documente: [
+        "Angajare", "Cadre: angajare, transfer, concediere", "Calcul salariu", "Foaie de boală, concediu, ajutor material",
+        "Foi executive (popriri)", "Borderouri casierie", "Borderouri bancă", "Plată către persoană fizică", "Contracte civile", "Cereri de scutire",
+      ],
+      Rapoarte: [
+        "Stat de plată", "Stat de plată detaliat", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",
+        "Salarii neachitate", "IPC21",
+      ],
+      Cataloage: ["Persoane fizice", "Tipuri de calcul", "Parametrii de contabilizare a salariului", "Proiect salarial și conturi personale"],
     },
   },
   {

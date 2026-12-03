@@ -40,6 +40,7 @@ import { ReportViewer } from "../screens/l7/ReportViewer";
 import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
+import { Absences, Garnishments, HrOrders, PaySheets, SalaryParams, SalaryProjects, SalaryReports } from "../screens/l5/L5Screens";
 import { ManualOperations, VatAccounting, WriteoffItems, YearClose } from "../screens/l6/L6Screens";
 import { MonthCloseScreen } from "../screens/MonthCloseScreen";
 import { PaymentForm } from "../screens/PaymentForm";
@@ -472,6 +473,28 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <DonorPackage />;
     case "calc-types":
       return <CalcTypes />;
+    case "l5-params":
+      return <SalaryParams />;
+    case "l5-hr":
+      return <HrOrders />;
+    case "l5-absences":
+      return <Absences />;
+    case "l5-garnish":
+      return <Garnishments />;
+    case "l5-projects":
+      return <SalaryProjects />;
+    case "l5-sheets-cash":
+      return <PaySheets kind="cash" />;
+    case "l5-sheets-bank":
+      return <PaySheets kind="bank" />;
+    case "l5-rep-statement":
+      return <SalaryReports report="statement" />;
+    case "l5-rep-contrib":
+      return <SalaryReports report="contributions" />;
+    case "l5-rep-cost":
+      return <SalaryReports report="cost-by-project" />;
+    case "l5-rep-unpaid":
+      return <SalaryReports report="unpaid" />;
     case "l6-operations":
       return <ManualOperations />;
     case "l6-vat":

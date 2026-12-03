@@ -62,6 +62,17 @@ export type TabKind =
   | "donor-package"
   | "calc-types"
   | "period-adjustments"
+  | "l5-params"
+  | "l5-hr"
+  | "l5-absences"
+  | "l5-garnish"
+  | "l5-projects"
+  | "l5-sheets-cash"
+  | "l5-sheets-bank"
+  | "l5-rep-statement"
+  | "l5-rep-contrib"
+  | "l5-rep-cost"
+  | "l5-rep-unpaid"
   | "l6-operations"
   | "l6-vat"
   | "l6-writeoff"
@@ -243,6 +254,17 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Pachet pentru donator": "donor-package",
   "Tipuri de calcul": "calc-types",
   "Ajustarea perioadei": "period-adjustments",
+  "Parametrii de contabilizare a salariului": "l5-params",
+  "Cadre: angajare, transfer, concediere": "l5-hr",
+  "Foaie de boală, concediu, ajutor material": "l5-absences",
+  "Foi executive (popriri)": "l5-garnish",
+  "Proiect salarial și conturi personale": "l5-projects",
+  "Borderouri casierie": "l5-sheets-cash",
+  "Borderouri bancă": "l5-sheets-bank",
+  "Stat de plată detaliat": "l5-rep-statement",
+  "Contribuții CNAS / CNAM pe angajați": "l5-rep-contrib",
+  "Salarii pe proiecte și linii": "l5-rep-cost",
+  "Salarii neachitate": "l5-rep-unpaid",
   "Operațiuni manuale și șabloane": "l6-operations",
   "Contabilizarea fiscală TVA": "l6-vat",
   "Casări liniare (OMVSD, anvelope, ANM)": "l6-writeoff",
