@@ -347,8 +347,42 @@ def check_controls(ctx: Ctx) -> Check:
                   "616 = 716 pe proiect (rulaje în perioadă); fondul 341 se raportează, logica lui e în modulul mijloacelor fixe.", "error", items)  # fmt: skip
 
 
+# ───────────────────────── 8. casă și conturi bancare (L1) ─────────────────────────
+
+
+def check_cash_and_bank(ctx: Ctx) -> Check:
+    """Soldul casei (241) și al conturilor bancare (242/243) nu poate fi creditor; casa în valută se verifică separat."""
+    items = []
+    for code in ("241", "242", "243"):
+        if not account_ids(ctx.db, ctx.org, code):
+            continue
+        running = ZERO
+        reported = False
+        for r in ctx.lines(code):
+            running += r["amount"] if r["side"] == "D" else -r["amount"]
+            if running < -ctx.cfg.tolerance and not reported and r["date"] <= ctx.date_to:
+                items.append(ctx.item(f"Contul {code}: sold creditor {running} la {r['date']:%d.%m.%Y} (plată fără acoperire)",
+                                      document_id=r["document_id"], entry_date=r["date"], amount=running))
+                reported = True
+    cash = account_ids(ctx.db, ctx.org, "241")
+    if cash:
+        fx: dict = defaultdict(lambda: ZERO)
+        q = select(EntryLine).where(EntryLine.organization_id == ctx.org, EntryLine.entry_date <= ctx.date_to,
+                                    EntryLine.currency.is_not(None),
+                                    (EntryLine.debit_account_id.in_(cash)) | (EntryLine.credit_account_id.in_(cash)))
+        for e in ctx.db.scalars(q.order_by(EntryLine.entry_date, EntryLine.id)):
+            sign = 1 if e.debit_account_id in cash else -1
+            fx[e.currency] += sign * (e.currency_amount or ZERO)
+        for cur, bal in fx.items():
+            if bal < 0:
+                items.append(ctx.item(f"Casa în {cur}: sold creditor {bal}", amount=bal))
+    return _check("cash_bank_negative", "Sold creditor în casă / conturi bancare",
+                  "Casa (241) și conturile bancare (242, 243) sunt conturi de activ: un sold creditor indică o plată înregistrată fără acoperire.",
+                  "error", items)  # fmt: skip
+
+
 def run_all(db: Session, org: uuid.UUID, cfg: Config, date_from: date, date_to: date) -> Report:
     ctx = Ctx(db, org, cfg, date_from, date_to)
     checks = [check_stock_account(ctx), check_fixed_asset_threshold(ctx), check_stock_without_act(ctx), check_old_receivables(ctx),
-              check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx)]  # fmt: skip
+              check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx), check_cash_and_bank(ctx)]  # fmt: skip
     return Report(date_from=date_from, date_to=date_to, ok=all(c.severity in ("ok", "info") for c in checks), checks=checks)

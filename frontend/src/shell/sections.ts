@@ -26,7 +26,10 @@ export const SECTIONS: Section[] = [
     icon: "₿",
     title: "Bancă și casă",
     groups: {
-      Documente: ["Ordine de plată", "Încasări pe cont", "Plăți din cont", "Încasări numerar", "Plăți numerar", "Decont de avans"],
+      Documente: ["Ordine de plată", "Încasări pe cont", "Plăți din cont", "Transferuri și conversii", "Încasări numerar", "Plăți numerar", "Decont de avans", "Documente bănești (bonuri, timbre)", "Registratoare fiscale (Z)"],
+      Jurnale: ["Registrul documentelor bănești", "Registru de casă", "Extras de cont"],
+      Rapoarte: ["Avansuri nejustificate", "Mișcarea mijloacelor pe articole"],
+      Nomenclatoare: ["Valute", "Articole de mișcare", "Conturi bancare"],
       Servicii: ["Import extras bancar", "Export ordine de plată", "e-Factura", "Curs BNM"],
     },
   },

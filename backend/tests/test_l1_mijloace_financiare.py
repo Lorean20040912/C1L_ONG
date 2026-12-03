@@ -223,3 +223,22 @@ def test_registrator_fiscal_raport_z(api, ong):
     assert api.c.post(f"{api.f}/fiscal-reports/{zid}/unpost", headers=api.h).status_code == 204
     assert api.send("DELETE", f"/fiscal-reports/{zid}", None).status_code == 204
     assert api.get("/fiscal-reports").json() == []
+
+
+def test_verificare_sold_creditor_casa(api, ong, db):
+    from datetime import date as d
+    from app.verifications import checks
+    from app.verifications.settings import load_config
+    from app.posting.engine import LineInput, post_document
+    from app.documents.models import Document
+    from app.core.enums import DocumentType
+
+    doc = Document(organization_id=ong["org"].id, type=DocumentType.other, doc_date=d(2026, 11, 5), total_amount=Decimal(10))
+    db.add(doc)
+    db.flush()
+    post_document(db, organization_id=ong["org"].id, document_id=doc.id, user_id=ong["user"].id,
+                  lines=[LineInput(debit_account_id=ong["acc"]["211"].id, credit_account_id=ong["acc"]["241"].id,
+                                   amount=Decimal(10), entry_date=d(2026, 11, 5))])
+    rep = checks.run_all(db, ong["org"].id, load_config(db, ong["org"].id), d(2026, 11, 1), d(2026, 11, 30))
+    chk = next(c for c in rep.checks if c.code == "cash_bank_negative")
+    assert chk.count == 1 and "241" in chk.items[0].message

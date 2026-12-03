@@ -16,6 +16,7 @@ export const KIND_TITLES: Record<TreasuryKind, { list: string; one: string }> = 
   cash_payment: { list: "Plăți numerar", one: "Plată în numerar" },
   advance_report: { list: "Decont de avans", one: "Decont de avans" },
   service_act: { list: "Servicii primite (acte)", one: "Act de servicii" },
+  bank_transfer: { list: "Transferuri și conversii", one: "Transfer / conversie" },
 };
 
 /** Lista documentelor unui tip (încasări/plăți bancă și casă, deconturi, acte) cu filtre și acțiuni. */
