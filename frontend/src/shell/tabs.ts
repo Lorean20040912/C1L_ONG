@@ -46,6 +46,9 @@ export type TabKind =
   | "nko-statement"
   | "nko-distribution"
   | "nko-closing"
+  | "nko-rates"
+  | "nko-payroll-lines"
+  | "nko-payments"
   | "nko-accrual"
   | "security"
   | "audit"
@@ -237,6 +240,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Fișa pe proiecte": "nko-statement",
   "Distribuirea cheltuielilor pe proiecte": "nko-distribution",
   "Închiderea contului 537": "nko-closing",
+  "Cursul liniei bugetare": "nko-rates",
+  "Linii bugetare pe salarii": "nko-payroll-lines",
+  "Plăți pe proiect": "nko-payments",
   "Calcul surse țintă": "nko-accrual",
   "Repartizarea cheltuielilor": "month-close",
   "Securitatea contului": "security",

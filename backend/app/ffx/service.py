@@ -508,6 +508,7 @@ class RevaluationRow:
     book_mdl: Decimal
     rate: Decimal
     revalued_mdl: Decimal
+    liability: Account | None = None  # cont 425.x (sursă pe termen lung în valută); None = contul valutar 243
 
     @property
     def difference(self) -> Decimal:
@@ -555,7 +556,49 @@ def revaluation_plan(
         revalued = (cur * rate).quantize(CENT, rounding=ROUND_HALF_UP)
         if revalued != mdl:
             plan.rows.append(RevaluationRow(funders[funder_id], currency, cur, mdl, rate, revalued))
+    _liability_rows(db, organization_id, plan, end, funders, rates, exclude_document)
     return plan
+
+
+def _liability_rows(db, organization_id, plan, end, funders, rates, exclude_document) -> None:
+    """Soldurile în valută ale surselor pe termen lung (425.x), pe finanțator: sold creditor reevaluat la cursul
+    BNM; creșterea datoriei = Dt 537 — Kt 425, scăderea = invers (diferența rămâne pe finanțator în 537, deci
+    compensează reevaluarea contului valutar 243 al aceleiași surse)."""
+    accounts = list(
+        db.scalars(
+            select(Account)
+            .where(
+                Account.organization_id == organization_id,
+                or_(Account.code == "425", Account.code.like("425.%")),
+                Account.is_group.is_not(True),
+            )
+            .order_by(Account.code)
+        )
+    )
+    for account in accounts:
+        balances = analytic_balance(
+            db, organization_id, [account.id], SubcontoType.financing_source, upto=end, exclude_document=exclude_document
+        )
+        for (funder_id, currency), (debit, credit, cur_debit, cur_credit) in sorted(
+            balances.items(), key=lambda kv: (funders[kv[0][0]].code if kv[0][0] in funders else "", kv[0][1])
+        ):
+            if currency == BASE_CURRENCY or funder_id not in funders:
+                continue
+            mdl, cur = credit - debit, cur_credit - cur_debit
+            if mdl == 0 and cur == 0:
+                continue
+            if currency not in rates:
+                try:
+                    rates[currency] = fresh_rate(db, organization_id, currency, end).rate
+                except RateError as exc:
+                    rates[currency] = None
+                    plan.errors.append(str(exc))
+            rate = rates[currency]
+            if rate is None:
+                continue
+            revalued = (cur * rate).quantize(CENT, rounding=ROUND_HALF_UP)
+            if revalued != mdl:
+                plan.rows.append(RevaluationRow(funders[funder_id], currency, cur, mdl, rate, revalued, liability=account))
 
 
 def create_revaluation(db: Session, organization_id: uuid.UUID, user_id, *, year: int, month: int) -> FfxDocument:
@@ -570,14 +613,22 @@ def create_revaluation(db: Session, organization_id: uuid.UUID, user_id, *, year
     ops = []
     for row in plan.rows:
         both = [_funder_side("D", row.funder), _funder_side("K", row.funder)]
+        up = row.difference > 0
+        if row.liability is None:
+            operation, override = ("reval_up" if up else "reval_down"), {}
+        else:  # sursa pe termen lung: creșterea datoriei = Dt 537 — Kt 425.x
+            operation = "reval_up_425" if up else "reval_down_425"
+            override = {"credit_account_id" if up else "debit_account_id": row.liability.id}
         ops.append(
             OperationInput(
-                operation="reval_up" if row.difference > 0 else "reval_down",
+                operation=operation,
                 amount=abs(row.difference),
                 currency=row.currency,
                 currency_amount=Decimal(0),
-                description=f"Reevaluare {row.funder.code} {row.currency_balance} {row.currency} × {row.rate}",
+                description=f"Reevaluare {row.liability.code if row.liability else ''} {row.funder.code} "
+                f"{row.currency_balance} {row.currency} × {row.rate}".replace("  ", " "),
                 analytics=both,
+                **override,
             )
         )
     generated = build_lines(db, organization_id=organization_id, document_type="ffx.currency",
@@ -590,7 +641,7 @@ def create_revaluation(db: Session, organization_id: uuid.UUID, user_id, *, year
         header.lines.append(
             FfxDocumentLine(
                 organization_id=organization_id, position=pos, funder_id=row.funder.id, currency=row.currency,
-                description=f"{row.funder.code}: {row.currency_balance} {row.currency} × {row.rate} = {row.revalued_mdl}, "
+                description=f"{row.liability.code + ' ' if row.liability else ''}{row.funder.code}: {row.currency_balance} {row.currency} × {row.rate} = {row.revalued_mdl}, "
                 f"în contabilitate {row.book_mdl}",
                 amount=row.difference,
             )

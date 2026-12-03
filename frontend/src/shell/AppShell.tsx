@@ -29,6 +29,7 @@ import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
 import { PolicyScreen } from "../screens/admin/PolicyScreen";
 import { RulesScreen } from "../screens/admin/RulesScreen";
 import { DonorsScreen } from "../screens/grants/DonorsScreen";
+import { BudgetLineRatesScreen, PayrollBudgetLinesScreen, PaymentProjectScreen } from "../screens/nko/NkoSetupScreens";
 import { Closing537Screen, CostDistributionScreen, FundingAccrualScreen, ProjectStatementScreen } from "../screens/nko/NkoScreens";
 import { GrantAdvancedScreen } from "../screens/grants/GrantAdvancedScreen";
 import { StockDistributionScreen } from "../screens/grants/StockDistributionScreen";
@@ -437,6 +438,12 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <CostDistributionScreen />;
     case "nko-closing":
       return <Closing537Screen />;
+    case "nko-rates":
+      return <BudgetLineRatesScreen />;
+    case "nko-payroll-lines":
+      return <PayrollBudgetLinesScreen />;
+    case "nko-payments":
+      return <PaymentProjectScreen />;
     case "nko-accrual":
       return <FundingAccrualScreen />;
     case "stock-distribution":

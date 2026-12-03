@@ -242,6 +242,54 @@ class PaymentProjectIn(BaseModel):
     budget_line_id: uuid.UUID | None = None
 
 
+class PaymentRowOut(BaseModel):
+    document_id: uuid.UUID
+    doc_number: str | None
+    doc_date: date
+    amount: Decimal | None
+    purpose: str | None
+    beneficiary_name: str | None
+    grant_id: uuid.UUID | None
+    budget_line_id: uuid.UUID | None
+
+
+@router.get("/payments", response_model=list[PaymentRowOut])
+def list_payments(
+    date_from: date | None = None,
+    date_to: date | None = None,
+    marked: bool | None = None,
+    ctx: OrgContext = Depends(get_org_context),
+    db: Session = Depends(get_db),
+):
+    """Plățile de ieșire cu marcajul „pe proiect” (`marked`: true = doar marcate, false = doar nemarcate)."""
+    query = (
+        select(PaymentOrder, Document)
+        .join(Document, Document.id == PaymentOrder.document_id)
+        .where(
+            Document.organization_id == ctx.organization_id,
+            PaymentOrder.direction == PaymentDirection.outgoing,
+            Document.deletion_mark.is_not(True),
+        )
+        .order_by(Document.doc_date.desc(), Document.doc_number)
+        .limit(500)
+    )
+    if date_from:
+        query = query.where(Document.doc_date >= date_from)
+    if date_to:
+        query = query.where(Document.doc_date <= date_to)
+    if marked is True:
+        query = query.where(PaymentOrder.nko_grant_id.is_not(None))
+    elif marked is False:
+        query = query.where(PaymentOrder.nko_grant_id.is_(None))
+    return [
+        PaymentRowOut(
+            document_id=o.document_id, doc_number=d.doc_number, doc_date=d.doc_date, amount=d.total_amount, purpose=o.purpose,
+            beneficiary_name=o.beneficiary_name, grant_id=o.nko_grant_id, budget_line_id=o.nko_budget_line_id,
+        )
+        for o, d in db.execute(query).all()
+    ]
+
+
 @router.put("/payments/{document_id}/project", response_model=PaymentProjectIn)
 def set_payment_project(
     document_id: uuid.UUID, body: PaymentProjectIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)

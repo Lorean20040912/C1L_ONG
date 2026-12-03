@@ -67,6 +67,14 @@ def fx_plan(
         result.rows.append(StepRow(label="Nu există solduri în valută pe conturile monetare"))
         return result
     codes = dict(db.execute(select(Account.id, Account.code).where(Account.organization_id == organization_id)).all())
+    # ONG cu finanțatori: 243 și 425.x se reevaluează pe finanțator în pasul „nko_reval” (diferența în 537)
+    from app.ffx.models import Funder
+
+    if db.scalar(select(Funder.id).where(Funder.organization_id == organization_id).limit(1)) is not None:
+        balances = {k: v for k, v in balances.items() if not (codes.get(k[0], "") == "243" or codes.get(k[0], "").startswith("425"))}
+        if not balances:
+            result.rows.append(StepRow(label="Soldurile în valută pe finanțator se reevaluează în pasul ONG „nko_reval”"))
+            return result
     grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.organization_id == organization_id))}
     rates: dict[str, Decimal | None] = {}
     for (account_id, grant_id, currency), (mdl, cur) in sorted(
