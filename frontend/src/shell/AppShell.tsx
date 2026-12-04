@@ -25,6 +25,7 @@ import { AuditScreen } from "../screens/admin/AuditScreen";
 import { MembersScreen } from "../screens/admin/MembersScreen";
 import { SecurityScreen } from "../screens/admin/SecurityScreen";
 import { TasksScreen } from "../screens/admin/TasksScreen";
+import { NotificationsScreen } from "../screens/admin/NotificationsScreen";
 import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
 import { PolicyScreen } from "../screens/admin/PolicyScreen";
 import { RulesScreen } from "../screens/admin/RulesScreen";
@@ -357,6 +358,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <AuditScreen />;
     case "tasks":
       return <TasksScreen />;
+    case "notifications":
+      return <NotificationsScreen />;
     case "periods":
       return <PeriodsScreen />;
     case "accounts":

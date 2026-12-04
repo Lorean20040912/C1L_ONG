@@ -14,6 +14,7 @@ interface Task {
   is_private: boolean;
   calendar_id: string | null;
   days_left: number;
+  owner_user_id: string;
 }
 interface Template {
   id: string;
@@ -35,6 +36,7 @@ export function TasksScreen() {
   const [due, setDue] = useState("");
   const [tplTitle, setTplTitle] = useState("");
   const [tplRule, setTplRule] = useState("FREQ=MONTHLY;BYMONTHDAY=5");
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const { busy, error, info, run } = useAction();
   const base = `/organizations/${orgId}`;
   const canEdit = can(role, POSTING_ROLES);
@@ -43,7 +45,8 @@ export function TasksScreen() {
   const load = useCallback(async () => {
     setTasks(await api<Task[]>(`${base}/tasks`));
     setTemplates(await api<Template[]>(`${base}/task-templates`));
-  }, [base]);
+    if (canEdit) setPeople(await api<{ id: string; name: string }[]>(`${base}/tasks/assignees`));
+  }, [base, canEdit]);
   useEffect(() => {
     load();
   }, [load]);
@@ -52,6 +55,13 @@ export function TasksScreen() {
     run(async () => {
       await api(`${base}/tasks/${id}/${what}`, { method: "POST" });
       await load();
+    });
+
+  const assign = (id: string, userId: string) =>
+    run(async () => {
+      await api(`${base}/tasks/${id}/assign`, { method: "POST", body: { user_id: userId } });
+      await load();
+      return "Sarcina a fost atribuită (destinatarul primește e-mail dacă are notificările active).";
     });
 
   const add = () =>
@@ -114,6 +124,7 @@ export function TasksScreen() {
             <th>Termen</th>
             <th>Sarcina</th>
             <th>Stare</th>
+            <th>Responsabil</th>
             <th />
           </tr>
         </thead>
@@ -126,6 +137,19 @@ export function TasksScreen() {
                 {t.is_private && " 🔒"}
               </td>
               <td className={t.status === "overdue" ? "late" : t.status === "done" ? "ok" : undefined}>{STATUS_LABEL[t.status] ?? t.status}</td>
+              <td>
+                {canEdit && !t.is_private && (t.status === "open" || t.status === "overdue") ? (
+                  <select value={t.owner_user_id} onChange={(e) => assign(t.id, e.target.value)} disabled={busy} aria-label="Responsabil">
+                    {people.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  people.find((p) => p.id === t.owner_user_id)?.name ?? ""
+                )}
+              </td>
               <td>
                 {canEdit && (t.status === "open" || t.status === "overdue") && (
                   <>
@@ -147,7 +171,7 @@ export function TasksScreen() {
           ))}
           {visible.length === 0 && (
             <tr>
-              <td colSpan={4}>Nicio sarcină deschisă.</td>
+              <td colSpan={5}>Nicio sarcină deschisă.</td>
             </tr>
           )}
         </tbody>

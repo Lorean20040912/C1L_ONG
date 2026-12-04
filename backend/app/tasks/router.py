@@ -195,6 +195,19 @@ def task_reopen(task_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), 
     return _set_status(db, ctx, task_id, "open")
 
 
+@router.get("/tasks/assignees")
+def list_assignees(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Membrii cărora li se poate atribui o sarcină (id și nume)."""
+    ctx.require(POSTING_ROLES)
+    rows = db.execute(
+        select(User.id, User.full_name)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .where(OrganizationMember.organization_id == ctx.organization_id, User.is_active.is_not(False))
+        .order_by(User.full_name)
+    ).all()
+    return [{"id": str(i), "name": n} for i, n in rows]
+
+
 @router.post("/tasks/{task_id}/assign", response_model=TaskOut)
 def assign_task(
     task_id: uuid.UUID, body: AssignIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)

@@ -49,6 +49,8 @@ Fișierul `.env` nu se publică. Modelul complet este `.env.example`.
 | `CORS_ORIGINS` | doar pentru `npm run dev` |
 | `ANTHROPIC_API_KEY` | asistentul AI și citirea facturilor cu `AI_PROVIDER=anthropic`; gol = dezactivat |
 | `AI_PROVIDER`, `AZURE_OPENAI_*`, `AZURE_DOCINT_*` | citirea facturilor cu Azure (vezi mai jos) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS`, `SMTP_SSL` | serverul de e-mail pentru notificări (gol `SMTP_HOST` = dezactivate); parola doar în `.env` |
+| `NOTIFICATIONS_TICK_MINUTES` | la câte minute worker-ul verifică termenele și sarcinile (implicit 60; 0 = oprit) |
 
 ### Citirea facturilor scanate cu Azure (în loc de Anthropic)
 
