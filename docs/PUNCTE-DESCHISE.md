@@ -1,0 +1,66 @@
+# Puncte deschise ContaHub
+
+Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiza-gap/*.md` și din `DEZVOLTARE.md`. Sursa fiecărui punct e în paranteze (lotul).
+
+## 1. De confirmat de contabilul-șef
+
+**Cote și formule fiscale**
+- Cotele de salarizare din `tax_rates` (CNAS, CNAM, impozit, scutiri) înainte de folosirea în producție (DEZVOLTARE, `fixd`).
+- Indemnizația de boală: procentele după stagiu (60/65/70/80), media zilnică (concediu pe zile lucrate, boală pe zile calendaristice) și tratamentul fiscal al ajutorului material — acum se impozitează întreaga sumă (L5).
+- Schema XML 5-CON: alinierea la `5CON_xsd_2023` față de varianta implementată (`docs/07-specificatie-5CON.md`).
+- RSF2 — conturile alese (nu cifrele, care reproduc declarațiile reale): granturi = 537 (+425 cu proiect), majorări = rulaj creditor, diminuări = rulaj debitor, taxe de aderare = 425 fără proiect (DEZVOLTARE, p. 5).
+
+**Conturi implicite alese de echipă (setări modificabile)**
+- Achiziții / vânzări L2: 221, 224, 521, 523, 534.4 (TVA colectată și deductibilă), 617/618, 217, 241, 712; contul taxei vamale se alege în document (L2).
+- Depozit L3: ambalaje, 218 adaos, conturile în afara bilanțului pentru materia clientului, `dep_*` (L3).
+- Politica contabilă: `acc_vat_nondeductible` (713), `acc_markup` (218), `acc_markup_stock` (217), `acc_markup_cost` (711), `acc_year_result` (333) (L6).
+- Reevaluarea 425.x: contrapartida 537 pentru creșterea / scăderea soldului în valută (nko2).
+- TVA deductibilă pe factura primită generică: decizie net / brut (L2b).
+
+**Alte ipoteze**
+- Compensarea avansului stornează TVA-ul din avans la fiecare rând cu cotă > 0, presupunând că a fost înregistrat „TVA pe avans” (L2).
+- Casarea mijlocului fix cu fond: valoarea rămasă se regularizează Dt 341 / Kt 123.5, nu pe 537 (L4b).
+- Adaosul comercial: metoda medie pe rulajele 217/218, fără prețuri de vânzare pe articol (L6).
+
+## 2. Neimplementat
+
+**Integrări externe**
+- Transportul efectiv al e-Facturii către SFS (semnare, trimitere automată); statutul se ține manual (L2, L2b).
+- e-Factura pentru vânzarea prin comision și comerțul cu amănuntul (nu se emite factură pe client) (L2b).
+- Stocarea externă pe Google Drive (sincronizarea documentelor există doar din baza de date / foldere configurate) (DEZVOLTARE, `fixb`).
+- Declarația TVA12 în XML oficial (nu există exemplu în `docs/exemple-fisc`; nu se inventează) (L7).
+- Rapoarte *Taxe locale* (impozit pe bunuri imobiliare, terenuri): fără calcul și fără format de export (DEZVOLTARE, p. 14).
+- BASS / CNAS / CNAM doar ca raport de control, nu ca declarații separate (L7).
+
+**Salarii (L5, nko2)**
+- Metoda de cheltuială „la plată” (refuzată explicit; doar „la calcul”).
+- Ajutor material cu scutire legală; sărbători legale la concediu (doar luni–vineri); concediu plătit în avans.
+- Tipărirea ordinului de angajare și a foii de calcul; import de la bancă al confirmării transferurilor salariale; comision bancar pe proiect salarial.
+- Varianta „proiect = subdiviziune” în Calcul / Concediu / Boală; salariul în valută; „Calculează datorie” pe documente existente; stingerea automată a datoriei din încasarea țintă; selector de persoane pentru cheia liniilor pe salarii.
+
+**Mijloace financiare (L1)**
+- Reevaluarea automată a casei în valută la sfârșit de lună.
+- Import separat al extrasului de card; import Z din registratorul fiscal; TVA pe raportul Z; returnări separate la registrator.
+- Descărcarea cursurilor BNM depinde de accesul la bnm.md; alternativ, import manual în lot.
+
+**Altele**
+- 12.2.3 actualizări, 12.2.11 căutare full-text, 12.4 e-mail, 12.6.2 rapoarte externe (L8).
+- Schimb automat bidirecțional între baze; importul de pachet doar prin „Import bază → adaugă ce lipsește” (L8).
+- Butoane „marcare pentru ștergere” în listele altor loturi (doar API, `POST /service/marked`); comparația versiunilor politicii contabile doar în API (L8).
+- Ecran dedicat de configurare a ANM în afara `writeoff_items` (L6).
+- Casarea din ecranul vechi „Casare” (`fix6`) nu creează document `l4_documents` — pentru actul tipărit se folosește ecranul nou (L4b).
+- `docker compose up --build` de verificat o dată pe o mașină cu Docker (DEZVOLTARE, p. 4).
+
+## 3. Limitări
+
+- Formulele documentelor L2 sunt construite în cod (`app/l2/service.py`), nu în `posting_rules`; de mutat în reguli standard dacă se cer formule editabile (L2).
+- Valută / u.c. în L2: diferențele de curs rămân în închiderea lunii (L2).
+- Stornarea este contra-înregistrare (nu „storno roșu” cu sume negative), motorul de înregistrare cere sume pozitive (L6).
+- Reglementarea TVA fixează cifrele lunii și înregistrează doar TVA nedeductibilă; compensarea 534.4 cu bugetul se face prin ordinul de plată (L6).
+- Mijloacele fixe fără fond și ANM nu setează `expense_account_id`; amortizarea lor merge pe formula din închiderea lunii (L4b).
+- Soldul pe depozit nu e urmărit în registru (doar documentar); actele de producție sunt simplificate (L3).
+- PDF-ul declarațiilor reglementate este ieșire de verificare / tipar, nu formularul oficial; fișierul depus rămâne XML (L7).
+- Setările de coloane ale rapoartelor sunt fixe (fără designer ca în 1C) (L7).
+- Restabilirea copiei de rezervă cere aceeași versiune de schemă; utilizatorii inexistenți devin NULL unde coloana permite (L8).
+- Tipărirea documentelor din trezorerie / vânzări se face din browser („Salvare ca PDF”), nu pe server (DEZVOLTARE, `fix7`, `fixa`).
+- Interdicția de modificare se aplică la înregistrare / anulare; editarea antetelor neînregistrate nu o verifică în toate loturile (L8).

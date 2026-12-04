@@ -93,6 +93,7 @@ Reguli ale contabilului-șef, implementate exact; conturile și pragul sunt **pa
 **3. Pragul**: o achiziție în 213 cu valoarea peste `fa_threshold` dă **avertisment, fără blocare**: `GET /invoices/{id}/threshold-check`, câmpul `threshold_warnings` la `…/invoices/{id}/post` și la `…/treasury/docs/{id}/post` (decont, act). Propunerea (`POST /invoices/{id}/lines/{line_id}/to-fixed-asset`, butonul din formular) trece rândul la mijloc fix cu intrare în 121.3 (factura trebuie neînregistrată); apoi actul de dare în exploatare formează fondul.
 
 **Limite**: fonduri pentru surse fără finanțator (autofinanțare 341.3) nu se formează prin act; casarea nu mută fondul pe 537 (restituirea sursei se face prin documentele de finanțare existente); vânzarea valutei calculează valoarea contabilă din soldul finanțatorului, nu pe loturi.
+
 ## Stocuri pe material, Verificări contabile, import extrase în lot (lotul `svf`)
 
 Migrarea `svf_0001` (head Alembic; revizuiește `cgb_0002`): `stock_items`, `stock_docs`, `stock_doc_lines`, `verification_settings` (toate cu RLS) și 5 reguli standard în `posting_rules` (`stock_intake`, `stock_writeoff`). Teste: `tests/test_stocuri_verificari.py`, `tests/test_bank_lot.py`.
@@ -142,6 +143,8 @@ Rămas deschis: varianta „proiect = subdiviziune” în Calcul/Concediu/Boală
 
 ## Puncte rămase deschise
 
+Versiunea consolidată (grupată pe „de confirmat / neimplementat / limitări”) e în [docs/PUNCTE-DESCHISE.md](docs/PUNCTE-DESCHISE.md); mai jos, istoricul pe loturi.
+
 1. **Cote salarizare**: valorile din `tax_rates` (CNAS, CNAM, impozit, scutiri) trebuie confirmate de contabilul-șef înainte de folosirea în producție.
 2. **Schema XML 5-CON**: de aliniat exportul la `5CON_xsd_2023` față de varianta `5-CON` implementată (`docs/07-specificatie-5CON.md`).
 3. ~~Versiuni de buget avansate~~ — făcut: `POST /budget-versions` cu `draft`, `PATCH`/`DELETE` pe proiect, `POST …/approve`, `GET /budget-comparison` (versiune vs versiune vs realizat); ecran în „Donatori, versiuni de buget și tranșe”.
@@ -182,7 +185,7 @@ Rămas deschis: varianta „proiect = subdiviziune” în Calcul/Concediu/Boală
    - **Import 1C** (`onec_import/formats.py`, rute noi în `router.py`, ecran „Import 1C”, teste în `test_onec_import_formate.py`): `POST …/onec-import/preview` (nu scrie nimic: ce e nou, conturi necunoscute, erori pe rânduri) și `POST …/onec-import/runs/file` (conținut base64; `account_map` cod 1C → cod ContaHub, `balance_date` când fișierul nu are data, `skip_errors` pentru a importa doar rândurile valide). Formate: XML propriu `<Export>` (ca înainte), XML de obiecte 1C (`CatalogObject.Контрагенты`, `ChartOfAccountsObject.*`, `DocumentObject.*`), CSV (delimitator și codare detectate; secțiuni `[conturi]`, `[contrapartide]`, `[solduri]`, `[articole]`, `[documente]`) și Excel (o foaie pe secțiune, antete RO/RU/EN). Importul acoperă: plan de conturi, contrapartide, solduri inițiale (document „SOLD-INITIAL” prin motor), articole de cheltuieli (`cost_items`, cu articolul 5-CON) și facturi primite ca **ciorne** (o linie cu suma totală; contabilul le verifică și le înregistrează). Idempotent: GUID din fișier sau derivat (uuid5 din IDNO / denumire) în `onec_id_map`; facturile și după furnizor + număr + serie + an (`documents/duplicates.py`). Copiile binare `.dt` / `.1CD` **nu se pot citi** fără platforma 1C — se refuză cu instrucțiunea de a exporta în XML/CSV/Excel. Limite: structura XML 1C reală e acoperită „best effort” (denumirile câmpurilor din 1C pot diferi între configurații), neverificată pe un export real; documentele importate nu au rânduri de detaliu, TVA sau granturi.
    - **Factura primită și TVA**: furnizorul fără cod TVA (`counterparties.vat_code` gol) = neplătitor: formularul ascunde coloana TVA, API-ul refuză `vat_rate > 0` (422); „Fără TVA” = `null`, „Scutit” = 0, restul cotele din `GET …/invoices/vat-rates`. Factura primită nu înregistrează TVA separat (nici 5342, nici 221): suma include TVA, iar raportul TVA o extrage din `vat_rate` (neschimbat).
    - **Contrapartide**: `GET …/counterparties/lookup?q=` (13 cifre → IDNO exact; altfel potrivire parțială pe denumire / IDNO, max. 10). `CounterpartyField` (folosit în factură primită, plată, vânzări, trezorerie) are căutare cu autocompletare și fereastra „+ Furnizor nou / Cumpărător nou” (IDNO → arată contrapartida existentă; denumire → sugestii cu IDNO; cod TVA opțional) fără a atinge starea formularului. În cod **nu există sursă externă** de căutare după IDNO: la lipsă se oferă crearea rapidă.
-14. **Rapoartele în meniu și pagina „Rapoarte”** (ramura `fix/rapoarte-grupate`; fără migrare, head Alembic neschimbat):
+15. **Rapoartele în meniu și pagina „Rapoarte”** (ramura `fix/rapoarte-grupate`; fără migrare, head Alembic neschimbat):
    - **Catalogul** este `frontend/src/shell/reportsCatalog.ts` (cod, titlu, descriere, `link` = titlul din meniu / `SCREEN_LINKS`, grupuri, tipul perioadei, tipul XML, cuvinte-cheie de căutare). Un raport poate fi în mai multe grupuri (IPC21 și IRM19: Salarii + Impozite). Raport nou = intrare în catalog + legătura în `SCREEN_LINKS` + titlul în grupul potrivit din secțiunea `rep` (`sections.ts`); `npm run test:reports` verifică acest lanț.
    - **Meniu**: secțiunea „Rapoarte” are legătura „Toate rapoartele” și grupurile pliabile *Salarii*, *Impozite și declarații fiscale*, *Taxe locale*, *Financiare*, *Setări*. Toate grupurile din toate secțiunile sunt pliabile (`<details>`, starea în `localStorage`, cheia `contahub.menu.closed`). Titlurile vechi (OSV, Fișa contului, Analiza contului, Cartea mare, Registru-jurnal, IPC21, ONG17, RSF2, TVA, 5-CON, Date pentru rapoarte, Stat de plată, Fișa de salariu) duc la aceleași ecrane; tipurile de filă (`TabKind`) nu s-au schimbat. Legături noi în `SCREEN_LINKS`: „Toate rapoartele” (`reports-hub`), „IRM19” (ecranul IPC21), „CNAM / CNAS” (statul de plată), „Bilanț” și „Cont de profit și pierdere” (ecranul RSF2 cu doar Anexa 1, respectiv 2 și previzualizarea deschisă — parametrul `section`, `SCREEN_PARAMS`), „Rulaje pe conturi” (analiza contului). `tabForLink(titlu)` (în `tabs.ts`) construiește fila pentru orice legătură; calendarul de pe pagina inițială îl folosește, deci termenele IPC21 / IRM19 / RSF2 deschid ecranul real (înainte „în lucru”).
    - **Pagina „Rapoarte”** (`screens/reports/ReportsScreen.tsx`): carduri pe grupuri; căutarea ignoră diacriticele și caută în cod, nume, descriere și cuvinte-cheie („IPC” → IPC21, „state de salarii”, „TVA12” → TVA); pe card: perioada (lună / trimestru / an), „Ultima generare”, „Deschide” și, unde există XML în backend, „Descarcă XML” (IPC21, IRM19, RSF2) sau „Generează XML” (ONG17, 5-CON: completează raportul salvat al perioadei, apoi descarcă `export.xml`). IPC21, IRM19, ONG17 și 5-CON cer `POSTING_ROLES`.
@@ -193,6 +196,7 @@ Rămas deschis: varianta „proiect = subdiviziune” în Calcul/Concediu/Boală
 - Backend: `backend/app/cashfin/` (valute, articole de mișcare, registru documente bănești, registru de casă + tipar, extras de cont, avansuri nejustificate, formulare PKO/RKO, documente bănești, registratoare fiscale/raport Z); operațiuni noi și `bank_transfer` în `app/treasury/service.py`; migrare `l1_0001`.
 - Frontend: `frontend/src/screens/cashfin/CashFinScreens.tsx`, câmpuri noi în `TreasuryForm.tsx` (articol de mișcare, casă în valută, „primit de la”, transfer/conversie).
 - Analiza diferențelor: `docs/analiza-gap/l1.md`. Teste: `backend/tests/test_l1_mijloace_financiare.py`.
+
 ## Achiziții și vânzări — lotul `l2`
 
 Migrarea `l2_0001` (head `l2_0001`), cod în `backend/app/l2/` (`models.py`, `service.py`, `router.py`), e-Factura emisă în `app/efactura/`, ecrane în `frontend/src/screens/l2/`, teste `backend/tests/test_l2.py`, analiza în `docs/analiza-gap/l2.md`.
@@ -202,6 +206,7 @@ Migrarea `l2_0001` (head `l2_0001`), cod în `backend/app/l2/` (`models.py`, `se
 - **TVA**: factura fără TVA nu cere TVA (rândul cu cotă > 0 la furnizor fără cod TVA e refuzat); TVA fără drept de deducere (rând sau organizație neplătitoare) intră în cost.
 - **Solduri**: `/l2/balances`, `/l2/advances`, `/l2/reconciliation`, `/l2/inventory` (SQL pe `entry_line_analytics`, subconto contrapartidă).
 - **e-Factura emisă**: `/efactura/sales/{id}/check|export`, `/efactura/sales/export-batch` (ZIP), `/efactura/outbox`; UBL 2.1 cu TaxTotal, notă de stornare = cod 381 + BillingReference.
+
 ## Depozit și producție (lotul L3)
 
 Ghidul 1C cap. 6–7; analiza în `docs/analiza-gap/l3.md`. Migrarea `l3_0001` (head Alembic), cod în `backend/app/depozit/` (`models.py`, `rules_data.py` = formulele implicite, `service.py`, `router.py` sub `/organizations/{id}/depozit`), ecrane în `frontend/src/screens/depozit/`, teste `backend/tests/test_depozit.py`.
@@ -222,6 +227,7 @@ Analiza gap: `docs/analiza-gap/l7.md`. Migrarea `l7_0001` (head Alembic `l7_0001
 - **Sarcinile contabilului**: `GET /accountant/obligations?date_from&date_to` (catalog în `l7/obligations.py`: IPC21, IRM19, plata impozitului/contribuțiilor, TVA12 doar la plătitori de TVA, 5-CON și ONG17 doar la ONG, RSF2; termenele după regulile din `report_forms` — ziua 25 a lunii următoare, ONG17 25.03, RSF2 31.03 *de confirmat*), starea vine din marcaj sau din raportul depus; `POST /accountant/obligations/mark`. Sarcinile proprii (`tasks`) apar alături. Ecran: listă și calendar lunar.
 - **Panou conducător**: `GET /dashboard?date_to=` — solduri 241/242/243, creanțe 221, datorii 521, venituri (cl. 6) / cheltuieli (cl. 7) pe luni, surse țintă 425/537 pe grant, termene apropiate și restante, cu decriptare.
 - **Limite**: nu există format XML oficial TVA12 (nu e în `docs/exemple-fisc`; nu s-a inventat); fără taxe locale; BASS/CNAS/CNAM există doar ca raport de control, nu ca declarație separată; coloanele rapoartelor nu sunt configurabile (ca în designerul 1C).
+
 ## Lot L8 — setări, administrare, service
 Cod în `backend/app/service_admin/` (`org_router`, `ledger_setup_router`, `service_router`, `extras_router`, `backup.py`), ecrane în `frontend/src/screens/l8/`. Detalii: `docs/analiza-gap/l8.md`.
 - Data interzicerii modificării: `posting.engine.ensure_modification_allowed(db, org, user, dates)` — apelați-o din orice rută care modifică documente înregistrate.
@@ -229,13 +235,13 @@ Cod în `backend/app/service_admin/` (`org_router`, `ledger_setup_router`, `serv
 - Drepturi fine: `service_admin.extras_router.has_permission / require_permission` (matricea implicită derivă din roluri; suprascrieri în `access_rights`).
 - Tabelă nouă cu `organization_id` → intră automat în backup / restabilire (`backup.scoped_tables`); pentru excluderi: `backup.EXCLUDED`.
 
-
 ## Lotul L5 — Salariu și cadre (cap. 9 din ghidul 1C)
 Analiza gap: `docs/analiza-gap/l5.md`. Migrarea `l5_0001` (head Alembic după `mrg_0012`), cod în `backend/app/l5/` (`models`, `service`, `payhooks`, `reports`, `router`), ecrane în `frontend/src/screens/l5/L5Screens.tsx`, teste `backend/tests/test_l5.py`.
 - **Legătura cu calculul** (`payroll/calc.py`): `l5.payhooks.month_adjust` (absențele lunii: zile scoase din pontaj, adaos în brut, indemnizația CNAS) și `monthly_base` (salariu în valută × curs BNM); `_apply_accounting_params` aplică contul de cheltuială / articolul / linia din `l5_accounting_params` (suprascrie contul formulei prin `OperationInput.debit_account_id`).
 - **API** `/organizations/{id}/l5/…`: `accounting-params` (+ `/resolve`), `hr-orders`, `absences` (+ `/preview`), `garnishments`, `salary-projects`, `person-accounts`, `pay-sheets` (+ `issue`, `pay`, `deposit`, `payments/{doc}/cancel`, `file`), `reports/{statement,payslip,contributions,cost-by-project,unpaid}`.
 - **Conturi**: plata salariului Dt 531 (analitic persoană) / Kt 241 (casă) sau Kt contul bancar al proiectului; poprirea Dt 531 / Kt 544. Nu s-au inventat conturi.
 - **De confirmat cu contabilul-șef**: procentele indemnizației de boală după stagiu, baza mediei zilnice (concediu pe zile lucrate, boală pe zile calendaristice), tratamentul fiscal al ajutorului material (acum impozitat integral).
+
 ## Lotul L2b — achiziții / vânzări: legături între module
 
 Cod în `backend/app/l2/vat_register.py`, `backend/app/efactura/l2_export.py`, `check_vat_register` în `verifications/checks.py`; migrările `l2b_0001` (`vat_regime` pe rândurile de vânzare) și `l2b_0002` (`efactura_messages.counterparty_id`); teste în `backend/tests/test_l2b.py`; analiza în `docs/analiza-gap/l2.md`.
