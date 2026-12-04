@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { ROLE_LABELS, type OrganizationBrief, type Workspace } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
+import { StorageScreen } from "../screens/admin/StorageScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
 import { ChartScreen } from "../screens/l8/ChartScreen";
 import { DirectoriesScreen, PrintTemplatesScreen, ReportVariantsScreen, SyncSettingsScreen } from "../screens/l8/ConfigScreens";
@@ -423,6 +424,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <SyncSettingsScreen />;
     case "activity-kinds":
       return <ActivityKindsScreen />;
+    case "storage":
+      return <StorageScreen />;
     case "assistant":
       return <AssistantScreen />;
     case "simple-journal":

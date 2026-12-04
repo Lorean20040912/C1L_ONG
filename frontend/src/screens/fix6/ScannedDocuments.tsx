@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, openFile } from "../../api/client";
+import { OriginalButton } from "../../components/OriginalButton";
 import type { DocSource, Scan } from "../../api/fix6";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
@@ -198,6 +199,7 @@ export function ScannedDocuments() {
             <button className="b" onClick={() => run(() => openFile(`${base}/${sel.id}/file`))}>
               Vezi scanul
             </button>
+            <OriginalButton orgId={orgId} documentId={sel.id} />
             {editable && !locked && (
               <button className="b" onClick={() => post(sel, "extract", "AI a citit documentul; verificați câmpurile.")} disabled={busy}>
                 Citește cu AI
