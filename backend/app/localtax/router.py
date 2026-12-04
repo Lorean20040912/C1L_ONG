@@ -115,6 +115,14 @@ class Tl13In(BaseModel):
     caem: str = ""
 
 
+@router.get("/tl13/rows")
+def tl13_rows() -> list[dict]:
+    """Rândurile formularului TL13: cod, clasificare bugetară, denumire, unitate de măsură."""
+    from app.localtax.tl13 import catalog
+
+    return catalog()
+
+
 @router.post("/tl13.xml")
 def tl13_xml(body: Tl13In, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
     """Declarația TL13 în XML (structura exemplului oficial); sumele pe rânduri se introduc manual."""

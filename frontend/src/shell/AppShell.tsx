@@ -54,6 +54,7 @@ import { ContractsScreen } from "../screens/payroll/ContractsScreen";
 import { IndividualPayments } from "../screens/payroll/IndividualPayments";
 import { Ipc21Screen } from "../screens/payroll/Ipc21Screen";
 import { LocalTaxObjectsScreen } from "../screens/localtax/LocalTaxObjects";
+import { Tl13Screen } from "../screens/localtax/Tl13Screen";
 import { PayrollScreen } from "../screens/payroll/PayrollScreen";
 import { PersonsScreen } from "../screens/payroll/PersonsScreen";
 import { AccountReports } from "../screens/reports/AccountReports";
@@ -394,6 +395,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <IndividualPayments />;
     case "local-tax-objects":
       return <LocalTaxObjectsScreen />;
+    case "tl13":
+      return <Tl13Screen />;
     case "ipc21":
       return <Ipc21Screen />;
     case "ong17":

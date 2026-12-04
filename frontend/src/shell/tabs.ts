@@ -31,6 +31,7 @@ export type TabKind =
   | "individual-payments"
   | "ipc21"
   | "local-tax-objects"
+  | "tl13"
   | "ong17"
   | "rsf2"
   | "tva12"
@@ -233,6 +234,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Plăți către persoane fizice": "individual-payments",
   IPC21: "ipc21",
   "Taxe locale — obiecte impozabile": "local-tax-objects",
+  "TL13 — taxe locale (XML)": "tl13",
   "Impozit pe bunuri imobiliare": "rpt",
   "Declarația BASS (CNAS)": "rpt",
   "Declarația CNAM": "rpt",
