@@ -57,6 +57,7 @@ from app.posting.models import (
 )
 from app.regulated.models import OrganizationStats, ReportForm, ReportingCalendar, TaxReport
 from app.simple_ledger.models import SimpleLedgerEntry
+from app.notifications.models import NotificationLog, NotificationPreference
 from app.tasks.models import Task, TaskTemplate
 from app.taxes.models import TaxRate
 from app.workspaces.models import Organization, Workspace
@@ -131,6 +132,8 @@ __all__ = [
     "TaxRate",
     "Task",
     "TaskTemplate",
+    "NotificationLog",
+    "NotificationPreference",
     "User",
     "UserBackupCode",
     "Workspace",

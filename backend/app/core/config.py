@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     # la câte minute worker-ul verifică sursele scadente (0 = sincronizare automată oprită)
     document_sync_tick_minutes: int = 15
 
+    # notificările pe e-mail (app/notifications): serverul SMTP vine doar din mediu, fără parole în depozit.
+    # `smtp_host` gol = e-mailul e dezactivat (nimic nu se pune în coadă)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    # STARTTLS pe portul 587 (implicit); `smtp_ssl` = TLS direct (de obicei portul 465)
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = 20
+    # la câte minute worker-ul caută evenimente de notificat (0 = trimiterea programată e oprită)
+    notifications_tick_minutes: int = 60
+    # câte încercări de trimitere (inclusiv prima) înainte ca mesajul să rămână „eșuat”
+    notifications_max_attempts: int = 4
+
     # utilizatorul demonstrativ creat de `python -m app.seed` (doar pentru dezvoltare)
     demo_email: str | None = None
     demo_password: str | None = None
