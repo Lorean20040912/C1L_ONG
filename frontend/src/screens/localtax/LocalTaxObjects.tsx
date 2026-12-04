@@ -18,6 +18,10 @@ interface TaxObject {
   rate_pct: string;
   owned_from: string;
   owned_to: string | null;
+  bij_row: number | null;
+  bonitate: string | null;
+  rate_per_ha: string | null;
+  relief: string;
   exempt: boolean;
   exemption_note: string | null;
   note: string | null;
@@ -27,7 +31,7 @@ interface TaxObject {
 const KIND_LABEL = { building: "Clădire", land: "Teren" } as const;
 const EMPTY = {
   kind: "building" as "building" | "land", name: "", cadastral_no: "", address: "", cuatm: "", area_m2: "", taxable_value: "", rate_pct: "",
-  owned_from: "", owned_to: "", exempt: false, exemption_note: "",
+  owned_from: "", owned_to: "", exempt: false, exemption_note: "", bij_row: "", bonitate: "", rate_per_ha: "", relief: "0",
 };
 
 /** Registrul obiectelor impozabile (clădiri, terenuri): baza pentru raportul „Impozit pe bunuri imobiliare”. Cotele le stabilește consiliul local. */
@@ -52,6 +56,7 @@ export function LocalTaxObjectsScreen() {
     kind: form.kind, name: form.name.trim(), cadastral_no: form.cadastral_no.trim() || null, address: form.address.trim() || null,
     cuatm: form.cuatm.trim() || null, area_m2: form.area_m2 || null, taxable_value: form.taxable_value, rate_pct: form.rate_pct,
     owned_from: form.owned_from, owned_to: form.owned_to || null, exempt: form.exempt, exemption_note: form.exemption_note.trim() || null,
+    bij_row: form.bij_row ? Number(form.bij_row) : null, bonitate: form.bonitate || null, rate_per_ha: form.rate_per_ha || null, relief: form.relief || "0",
   });
 
   const save = () =>
@@ -69,6 +74,7 @@ export function LocalTaxObjectsScreen() {
     setForm({
       kind: o.kind, name: o.name, cadastral_no: o.cadastral_no ?? "", address: o.address ?? "", cuatm: o.cuatm ?? "", area_m2: o.area_m2 ?? "",
       taxable_value: o.taxable_value, rate_pct: o.rate_pct, owned_from: o.owned_from, owned_to: o.owned_to ?? "", exempt: o.exempt, exemption_note: o.exemption_note ?? "",
+      bij_row: o.bij_row ? String(o.bij_row) : "", bonitate: o.bonitate ?? "", rate_per_ha: o.rate_per_ha ?? "", relief: o.relief,
     });
   };
   const toggle = (o: TaxObject) =>
@@ -115,6 +121,17 @@ export function LocalTaxObjectsScreen() {
             <input id="lt-from" type="date" value={form.owned_from} onChange={(e) => set("owned_from", e.target.value)} />
             <label htmlFor="lt-to">Până la (dacă a fost înstrăinat)</label>
             <input id="lt-to" type="date" value={form.owned_to} onChange={(e) => set("owned_to", e.target.value)} />
+            <label htmlFor="lt-bij">Rândul BIJ17</label>
+            <select id="lt-bij" value={form.bij_row} onChange={(e) => set("bij_row", e.target.value)}>
+              <option value="">— (în afara BIJ17)</option>
+              {["R1 Teren agricol", "R2 Teren neagricol", "R3 Pășuni și fânețe", "R4 Imobil — valoare contabilă", "R5 Imobil — valoare estimată (art. 280 a)", "R6 Imobil — valoare estimată (art. 280 b)", "R7 Imobil — valoare de piață"].map((l, i) => <option key={l} value={i + 1}>{l}</option>)}
+            </select>
+            <label htmlFor="lt-rha">Cota, lei/ha (R1–R3)</label>
+            <input id="lt-rha" inputMode="decimal" value={form.rate_per_ha} onChange={(e) => set("rate_per_ha", e.target.value)} />
+            <label htmlFor="lt-bon">Bonitatea (R1–R3)</label>
+            <input id="lt-bon" inputMode="decimal" value={form.bonitate} onChange={(e) => set("bonitate", e.target.value)} />
+            <label htmlFor="lt-rel">Înlesniri, lei</label>
+            <input id="lt-rel" inputMode="decimal" value={form.relief} onChange={(e) => set("relief", e.target.value)} />
             <Checkbox label="Scutit de impozit" checked={form.exempt} onChange={(e) => set("exempt", e.target.checked)} />
             <label htmlFor="lt-ex">Temei scutire</label>
             <input id="lt-ex" className="wide" value={form.exemption_note} onChange={(e) => set("exemption_note", e.target.value)} />

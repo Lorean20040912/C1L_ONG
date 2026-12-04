@@ -22,7 +22,7 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 **Taxe locale și BASS / CNAM (lotul `tl`)**
 - Cotele impozitului pe bunuri imobiliare nu sunt în cod: se introduc pe obiect (stabilite de consiliul local), la fel valoarea impozabilă; de confirmat metoda de calcul pentru fiecare tip de obiect (clădiri cu valoare estimată / terenuri cu valoare normativă).
 - Proratarea pe luni: luna dobândirii / înstrăinării se numără integral (`app/localtax/service.py`).
-- Termenele ratelor (15 iulie și 15 octombrie, două rate egale) sunt valori implicite de confirmat (`INSTALLMENT_DUE`); apar în calendar ca „termen de confirmat”, doar pentru organizațiile cu obiecte impozabile active.
+- BIJ17 (forma 2021, Ordin SFS 73/2021) și TL13 (Ordin IFPS 1603/2012) sunt rapoarte de verificare (`bij17`, `tl13`); **de furnizat exemplu XML oficial pentru ambele**. Termenele din calendar (BIJ17: 25 septembrie / 25 martie; TL13 trimestrial, ziua 25) sunt de confirmat. Formele BASS / CNAM separate sunt înlocuite din 2018 de IPC18 / IPC21; rapoartele `bass` / `cnam` sunt doar de control derivat din salarii.
 - CNAM: în calcul se stochează doar prima reținută de la angajat (`cnam_employee`); prima angajatorului nu apare în raportul `cnam`.
 
 **Alte ipoteze**

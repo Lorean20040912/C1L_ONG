@@ -31,6 +31,7 @@ export type TabKind =
   | "individual-payments"
   | "ipc21"
   | "local-tax-objects"
+  | "local-tax-levies"
   | "ong17"
   | "rsf2"
   | "tva12"
@@ -230,6 +231,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Plăți către persoane fizice": "individual-payments",
   IPC21: "ipc21",
   "Taxe locale — obiecte impozabile": "local-tax-objects",
+  "BIJ17 — impozit pe bunuri imobiliare": "rpt",
+  "TL13 — taxe locale": "rpt",
+  "Taxe locale — linii TL13": "local-tax-levies",
   "Impozit pe bunuri imobiliare": "rpt",
   "Declarația BASS (CNAS)": "rpt",
   "Declarația CNAM": "rpt",
@@ -414,6 +418,8 @@ export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
   "Decont TVA": { code: "vat-return" },
   "Contribuții CNAS / CNAM": { code: "contributions" },
   "Impozit pe bunuri imobiliare": { code: "local-tax" },
+  "BIJ17 — impozit pe bunuri imobiliare": { code: "bij17" },
+  "TL13 — taxe locale": { code: "tl13" },
   "Declarația BASS (CNAS)": { code: "bass" },
   "Declarația CNAM": { code: "cnam" },
 };

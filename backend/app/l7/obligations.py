@@ -19,7 +19,7 @@ from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.l7.models import ObligationMark
-from app.localtax.models import LocalTaxObject
+from app.localtax.models import LocalTaxLevy, LocalTaxObject
 from app.regulated.models import ReportForm, ReportStatus, TaxReport
 from app.tasks.models import Task
 from app.workspaces.models import Organization
@@ -49,8 +49,9 @@ CATALOG = [
     Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
-    Obligation("TAXE-LOC-1", "Impozit pe bunuri imobiliare — rata 1 (termen de confirmat)", "payment", "year", "same:07-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
-    Obligation("TAXE-LOC-2", "Impozit pe bunuri imobiliare — rata 2 (termen de confirmat)", "payment", "year", "same:10-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
+    Obligation("TAXE-LOC-1", "BIJ17 — impozit pe bunuri imobiliare, plata până la 25 septembrie (termen de confirmat)", "payment", "year", "same:09-25", "BIJ17 — impozit pe bunuri imobiliare", local_tax_only=True),
+    Obligation("TAXE-LOC-2", "BIJ17 — impozit pe bunuri imobiliare, plata până la 25 martie anul următor (termen de confirmat)", "payment", "year", "year:03-25", "BIJ17 — impozit pe bunuri imobiliare", local_tax_only=True),
+    Obligation("TL13", "TL13 — darea de seamă privind taxele locale (termen de confirmat)", "report", "quarter", "day:25", "TL13 — taxe locale", local_tax_only=True),
     Obligation("RSF2", "RSF2 — situațiile financiare anuale", "report", "year", "year:03-31", "RSF2"),
 ]
 FORM_CODES = {"IPC21", "5-CON", "ONG17"}  # cu raport salvat în `tax_reports`
@@ -124,7 +125,10 @@ def obligations(
             .where(TaxReport.organization_id == ctx.organization_id, TaxReport.status == ReportStatus.submitted)
         ).all()
     )
-    has_local_tax = db.scalar(select(LocalTaxObject.id).where(LocalTaxObject.organization_id == ctx.organization_id, LocalTaxObject.is_active.is_(True)).limit(1)) is not None
+    has_local_tax = (
+        db.scalar(select(LocalTaxObject.id).where(LocalTaxObject.organization_id == ctx.organization_id, LocalTaxObject.is_active.is_(True)).limit(1)) is not None
+        or db.scalar(select(LocalTaxLevy.id).where(LocalTaxLevy.organization_id == ctx.organization_id).limit(1)) is not None
+    )
     out: list[ObligationOut] = []
     for o in CATALOG:
         if o.vat_only and not (org and org.vat_payer_from):

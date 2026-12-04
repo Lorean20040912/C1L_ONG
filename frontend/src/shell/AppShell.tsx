@@ -50,6 +50,7 @@ import { PostingView } from "../screens/PostingView";
 import { ContractsScreen } from "../screens/payroll/ContractsScreen";
 import { IndividualPayments } from "../screens/payroll/IndividualPayments";
 import { Ipc21Screen } from "../screens/payroll/Ipc21Screen";
+import { LocalTaxLeviesScreen } from "../screens/localtax/LocalTaxLevies";
 import { LocalTaxObjectsScreen } from "../screens/localtax/LocalTaxObjects";
 import { PayrollScreen } from "../screens/payroll/PayrollScreen";
 import { PersonsScreen } from "../screens/payroll/PersonsScreen";
@@ -385,6 +386,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <PayrollScreen />;
     case "individual-payments":
       return <IndividualPayments />;
+    case "local-tax-levies":
+      return <LocalTaxLeviesScreen />;
     case "local-tax-objects":
       return <LocalTaxObjectsScreen />;
     case "ipc21":
