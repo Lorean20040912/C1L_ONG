@@ -22,8 +22,8 @@ ContaHub — FastAPI + SQLAlchemy/Alembic + PostgreSQL + Redis/RQ + React/TypeSc
 Integrate pe `feature/schelet-aplicatie`: impozit CIM cumulativ + scutiri 2026, OCR Azure, parser Agroindbank, plan oficial, import 1C, furnizori/IDNO, factură fără TVA, cumul intern/extern, genuri de activitate, rapoarte grupate, finanțatori/valută/fonduri fixe, stocuri/verificări, model ONG, loturile L1–L8 (cap. 3–12 din ghidul 1C) incl. L2b și L4b, QA în browser (175/204 linkuri), documentație (`docs/MANUAL-UTILIZATOR.md`, `docs/PUNCTE-DESCHISE.md`). Teste: toate trec la ultima rulare completă, `alembic check` curat, build OK. Puncte deschise și de confirmat de contabilul-șef: `docs/PUNCTE-DESCHISE.md`.
 
 ## Următorii pași
-1. Utilizatorul a trimis o declarație TVA12 reală (oct. 2026), RSF2 2025 corectat și capturi OSV din 1C. Nu sunt publicate (date reale; așteaptă acordul explicit al utilizatorului). Dacă acceptă: anonimizare + publicare în `docs/exemple-fisc/`, apoi sesiune pentru (a) export TVA12 XML oficial din registrele TVA și (b) verificarea că RSF2 2025 reproduce exact declarația corectată pornind de la OSV.
+1. Făcut în ramura `lot/tva12-rsf2` (de integrat în `feature/schelet-aplicatie`; migrarea `tva12_0001`): export TVA12 XML din registrele TVA și verificarea RSF2 2025 corectat din balanță; ipotezele de confirmat sunt în `docs/PUNCTE-DESCHISE.md` (analiza în `docs/analiza-gap/tva12-rsf2.md`).
 2. Parcurgere QA mai completă în browser (butoane Creare/Postează/Generează/Export; ~30 legături neparcurse).
-3. Rapoarte/declarații lipsă: Taxe locale, TVA12, BASS/CNAS/CNAM ca declarații.
+3. Rapoarte/declarații lipsă: Taxe locale, BASS/CNAS/CNAM ca declarații.
 4. Utilizatorul testează local și raportează erori; remedierile se fac prin sesiuni dedicate.
 5. Fișierul `.cf` 1C (>100 MB) e doar pe PC-ul utilizatorului; analiza veche: `docs/03-analiza-configuratiei-1c.md`.

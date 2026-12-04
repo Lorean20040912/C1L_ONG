@@ -14,7 +14,7 @@ import uuid
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.l6.models import VatInvoice, VatSettlement
@@ -25,6 +25,18 @@ from app.posting.engine import PostingError, post_document, unpost_document
 VAT_ACCOUNT = "534.4"
 DIRECTIONS = ("received", "issued")
 KINDS = ("regular", "exempt", "advance", "advance_applied")
+
+
+def in_period(start: date, end: date):
+    """Factura aparține declarației lunii [start, end]: `tax_period` (dacă e indicată) sau data eliberării."""
+    return or_(
+        and_(VatInvoice.tax_period.is_(None), VatInvoice.issue_date.between(start, end)),
+        VatInvoice.tax_period == start,
+    )
+
+
+def normalize_period(value: date | None) -> date | None:
+    return value.replace(day=1) if value else None
 
 
 def vat_from_gross(gross: Decimal, rate: Decimal) -> Decimal:
@@ -82,9 +94,10 @@ def post_invoice(
 def cancel_invoice(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID | None, invoice: VatInvoice) -> VatInvoice:
     if invoice.status == "cancelled":
         raise PostingError("Factura fiscală este deja anulată")
+    period = invoice.tax_period or invoice.issue_date
     settled = db.scalar(select(VatSettlement.id).where(
-        VatSettlement.organization_id == organization_id, VatSettlement.year == invoice.issue_date.year,
-        VatSettlement.month == invoice.issue_date.month, VatSettlement.status == "closed"))  # fmt: skip
+        VatSettlement.organization_id == organization_id, VatSettlement.year == period.year,
+        VatSettlement.month == period.month, VatSettlement.status == "closed"))  # fmt: skip
     if invoice.status == "posted" and settled:
         raise PostingError("Luna are reglementarea TVA închisă: anulați-o întâi")
     if invoice.document_id:
@@ -98,8 +111,7 @@ def prepare(db: Session, organization_id: uuid.UUID, year: int, month: int) -> d
     """Pregătirea raportării TVA (1C 10.2.6): sume din registrul facturilor fiscale înregistrate + proporția."""
     start, end = month_bounds(year, month)
     rows = list(db.scalars(select(VatInvoice).where(
-        VatInvoice.organization_id == organization_id, VatInvoice.status == "posted",
-        VatInvoice.issue_date.between(start, end))))  # fmt: skip
+        VatInvoice.organization_id == organization_id, VatInvoice.status == "posted", in_period(start, end))))  # fmt: skip
     z = Decimal(0)
     collected = deductible = taxable = exempt = common_input = z
     for r in rows:
@@ -140,7 +152,7 @@ def close_settlement(db: Session, organization_id: uuid.UUID, user_id: uuid.UUID
                  VatSettlement.year == year, VatSettlement.month == month)):  # fmt: skip
         raise PostingError("Reglementarea TVA pentru această lună este deja închisă")
     drafts = db.scalar(select(VatInvoice.id).where(VatInvoice.organization_id == organization_id,
-                       VatInvoice.status == "draft", VatInvoice.issue_date.between(start, end)).limit(1))  # fmt: skip
+                       VatInvoice.status == "draft", in_period(start, end)).limit(1))  # fmt: skip
     if drafts:
         raise PostingError("Există facturi fiscale neînregistrate în această lună")
     snapshot = prepare(db, organization_id, year, month)

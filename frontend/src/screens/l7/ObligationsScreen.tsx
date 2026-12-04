@@ -44,7 +44,13 @@ export function ObligationsScreen() {
       await api(`${base}/obligations/mark`, { method: "POST", body: { code: it.code, period_from: it.period_from, done } });
       await load();
     });
-  const open = (it: Item) => it.link && openTab(tabForLink(it.link));
+  const open = (it: Item) => {
+    if (it.code === "TVA12") {
+      const period = it.period_from.slice(0, 7); // luna declarației, din calendar
+      return openTab({ id: `tva12:${period}`, title: `TVA12 ${period.slice(5)}.${period.slice(0, 4)}`, kind: "tva12", params: { period } });
+    }
+    return it.link && openTab(tabForLink(it.link));
+  };
   const shown = items.filter((i) => !(hideDone && i.status === "done"));
   const canMark = can(role, [...POSTING_ROLES]);
 
