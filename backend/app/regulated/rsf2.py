@@ -197,8 +197,10 @@ def _sources_of_financing(db: Session, organization_id, year: int, variant: str 
     decrease: dict[str, Decimal] = defaultdict(Decimal)
     equity_open = equity_end = Decimal(0)
     for entry_date, amount, grant_id, debit_code, credit_code in db.execute(query).all():
+        same_row = (r := _fund_row(debit_code, grant_id is not None, variant)) is not None and r == _fund_row(credit_code, grant_id is not None, variant)
         for code, sign in ((credit_code, 1), (debit_code, -1)):
-            if (row := _fund_row(code, grant_id is not None, variant)) is not None:
+            # trecerea între subconturile aceluiași rând (ex. 537.3 → 537.1) nu majorează / diminuează sursa
+            if not same_row and (row := _fund_row(code, grant_id is not None, variant)) is not None:
                 if entry_date < start:
                     opening[row] += sign * amount
                 elif sign > 0:

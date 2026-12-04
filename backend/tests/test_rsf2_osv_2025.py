@@ -115,7 +115,10 @@ def test_rsf2_varianta_clasica_pastreaza_anexele_completate(client, osv_org):
     t3 = {k: int(v) for k, v in _rows(root, "table3").items()}
     assert (t3["r010c4"], t3["r020c4"], t3["r040c4"], t3["r050c4"], t3["r110c4"]) == (286046, 286046, 702, 464, 238)
     t1 = {k: int(v) for k, v in _rows(root, "table1").items()}
-    assert t1["r160c7"] == 238 and t1["r030c6"] > 0  # excedentul în fondul de autofinanțare, granturile în r030
+    assert t1["r160c7"] == 238  # excedentul anului în fondul de autofinanțare
+    # granturile în r030: trecerea 537.3 → 537.1 (304 705,87) nu e majorare / diminuare; față de declarația inițială
+    # (793 999 / 341 875 / 452 124) rămâne o diferență de 1 leu din rotunjire (Kt 537.3 = 793 999,70)
+    assert (t1["r030c5"], t1["r030c6"], t1["r030c7"]) == (794000, 341875, 452125)
     assert int({k: v for k, v in _rows(root, "table2").items()}["r210c5"]) == 238  # bilanțul e același în ambele variante
 
 
