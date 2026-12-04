@@ -33,6 +33,7 @@ export type TabKind =
   | "local-tax-objects"
   | "ong17"
   | "rsf2"
+  | "tva12"
   | "con5"
   | "account-card"
   | "account-analysis"
@@ -234,6 +235,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Declarația CNAM": "rpt",
   ONG17: "ong17",
   RSF2: "rsf2",
+  TVA12: "tva12",
   "5-CON": "con5",
   "Fișa contului": "account-card",
   "Analiza contului": "account-analysis",

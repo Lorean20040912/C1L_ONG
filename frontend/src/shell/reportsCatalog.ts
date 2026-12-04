@@ -5,7 +5,7 @@
 export type ReportGroupId = "salarii" | "fiscale" | "taxe-locale" | "financiare";
 export type ReportPeriod = "month" | "quarter" | "year" | "none";
 /** cum se obține fișierul XML: direct din backend sau după generarea raportului salvat (ONG17, 5-CON) */
-export type XmlKind = "ipc21" | "irm19" | "rsf2" | "tax-report";
+export type XmlKind = "ipc21" | "irm19" | "rsf2" | "tva12" | "tax-report";
 
 export interface ReportGroup {
   id: ReportGroupId;
@@ -129,6 +129,17 @@ export const REPORTS: ReportEntry[] = [
     xml: "rsf2",
     lastCode: "RSF2",
     keywords: ["situatii financiare", "raport financiar", "anual", "bilant"],
+  },
+  {
+    code: "TVA12",
+    title: "TVA12 — declarația cu privire la TVA",
+    description: "Lunar: livrări pe cote, TVA dedusă și de plată, anexele cu facturile primite și eliberate; XML din registrele TVA.",
+    link: "TVA12",
+    groups: ["fiscale"],
+    period: "month",
+    xml: "tva12",
+    lastCode: "TVA12",
+    keywords: ["taxa pe valoarea adaugata", "decont tva", "declaratie tva", "facturi fiscale"],
   },
   {
     code: "TVA",

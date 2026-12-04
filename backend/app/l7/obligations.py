@@ -46,7 +46,7 @@ CATALOG = [
     Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată"),
     Obligation("BASS", "Declarația BASS — evidența nominală CNAS (în IPC21, Tabelul 2)", "report", "month", "day:25", "Declarația BASS (CNAS)"),
     Obligation("CNAM", "Declarația CNAM — primele de asigurare medicală (în IPC21, Tabelul 1)", "report", "month", "day:25", "Declarația CNAM"),
-    Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "Decont TVA", vat_only=True),
+    Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
     Obligation("TAXE-LOC-1", "Impozit pe bunuri imobiliare — rata 1 (termen de confirmat)", "payment", "year", "same:07-15", "Impozit pe bunuri imobiliare", local_tax_only=True),

@@ -2,6 +2,7 @@
 
 Cifrele (lei întregi în RSF2, mii lei cu o zecimală în 5-CON) sunt cele ale declarațiilor confirmate de
 contabilul-șef; registrul de mai jos este plauzibil, dar inventat (fără date de identificare).
+RSF2 se verifică aici în varianta `classic` (declarația inițială); declarația corectată e în test_rsf2_osv_2025.py.
 """
 
 from datetime import date
@@ -76,7 +77,7 @@ def _rows(root, table):
 @pytest.fixture
 def rsf2(client, declaratie):
     user, org = declaratie
-    r = client.get(f"/organizations/{org.id}/reports/rsf2.xml?year=2025", headers=auth_headers(user))
+    r = client.get(f"/organizations/{org.id}/reports/rsf2.xml?year=2025&variant=classic", headers=auth_headers(user))
     assert r.status_code == 200, r.text
     root = ET.fromstring(r.content)
     return {t: _rows(root, t) for t in ("table1", "table2", "table3")}
@@ -164,7 +165,7 @@ def test_5con_trimestrul_iv_2025(client, declaratie):
 
 def test_previzualizare_rsf2_cu_sume_de_control(client, declaratie):
     user, org = declaratie
-    r = client.get(f"/organizations/{org.id}/reports/rsf2/preview?year=2025", headers=auth_headers(user))
+    r = client.get(f"/organizations/{org.id}/reports/rsf2/preview?year=2025&variant=classic", headers=auth_headers(user))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["balanced"] is True and all(c["ok"] for c in body["checks"])
@@ -189,6 +190,6 @@ def test_previzualizare_avertizeaza_bilant_neinchis(client, db, declaratie):
     post_document(db, organization_id=org.id, document_id=doc.id, user_id=user.id,
                   lines=[LineInput(debit_account_id=acc["242"].id, credit_account_id=nm.id, amount=Decimal(100))])  # fmt: skip
     db.flush()
-    body = client.get(f"/organizations/{org.id}/reports/rsf2/preview?year=2025", headers=auth_headers(user)).json()
+    body = client.get(f"/organizations/{org.id}/reports/rsf2/preview?year=2025&variant=classic", headers=auth_headers(user)).json()
     assert body["balanced"] is False
     assert any(not c["ok"] and "activ = pasiv" in c["message"] for c in body["checks"])

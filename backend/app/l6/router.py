@@ -260,6 +260,7 @@ class VatInvoiceIn(BaseModel):
     base: Decimal = Field(gt=0, max_digits=15, decimal_places=2)  # la avans: suma cu TVA
     vat_rate: Decimal = Field(default=Decimal(0), ge=0, le=100)
     common_use: bool = False
+    tax_period: date | None = None  # luna declarației TVA12 (prima zi); implicit luna datei eliberării
     note: str | None = None
 
 
@@ -288,7 +289,7 @@ def list_vat_invoices(direction: str | None = None, year: int | None = None, mon
         from app.month_close.depreciation import month_bounds
 
         start, end = month_bounds(year, month)
-        query = query.where(VatInvoice.issue_date.between(start, end))
+        query = query.where(vat.in_period(start, end))
     return list(db.scalars(query.order_by(VatInvoice.issue_date.desc())))
 
 
@@ -307,7 +308,9 @@ def create_vat_invoice(body: VatInvoiceIn, post: bool = False, accounting: bool 
 
             if db.scalar(select(Document.id).where(Document.id == body.source_document_id, Document.organization_id == ctx.organization_id)) is None:
                 raise PostingError("Documentul sursă nu aparține organizației")
-        inv = VatInvoice(organization_id=ctx.organization_id, created_by=ctx.user.id, **body.model_dump())
+        data = body.model_dump()
+        data["tax_period"] = vat.normalize_period(body.tax_period)
+        inv = VatInvoice(organization_id=ctx.organization_id, created_by=ctx.user.id, **data)
         inv.vat_amount = vat.compute_vat(body.kind, body.base, body.vat_rate)
         db.add(inv)
         db.flush()
