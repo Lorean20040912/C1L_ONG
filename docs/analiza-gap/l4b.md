@@ -16,3 +16,17 @@ acceptarea (act de dare în exploatare, cu fond 341 la ONG), mișcarea, moderniz
 Reguli păstrate: 123.5 / 121.3 / 341 / 214→124 (ONG), 537, prag 12.000 lei (> 12.000), cifra de control 123 − 124 = 341 (verificată în teste după fiecare operațiune).
 Conturile implicite ale excedentului (617) și deficitului (717) sunt din planul oficial 119/2013 și se pot schimba în politica contabilă (`l4_acc_surplus`, `l4_acc_deficit`).
 „Transmiterea ANM” este tratată ca mișcare între subdiviziuni / responsabili (fără înregistrări); ieșirea ANM către terți se face prin casare cu motivul „ieșire”.
+
+## Realizat (L4b)
+
+- `app/mf/service.py`: `writeoff` (MF / ANM, cu fond 341 / cheltuială / ieșire cu venit), `close_inventory` cu înregistrarea diferențelor (excedent → `inventory_surplus`, deficit → casare), anulare pentru casare / inventar / excedent, blocarea anulării unei mișcări urmate de alta.
+- `app/mf/router.py` (`/organizations/{id}/mf/...`): fișe, documente, intrări, acceptări, mișcări, modernizări, casări, parametri, volume, inventariere (linii, excedent, închidere), anulare.
+- `app/mf/printing.py`: HTML A4 pentru tipar (Tipărește → Salvează ca PDF din browser; nu s-a adăugat bibliotecă PDF): act de dare în exploatare, act de casare, fișa MF, fișa de inventariere.
+- Frontend: `Registrul MF și ANM`, `Documente MF și ANM`, `Inventariere MF și ANM` (secțiunea Mijloace fixe).
+- Teste: `backend/tests/test_l4b.py` (intrări cu prag 12.000 / 12.000,01, casare cu fond și cifra de control 123−124=341 după fiecare operațiune, ieșire, ANM, mișcări, modernizare, inventar, API, tipărituri, izolare pe organizație).
+
+## Rămas / observații
+
+- Casarea făcută din ecranul vechi „Casare” (`fix6`) nu creează document `l4_documents`; pentru actul tipărit se folosește ecranul nou.
+- „Regularizare 341/537”: valoarea rămasă se regularizează pe 341 (Dt 341 — Kt 123.5); nu se postează pe 537 la casare (neprevăzut în referința ONG).
+- Mijloacele fixe fără fond și ANM nu setează `expense_account_id`; amortizarea lor merge pe formula din închiderea lunii.

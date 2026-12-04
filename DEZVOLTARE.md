@@ -242,3 +242,6 @@ Cod în `backend/app/l2/vat_register.py`, `backend/app/efactura/l2_export.py`, `
 - Documentele de vânzare / L2 cu TVA alimentează automat registrul TVA (`vat_invoices`, `note = 'auto:l2b'`) la înregistrare, din aceleași sume ca Dt/Kt (`Ctx.reg` în `l2/service.py`, `register_rows` în `sales/service.py`); deînregistrarea scoate rândurile; luna cu reglementarea TVA închisă blochează operația.
 - Orice formulă L2 nouă cu TVA trebuie să apeleze `c.reg(...)`, altfel verificarea `vat_register` o va semnala.
 - `vat_regime = exempt` (livrare fără drept de deducere) → rând `exempt` în registru → proporția din declarația TVA.
+
+## Lot L4b — mijloace fixe și ANM
+Router `/mf`, tipărituri HTML (`app/mf/printing.py`), casare și inventariere cu înregistrări; vezi `docs/analiza-gap/l4b.md`. Teste: `pytest tests/test_l4b.py`.
