@@ -27,6 +27,17 @@ def task_reminder(org: str, title: str, due: date, today: date) -> tuple[str, st
     )
 
 
+MONTHS = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"]
+
+
+def salary_reminder(org: str, month: int, year: int) -> tuple[str, str]:
+    label = f"{MONTHS[month - 1]} {year}"
+    return (
+        f"[{org}] Ia-ți salariul pentru {label}",
+        f"Bună ziua,\n\nAmintire personală: este vremea să îți încasezi salariul / onorariul pentru {label} de la {org}.{SIGNATURE}",
+    )
+
+
 def event_reminder(
     org: str, title: str, period_from: date, period_to: date, due: date, effective: date, today: date, where: str,
     base_url: str, cumulative: bool = False,

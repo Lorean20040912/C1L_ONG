@@ -26,6 +26,9 @@ class NotificationPreference(Base):
     notify_tasks: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
     notify_calendar: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
     notify_assignment: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
+    # amintire personală: „ia-ți salariul pentru luna X de la această firmă”, o dată pe lună, de la ziua `salary_day`
+    salary_reminder: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
+    salary_day: Mapped[int] = mapped_column(Integer, server_default=text("5"), default=5)
 
 
 class NotificationLog(Base):

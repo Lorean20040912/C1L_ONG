@@ -279,3 +279,22 @@ def test_rls_activ_pe_tabelele_notificarilor(db):
         text("select tablename from pg_policies where policyname = 'org_isolation' and tablename like 'notification_%'")
     ).scalars().all()
     assert sorted(rows) == ["notification_log", "notification_preferences"]
+
+
+def test_amintire_personala_salariu_pe_fiecare_firma(db, smtp):
+    u = make_user(db, "sal@x.md")
+    org1, org2 = make_org(db, u, "Firma Unu"), make_org(db, u, "Firma Doi")
+    for o, day in ((org1, 5), (org2, 20)):
+        db.add(NotificationPreference(organization_id=o.id, user_id=u.id, enabled=False, salary_reminder=True, salary_day=day))
+    db.flush()
+    o1, o2 = db.get(Organization, org1.id), db.get(Organization, org2.id)
+    assert scan_organization(db, o1, date(2026, 12, 4)) == []  # încă nu e ziua 5
+    ids = scan_organization(db, o1, date(2026, 12, 5))
+    assert len(ids) == 1 and scan_organization(db, o1, date(2026, 12, 9)) == []  # o singură dată pe lună
+    assert scan_organization(db, o2, date(2026, 12, 9)) == []  # a doua firmă: ziua 20
+    assert len(scan_organization(db, o2, date(2026, 12, 20))) == 1
+    for log_id in due_for_delivery(db):
+        deliver(db, log_id)
+    texts = " ".join(m[1] for m in smtp.messages)
+    assert "noiembrie 2026" in texts and "Firma Unu" in texts and "Firma Doi" in texts
+    assert len(scan_organization(db, o1, date(2027, 1, 6))) == 1  # luna următoare: „decembrie 2026”

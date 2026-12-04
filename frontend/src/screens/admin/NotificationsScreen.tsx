@@ -12,6 +12,8 @@ interface Preferences {
   notify_tasks: boolean;
   notify_calendar: boolean;
   notify_assignment: boolean;
+  salary_reminder: boolean;
+  salary_day: number;
   email: string;
   smtp_configured: boolean;
   sender: string;
@@ -64,8 +66,8 @@ export function NotificationsScreen() {
   const save = () =>
     run(async () => {
       if (!pref) return;
-      const { enabled, days_before, daily_digest, notify_tasks, notify_calendar, notify_assignment } = pref;
-      setPref(await api<Preferences>(`${base}/preferences`, { method: "PUT", body: { enabled, days_before, daily_digest, notify_tasks, notify_calendar, notify_assignment } }));
+      const { enabled, days_before, daily_digest, notify_tasks, notify_calendar, notify_assignment, salary_reminder, salary_day } = pref;
+      setPref(await api<Preferences>(`${base}/preferences`, { method: "PUT", body: { enabled, days_before, daily_digest, notify_tasks, notify_calendar, notify_assignment, salary_reminder, salary_day } }));
       return "Preferințele au fost salvate.";
     });
 
@@ -114,6 +116,10 @@ export function NotificationsScreen() {
         <Checkbox label="sarcini cu termen apropiat sau depășit" checked={pref.notify_tasks} onChange={(e) => set("notify_tasks", e.target.checked)} />
         <Checkbox label="termene de raportare (ONG17, 5-CON, IPC21, TVA12…)" checked={pref.notify_calendar} onChange={(e) => set("notify_calendar", e.target.checked)} />
         <Checkbox label="sarcini care îmi sunt atribuite" checked={pref.notify_assignment} onChange={(e) => set("notify_assignment", e.target.checked)} />
+        <Checkbox label="amintește-mi lunar să îmi iau salariul de la această firmă" checked={pref.salary_reminder} onChange={(e) => set("salary_reminder", e.target.checked)} />
+        {pref.salary_reminder && (
+          <label>în ziua <input type="number" min={1} max={28} value={pref.salary_day} onChange={(e) => set("salary_day", Math.max(1, Math.min(28, Number(e.target.value) || 5)))} style={{ width: 60 }} /> a lunii</label>
+        )}
         <Checkbox label="un singur rezumat zilnic în loc de mesaje separate" checked={pref.daily_digest} onChange={(e) => set("daily_digest", e.target.checked)} />
       </div>
       <div className="bar">

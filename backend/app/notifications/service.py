@@ -84,6 +84,10 @@ def _items_for_user(
         sub = subs.get(v.event.id)
         if sub and v.state != "done" and today >= v.effective - timedelta(days=sub.days_before):
             items.append(_event_item(org, v, today, f"evsub:{v.event.id}:{user_id}"))
+    if pref is not None and pref.salary_reminder and today.day >= pref.salary_day:
+        py, pm = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)  # salariul lunii precedente
+        subject, body = templates.salary_reminder(org.name, pm, py)
+        items.append(Item(f"salary:{py}-{pm:02d}", "salary_reminder", subject, body, f"Ia-ți salariul pentru {templates.MONTHS[pm - 1]} {py}"))
     if pref is None or not pref.enabled:
         return items
     limit = today + timedelta(days=pref.days_before)
@@ -123,7 +127,7 @@ def scan_organization(db: Session, org: Organization, today: date) -> list[uuid.
     subs_by_user: dict[uuid.UUID, dict[uuid.UUID, CalendarEventSubscription]] = {}
     for sub in db.scalars(select(CalendarEventSubscription).where(CalendarEventSubscription.organization_id == org.id)):
         subs_by_user.setdefault(sub.user_id, {})[sub.event_id] = sub
-    users = [u for u in members if (prefs.get(u) and prefs[u].enabled) or u in subs_by_user]
+    users = [u for u in members if (prefs.get(u) and (prefs[u].enabled or prefs[u].salary_reminder)) or u in subs_by_user]
     if not users:
         return []
     sync_events(db, org, today)

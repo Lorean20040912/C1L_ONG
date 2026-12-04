@@ -27,6 +27,8 @@ class PreferenceIn(BaseModel):
     notify_tasks: bool = True
     notify_calendar: bool = True
     notify_assignment: bool = True
+    salary_reminder: bool = False
+    salary_day: int = Field(default=5, ge=1, le=28)
 
 
 class PreferenceOut(PreferenceIn):
