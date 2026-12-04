@@ -30,6 +30,7 @@ export type TabKind =
   | "payroll"
   | "individual-payments"
   | "ipc21"
+  | "local-tax-objects"
   | "ong17"
   | "rsf2"
   | "con5"
@@ -227,6 +228,10 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Plată către persoană fizică": "individual-payments",
   "Plăți către persoane fizice": "individual-payments",
   IPC21: "ipc21",
+  "Taxe locale — obiecte impozabile": "local-tax-objects",
+  "Impozit pe bunuri imobiliare": "rpt",
+  "Declarația BASS (CNAS)": "rpt",
+  "Declarația CNAM": "rpt",
   ONG17: "ong17",
   RSF2: "rsf2",
   "5-CON": "con5",
@@ -406,6 +411,9 @@ export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
   "Cartea de vânzări": { code: "vat-sales" },
   "Decont TVA": { code: "vat-return" },
   "Contribuții CNAS / CNAM": { code: "contributions" },
+  "Impozit pe bunuri imobiliare": { code: "local-tax" },
+  "Declarația BASS (CNAS)": { code: "bass" },
+  "Declarația CNAM": { code: "cnam" },
 };
 
 /** Fila pentru o legătură din meniu / card; fără ecran — „în lucru”. */

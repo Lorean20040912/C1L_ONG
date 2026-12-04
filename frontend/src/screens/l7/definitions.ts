@@ -8,7 +8,7 @@ export interface Field {
   label: string;
   type: FieldType;
   options?: [string, string][];
-  /** „yearStart” / „today” / „yearEnd” / „thisYear” / valoare literală */
+  /** „yearStart” / „today” / „yearEnd” / „thisYear” / „thisMonth” / valoare literală */
   default?: string;
   required?: boolean;
 }
@@ -72,6 +72,12 @@ export const REPORT_DEFS: ReportDef[] = [
   { code: "vat-purchases", title: "Cartea de achiziții", description: "Facturile primite cu TVA dedusă, pe cote, cu totaluri.", auto: true, fields: [...PERIOD, { key: "rate", label: "Cota TVA %", type: "text" }] },
   { code: "vat-sales", title: "Cartea de vânzări", description: "Facturile emise cu TVA colectată, pe cote, cu totaluri.", auto: true, fields: [...PERIOD, { key: "rate", label: "Cota TVA %", type: "text" }] },
   { code: "vat-return", title: "Decont TVA", description: "TVA colectată, dedusă și de plată / de recuperat, pe cote.", auto: true, fields: [...PERIOD] },
+  { code: "local-tax", title: "Impozit pe bunuri imobiliare", description: "Impozitul anual pe clădiri și terenuri din registrul organizației, cu ratele de plată.", auto: true,
+    fields: [{ key: "year", label: "Anul", type: "year", default: "thisYear" }, { key: "kind", label: "Tipul", type: "select", default: "", options: [["", "Toate"], ["building", "Clădiri"], ["land", "Terenuri"]] }] },
+  { code: "bass", title: "Declarația BASS (CNAS)", description: "Evidența nominală a contribuțiilor de asigurări sociale, cu control față de statul de plată.", auto: true,
+    fields: [{ key: "year", label: "Anul", type: "year", default: "thisYear" }, { key: "month", label: "Luna", type: "month", default: "thisMonth" }] },
+  { code: "cnam", title: "Declarația CNAM", description: "Primele de asigurare medicală reținute, pe persoană, cu control față de IPC21.", auto: true,
+    fields: [{ key: "year", label: "Anul", type: "year", default: "thisYear" }, { key: "month", label: "Luna", type: "month", default: "thisMonth" }] },
   { code: "contributions", title: "Contribuții CNAS / CNAM", description: "CNAS, CNAM și impozit pe salarii pe luni, cu control față de IPC21.", auto: true, fields: [{ key: "year", label: "Anul", type: "year", default: "thisYear" }] },
   { code: "account-card", title: "Fișa contului", description: "Mișcările unui cont cu sold curent.", fields: [...PERIOD, { key: "account_id", label: "Contul", type: "account", required: true }, { key: "grant_id", label: "Proiect / grant", type: "grant" }, { key: "counterparty_id", label: "Contrapartida", type: "counterparty" }] },
   { code: "account-analysis", title: "Analiza contului", description: "Rulajele unui cont pe conturi corespondente.", fields: [...PERIOD, { key: "account_id", label: "Contul", type: "account", required: true }, { key: "grant_id", label: "Proiect / grant", type: "grant" }, { key: "counterparty_id", label: "Contrapartida", type: "counterparty" }] },
@@ -94,6 +100,7 @@ export function defaultValue(f: Field, now = new Date()): string {
     case "yearEnd": return `${y}-12-31`;
     case "today": return `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     case "thisYear": return String(y);
+    case "thisMonth": return String(now.getMonth() + 1);
     default: return f.default ?? "";
   }
 }

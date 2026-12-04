@@ -90,8 +90,8 @@ test("listarea pe grupuri", () => {
   for (const c of ["IPC21", "IRM19", "Stat de plată", "Fișa de plată", "CNAM/CNAS", "Plăți PF"]) assert.ok(g.salarii.includes(c), `Salarii: ${c}`);
   for (const c of ["5-CON", "RSF2", "ONG17", "TVA", "IRM19", "IPC21"]) assert.ok(g.fiscale.includes(c), `Fiscale: ${c}`);
   for (const c of ["Bilanț", "Profit și pierdere", "Cartea mare", "OSV", "Rulaje"]) assert.ok(g.financiare.includes(c), `Financiare: ${c}`);
-  assert.deepEqual(g["taxe-locale"], [], "nu există încă rapoarte de taxe locale în cod");
-  assert.ok(REPORT_GROUPS.find((x) => x.id === "taxe-locale").empty, "grupul gol are o notă");
+  assert.deepEqual(g["taxe-locale"], ["Impozit pe bunuri imobiliare", "Taxe locale — obiecte impozabile"]);
+  for (const c of ["Declarația BASS (CNAS)", "Declarația CNAM"]) assert.ok(g.salarii.includes(c) && g.fiscale.includes(c), `BASS/CNAM: ${c}`);
   // rezultatele căutării se grupează la fel
   const found = groupReports(searchReports("IPC")).filter((x) => x.reports.length);
   assert.deepEqual(found.map((x) => x.group.id), ["salarii", "fiscale"]);
