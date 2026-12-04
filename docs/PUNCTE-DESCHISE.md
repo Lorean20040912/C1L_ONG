@@ -44,7 +44,8 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Descărcarea cursurilor BNM depinde de accesul la bnm.md; alternativ, import manual în lot.
 
 **Altele**
-- 12.2.3 actualizări, 12.2.11 căutare full-text, 12.4 e-mail, 12.6.2 rapoarte externe (L8).
+- 12.2.3 actualizări, 12.2.11 căutare full-text, 12.6.2 rapoarte externe (L8).
+- 12.4 e-mail: implementat pentru notificări (termene, sarcini, atribuiri; vezi DEZVOLTARE.md). Rămân de confirmat: trimiterea documentelor/rapoartelor tipărite ca atașament, șabloanele de text finale, ora de trimitere a rezumatului zilnic (acum la prima rulare a zilei) și testarea cu serverul SMTP real al organizației.
 - Schimb automat bidirecțional între baze; importul de pachet doar prin „Import bază → adaugă ce lipsește” (L8).
 - Butoane „marcare pentru ștergere” în listele altor loturi (doar API, `POST /service/marked`); comparația versiunilor politicii contabile doar în API (L8).
 - Ecran dedicat de configurare a ANM în afara `writeoff_items` (L6).
