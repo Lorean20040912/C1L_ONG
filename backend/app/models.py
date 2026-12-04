@@ -22,6 +22,7 @@ from app.nko.models import (  # noqa: F401
 )
 from app.l2.models import CounterpartyAgreement, CounterpartyBankAccount, L2Document, L2DocumentLine, L2Settings  # noqa: F401
 from app.l7.models import ObligationMark, ReportVariant  # noqa: F401
+from app.localtax.models import LocalTaxObject  # noqa: F401
 from app.ffx.models import FfxDocument, FfxDocumentLine, Funder  # noqa: F401
 from app.l5.models import (  # noqa: F401
     AccountingParam, Absence, AbsenceMonth, Garnishment, HrOrder, PaySheet, PaySheetLine, PersonAccount, SalaryProject,
