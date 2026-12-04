@@ -176,7 +176,8 @@ def _records_xml(data: bytes, layout: dict) -> list[tuple[int, Any]]:
 
 def _records_client_bank(text: str) -> list[tuple[int, Any]]:
     lines = text.splitlines()
-    if not lines or not lines[0].strip().startswith("1CClientBankExchange"):
+    head = " ".join(lines[:6])
+    if not lines or not ("1CClientBankExchange" in head or "BEGINDATE=" in head or "SECTIONACCOUNTSTART" in head or "DocStart" in head):
         raise ParseError("fișierul nu începe cu 1CClientBankExchange")
     records, current, start = [], None, 0
     for i, raw in enumerate(lines, start=1):
@@ -330,6 +331,8 @@ def _normalize(line_no: int, record: Any, layout: dict, parser: str, our_iban: s
         raw_date = record.get("DATEWRITTEN")
     tx_date = parse_date(raw_date, formats)
     amount = parse_amount(value("amount"))
+    if layout.get("amount_divisor"):  # ex. FinComBank: suma în bani (subunități)
+        amount = (amount / Decimal(str(layout["amount_divisor"]))).quantize(Decimal("0.01"))
     if amount == 0:
         raise ParseError("suma este zero")
     direction_cfg = layout.get("direction") or (

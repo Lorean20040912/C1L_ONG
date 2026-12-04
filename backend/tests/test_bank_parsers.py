@@ -211,3 +211,29 @@ def test_criptarea_ibanului():
     assert decrypt("MD00VECHI") == "MD00VECHI"  # valorile vechi necriptate
     with pytest.raises(ValueError):
         decrypt(token, "alta-cheie")
+
+
+def test_profiluri_din_extrase_reale_maib_fincombank_moldindconbank():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("bnk2", Path(__file__).parents[1] / "alembic/versions/bnk_0002_profiluri_din_exemple_reale.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    # MAIB TXT: data lună/zi/an, DC 0 = debit / 1 = credit, soldul inițial pe rândul 2
+    txt = ("DATA^NDOC^DC^ST^CCL^CCOR^CFC^CFCCOR^CBC^DENC^DENCT^TV^SUMN^SUML^TD^DE1^DE2^DE3^DE4^PRI^DAT_TR^DAT_AC^BIC^COD_TRANZ^URGENT\n100.00\n"
+           "03/17/25^77^1^^MD51AG000000022515903989^MD09AG000002251711011001^^1023602003900^1002600036967^^FURNIZOR SRL^^MDL^1500.00^1500.00^1^PLATA^FACT 5^^^^^03/17/25^^001^\n"
+           "03/18/25^78^0^^MD51AG000000022515903989^467752529^^1023602003900^1002600003778^^BC MAIB^^MDL^50.00^50.00^6^Comision^^^^^^03/18/25^^^\n")
+    r = parse_statement(txt.encode("cp1251"), "txt", "cp1251", m._MAIB_TXT, "MD51AG000000022515903989")
+    assert not r.errors and [(x.tx_date.isoformat(), x.direction.value, str(x.amount)) for x in r.rows] == [("2025-03-17", "incoming", "1500.00"), ("2025-03-18", "outgoing", "50.00")]
+    assert r.rows[0].purpose == "PLATA FACT 5" and r.rows[0].counterparty_name == "FURNIZOR SRL"
+    # FinComBank XML: suma în bani, OPERATIONTYPE 1 = intrare, data yymmdd
+    xml = ('<?xml version="1.0" encoding="windows-1251"?><ROWDATA><ROW IBAN_A="MD94FT222490900001606498" IBAN_B="MD50FT279700000000015498" OPERATIONTYPE="1" '
+           'AMOUNT="101920" POSTINGDATE="260504" DOCUMENTNO="12" CURRENCYID="MDL" CORRSNAME="BANCA" DETAILSOFPAYMENT="incasare"></ROW></ROWDATA>')
+    r = parse_statement(xml.encode("cp1251"), "xml", "utf-8", m._FIN, "MD94FT222490900001606498")
+    assert not r.errors and r.rows[0].amount == Decimal("1019.20") and r.rows[0].direction.value == "incoming" and r.rows[0].tx_date.isoformat() == "2026-05-04"
+    # Moldindconbank XML: câmpuri ca în exportul 1C, sensul după contul ales
+    x2 = ('<ROWDATA><ROW DOCUMENTNUMBER="377" DOCUMENTDATE="30.08.2026" PAYERACCOUNT="MD90ML022510000000001803" PAYER="ORG" RECEIVER="FURN" '
+          'RECEIVERACCOUNT="MD84VI022241100000108MDL" RECEIVERFCODE="1012600013024" AMOUNT="6124.80" GROUND="Plata"></ROW></ROWDATA>')
+    r = parse_statement(x2.encode("utf-8"), "xml", "utf-8", m._MOLDIN_XML, "MD90ML022510000000001803")
+    assert not r.errors and r.rows[0].direction.value == "outgoing" and r.rows[0].counterparty_name == "FURN" and r.rows[0].amount == Decimal("6124.80")
