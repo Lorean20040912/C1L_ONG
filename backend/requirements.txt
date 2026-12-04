@@ -14,5 +14,5 @@ openpyxl==3.1.5
 dbfread==2.0.7
 pypdfium2==5.14.0
 pillow==13.0.0
-python-multipart==0.0.20
+python-multipart==0.0.34
 reportlab==5.1.3
