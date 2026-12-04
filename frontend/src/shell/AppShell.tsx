@@ -26,6 +26,7 @@ import { MembersScreen } from "../screens/admin/MembersScreen";
 import { SecurityScreen } from "../screens/admin/SecurityScreen";
 import { TasksScreen } from "../screens/admin/TasksScreen";
 import { NotificationsScreen } from "../screens/admin/NotificationsScreen";
+import { DeadlineCalendarScreen } from "../screens/admin/DeadlineCalendarScreen";
 import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
 import { PolicyScreen } from "../screens/admin/PolicyScreen";
 import { RulesScreen } from "../screens/admin/RulesScreen";
@@ -361,6 +362,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <TasksScreen />;
     case "notifications":
       return <NotificationsScreen />;
+    case "deadline-calendar":
+      return <DeadlineCalendarScreen />;
     case "periods":
       return <PeriodsScreen />;
     case "accounts":

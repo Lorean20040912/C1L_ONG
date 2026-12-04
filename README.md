@@ -50,6 +50,7 @@ Fișierul `.env` nu se publică. Modelul complet este `.env.example`.
 | `ANTHROPIC_API_KEY` | asistentul AI și citirea facturilor cu `AI_PROVIDER=anthropic`; gol = dezactivat |
 | `AI_PROVIDER`, `AZURE_OPENAI_*`, `AZURE_DOCINT_*` | citirea facturilor cu Azure (vezi mai jos) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS`, `SMTP_SSL` | serverul de e-mail pentru notificări (gol `SMTP_HOST` = dezactivate); parola doar în `.env` |
+| `APP_BASE_URL` | adresa aplicației din linkurile mesajelor (implicit http://localhost:8080) |
 | `NOTIFICATIONS_TICK_MINUTES` | la câte minute worker-ul verifică termenele și sarcinile (implicit 60; 0 = oprit) |
 
 ### Citirea facturilor scanate cu Azure (în loc de Anthropic)

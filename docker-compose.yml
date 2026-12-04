@@ -34,6 +34,7 @@ x-backend-env: &backend-env
   SMTP_FROM: ${SMTP_FROM:-}
   SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
   SMTP_SSL: ${SMTP_SSL:-false}
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
   NOTIFICATIONS_TICK_MINUTES: ${NOTIFICATIONS_TICK_MINUTES:-60}
 
 services:
