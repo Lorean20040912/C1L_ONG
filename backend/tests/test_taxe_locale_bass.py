@@ -117,3 +117,15 @@ def test_bass_si_cnam_din_salarii(api):  # noqa: F811
         for ext in ("xlsx", "pdf"):
             assert client.get(f"{base(org)}/rpt/{code}.{ext}", params={"year": "2026", "month": "11"}, headers=h).status_code == 200
     assert _rpt(client, org, h, "bass", year="2026", month="13").status_code == 422
+
+
+def test_tl13_xml_identic_cu_exemplul_oficial():
+    from pathlib import Path
+
+    from app.localtax.tl13 import build_xml
+
+    ref = (Path(__file__).parents[2] / "docs/exemple-fisc/tl13_2026-S1_anonim.xml").read_text().strip()
+    got = build_xml(fiscal="1000000000003", name='"EXEMPLU" S.R.L.', cuatm="0000", cuatm_title="0000, LOCALITATE EXEMPLU", fisc="0",
+                    fisc_title="000, INSPECTORAT EXEMPLU", year=2026, semester=1, amounts={"12228": "233.30", "12230": "2400"},
+                    director="Director Exemplu", accountant="Contabil Exemplu", caem="4711")
+    assert got == ref

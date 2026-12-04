@@ -4,7 +4,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -100,3 +100,31 @@ def delete_object(object_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
     write_audit(db, action="delete", entity="local_tax_objects", entity_id=o.id, organization_id=ctx.organization_id, user_id=ctx.user.id, old_values=_snapshot(_out(o)))
     db.delete(o)
     db.commit()
+
+
+class Tl13In(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    semester: int = Field(ge=1, le=2)
+    amounts: dict[str, Decimal] = Field(default_factory=dict, description="cod rând formular → suma taxei (introdusă manual)")
+    cuatm: str = ""
+    cuatm_title: str = ""
+    fisc: str = ""
+    fisc_title: str = ""
+    director: str = ""
+    accountant: str = ""
+    caem: str = ""
+
+
+@router.post("/tl13.xml")
+def tl13_xml(body: Tl13In, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Declarația TL13 în XML (structura exemplului oficial); sumele pe rânduri se introduc manual."""
+    from app.localtax.tl13 import build_xml
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, ctx.organization_id)
+    try:
+        xml = build_xml(fiscal=org.idno, name=org.name, cuatm=body.cuatm, cuatm_title=body.cuatm_title, fisc=body.fisc, fisc_title=body.fisc_title,
+                        year=body.year, semester=body.semester, amounts=body.amounts, director=body.director, accountant=body.accountant, caem=body.caem)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    return Response(xml, media_type="application/xml; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="tl13-{body.year}-S{body.semester}.xml"'})
