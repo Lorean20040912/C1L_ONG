@@ -642,8 +642,13 @@ def heartbeat(body: HeartbeatIn, request: Request, ctx: OrgContext = Depends(get
     if s is None:
         s = ActiveSession(organization_id=ctx.organization_id, user_id=ctx.user.id, session_key=body.session_key, started_at=now,
                           ip_address=request.client.host if request.client else None, user_agent=(request.headers.get("user-agent") or "")[:200])  # fmt: skip
-        db.add(s)
-        write_audit(db, action="session_start", entity="sessions", organization_id=ctx.organization_id, user_id=ctx.user.id, new_values={"ip": s.ip_address})
+        try:
+            with db.begin_nested():
+                db.add(s)
+                db.flush()
+            write_audit(db, action="session_start", entity="sessions", organization_id=ctx.organization_id, user_id=ctx.user.id, new_values={"ip": s.ip_address})
+        except IntegrityError:  # două bătăi simultane ale aceleiași sesiuni: o folosim pe cea creată de cealaltă
+            s = db.scalar(select(ActiveSession).where(ActiveSession.organization_id == ctx.organization_id, ActiveSession.user_id == ctx.user.id, ActiveSession.session_key == body.session_key))
     if s.ended_at is not None:
         db.commit()
         return {"terminated": True}
