@@ -120,6 +120,9 @@ export type TabKind =
   | "currency-sale"
   | "revaluation"
   | "commissioning-act"
+  | "mf-register"
+  | "mf-docs"
+  | "mf-inventory"
   | "fund-formation"
   | "monthly-amortization"
   | "control-figures"
@@ -339,6 +342,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Trecere / vânzare valută": "currency-sale",
   "Reevaluarea valutei": "revaluation",
   "Act de dare în exploatare": "commissioning-act",
+  "Registrul MF și ANM": "mf-register",
+  "Documente MF și ANM": "mf-docs",
+  "Inventariere MF și ANM": "mf-inventory",
   "Formare fond de imobilizări": "fund-formation",
   "Amortizare lunară": "monthly-amortization",
   "Cifre de control": "control-figures",

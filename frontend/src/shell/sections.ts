@@ -75,9 +75,11 @@ export const SECTIONS: Section[] = [
         "Amortizare lunară",
         "Punere în funcțiune",
         "Casare",
+        "Documente MF și ANM",
+        "Inventariere MF și ANM",
       ],
       Servicii: ["Închiderea lunii"],
-      Rapoarte: ["Fișa mijloacelor fixe", "Amortizarea pe granturi", "Cifre de control"],
+      Rapoarte: ["Registrul MF și ANM", "Fișa mijloacelor fixe", "Amortizarea pe granturi", "Cifre de control"],
     },
   },
   {
