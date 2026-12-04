@@ -8,6 +8,7 @@ interface Preview {
   sections: { id: string; title: string; columns: string[]; rows: { code: string; label: string; values: number[] }[] }[];
   checks: { message: string; ok: boolean; severity: string; expected: number; actual: number }[];
   balanced: boolean;
+  variant?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("ro-RO");
@@ -16,6 +17,7 @@ const fmt = (n: number) => n.toLocaleString("ro-RO");
 export function Rsf2Screen({ section }: { section?: string }) {
   const { orgId } = useShell();
   const [year, setYear] = useState(new Date().getFullYear() - 1);
+  const [variant, setVariant] = useState<"corrected" | "classic">("corrected");
   const { busy, error, info, run } = useAction();
   const [preview, setPreview] = useState<Preview | null>(null);
   const failed = preview?.checks.filter((c) => !c.ok) ?? [];
@@ -25,9 +27,9 @@ export function Rsf2Screen({ section }: { section?: string }) {
 
   // anexa cerută din „Rapoarte” se arată imediat
   useEffect(() => {
-    if (section) run(async () => setPreview(await api<Preview>(`/organizations/${orgId}/reports/rsf2/preview?year=${year}`)));
+    if (section) run(async () => setPreview(await api<Preview>(`/organizations/${orgId}/reports/rsf2/preview?year=${year}&variant=${variant}`)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, year, orgId]);
+  }, [section, year, variant, orgId]);
 
   return (
     <>
@@ -41,12 +43,17 @@ export function Rsf2Screen({ section }: { section?: string }) {
         <div className="form">
           <label htmlFor="rsf2-year">Anul</label>
           <input id="rsf2-year" type="number" min={2000} max={2100} value={year} onChange={(e) => setYear(Number(e.target.value))} />
+          <label htmlFor="rsf2-variant">Varianta</label>
+          <select id="rsf2-variant" value={variant} onChange={(e) => setVariant(e.target.value as "corrected" | "classic")}>
+            <option value="corrected">Declarația corectată (Anexa 3 doar fondurile, Anexa 2 necompletată)</option>
+            <option value="classic">Clasică (granturile în Anexa 3, Anexa 2 completată)</option>
+          </select>
         </div>
         <div className="bar">
           <button
             className="b primary"
             disabled={busy}
-            onClick={() => run(() => download(`/organizations/${orgId}/reports/rsf2.xml?year=${year}`, `rsf2_${year}.xml`))}
+            onClick={() => run(() => download(`/organizations/${orgId}/reports/rsf2.xml?year=${year}&variant=${variant}`, `rsf2_${year}.xml`))}
           >
             Descarcă XML
           </button>
@@ -56,7 +63,7 @@ export function Rsf2Screen({ section }: { section?: string }) {
           <button
             className="b"
             disabled={busy}
-            onClick={() => run(async () => setPreview(await api<Preview>(`/organizations/${orgId}/reports/rsf2/preview?year=${year}`)))}
+            onClick={() => run(async () => setPreview(await api<Preview>(`/organizations/${orgId}/reports/rsf2/preview?year=${year}&variant=${variant}`)))}
           >
             Previzualizează rândurile
           </button>

@@ -42,7 +42,7 @@ CATALOG = [
     Obligation("IPC21", "Declarația IPC21 (impozit pe venit, CNAS, CNAM)", "report", "month", "day:25", "IPC21"),
     Obligation("IRM19", "IRM19 — angajările lunii", "report", "month", "day:25", "IRM19"),
     Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată"),
-    Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "Decont TVA", vat_only=True),
+    Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
     Obligation("RSF2", "RSF2 — situațiile financiare anuale", "report", "year", "year:03-31", "RSF2"),

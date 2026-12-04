@@ -166,6 +166,7 @@ interface VatInv {
   base: string;
   vat_rate: string;
   vat_amount: string;
+  tax_period?: string | null;
   status: string;
 }
 type Settlement = Record<string, string | boolean | number>;
@@ -177,7 +178,7 @@ export function VatAccounting() {
   const [rows, setRows] = useState<VatInv[]>([]);
   const [period, setPeriod] = useState(today().slice(0, 7));
   const [sett, setSett] = useState<Settlement | null>(null);
-  const [form, setForm] = useState({ direction: "issued", kind: "regular", number: "", issue_date: today(), base: "", vat_rate: "20", common_use: false });
+  const [form, setForm] = useState({ direction: "issued", kind: "regular", number: "", issue_date: today(), base: "", vat_rate: "20", common_use: false, tax_period: "" });
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
   const [year, month] = period.split("-").map(Number);
@@ -192,7 +193,7 @@ export function VatAccounting() {
 
   const create = () =>
     run(async () => {
-      await api(`${base}/vat/invoices?post=true`, { method: "POST", body: { ...form, base: form.base } });
+      await api(`${base}/vat/invoices?post=true`, { method: "POST", body: { ...form, base: form.base, tax_period: form.tax_period ? `${form.tax_period}-01` : null } });
       await load();
       return "Factura fiscală a fost înregistrată";
     });
@@ -232,6 +233,8 @@ export function VatAccounting() {
           <input id="vt-base" value={form.base} onChange={(e) => setForm({ ...form, base: e.target.value })} />
           <label htmlFor="vt-rate">Cota TVA %</label>
           <input id="vt-rate" value={form.vat_rate} onChange={(e) => setForm({ ...form, vat_rate: e.target.value })} />
+          <label htmlFor="vt-tp">Luna declarației TVA12 (dacă diferă de data facturii)</label>
+          <input id="vt-tp" type="month" value={form.tax_period} onChange={(e) => setForm({ ...form, tax_period: e.target.value })} />
           <label htmlFor="vt-cu">Folosire mixtă (proporție)</label>
           <input id="vt-cu" type="checkbox" checked={form.common_use} onChange={(e) => setForm({ ...form, common_use: e.target.checked })} />
           <button type="button" disabled={busy || !form.number || !form.base} onClick={create}>Înregistrează</button>
@@ -239,13 +242,13 @@ export function VatAccounting() {
       )}
       <table>
         <thead>
-          <tr><th>Data</th><th>Direcția</th><th>Tipul</th><th>Nr.</th><th>Baza</th><th>Cota</th><th>TVA</th><th>Stare</th></tr>
+          <tr><th>Data</th><th>Direcția</th><th>Tipul</th><th>Nr.</th><th>Baza</th><th>Cota</th><th>TVA</th><th>Luna declarației</th><th>Stare</th></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
               <td>{day(r.issue_date)}</td><td>{r.direction === "issued" ? "emisă" : "primită"}</td><td>{r.kind}</td>
-              <td>{r.series ?? ""}{r.number}</td><td>{money(r.base)}</td><td>{r.vat_rate}%</td><td>{money(r.vat_amount)}</td><td>{r.status}</td>
+              <td>{r.series ?? ""}{r.number}</td><td>{money(r.base)}</td><td>{r.vat_rate}%</td><td>{money(r.vat_amount)}</td><td>{r.tax_period ? r.tax_period.slice(0, 7) : ""}</td><td>{r.status}</td>
             </tr>
           ))}
         </tbody>

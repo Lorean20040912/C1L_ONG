@@ -88,6 +88,7 @@ export function ReportsScreen() {
       if (r.xml === "ipc21") await apiDownload(`${base}/ipc21/${p.year}/${p.month}/xml`, `IPC21_${p.year}_${pad(p.month)}.xml`);
       else if (r.xml === "irm19") await apiDownload(`${base}/irm19/${p.year}/${p.month}/xml`, `IRM19_${p.year}_${pad(p.month)}.xml`);
       else if (r.xml === "rsf2") await apiDownload(`${base}/rsf2.xml?year=${p.year}`, `rsf2_${p.year}.xml`);
+      else if (r.xml === "tva12") await apiDownload(`${base}/tva12.xml?year=${p.year}&month=${p.month}`, `tva12_${p.year}-${pad(p.month)}.xml`);
       else if (r.xml === "tax-report") {
         const report = await api<TaxReport>(`${base}/tax-reports`, { method: "POST", body: { code: r.code, period_from: periodStart(r.code, p) } });
         await apiDownload(`${base}/tax-reports/${report.id}/export.xml`, `${r.code}_${report.period_from}.xml`);
