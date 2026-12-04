@@ -278,3 +278,76 @@ def file_content(file_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
     if data is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conținutul nu este disponibil")
     return Response(data, media_type=sf.mime_type or "application/octet-stream", headers={"Content-Disposition": f'inline; filename="{sf.id}"'})
+
+
+# ───────────── „Conectează contul Google” (OAuth, fără copiat de token-uri) ─────────────
+
+oauth_router = APIRouter(prefix="/storage/google", tags=["stocare externă"])
+
+
+def _redirect_uri() -> str:
+    return get_settings().app_base_url.rstrip("/") + "/api/storage/google/callback"
+
+
+@router.get("/google/authorize")
+def google_authorize(ctx: OrgContext = Depends(get_org_context)) -> dict:
+    """Adresa paginii Google de consimțământ; după acceptare Google readuce utilizatorul pe `/storage/google/callback`."""
+    import time
+    import urllib.parse
+
+    import jwt
+
+    from app.storage.gdrive import SCOPE
+
+    ctx.require(ADMIN_ROLES)
+    s = get_settings()
+    if not (s.google_oauth_client_id and s.google_oauth_client_secret):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Serverul nu are GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET")
+    state = jwt.encode({"org": str(ctx.organization_id), "uid": str(ctx.user.id), "exp": int(time.time()) + 900}, s.jwt_secret, algorithm=s.jwt_algorithm)
+    q = urllib.parse.urlencode({"client_id": s.google_oauth_client_id, "redirect_uri": _redirect_uri(), "response_type": "code", "scope": SCOPE,
+                                "access_type": "offline", "prompt": "consent", "state": state})
+    return {"url": "https://accounts.google.com/o/oauth2/v2/auth?" + q}
+
+
+@oauth_router.get("/callback")
+def google_callback(code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)) -> Response:
+    import json
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    import jwt
+
+    from app.storage.gdrive import TOKEN_URI
+
+    s = get_settings()
+    back = s.app_base_url.rstrip("/") + "/"
+    try:
+        st = jwt.decode(state, s.jwt_secret, algorithms=[s.jwt_algorithm])
+    except jwt.PyJWTError:
+        return Response("Cerere invalidă sau expirată. Reîncercați din aplicație.", status_code=400)
+    if error or not code:
+        return Response(status_code=303, headers={"Location": back + "?google=refuzat"})
+    form = urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
+                                   "client_id": s.google_oauth_client_id, "client_secret": s.google_oauth_client_secret}).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(TOKEN_URI, data=form, method="POST"), timeout=30) as r:  # noqa: S310
+            tok = json.loads(r.read())
+    except (urllib.error.URLError, OSError, ValueError):
+        return Response(status_code=303, headers={"Location": back + "?google=eroare"})
+    refresh = tok.get("refresh_token")
+    if not refresh:
+        return Response(status_code=303, headers={"Location": back + "?google=fara-token"})
+    org = uuid.UUID(st["org"])
+    c = service.get_connection(db, org, only_active=False)
+    if c is None:
+        c = StorageConnection(organization_id=org, provider="google_drive", name="Google Drive", is_default=True, owner_user_id=uuid.UUID(st["uid"]))
+        db.add(c)
+    c.provider, c.auth_mode, c.is_active = "google_drive", "oauth", True
+    c.credentials_enc = encrypt(refresh)
+    c.last_check_at = c.last_check_ok = c.last_check_message = None
+    db.flush()
+    write_audit(db, action="update", entity="storage_connections", entity_id=c.id, organization_id=org, user_id=uuid.UUID(st["uid"]),
+                old_values=None, new_values={"provider": "google_drive", "auth_mode": "oauth", "refresh_token": "conectat prin Google"})
+    db.commit()
+    return Response(status_code=303, headers={"Location": back + "?google=conectat"})

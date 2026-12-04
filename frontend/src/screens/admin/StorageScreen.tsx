@@ -103,7 +103,10 @@ export function StorageScreen() {
           <input id="st-root" value={form.root_path} onChange={(e) => setForm({ ...form, root_path: e.target.value })} />
           {drive && form.auth_mode === "oauth" && (
             <>
-              <label htmlFor="st-token">Refresh token OAuth</label>
+              <button type="button" disabled={busy || !conn?.env.oauth_client_configured} onClick={() => run(async () => { const r = await api<{ url: string }>(`${base}/google/authorize`); window.location.href = r.url; })}>
+                {conn?.has_refresh_token ? "Reconectează contul Google" : "Conectează contul Google"}
+              </button>
+              <label htmlFor="st-token">Refresh token OAuth (opțional, dacă nu folosiți butonul)</label>
               <input id="st-token" type="password" autoComplete="off" placeholder={conn?.has_refresh_token ? "salvat (lăsați gol ca să-l păstrați)" : ""} value={form.refresh_token} onChange={(e) => setForm({ ...form, refresh_token: e.target.value })} />
             </>
           )}
