@@ -151,6 +151,14 @@ export function ReportViewer({ code, preset }: { code: string; preset?: Record<s
         return <input className="b" type="date" aria-label={f.label} value={v} onChange={(e) => set(f.key, e.target.value)} />;
       case "year":
         return <input className="b" type="number" aria-label={f.label} value={v} min={2000} max={2100} onChange={(e) => set(f.key, e.target.value)} style={{ width: 90 }} />;
+      case "month":
+        return (
+          <select className="b" aria-label={f.label} value={v} onChange={(e) => set(f.key, e.target.value)}>
+            {["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"].map((m, i) => (
+              <option key={m} value={String(i + 1)}>{m}</option>
+            ))}
+          </select>
+        );
       case "account":
         return (
           <select className="b" aria-label={f.label} value={v} onChange={(e) => set(f.key, e.target.value)}>

@@ -41,6 +41,7 @@ from app.l7.dashboard import router as l7_dashboard_router
 from app.l7.obligations import router as l7_obligations_router
 from app.l7.regulated import router as l7_regulated_router
 from app.l7.router import router as l7_router
+from app.localtax.router import router as localtax_router
 from app.grants.admin_router import router as grants_admin_router
 from app.grants.advanced_router import router as grants_advanced_router
 from app.grants.allocation_router import router as allocation_router
@@ -150,6 +151,7 @@ from app.l2.router import router as l2_router  # noqa: E402
 app.include_router(l2_router)
 app.include_router(donor_package_router)
 app.include_router(l7_router)
+app.include_router(localtax_router)
 app.include_router(l7_regulated_router)
 app.include_router(l7_obligations_router)
 app.include_router(l7_dashboard_router)

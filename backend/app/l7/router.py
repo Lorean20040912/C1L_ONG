@@ -19,6 +19,8 @@ from app.core.db import get_db
 from app.l7 import builders as b
 from app.l7.models import ReportVariant
 from app.l7.tabular import XLSX_TYPE, Col, Row, Table, to_pdf, to_xlsx
+from app.localtax.reports import build_local_tax
+from app.payroll.declarations import build_bass, build_cnam
 from app.workspaces.models import Organization
 
 router = APIRouter(prefix="/organizations/{organization_id}", tags=["rapoarte L7"])
@@ -113,6 +115,9 @@ REGISTRY: dict[str, dict] = {
     "vat-return": {"title": "Decont TVA", "build": b.build_vat_return, "params": [*DATE_PARAMS, "rate"]},
     "rsf2": {"title": "RSF2 — previzualizare", "build": lambda db, ctx, q: __import__("app.l7.regulated", fromlist=["x"]).build_rsf2(db, ctx, q), "params": ["year"]},
     "ipc21": {"title": "IPC21 — previzualizare", "build": lambda db, ctx, q: __import__("app.l7.regulated", fromlist=["x"]).build_ipc21(db, ctx, q), "params": ["year", "month"]},
+    "local-tax": {"title": "Impozit pe bunuri imobiliare (taxe locale)", "build": build_local_tax, "params": ["year", "kind"]},
+    "bass": {"title": "Declarația BASS (CNAS)", "build": build_bass, "params": ["year", "month"]},
+    "cnam": {"title": "Declarația CNAM", "build": build_cnam, "params": ["year", "month"]},
     "contributions": {"title": "Contribuții CNAS / CNAM și impozit pe salarii", "build": b.build_contributions, "params": ["year"]},
 }
 

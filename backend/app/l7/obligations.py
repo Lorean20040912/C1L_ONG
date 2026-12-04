@@ -19,6 +19,7 @@ from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.l7.models import ObligationMark
+from app.localtax.models import LocalTaxObject
 from app.regulated.models import ReportForm, ReportStatus, TaxReport
 from app.tasks.models import Task
 from app.workspaces.models import Organization
@@ -36,15 +37,20 @@ class Obligation:
     link: str | None = None
     vat_only: bool = False
     ngo_only: bool = False
+    local_tax_only: bool = False  # doar organizațiile cu obiecte impozabile în registrul taxelor locale
 
 
 CATALOG = [
     Obligation("IPC21", "Declarația IPC21 (impozit pe venit, CNAS, CNAM)", "report", "month", "day:25", "IPC21"),
     Obligation("IRM19", "IRM19 — angajările lunii", "report", "month", "day:25", "IRM19"),
     Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată"),
+    Obligation("BASS", "Declarația BASS — evidența nominală CNAS (în IPC21, Tabelul 2)", "report", "month", "day:25", "Declarația BASS (CNAS)"),
+    Obligation("CNAM", "Declarația CNAM — primele de asigurare medicală (în IPC21, Tabelul 1)", "report", "month", "day:25", "Declarația CNAM"),
     Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
+    Obligation("TAXE-LOC-1", "Impozit pe bunuri imobiliare — rata 1 (termen de confirmat)", "payment", "year", "same:07-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
+    Obligation("TAXE-LOC-2", "Impozit pe bunuri imobiliare — rata 2 (termen de confirmat)", "payment", "year", "same:10-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
     Obligation("RSF2", "RSF2 — situațiile financiare anuale", "report", "year", "year:03-31", "RSF2"),
 ]
 FORM_CODES = {"IPC21", "5-CON", "ONG17"}  # cu raport salvat în `tax_reports`
@@ -86,7 +92,10 @@ def _periods(o: Obligation, lo: date, hi: date):
             em, ey = m + span - 1, y
             end = date(ey, em, calendar.monthrange(ey, em)[1])
             kind, _, val = o.due.partition(":")
-            if kind == "year":
+            if kind == "same":
+                mm, dd = (int(x) for x in val.split("-"))
+                due = date(end.year, mm, dd)
+            elif kind == "year":
                 mm, dd = (int(x) for x in val.split("-"))
                 due = date(end.year + 1, mm, dd)
             else:
@@ -115,11 +124,14 @@ def obligations(
             .where(TaxReport.organization_id == ctx.organization_id, TaxReport.status == ReportStatus.submitted)
         ).all()
     )
+    has_local_tax = db.scalar(select(LocalTaxObject.id).where(LocalTaxObject.organization_id == ctx.organization_id, LocalTaxObject.is_active.is_(True)).limit(1)) is not None
     out: list[ObligationOut] = []
     for o in CATALOG:
         if o.vat_only and not (org and org.vat_payer_from):
             continue
         if o.ngo_only and not is_ngo:
+            continue
+        if o.local_tax_only and not has_local_tax:
             continue
         for p_from, p_to, due in _periods(o, lo, hi):
             mark = marks.get((o.code, p_from))

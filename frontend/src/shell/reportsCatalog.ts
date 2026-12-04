@@ -34,9 +34,6 @@ export const REPORT_GROUPS: ReportGroup[] = [
   {
     id: "taxe-locale",
     title: "Taxe locale",
-    empty:
-      "Aplicația nu are încă rapoarte pentru taxele locale (impozit pe bunuri imobiliare, terenuri, declarații către primărie): " +
-      "nu există nici calcul, nici format de export în cod. Rapoartele apar aici când se adaugă.",
   },
   { id: "financiare", title: "Financiare" },
 ];
@@ -218,6 +215,10 @@ const L7: [string, string, string, ReportGroupId[], string[]][] = [
   ["Cartea de vânzări", "Facturile emise cu TVA colectată, pe cote.", "Cartea de vânzări", ["fiscale"], ["tva", "vanzari", "carte de vanzari"]],
   ["Decont TVA", "TVA colectată, dedusă și de plată / de recuperat.", "Decont TVA", ["fiscale"], ["tva12", "decont"]],
   ["Contribuții CNAS / CNAM", "CNAS, CNAM și impozit pe salarii pe luni, cu control față de IPC21.", "Contribuții CNAS / CNAM", ["salarii", "fiscale"], ["bass", "cnas", "cnam", "contributii", "asigurari sociale"]],
+  ["Impozit pe bunuri imobiliare", "Impozitul anual pe clădiri și terenuri din registrul organizației, cu ratele de plată.", "Impozit pe bunuri imobiliare", ["taxe-locale"], ["taxe locale", "impozit imobiliar", "cladiri", "terenuri", "primarie"]],
+  ["Taxe locale — obiecte impozabile", "Registrul clădirilor și terenurilor, cu valoarea impozabilă și cota consiliului local.", "Taxe locale — obiecte impozabile", ["taxe-locale"], ["taxe locale", "cladiri", "terenuri", "cadastru", "registru"]],
+  ["Declarația BASS (CNAS)", "Evidența nominală a contribuțiilor de asigurări sociale, pe lună, cu control față de statul de plată.", "Declarația BASS (CNAS)", ["salarii", "fiscale"], ["bass", "cnas", "asigurari sociale", "contributii"]],
+  ["Declarația CNAM", "Primele de asigurare medicală reținute, pe persoană, cu control față de IPC21.", "Declarația CNAM", ["salarii", "fiscale"], ["cnam", "asigurare medicala", "prime"]],
   ["Panou conducător", "Solduri, venituri și cheltuieli, surse țintă, termene.", "Panou conducător", ["financiare"], ["conducator", "dashboard", "director"]],
   ["Sarcinile contabilului", "Calendarul termenelor fiscale cu stare și marcare „făcut”.", "Sarcinile contabilului", ["fiscale"], ["termene", "calendar", "obligatii", "scadente"]],
 ];

@@ -40,6 +40,7 @@ export function openDrill(shell: ShellApi, d: Drill, titles: Record<string, stri
     }
     case "screen":
       if (d.screen === "ipc21") shell.openTab({ id: "ipc21", title: d.title ?? "IPC21", kind: "ipc21" });
+      if (d.screen === "local-tax-objects") shell.openTab({ id: "local-tax-objects", title: d.title ?? "Taxe locale — obiecte", kind: "local-tax-objects" });
       return;
     default:
       return;
