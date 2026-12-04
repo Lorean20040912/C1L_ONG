@@ -211,7 +211,7 @@ function ParamsTab({ orgId, editable }: { orgId: string; editable: boolean }) {
                   {choices.map((c) => <option key={c}>{c}</option>)}
                 </select>
               ) : typeof data.defaults[k] === "number" ? (
-                <input type="number" disabled={!editable} value={Number(v)} onChange={(e) => setParams({ ...params, [k]: Number(e.target.value) })} />
+                <input type="number" disabled={!editable} value={Number.isFinite(Number(v ?? data.defaults[k])) ? Number(v ?? data.defaults[k]) : ""} onChange={(e) => setParams({ ...params, [k]: Number(e.target.value) })} />
               ) : (
                 <input disabled={!editable} value={String(v ?? "")} onChange={(e) => setParams({ ...params, [k]: e.target.value })} />
               )}
