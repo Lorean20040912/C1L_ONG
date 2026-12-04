@@ -80,7 +80,7 @@ class BudgetLineIn(BaseModel):
     cofinancing_amount: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
     cost_item_id: uuid.UUID | None = None
     parent_id: uuid.UUID | None = None
-    income_kind: str | None = Field(default=None, pattern="^(cash|non_cash)$")  # 5-CON: numerar / non-numerar
+    income_kind: str | None = Field(default=None, pattern="^(cash|non_cash|fixed_assets|stocks|services)$")  # 5-CON: forma primirii
 
     @model_validator(mode="after")
     def cofinancing(self) -> "BudgetLineIn":

@@ -401,3 +401,31 @@ def test_ong17_xml_are_structura_exportului_oficial(client, ong):
     assert root.find("peroidnalog/datefisc").text == "A/2026"
     assert root.find("table1/row/r050").text == "12.00"
     assert sum(int(f.text) for f in root.findall("table/*/*") if f.tag.startswith("flag") and f.tag != "flag21") == 1
+
+
+def test_5con_forma_primirii_donator_nerezident_si_conturi_611(client, db, ong):
+    """Ca în 1C (НКО_Статистический5CON): forma primirii vine de pe linia bugetară, 013 = donator nerezident, 611.x pe rânduri."""
+    from app.grants.models import Donor, GrantDonor
+
+    user, org, acc = ong
+    sor = db.query(Grant).filter_by(organization_id=org.id, code="SOR").one()
+    donor = Donor(organization_id=org.id, name="Fundatia X", country="DE")
+    db.add(donor)
+    db.flush()
+    db.add(GrantDonor(grant_id=sor.id, donor_id=donor.id))
+    line = BudgetLine(grant_id=sor.id, code="9", name="Servicii", planned_amount=Decimal(5000), income_kind="services")
+    db.add(line)
+    db.flush()
+    for acc_cr, acc_dt, amount, kw in (("616", "537", 2000, {"grant_id": sor.id, "budget_line_id": line.id}), ("611.3", "221", 700, {})):
+        if acc_cr not in acc:
+            acc.update(make_accounts(db, org, acc_cr))
+        if acc_dt not in acc:
+            acc.update(make_accounts(db, org, acc_dt))
+        doc = Document(organization_id=org.id, type=DocumentType.other, doc_number=f"X{amount}", doc_date=date(2026, 10, 20))
+        db.add(doc)
+        db.flush()
+        post_document(db, organization_id=org.id, document_id=doc.id, user_id=user.id,
+                      lines=[LineInput(debit_account_id=acc[acc_dt].id, credit_account_id=acc[acc_cr].id, amount=Decimal(amount), **kw)])  # fmt: skip
+    v = _values(_generate(client, org, user, "5-CON", "2026-10-01"))
+    assert v["016"] == Decimal("2.0") and v["013"] == Decimal("3.5") and v["027"] == Decimal("0.7")
+    assert v["017"] == Decimal("1.5")  # cealaltă finanțare, fără linie bugetară → numerar

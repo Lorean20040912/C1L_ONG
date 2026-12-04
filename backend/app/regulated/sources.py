@@ -23,18 +23,21 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.catalogs.models import Account
 from app.documents.models import Document
 from app.documents.posting import funding_of
-from app.grants.models import BudgetLine, BudgetVersion, CostItem, Grant
+from app.grants.models import BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor
 from app.posting.models import EntryLine
 from app.regulated.models import OrganizationStats
 from app.taxes.models import TaxRate
 
 DESIGNATION = "percentage_designation"
+RESIDENT_COUNTRIES = ("MD", "MOLDOVA", "REPUBLICA MOLDOVA", "RM", "")
+RECEIPT_FORMS = {"fixed_assets": "fixed_assets", "assets": "fixed_assets", "stocks": "stocks", "non_cash": "stocks", "services": "services", "cash": "cash"}
+ECONOMIC_KINDS = (("611.1", "products"), ("611.2", "goods"), ("611.3", "services"), ("611.6", "rent"))
 MEMBER_FUNDING = {"cotizatii", "cotizații", "membership_fees"}
 CLOSING_PREFIXES = ("33", "351")  # conturile de rezultat (33x, 351): închiderea veniturilor și cheltuielilor la sfârșit de an
 ACTIVITIES = ("special_purpose", "economic", "other")
@@ -101,6 +104,8 @@ class _Line:
     designation_category: str | None
     cost_item: str | None
     doc_number: str | None
+    income_kind: str | None = None  # forma primirii pe linia bugetară (5-CON: active / stocuri / servicii / numerar)
+    foreign: bool = False  # donator nerezident (5-CON r. 013 / 019)
 
     def contribution(self, amount: Decimal) -> Contribution:
         e = self.entry
@@ -151,6 +156,9 @@ def _lines(db: Session, organization_id: uuid.UUID, date_from: date, date_to: da
             func.coalesce(line_item.con5_article, budget_item.con5_article),
             func.coalesce(line_item.designation_category, budget_item.designation_category),
             func.coalesce(line_item.name, budget_item.name),
+            BudgetLine.income_kind,
+            exists().where(GrantDonor.grant_id == Grant.id, GrantDonor.donor_id == Donor.id,
+                           func.upper(func.coalesce(Donor.country, "MD")).notin_(RESIDENT_COUNTRIES)).label("foreign"),
         )
         .join(debit, debit.id == EntryLine.debit_account_id)
         .join(credit, credit.id == EntryLine.credit_account_id)
@@ -167,8 +175,8 @@ def _lines(db: Session, organization_id: uuid.UUID, date_from: date, date_to: da
         .order_by(EntryLine.entry_date, EntryLine.id)
     )  # fmt: skip
     return [
-        _Line(entry, d, k, grant, (con5 or "").strip() or None, category, item, number)
-        for entry, d, k, grant, number, con5, category, item in db.execute(query).all()
+        _Line(entry, d, k, grant, (con5 or "").strip() or None, category, item, number, kind, bool(foreign))
+        for entry, d, k, grant, number, con5, category, item, kind, foreign in db.execute(query).all()
     ]
 
 
@@ -372,16 +380,28 @@ def con5_sources(
             account, amount = inc
             c = ln.contribution(amount)
             funding = (ln.grant.funding_type or "").strip().lower() if ln.grant else ""
-            if _is(account, "616", "617", "618") or ln.entry.activity_type in ACTIVITIES or ln.grant:
-                activity = ln.activity(account)
-                if activity == "other" and (funding in MEMBER_FUNDING or _is(ln.debit, "234")):
+            # ca în 1C (НКО_Статистический5CON): 011 = finanțare de la fondator / cotizații; 014–017 și 020–023 după forma primirii
+            # de pe linia bugetară; 013 / 019 = donator nerezident (în plus, „din care”); 025–028 după contul 611.x; 030 = 612
+            form = RECEIPT_FORMS.get(ln.income_kind or "cash", "cash")
+            if _is(account, "616", "617"):
+                bucket = "special_purpose" if _is(account, "616") else "other"
+                if funding in MEMBER_FUNDING or (bucket == "other" and _is(ln.debit, "234")):
                     result.add("con5.income.members", c)
-                elif activity == "economic":
+                else:
+                    result.add(f"con5.income.{bucket}.{form}", c)
+                    if ln.foreign:
+                        result.add(f"con5.income.{bucket}.foreign", c)
+            elif _is(account, "611", "618"):
+                kind = next((k for p, k in ECONOMIC_KINDS if _is(account, p)), "other")
+                result.add(f"con5.income.economic.{kind}", c)
+            elif _is(account, "612"):
+                result.add("con5.income.misc", c)
+            elif ln.entry.activity_type in ACTIVITIES or ln.grant:
+                activity = ln.activity(account)
+                if activity == "economic":
                     result.add("con5.income.economic.other", c)
                 else:
-                    result.add(f"con5.income.{activity}.{_income_form(ln.debit)}", c)
-            else:
-                result.add("con5.income.misc", c)
+                    result.add(f"con5.income.{activity}.{form}", c)
         amortization = next((AMORTIZATION[p] for p in AMORTIZATION if _is(ln.credit, p)), None)
         reversal = next((AMORTIZATION[p] for p in AMORTIZATION if _is(ln.debit, p)), None)
         if (exp := ln.expense()) is not None:
