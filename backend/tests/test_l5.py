@@ -250,3 +250,21 @@ def test_api_l5(client, db, ong):
     assert client.get(f"{base}/reports/unpaid", headers=h).json() == []
     other = client.get(f"/organizations/{org.id}/l5/hr-orders", headers={})
     assert other.status_code in (401, 403)
+
+
+def test_borderou_de_calcul_excel_si_pdf(db, ong):
+    import io
+
+    import openpyxl
+
+    from app.l5 import borderou
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    _calc_month(db, org, user)
+    d = borderou.build(db, org.id, Y, M)
+    assert d["rows"] and d["totals"]["total"] == d["totals"]["cas"] + d["totals"]["gross"]
+    assert d["title"].startswith("BORDEROU DE CALCUL nr.") and d["period"].startswith("pentru ")
+    ws = openpyxl.load_workbook(io.BytesIO(borderou.to_xlsx(d))).active
+    assert ws["B10"].value == "Popescu Ion" and ws["C10"].value == "=D10+E10" and ws["B11"].value == "TOTAL:"
+    assert borderou.to_pdf(d)[:4] == b"%PDF"

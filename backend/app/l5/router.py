@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.l5 import reports, service
+from app.l5 import borderou, reports, service
 from app.l5.models import (
     Absence, AccountingParam, Garnishment, HrOrder, PaySheet, PersonAccount, SalaryProject,
 )
@@ -513,6 +513,19 @@ def sheet_file(sheet_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), 
 @router.get("/reports/statement/{year}/{month}")
 def r_statement(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return _run(db, lambda: reports.statement(db, ctx.organization_id, year, month))
+
+
+@router.get("/reports/borderou-calcul/{year}/{month}.{fmt}")
+def r_borderou(year: int, month: int, fmt: str, nr: int | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Borderou de calcul în formă tipărită: Excel (`xlsx`) sau PDF."""
+    if fmt not in ("xlsx", "pdf"):
+        raise HTTPException(status_code=404, detail="Format necunoscut")
+    d = borderou.build(db, ctx.organization_id, year, month, nr)
+    if fmt == "xlsx":
+        data, mt = borderou.to_xlsx(d), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        data, mt = borderou.to_pdf(d), "application/pdf"
+    return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="borderou-calcul-{year}-{month:02d}.{fmt}"'})
 
 
 @router.get("/reports/payslip/{person_id}/{year}")
