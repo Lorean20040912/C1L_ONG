@@ -97,12 +97,7 @@ def _percent(amount: Decimal, rate: TaxRate) -> Decimal:
     return money(amount * rate.value / HUNDRED) if rate.is_percent is not False else money(rate.value)
 
 
-def working_days(start: date, end: date) -> int:
-    days, d = 0, start
-    while d <= end:
-        days += d.weekday() < 5
-        d += timedelta(days=1)
-    return days
+from app.core.holidays import working_days  # noqa: E402,F401  (zile lucrătoare fără sărbătorile legale)
 
 
 def split(amount: Decimal, shares: list[Decimal]) -> list[Decimal]:

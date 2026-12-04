@@ -13,6 +13,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.core.holidays import is_holiday
 from app.notifications.models import CalendarEvent, CalendarEventType, Holiday
 from app.regulated.models import ReportForm, ReportingCalendar, TaxReport
 from app.regulated.service import _periods, period_bounds, sync_calendar
@@ -36,7 +37,7 @@ def holiday_map(db: Session, organization_id: uuid.UUID) -> dict[date, bool]:
 
 
 def is_working_day(d: date, hmap: dict[date, bool]) -> bool:
-    return hmap[d] if d in hmap else d.weekday() < 5
+    return hmap[d] if d in hmap else (d.weekday() < 5 and not is_holiday(d))
 
 
 def effective_due(d: date, hmap: dict[date, bool]) -> date:
