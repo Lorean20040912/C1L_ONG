@@ -59,9 +59,19 @@ def fmt(db, bank_name: str, direction: str, file_type: str | None = None) -> Ban
     return db.scalars(query).first()
 
 
+def _real(row: str) -> str:
+    """Rândul de test (coloane simplificate) → rândul real MAIB cu 26 de coloane (CCORT, DENC, SUML etc.)."""
+    d, nd, dc, ccl, ccor, cfc, name, tv, sumn, d1, d2, d3, d4, cod = (row.split("^") + [""] * 14)[:14]
+    out = [""] * 26
+    out[0], out[1], out[2], out[4], out[5], out[8], out[11], out[12], out[13], out[14] = d, nd, dc, ccl, ccor, cfc, name, tv, sumn, sumn
+    out[16:20] = [d1, d2, d3, d4]
+    out[24] = cod
+    return "^".join(out)
+
+
 def maib_txt(*rows: str) -> str:
-    head = f"DATA^NDOC^DC^CCL^CCOR^CFCCOR^DENCT^TV^SUMN^DE1^DE2^DE3^DE4^COD_TRANZ\r\n^^^{OUR}^^^SOLD^^0^^^^^\r\n"
-    return base64.b64encode((head + "".join(r + "\r\n" for r in rows)).encode("cp1251")).decode()
+    head = "DATA^NDOC^DC^ST^CCL^CCOR^CFC^CFCCOR^CBC^DENC^DENCT^TV^SUMN^SUML^TD^DE1^DE2^DE3^DE4^PRI^DAT_TR^DAT_AC^BIC^COD_TRANZ^URGENT\r\n0.00\r\n"
+    return base64.b64encode((head + "".join(_real(r) + "\r\n" for r in rows)).encode("cp1251")).decode()
 
 
 ROWS = (
