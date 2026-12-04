@@ -21,6 +21,7 @@ from app.documents.posting import post_payment, preview_payment
 from app.grants.models import Grant
 from app.posting.engine import PostingError, unpost_document
 from app.posting.router import EntryLineOut, PreviewLine, http_error, preview_out
+from app.storage.service import reconcile_document
 
 router = APIRouter(prefix="/organizations/{organization_id}/payment-orders", tags=["ordine de plată"])
 
@@ -188,6 +189,7 @@ def create_payment(
         organization_id=ctx.organization_id,
         user_id=ctx.user.id,
     )
+    reconcile_document(db, doc.id)
     db.commit()
     return _out(db, doc, order)
 

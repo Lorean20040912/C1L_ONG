@@ -29,6 +29,7 @@ from app.nko.models import (
 from app.payroll.models import Person
 from app.posting.engine import PostingError
 from app.posting.router import http_error
+from app.storage.service import reconcile_document
 
 router = APIRouter(prefix="/organizations/{organization_id}/nko", tags=["ONG (NKO)"])
 
@@ -316,6 +317,7 @@ def set_payment_project(
         order.nko_grant_id, order.nko_budget_line_id = body.grant_id, body.budget_line_id
     db.flush()
     _audit(db, ctx, "update", "payment_orders", order.id, new=body.model_dump(mode="json"))
+    reconcile_document(db, document_id)
     db.commit()
     return body
 

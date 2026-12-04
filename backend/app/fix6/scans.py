@@ -21,6 +21,7 @@ from app.core.enums import DocumentStatus, DocumentType
 from app.documents.duplicates import PURCHASE_TYPES, duplicate_invoice, duplicate_message
 from app.documents.models import Document
 from app.fix6.models import DocumentSource, ScannedFile
+from app.storage.service import reconcile_document, register_document
 
 router = APIRouter(prefix="/organizations/{organization_id}/scanned-documents", tags=["documente scanate"])
 
@@ -124,6 +125,8 @@ def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Se
     db.add(doc)
     db.flush()
     db.add(ScannedFile(document_id=doc.id, organization_id=ctx.organization_id, source_id=body.source_id, content=data))
+    db.flush()
+    register_document(db, doc, data, body.file_name, body.mime_type)  # originalul pleacă în stocarea externă (dacă e configurată)
     write_audit(db, action="create", entity="scanned_documents", entity_id=doc.id, organization_id=ctx.organization_id,
                 user_id=ctx.user.id, new_values={"file": body.file_name})  # fmt: skip
     db.commit()
@@ -194,6 +197,7 @@ def patch_scan(doc_id: uuid.UUID, body: ScanPatch, ctx: OrgContext = Depends(get
     _refuse_duplicate(db, doc)
     if doc.status in (DocumentStatus.new, DocumentStatus.rejected):
         doc.status = DocumentStatus.to_review
+    reconcile_document(db, doc.id)  # tipul / data / numărul schimbă numele și luna fișierului din stocare
     db.commit()
     return _out(db, doc)
 
