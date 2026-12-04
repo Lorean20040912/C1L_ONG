@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
     database_url: str = "postgresql+psycopg://contahub:contahub@localhost:5432/contahub"
     # rolul aplicației (fără superuser/BYPASSRLS), ca politicile RLS să se aplice; migrările și seed-ul

@@ -186,3 +186,12 @@ def test_ruta_de_recunoastere_foloseste_furnizorul_ales(client, db, ctx, monkeyp
     monkeypatch.setattr(providers, "reader_for", real)
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)
     assert r.status_code == 503 and "AZURE_OPENAI_ENDPOINT" in r.json()["detail"]
+
+
+def test_alegere_automata_azure_cand_lipseste_cheia_anthropic(monkeypatch):
+    from app.ai import providers
+    from app.core.config import Settings
+
+    s = Settings(_env_file=None, ai_provider="anthropic", anthropic_api_key=None, azure_docint_endpoint="https://x.cognitiveservices.azure.com/", azure_docint_key="k")
+    monkeypatch.setattr(providers, "get_settings", lambda: s)
+    assert providers.get_invoice_reader().__class__.__name__ == "AzureDocIntReader"

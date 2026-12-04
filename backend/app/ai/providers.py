@@ -384,4 +384,11 @@ def reader_for(provider: str, settings, anthropic_client=None, http: httpx.Clien
 
 def get_invoice_reader(anthropic_client=None) -> InvoiceReader:
     settings = get_settings()
-    return reader_for((settings.ai_provider or "anthropic").strip().lower(), settings, anthropic_client)
+    provider = (settings.ai_provider or "anthropic").strip().lower()
+    if provider == "anthropic" and anthropic_client is None and not settings.anthropic_api_key:
+        # AI_PROVIDER nu a ajuns în proces, dar cheile Azure există: folosim Azure în loc să cerem ANTHROPIC_API_KEY
+        if settings.azure_docint_endpoint and settings.azure_docint_key:
+            provider = "azure_docint"
+        elif settings.azure_openai_endpoint and settings.azure_openai_api_key and settings.azure_openai_deployment:
+            provider = "azure_openai"
+    return reader_for(provider, settings, anthropic_client)
