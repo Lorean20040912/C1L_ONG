@@ -6,6 +6,8 @@ Coloanele `money` / `num` se însumează în ecran (sumarea automată) și se al
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -113,7 +115,7 @@ def _xl(col: Col, v: Any) -> Any:
 def to_xlsx(t: Table) -> bytes:
     wb = Workbook()
     ws = wb.active
-    ws.title = t.title[:31] or "Raport"
+    ws.title = re.sub(r"[\\/*?:\[\]]", "-", t.title)[:31] or "Raport"
     ws.append([t.title])
     ws["A1"].font = Font(bold=True, size=12)
     ws.append([t.subtitle])

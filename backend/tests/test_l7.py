@@ -244,3 +244,16 @@ def test_izolare_intre_organizatii(client, db):
     r = client.post(f"/organizations/{org2.id}/reports/tax-reports", json={"code": "ONG17", "period_from": "2026-01-01"}, headers=h2)
     rid = r.json()["id"]
     assert client.get(f"/organizations/{org.id}/reports/tax-reports/{rid}/preview", headers=h).status_code == 404
+
+
+def test_qa2_titlu_foaie_excel_cu_bara_oblica_si_pdf():
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from app.l7.tabular import Col, Row, Table, to_pdf, to_xlsx
+
+    t = Table(code="x", title="Contribuții CNAS / CNAM și impozit", columns=[Col("a", "A")], rows=[Row(cells={"a": "ș"})])
+    ws = load_workbook(BytesIO(to_xlsx(t))).active
+    assert "/" not in ws.title
+    assert to_pdf(t).startswith(b"%PDF")
