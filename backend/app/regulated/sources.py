@@ -36,7 +36,7 @@ from app.taxes.models import TaxRate
 
 DESIGNATION = "percentage_designation"
 MEMBER_FUNDING = {"cotizatii", "cotizații", "membership_fees"}
-CLOSING_PREFIXES = ("33",)  # conturile de rezultat: închiderea veniturilor și cheltuielilor la sfârșit de an
+CLOSING_PREFIXES = ("33", "351")  # conturile de rezultat (33x, 351): închiderea veniturilor și cheltuielilor la sfârșit de an
 ACTIVITIES = ("special_purpose", "economic", "other")
 DESIGNATION_CATEGORIES = ("public_utility", "social_charity", "administrative")
 ACCOUNT_ACTIVITY = {

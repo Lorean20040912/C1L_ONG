@@ -40,8 +40,8 @@ def ong(db):
     return user, org
 
 
-def _xml(client, org, user, year):
-    r = client.get(f"/organizations/{org.id}/reports/rsf2.xml?year={year}", headers=auth_headers(user))
+def _xml(client, org, user, year, variant="classic"):
+    r = client.get(f"/organizations/{org.id}/reports/rsf2.xml?year={year}&variant={variant}", headers=auth_headers(user))
     assert r.status_code == 200, r.text
     assert "rsf2_" in r.headers["content-disposition"]
     return r.content

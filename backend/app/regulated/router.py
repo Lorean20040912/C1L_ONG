@@ -339,25 +339,32 @@ def export_xml(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
     )
 
 
-@router.get("/rsf2/preview")
-def preview_rsf2(year: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
-    """Previzualizarea RSF2: rândurile cu valori și sumele de control, înainte de descărcarea XML."""
+def _check_rsf2(year: int, variant: str) -> None:
     if not 2000 <= year <= 2100:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Anul nu este valid")
+    if variant not in rsf2.VARIANTS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Varianta RSF2: corrected sau classic")
+
+
+@router.get("/rsf2/preview")
+def preview_rsf2(year: int, variant: str = rsf2.CORRECTED, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Previzualizarea RSF2: rândurile cu valori și sumele de control, înainte de descărcarea XML.
+
+    `variant`: `corrected` (declarația corectată 2025) sau `classic` (granturi în Anexa 3, Anexa 2 completată)."""
+    _check_rsf2(year, variant)
     org = db.get(Organization, ctx.organization_id)
-    return rsf2.preview(rsf2.compute(db, org, year))
+    return rsf2.preview(rsf2.compute(db, org, year, variant))
 
 
 @router.get("/rsf2.xml")
-def export_rsf2(year: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+def export_rsf2(year: int, variant: str = rsf2.CORRECTED, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
     """Situațiile financiare anuale (RSF2), XML în formatul exportului oficial; valorile vin din contabilitate."""
-    if not 2000 <= year <= 2100:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Anul nu este valid")
+    _check_rsf2(year, variant)
     org = db.get(Organization, ctx.organization_id)
-    content = rsf2.build_xml(org, year, rsf2.compute(db, org, year))
+    content = rsf2.build_xml(org, year, rsf2.compute(db, org, year, variant))
     write_audit(
         db, action="export", entity="tax_reports", entity_id=ctx.organization_id, organization_id=ctx.organization_id,
-        user_id=ctx.user.id, new_values={"format": "xml", "form": "RSF2", "year": year},
+        user_id=ctx.user.id, new_values={"format": "xml", "form": "RSF2", "year": year, "variant": variant},
     )  # fmt: skip
     db.commit()
     return Response(
