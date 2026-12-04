@@ -68,6 +68,7 @@ class VatInvoice(Base):
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), server_default=text("0"))
     vat_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
     common_use: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))  # achiziție cu folosire mixtă
+    tax_period: Mapped[date | None] = mapped_column(Date)  # prima zi a lunii declarației TVA12 (NULL = luna datei eliberării)
     status: Mapped[str] = mapped_column(String, server_default=text("'draft'"))  # draft / posted / cancelled
     note: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

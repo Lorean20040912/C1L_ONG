@@ -13,7 +13,7 @@ from app.audit.models import AuditLog
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.regulated import export, rsf2
+from app.regulated import export, rsf2, tva12
 from app.regulated.errors import ReportError, ReportFrozen
 from app.regulated.models import ReportForm, ReportingCalendar, ReportStatus, TaxReport
 from app.regulated.service import (
@@ -364,6 +364,38 @@ def export_rsf2(year: int, ctx: OrgContext = Depends(get_org_context), db: Sessi
         content,
         media_type="application/xml",
         headers={"Content-Disposition": f'attachment; filename="{rsf2.file_name(year)}.xml"'},
+    )
+
+
+def _tva12_data(db: Session, ctx: OrgContext, year: int, month: int) -> tuple[Organization, tva12.Tva12]:
+    if not (2000 <= year <= 2100 and 1 <= month <= 12):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Perioada nu este validă")
+    org = db.get(Organization, ctx.organization_id)
+    return org, tva12.collect(db, ctx.organization_id, year, month)
+
+
+@router.get("/tva12/preview")
+def preview_tva12(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Previzualizarea TVA12 din registrele TVA: rândurile declarației, anexele și sumele de control."""
+    _, data = _tva12_data(db, ctx, year, month)
+    return tva12.preview(data)
+
+
+@router.get("/tva12.xml")
+def export_tva12(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Declarația TVA12 (XML windows-1251, formatul exportului oficial), generată din registrele TVA ale lunii."""
+    ctx.require(POSTING_ROLES)
+    org, data = _tva12_data(db, ctx, year, month)
+    content = tva12.build_xml(db, org, data)
+    write_audit(
+        db, action="export", entity="tax_reports", entity_id=ctx.organization_id, organization_id=ctx.organization_id,
+        user_id=ctx.user.id, new_values={"format": "xml", "form": "TVA12", "period": f"{month:02d}.{year}"},
+    )  # fmt: skip
+    db.commit()
+    return Response(
+        content,
+        media_type="application/xml; charset=windows-1251",
+        headers={"Content-Disposition": f'attachment; filename="{tva12.file_name(year, month)}.xml"'},
     )
 
 
