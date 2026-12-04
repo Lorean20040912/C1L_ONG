@@ -29,8 +29,9 @@ anularea folosesc aceeași regulă (`vat.in_period`).
 | `row2t` / `row4t` (baza, TVA) | facturi emise `regular`/`advance` cu cota 20 / 8 | exemplu (sume pe cote) |
 | `row9t` | totalul facturilor emise din anexă | exemplu: = totalul `dinamicTable1` |
 | `row11t` | totalul facturilor primite din anexă | exemplu: = totalul `dinamicTable` |
-| `row15t` = `row9t` TVA + `row18t`; `row14t` = `row15t` − `row11t` TVA | deduse numeric din exemplu (8 071,25 + 465,72 = 8 536,97; 8 536,97 − 5 779,69 = 2 757,28) | exemplu |
-| `row18t` | TVA nedeductibilă din proporție (`vat.prepare().nondeductible`) | **ipoteză** (vezi PUNCTE-DESCHISE) |
+| `row14t` | TVA reportată din luna precedentă (`carry_out` al reglementării lunii anterioare) | referință 1C (logica Итог13 / report), verificat pe exemplu |
+| `row15t` = `row14t` + `row11t` TVA − nedeductibilă (proporția) | TVA deductibilă totală | exemplu: 2 757,28 + 5 779,69 = 8 536,97 |
+| `row18t` = `row15t` − `row9t` TVA, când e pozitiv | TVA de reportat | exemplu: 8 536,97 − 8 071,25 = 465,72 |
 | `NakladPrimit` / `NakladEliberat` | numărul de rânduri ale anexelor | exemplu |
 | `dinamicTable` (facturi primite) | `tinFurniz` = IDNO contrapartidă, `dataEliberarii`, `seriaFact`, `nrFact`, `valFact` = baza, `sumTotFact` = TVA | exemplu |
 | `dinamicTable1` (facturi eliberate) | `tinCump` (fără IDNO → `000000000000001`, ca în exemplu), restul la fel | exemplu |
@@ -43,7 +44,7 @@ exemplu; avansul (`advance`) intră cu baza = suma − TVA. Elementele fără co
 
 **Testul** (`tests/test_tva12.py`) reconstituie din exemplu un set echivalent: 54 de facturi primite (folosire mixtă) și
 33 de facturi eliberate (două rânduri de registru pe cotă, sume alese ca `row2t`/`row4t` să fie cele din declarație),
-o livrare neimpozabilă dimensionată ca proporția să dea 465,72, facturi din noiembrie cu `tax_period` = octombrie și
+reglementarea lunii septembrie cu 2 757,28 reportat, facturi din noiembrie cu `tax_period` = octombrie și
 „capcane” (ciornă, anulată, noiembrie fără `tax_period`, septembrie) care nu trebuie să intre. Se compară: table1 element cu
 element, antetul, fiecare rând al ambelor anexe, totalurile și textul complet.
 
@@ -85,3 +86,5 @@ fără excedent în r160 (238), iar Anexa 2 este zero (inițial 286 046 / 286 04
 r210 = 238. Aplicația oferă ambele: `variant=corrected` (implicită, reproduce declarația corectată) și `variant=classic`
 (completarea inițială; pe această balanță diferă cu 1 leu la r030 din rotunjire: 794 000 / 341 875 / 452 125). Ecranul RSF2 are
 selectorul „Varianta”.
+
+**Modificare (aliniere la logica 1C descrisă de utilizator):** rândurile 14 / 15 / 18 se înțeleg ca report / deductibil total / de reportat (înainte: de plată / calculată / nedeductibilă). TVA de plată (row9t > row15t) nu are rând în exemplu → avertisment. Proporția scade din row15t. Neacoperit: TVA la import, retururi, avansurile „în grupa 1/2”, soldul 2256 (Гр22 = 0).

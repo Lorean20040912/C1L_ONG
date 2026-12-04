@@ -6,8 +6,8 @@ rând de registru pe cotă (aceeași serie / număr), cu bazele și TVA alese as
 table1 (row2t, row4t). Rândurile se inserează direct, cu TVA explicit, ca la un import din 1C (TVA-ul facturii reale
 nu se obține întotdeauna din cota × baza pe cent). Facturile din noiembrie incluse în octombrie au `tax_period`.
 
-Ipoteza row18t (TVA nedeductibilă = ajustarea proporțională din reglementare): setul are o livrare neimpozabilă și
-achiziții cu folosire mixtă alese așa încât proporția să dea 465,72, cifra din exemplu.
+Rândurile 14 / 15 / 18: reglementarea septembrie (închisă) reportează 2 757,28 → row14t; row15t = 2 757,28 + 5 779,69 =
+8 536,97; row18t = 8 536,97 − 8 071,25 = 465,72 (TVA de reportat).
 """
 
 import re
@@ -19,7 +19,7 @@ import pytest
 
 from app.catalogs.models import Counterparty
 from app.l6 import vat
-from app.l6.models import VatInvoice
+from app.l6.models import VatInvoice, VatSettlement
 from app.service_admin.models import OrganizationProfile
 from tests.conftest import auth_headers, make_org, make_user
 from tests.xml_structure import EXAMPLES
@@ -87,18 +87,16 @@ def tva12(db):
     received = _example_rows(example, "dinamicTable")
     for r in received:
         base, v = Decimal(r["valFact"]), Decimal(r["sumTotFact"])
-        add("received", r, base, v, 20 if v / base > Decimal("0.14") else 8, common_use=True)
+        add("received", r, base, v, 20 if v / base > Decimal("0.14") else 8, common_use=False)
     for r, b20, v20, b8, v8 in _split_issued(_example_rows(example, "dinamicTable1")):
         if b20:
             add("issued", r, b20, v20, 20)
         if b8:
             add("issued", r, b8, v8, 8)
-    # livrare neimpozabilă (nu apare în anexe) care dă proporția: nedeductibil = TVA achiziții × E / (impozabil + E)
-    taxable = Decimal(example.findtext("table1/row9t/ndsSum9t"))
-    deductible = Decimal(example.findtext("table1/row11t/sum11t"))
-    want = Decimal(example.findtext("table1/row18t/sum18t"))
-    exempt = next(Decimal(e) / 100 for e in range(1, 3_000_000) if _cents(deductible * (Decimal(e) / 100) / (taxable + Decimal(e) / 100)) == want)
-    add("issued", {"dataEliberarii": "20.10.2026", "seriaFact": "AAA", "nrFact": "000000009999"}, exempt, Decimal(0), 0, kind="exempt")
+    # reglementarea lunii precedente: TVA reportată (row14t)
+    carry = Decimal(example.findtext("table1/row14t/sum14t"))
+    db.add(VatSettlement(organization_id=org.id, year=2026, month=9, status="closed",
+                         snapshot={"carry_out": str(carry), "nondeductible": "0"}))
     # facturi care NU trebuie să intre: ciornă, anulată, din altă lună fără tax_period
     db.flush()
     probe = {"dataEliberarii": "15.10.2026", "seriaFact": "ZZZ", "nrFact": "1"}
@@ -169,8 +167,8 @@ def test_tva12_previzualizare_si_sume_de_control(client, tva12):
     assert (rows["row9t"]["base"], rows["row9t"]["vat"]) == ("50655.15", "8071.25")
     assert (rows["row11t"]["base"], rows["row11t"]["vat"]) == ("38762.30", "5779.69")
     assert rows["row14t"]["vat"] == "2757.28" and rows["row15t"]["vat"] == "8536.97" and rows["row18t"]["vat"] == "465.72"
+    assert body["warnings"] == []
     assert len(body["received"]) == 54 and len(body["issued"]) == 33
-    assert any("neimpozabil" in w or "exempt" in w for w in body["warnings"])
 
 
 def test_tva12_luna_goala_si_validari(client, tva12):
@@ -191,7 +189,7 @@ def test_tva12_perioada_fiscala_in_registru(client, tva12):
     assert any(r["issue_date"] == "2026-11-07" and r["tax_period"] == "2026-10-01" for r in rows)
     assert not any(r["number"] == "3" and r["series"] == "ZZZ" for r in rows)  # 15.11 fără tax_period → noiembrie
     prepared = client.get(f"/organizations/{org.id}/vat/settlement/2026/10", headers=auth_headers(user)).json()
-    assert prepared["collected"] == "8071.25" and prepared["nondeductible"] == "465.72"
+    assert prepared["collected"] == "8071.25" and prepared["carry_in"] == "2757.28" and prepared["carry_out"] == "465.72"
     assert vat.normalize_period(date(2026, 10, 17)) == date(2026, 10, 1)
 
 

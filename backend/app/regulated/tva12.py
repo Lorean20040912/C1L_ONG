@@ -11,8 +11,10 @@ Structura (nu se adaugă câmpuri care nu apar în exemplu):
            row4t  livrări cu cota 8%                                        ← facturi emise, `vat_rate` = 8
            row9t  total livrări (baza, TVA)                                 = totalul anexei dinamicTable1
            row11t total achiziții cu TVA dedusă (baza, TVA)                = totalul anexei dinamicTable
-           row18t TVA nedeductibilă (proporția, reglementarea lunii)        ← `vat.prepare().nondeductible`  [ipoteză]
-           row15t = row9t(TVA) + row18t ; row14t = row15t − row11t(TVA), când e pozitiv   [deduse din exemplu]
+           row14t TVA reportată din luna precedentă (reglementarea lunii anterioare, `carry_out`)
+           row15t = row14t + row11t(TVA) − TVA nedeductibilă (proporția)    (TVA deductibilă totală)
+           row18t = row15t − row9t(TVA), când e pozitiv                      (TVA de reportat; verificat pe exemplu)
+           TVA de plată (row9t > row15t): fără rând cunoscut în exemplu → doar avertisment
            row5t..row8t, row10t, row12t, row13t, row16t, row17t, row19t: goale (nu au corespondent confirmat)
   dinamicTable   facturile primite: tinFurniz, dataEliberarii, seriaFact, nrFact, valFact (baza), sumTotFact (TVA)
   dinamicTable1  facturile eliberate: tinCump, ... ; `total`: totCol5 = Σ baza, summContr = Σ TVA
@@ -47,8 +49,8 @@ RATE_ROWS = {Decimal(20): "2", Decimal(8): "4"}
 
 ROW_LABELS = {  # etichete informative (nu sunt textul oficial al formularului)
     "row2t": "Livrări cu cota 20%", "row4t": "Livrări cu cota 8%", "row9t": "Total livrări (TVA colectată)",
-    "row11t": "Total achiziții (TVA dedusă)", "row14t": "TVA de plată", "row15t": "TVA calculată (colectată + ajustări)",
-    "row18t": "TVA nedeductibilă (proporția)",
+    "row11t": "Total achiziții (TVA dedusă)", "row14t": "TVA reportată din luna precedentă", "row15t": "TVA deductibilă totală (report + dedusă)",
+    "row18t": "TVA de reportat",
 }  # fmt: skip
 
 
@@ -84,12 +86,16 @@ class Tva12:
         return sum((r.base for r in self.received), ZERO), sum((r.vat for r in self.received), ZERO)
 
     @property
-    def calculated(self) -> Decimal:  # row15t
-        return self.issued_total[1] + self.nondeductible
+    def deductible(self) -> Decimal:  # row15t: report + TVA dedusă − nedeductibilă
+        return self.carry_in + self.received_total[1] - self.nondeductible
 
     @property
-    def payable(self) -> Decimal:  # row14t (negativ = de recuperat)
-        return self.calculated - self.received_total[1]
+    def carry_out(self) -> Decimal:  # row18t: TVA de reportat
+        return max(self.deductible - self.issued_total[1], ZERO)
+
+    @property
+    def payable(self) -> Decimal:  # TVA de plată (fără rând în exemplu)
+        return max(self.issued_total[1] - self.deductible, ZERO)
 
 
 def _money(value: Decimal) -> Decimal:
@@ -155,10 +161,10 @@ def collect(db: Session, organization_id: uuid.UUID, year: int, month: int) -> T
         data.warnings.append(f"Livrări cu cota {rates_text}: intră în total (row9t), dar nu au un rând separat confirmat")
     if no_tin:
         data.warnings.append(f"{no_tin} facturi primite fără IDNO al furnizorului (tinFurniz rămâne gol)")
-    if data.carry_in:
-        data.warnings.append(f"Excedent de TVA reportat {data.carry_in}: nu are rând confirmat în exemplu, nu se scade în row14t")
-    if data.payable < 0:
-        data.warnings.append(f"TVA de recuperat {-data.payable}: rândul nu apare în exemplu, de completat manual în declarație")
+    if data.nondeductible:
+        data.warnings.append(f"TVA nedeductibilă (proporția) {data.nondeductible}: scăzută din row15t, fără rând propriu")
+    if data.payable:
+        data.warnings.append(f"TVA de plată {data.payable}: rândul nu apare în exemplu, de completat manual în declarație")
     return data
 
 
@@ -169,9 +175,9 @@ def preview(data: Tva12) -> dict:
     rows = [{"code": c, "label": ROW_LABELS[c], "base": str(b), "vat": str(v)} for c, (b, v) in sorted(data.rates.items())]
     rows.append({"code": "row9t", "label": ROW_LABELS["row9t"], "base": str(ib), "vat": str(iv)})
     rows.append({"code": "row11t", "label": ROW_LABELS["row11t"], "base": str(rb), "vat": str(rv)})
-    rows.append({"code": "row18t", "label": ROW_LABELS["row18t"], "base": None, "vat": str(data.nondeductible)})
-    rows.append({"code": "row15t", "label": ROW_LABELS["row15t"], "base": None, "vat": str(data.calculated)})
-    rows.append({"code": "row14t", "label": ROW_LABELS["row14t"], "base": None, "vat": str(max(data.payable, ZERO))})
+    rows.append({"code": "row14t", "label": ROW_LABELS["row14t"], "base": None, "vat": str(data.carry_in)})
+    rows.append({"code": "row15t", "label": ROW_LABELS["row15t"], "base": None, "vat": str(data.deductible)})
+    rows.append({"code": "row18t", "label": ROW_LABELS["row18t"], "base": None, "vat": str(data.carry_out)})
     checks = []
 
     def check(message: str, expected: Decimal, actual: Decimal) -> None:
@@ -182,7 +188,8 @@ def preview(data: Tva12) -> dict:
     if not any("cota" in w for w in data.warnings):
         check("Livrările pe cote (row2t + row4t) = totalul livrărilor (row9t), baza", ib, rated_base)
         check("Livrările pe cote (row2t + row4t) = totalul livrărilor (row9t), TVA", iv, rated_vat)
-    check("TVA de plată = TVA calculată − TVA dedusă (row14t = row15t − row11t)", max(data.payable, ZERO), max(data.calculated - rv, ZERO))
+    check("TVA deductibilă totală = report + TVA dedusă − nedeductibilă (row15t)", data.deductible, data.carry_in + rv - data.nondeductible)
+    check("TVA de reportat − TVA de plată = row15t − row9t", data.carry_out - data.payable, data.deductible - iv)
     return {
         "year": data.year, "month": data.month, "rows": rows, "checks": checks, "warnings": data.warnings,
         "received": [_row_json(r) for r in data.received], "issued": [_row_json(r) for r in data.issued],
@@ -255,11 +262,11 @@ def build_xml(db: Session, org: Organization, data: Tva12) -> bytes:
     _sub(row, "ndsSum12t")
     _sub(row, "sum12t")
     _sub(_sub(t1, "row13t"), "sum13t")
-    _sub(_sub(t1, "row14t"), "sum14t", _amount(max(data.payable, ZERO)))
-    _sub(_sub(t1, "row15t"), "sum15t", _amount(data.calculated))
+    _sub(_sub(t1, "row14t"), "sum14t", _amount(data.carry_in))
+    _sub(_sub(t1, "row15t"), "sum15t", _amount(data.deductible))
     _sub(_sub(t1, "row16t"), "summContr")
     _sub(_sub(t1, "row17t"), "sum17t")
-    _sub(_sub(t1, "row18t"), "sum18t", _amount(data.nondeductible))
+    _sub(_sub(t1, "row18t"), "sum18t", _amount(data.carry_out))
     _sub(_sub(t1, "row19t"), "sum19t")
 
     _sub(_sub(root, "group4"), "directorT", director)
