@@ -43,7 +43,7 @@ def calc_object(o: LocalTaxObject, year: int) -> TaxLine:
     months = months_owned(o.owned_from, o.owned_to, year)
     annual = (o.taxable_value * o.rate_pct / 100).quantize(CENT, ROUND_HALF_UP)
     if o.exempt or months == 0:
-        return TaxLine(o, months, annual, ZERO)
+        return TaxLine(o, months, annual, Decimal("0.00"))
     return TaxLine(o, months, annual, (annual * months / 12).quantize(CENT, ROUND_HALF_UP))
 
 
