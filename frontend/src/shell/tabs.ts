@@ -55,6 +55,8 @@ export type TabKind =
   | "security"
   | "audit"
   | "tasks"
+  | "notifications"
+  | "deadline-calendar"
   | "onec-import"
   | "efactura"
   | "assistant"
@@ -255,6 +257,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Securitatea contului": "security",
   "Jurnal de audit": "audit",
   "Sarcini și termene": "tasks",
+  "Notificări": "notifications",
+  "Calendarul termenelor": "deadline-calendar",
   "Import din 1C": "onec-import",
   "e-Factura": "efactura",
   "Asistent AI": "assistant",

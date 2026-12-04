@@ -184,7 +184,7 @@ export const SECTIONS: Section[] = [
       Service: ["Service și administrare", "Ștergerea obiectelor marcate", "Căutarea duplicatelor", "Data interzicerii modificării", "Copie de rezervă și restabilire", "Verificarea integrității", "Sarcini de fundal", "Convoluția bazei"],
       Tipar: ["Machete de tipar", "Variante de rapoarte", "Setări de sincronizare"],
       Securitate: ["Securitatea contului", "Jurnal de audit"],
-      Sarcini: ["Sarcini și termene"],
+      Sarcini: ["Sarcini și termene", "Calendarul termenelor", "Notificări"],
       Setări: ["Surse de documente (Drive / folder)", "Profiluri bănci", "Funcționalitate", "Genuri de activitate", "Stocare externă", "Setări verificări"],
       Migrare: ["Import din 1C"],
     },

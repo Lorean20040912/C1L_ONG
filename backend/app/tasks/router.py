@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
+from app.auth.models import OrganizationMember, User
 from app.core.db import get_db
 from app.tasks.models import Task, TaskTemplate
 from app.tasks.service import (
@@ -51,6 +52,10 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     due_date: date | None = None
+
+
+class AssignIn(BaseModel):
+    user_id: uuid.UUID
 
 
 class TemplateOut(BaseModel):
@@ -188,6 +193,50 @@ def task_skip(task_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db
 @router.post("/tasks/{task_id}/reopen", response_model=TaskOut)
 def task_reopen(task_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> TaskOut:
     return _set_status(db, ctx, task_id, "open")
+
+
+@router.get("/tasks/assignees")
+def list_assignees(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Membrii cărora li se poate atribui o sarcină (id și nume)."""
+    ctx.require(POSTING_ROLES)
+    rows = db.execute(
+        select(User.id, User.full_name)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .where(OrganizationMember.organization_id == ctx.organization_id, User.is_active.is_not(False))
+        .order_by(User.full_name)
+    ).all()
+    return [{"id": str(i), "name": n} for i, n in rows]
+
+
+@router.post("/tasks/{task_id}/assign", response_model=TaskOut)
+def assign_task(
+    task_id: uuid.UUID, body: AssignIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+) -> TaskOut:
+    """Atribuie sarcina altui membru al organizației; acesta primește un e-mail dacă are notificările active."""
+    from app.notifications.jobs import enqueue_delivery
+    from app.notifications.service import notify_assignment
+
+    ctx.require(POSTING_ROLES)
+    task = _get_task(db, ctx, task_id)
+    if task.is_private:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "O sarcină privată nu poate fi atribuită altcuiva")
+    assignee = db.scalar(
+        select(User).join(OrganizationMember, OrganizationMember.user_id == User.id).where(
+            User.id == body.user_id, OrganizationMember.organization_id == ctx.organization_id, User.is_active.is_not(False)
+        )
+    )  # fmt: skip
+    if assignee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Utilizatorul nu face parte din organizație")
+    log_id = None
+    if task.owner_user_id != assignee.id:
+        old = {"owner_user_id": str(task.owner_user_id)}
+        task.owner_user_id = assignee.id
+        _audit(db, ctx, "update", task, old)
+        log_id = notify_assignment(db, db.get(Organization, ctx.organization_id), task, assignee, ctx.user)
+    db.commit()
+    if log_id:
+        enqueue_delivery(log_id)
+    return _out(task, date.today())
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)

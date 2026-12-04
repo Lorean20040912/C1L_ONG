@@ -26,6 +26,16 @@ x-backend-env: &backend-env
   DEMO_EMAIL: ${DEMO_EMAIL:-demo@contahub.local}
   DEMO_PASSWORD: ${DEMO_PASSWORD:-demo12345}
   PERSONAL_DATA_KEY: ${PERSONAL_DATA_KEY:-}
+  # notificări pe e-mail (gol SMTP_HOST = dezactivate); parola doar în .env
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+  SMTP_SSL: ${SMTP_SSL:-false}
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+  NOTIFICATIONS_TICK_MINUTES: ${NOTIFICATIONS_TICK_MINUTES:-60}
 
 services:
   postgres:

@@ -35,6 +35,9 @@ def main() -> None:
         from app.storage.jobs import schedule_sweep
 
         schedule_sweep(first=True)  # verificarea periodică a încărcărilor în așteptare / cu eroare (stocare externă)
+        from app.notifications.jobs import schedule_next as schedule_notifications
+
+        schedule_notifications(first=True)  # notificările pe e-mail: scanare periodică
     except Exception:  # noqa: BLE001
         pass
     Worker([QUEUE_NAME], connection=connection()).work(with_scheduler=True)

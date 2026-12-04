@@ -64,6 +64,23 @@ class Settings(BaseSettings):
     google_oauth_client_secret: str | None = None
     # la câte minute worker-ul reîncearcă încărcările rămase în așteptare / cu eroare (0 = oprit)
     storage_sweep_minutes: int = 10
+    # notificările pe e-mail (app/notifications): serverul SMTP vine doar din mediu, fără parole în depozit.
+    # `smtp_host` gol = e-mailul e dezactivat (nimic nu se pune în coadă)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    # STARTTLS pe portul 587 (implicit); `smtp_ssl` = TLS direct (de obicei portul 465)
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = 20
+    # adresa aplicației, pusă în linkurile din mesaje
+    app_base_url: str = "http://localhost:8080"
+    # la câte minute worker-ul caută evenimente de notificat (0 = trimiterea programată e oprită)
+    notifications_tick_minutes: int = 60
+    # câte încercări de trimitere (inclusiv prima) înainte ca mesajul să rămână „eșuat”
+    notifications_max_attempts: int = 4
 
     # utilizatorul demonstrativ creat de `python -m app.seed` (doar pentru dezvoltare)
     demo_email: str | None = None
