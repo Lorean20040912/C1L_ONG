@@ -142,6 +142,7 @@ export function ManualOperations() {
           <label htmlFor="tp-a">Suma fixă (opțional)</label>
           <input id="tp-a" value={tpl.amount} onChange={(e) => setTpl({ ...tpl, amount: e.target.value })} />
           <button type="button" disabled={busy || !tpl.name || !tpl.debit || !tpl.credit} onClick={saveTemplate}>Salvează șablonul</button>
+          <button type="button" disabled={busy} onClick={() => run(async () => { await api(`${base}/operation-templates/load-ong`, { method: "POST" }); await load(); return "Șabloanele ONG au fost adăugate"; })}>Încarcă șabloanele ONG (neutilizate, dobânzi, curs)</button>
         </div>
       )}
       <ul>

@@ -199,6 +199,34 @@ def _save_template(db: Session, ctx: OrgContext, t: OperationTemplate, body: Tem
     return t
 
 
+ONG_TEMPLATES = [  # docs/11-reguli-contabile-ong.md §2.5–2.7 (Indicații metodice NKO)
+    ("ONG: restituirea mijloacelor neutilizate (MDL)", "Restituire către finanțator din contul curent în lei", [("537", "242")]),
+    ("ONG: restituirea mijloacelor neutilizate (valută)", "Restituire către finanțator din contul în valută", [("537", "243")]),
+    ("ONG: neutilizate rămase la dispoziția organizației (537)", "Cu acordul finanțatorului: finanțarea curentă → fond de autofinanțare", [("537", "341.3")]),
+    ("ONG: neutilizate rămase la dispoziția organizației (425)", "Cu acordul finanțatorului: finanțarea pe termen lung → fond de autofinanțare", [("425", "341.3")]),
+    ("ONG: dobândă pe soldul grantului", "Majorează finanțarea, nu e venit financiar", [("234.4", "537")]),
+    ("ONG: curs nefavorabil la încasarea grantului", "Diferența dintre cursul recunoașterii și al încasării", [("537", "234.4")]),
+    ("ONG: curs nefavorabil la plata datoriei", "Diferența de curs la achitarea datoriei legate de proiect", [("537", "521")]),
+    ("ONG: curs favorabil la plata datoriei", "Formula inversă a diferenței nefavorabile", [("521", "537")]),
+    ("ONG: decontare fond de active imobilizate", "Activ procurat din grant: 425 → fond 341.2", [("425", "341.2")]),
+    ("ONG: amortizarea fondului de active imobilizate", "La calculul amortizării activului din grant", [("341.2", "124")]),
+]
+
+
+@router.post("/operation-templates/load-ong", response_model=list[TemplateOut])
+def load_ong_templates(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Adaugă șabloanele standard ONG (mijloace neutilizate, dobânzi, diferențe de curs, fond de active) care lipsesc."""
+    ctx.require(POSTING_ROLES)
+    have = set(db.scalars(select(OperationTemplate.name).where(OperationTemplate.organization_id == ctx.organization_id)))
+    for name, desc, lines in ONG_TEMPLATES:
+        if name not in have:
+            db.add(OperationTemplate(organization_id=ctx.organization_id, name=name, description=desc,
+                                     lines=[{"debit": d, "credit": c, "amount": None, "description": name} for d, c in lines], is_active=True))
+    _audit(db, ctx, "save", "operation_templates", ctx.organization_id, {"load": "ong"})
+    db.commit()
+    return list(db.scalars(select(OperationTemplate).where(OperationTemplate.organization_id == ctx.organization_id).order_by(OperationTemplate.name)))
+
+
 @router.post("/operation-templates", response_model=TemplateOut, status_code=201)
 def create_template(body: TemplateIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     ctx.require(POSTING_ROLES)

@@ -190,3 +190,12 @@ def test_inchiderea_anului(client, ctx, db):
     bal = db.scalar(select(AccountTurnover).where(AccountTurnover.account_id == acc["333"].id))
     assert bal.credit == Decimal("300.00")
     assert client.post(f"{base}/year-close/2026/revert", headers=h).status_code == 200
+
+
+def test_sabloane_ong_standard(client, ctx):
+    _, org, acc, cp, h, base = ctx
+    r = client.post(f"{base}/operation-templates/load-ong", headers=h)
+    assert r.status_code == 200 and len(r.json()) == 10
+    assert client.post(f"{base}/operation-templates/load-ong", headers=h).json() == r.json()  # a doua oară nu dublează
+    t = next(x for x in r.json() if "restituirea mijloacelor neutilizate (MDL)" in x["name"])
+    assert t["lines"][0]["debit"] == "537" and t["lines"][0]["credit"] == "242"
