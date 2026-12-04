@@ -261,4 +261,4 @@ Cod în `backend/app/notifications/` (`models`, `mailer`, `templates`, `service`
 - **Reîncercări**: stări `queued → sent | retry → failed`; după o eroare următoarea încercare vine după 5 · 4^(n−1) minute, maximum `NOTIFICATIONS_MAX_ATTEMPTS` încercări (implicit 4); eroarea se păstrează în jurnal; „Reia” (administrator/contabil-șef) repornește încercările.
 - **API** `/organizations/{id}/notifications/`: `GET|PUT preferences`, `GET log` (administratorii și contabilul-șef văd organizația, ceilalți doar mesajele proprii), `POST test` (către adresa proprie), `POST run` (scanare imediată, doar roluri administrative), `POST log/{id}/retry`. Auditul scrie `notification_preferences` și `notification_log`; ambele tabele au RLS `org_isolation`.
 - **Atribuire**: `GET /tasks/assignees`, `POST /tasks/{id}/assign` (roluri care înregistrează; sarcinile private nu se atribuie; destinatarul trebuie să fie membru).
-- Corecție adiacentă: `python-multipart` lipsea din `requirements.txt` (aplicația nu pornea fără el).
+- Corecție adiacentă: `python-multipart` și `reportlab` lipseau din `requirements.txt` (aplicația nu pornea fără primul, PDF-urile nu se generau fără al doilea).
