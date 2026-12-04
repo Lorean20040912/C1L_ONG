@@ -1,0 +1,44 @@
+# Manualul utilizatorului ContaHub
+
+Fluxul de lucru este cel din 1C: se configurează organizația, se introduc soldurile inițiale, se înregistrează documentele, se închide luna, se depun declarațiile. Meniul din stânga are secțiunile de mai jos; denumirile între ghilimele sunt cele din interfață.
+
+## 1. Configurarea organizației
+1. **Autentificare** (cont demo: `demo@contahub.local` / `demo12345`) → „Bazele mele” → *Bază nouă*. Expertul cere tipul firmei (ONG, SRL, ÎI, GȚ), IDNO, adresa, CAEM; după tip se pornesc doar modulele potrivite.
+2. **Administrare → Informații despre organizație**: date de identificare, plătitor de TVA, birou fiscal, director, contabil-șef.
+3. **Politica contabilă** (cu dată de la care se aplică; versiunile vechi se păstrează) și **Parametri de contabilizare**: conturile folosite implicit. Planul de conturi este cel oficial (Ordinul MF 119/2013); subconturile se adaugă doar sub conturi existente (**Cataloage → Planul de conturi**).
+4. **Conturi bancare**, **Valute** și **Curs BNM** (descărcare automată sau import manual în lot).
+5. **Utilizatori și drepturi**: roluri (administrator, contabil, auditor — acesta doar citește).
+6. **Cataloage**: *Contrapartide* (căutare după IDNO sau denumire; furnizori noi se creează rapid), *Subdiviziuni*, *Articole de cheltuieli*.
+7. ONG: **Granturi și ONG → Donatori / Finanțatori**, **Proiecte / granturi**, **Linii de buget** și **Versiuni și tranșe**. Marcați articolele de mișcare „sursă țintă” (**Bancă și casă → Articole de mișcare**).
+8. Salarii: **Persoane fizice**, **Angajare**, **Tipuri de calcul**, **Cereri de scutire**, **Parametrii de contabilizare a salariului**.
+
+## 2. Solduri inițiale
+- **Administrare → Solduri inițiale**: soldurile conturilor la data începerii evidenței în ContaHub (cu analitică: contrapartidă, proiect, finanțator, valută).
+- Dacă veniți din 1C: **Administrare → Import din 1C** — „Previzualizare” nu scrie nimic (arată ce e nou, conturi necunoscute, erori); apoi importul, cu reconcilierea balanței.
+- Verificați cu **Balanța de verificare (OSV)** și **Cifre de control**.
+
+## 3. Documente curente
+- **Bancă și casă**: ordine de plată, încasări / plăți pe cont, încasări / plăți numerar, transferuri și conversii, decont de avans, registru de casă, extras de cont. **Import extras bancar** acceptă formatele băncilor (de ex. Agroindbank XML, în lot, cu deduplicare); **Export ordine de plată** pentru banca-client.
+- **Achiziții**: *Facturi primite* (furnizor fără cod TVA = fără coloana TVA), *Documente scanate (AI)* (citire cu Anthropic sau Azure; verificați câmpurile înainte de validare), servicii primite, decontări, compensarea avansurilor. Plata se leagă de factură; nu se acceptă același furnizor + număr de două ori.
+- **Vânzări**: facturi emise, încasări, sold clienți, e-Factura emisă.
+- **Depozit**, **Mijloace fixe și INM**: intrare 121.3 → *Act de dare în exploatare* (Dt 123.5 / Kt 121.3, concomitent Dt 537 / Kt 341), amortizare lunară (Dt 341 / Kt 214). Pragul de mijloc fix este 12.000 lei și peste un an; sub prag, contul 213.
+- **Salarii și personal**: calcul (impozit cumulativ anual numai pentru CIM, scutiri 2026; contractul civil separat, fără scutiri), plata (borderouri), IPC21.
+- **ONG**: *Intrare de finanțare* (valută: Dt 243 / Kt 537 sau 425; lei: Dt 242 / Kt 537), *Trecere / vânzare valută* (Dt 242 / Kt 243, diferența de curs pe finanțator în 537), *Plăți pe proiect*, *Acte de stoc* (stocuri neutilizate: Dt 537 / Kt 535; la casare Dt 716 / Kt stoc și Dt 535 / Kt 616).
+- **Operațiuni → Operațiune manuală / șabloane** pentru ce nu are document propriu. Documentele înregistrate se corectează prin anulare, nu prin ștergere.
+
+## 4. Închiderea lunii (**Operațiuni → Închiderea lunii**)
+Pașii se rulează în ordine și se pot anula doar cât luna nu e închisă:
+1. amortizarea, salariile, reevaluarea valutară (243 și 425.x pe finanțator);
+2. ONG: *Calcul surse țintă*, *Distribuirea cheltuielilor pe proiecte* (824.2 → 716), *Închiderea contului 537* pe contul proiectului (537 → 425);
+3. închiderea conturilor 6/7 și a 81x/82x; la sfârșit de an, **Închiderea anului**.
+4. **Verificări contabile** (greșeli de cont, 213 > 12.000, creanțe vechi, 521 plătit din alt proiect, 242 față de 357) și **Cifre de control**: 616 = 716; sold(123) − sold(124) = sold Kt 341.
+5. **Administrare → Perioade închise / Data interzicerii modificării** blochează luna.
+
+## 5. Declarații și rapoarte (**Rapoarte**, grupate: Salarii / Impozite / Taxe locale / Financiare)
+- **IPC21** (lunar) și **IRM19**: din calculele de salarii; „Previzualizează” arată rândurile și sumele de control, apoi se exportă XML în formatul oficial.
+- **5-CON** (trimestrial, în mii lei) și **ONG17**; **RSF2** (anual; previzualizarea arată anexele și sumele de control și avertizează dacă bilanțul nu e închis).
+- **TVA**: cartea de achiziții / vânzări și decontul pe cote (formatul XML TVA12 nu e implementat).
+- Rapoarte financiare: bilanț, cont de profit și pierdere, OSV, fișa și analiza contului, cartea mare. Orice cifră se decriptează până la document.
+- **Pachet pentru donator** și **Execuția bugetului** pe grant. **Sarcinile contabilului** arată termenele.
+
+Ce nu e încă acoperit: vezi `PUNCTE-DESCHISE.md`.

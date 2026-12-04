@@ -22,7 +22,7 @@ cp .env.example .env        # opțional: fără .env se folosesc valorile de dez
 docker compose up --build
 ```
 
-Aplicația: <http://localhost:8080>. La pornire, serviciul `api` rulează migrarea Alembic și, dacă în `.env` sunt setate `DEMO_EMAIL` / `DEMO_PASSWORD`, creează utilizatorul demonstrativ (implicit `demo@contahub.local` / `demo12345`) cu o bază „AO „Exemplu Verde””.
+Aplicația: <http://localhost:8080>. **Cont demo**: `demo@contahub.local` / `demo12345` (administrator; schimbați parola la prima autentificare). La pornire, serviciul `api` rulează migrarea Alembic și, dacă în `.env` sunt setate `DEMO_EMAIL` / `DEMO_PASSWORD`, creează utilizatorul demonstrativ (implicit `demo@contahub.local` / `demo12345`) cu o bază „AO „Exemplu Verde””.
 
 | Serviciu | Rol |
 |----------|-----|
@@ -33,6 +33,22 @@ Aplicația: <http://localhost:8080>. La pornire, serviciul `api` rulează migrar
 | `redis` | coada de sarcini |
 
 Documentația API (Swagger) e la <http://localhost:8000/docs> când API-ul rulează local (vezi mai jos).
+
+### Variabile `.env`
+
+Fișierul `.env` nu se publică. Modelul complet este `.env.example`.
+
+| Variabilă | Rol |
+|-----------|-----|
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | baza PostgreSQL (schimbați parola) |
+| `JWT_SECRET`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | semnarea și durata sesiunilor |
+| `ENCRYPTION_KEY` | criptarea IBAN-urilor; **nu se schimbă** după ce există date |
+| `PERSONAL_DATA_KEY` | cheie Fernet pentru criptarea IDNP |
+| `HTTP_PORT` | portul nginx (implicit 8080) |
+| `DEMO_EMAIL`, `DEMO_PASSWORD` | utilizatorul demonstrativ; goliți-le în producție |
+| `CORS_ORIGINS` | doar pentru `npm run dev` |
+| `ANTHROPIC_API_KEY` | asistentul AI și citirea facturilor cu `AI_PROVIDER=anthropic`; gol = dezactivat |
+| `AI_PROVIDER`, `AZURE_OPENAI_*`, `AZURE_DOCINT_*` | citirea facturilor cu Azure (vezi mai jos) |
 
 ### Citirea facturilor scanate cu Azure (în loc de Anthropic)
 
@@ -72,8 +88,10 @@ npm run dev                             # http://localhost:5173, /api -> localho
 ```bash
 cd backend
 export TEST_DATABASE_URL=postgresql+psycopg://contahub:contahub@localhost:5432/contahub_test
-pytest
+pytest -p no:warnings
 ```
+
+Bazele `contahub` și `contahub_test` trebuie să existe, iar utilizatorul din URL să aibă drept de creare a schemelor.
 
 Testele rulează pe un PostgreSQL real (baza de test se recreează la fiecare rulare). GitHub Actions rulează testele backend și build-ul frontend la fiecare push.
 
@@ -106,6 +124,9 @@ docker-compose.yml
 | [docs/10-strategie-produs.md](docs/10-strategie-produs.md) | Aplicație nouă vs extensie 1C, unde stau datele, stabilitate |
 | [docs/11-reguli-contabile-ong.md](docs/11-reguli-contabile-ong.md) | Regulile contabile ONG și formulele Dt/Kt, cu surse legislative |
 | [docs/12-normalizare-performanta-bd.md](docs/12-normalizare-performanta-bd.md) | Normalizarea BD (1NF–4NF), denormalizări intenționate, viteză |
+| [docs/MANUAL-UTILIZATOR.md](docs/MANUAL-UTILIZATOR.md) | Manualul utilizatorului: de la configurarea organizației la declarații |
+| [docs/PUNCTE-DESCHISE.md](docs/PUNCTE-DESCHISE.md) | De confirmat de contabilul-șef · neimplementat · limitări |
+| [DEZVOLTARE.md](DEZVOLTARE.md) | Ghid de dezvoltare, principii, stadiul pe loturi |
 | [docs/13-tipuri-entitati-profiluri.md](docs/13-tipuri-entitati-profiluri.md) | Tipurile de firme (ONG, SRL, ÎI, GȚ), expertul „Bază nouă”, profilurile de funcționalitate |
 | [design/prototip.html](design/prototip.html) | Prototip clicabil (se deschide în browser) |
 | [database/schema.dbml](database/schema.dbml) | Schema BD — se lipește în [dbdiagram.io](https://dbdiagram.io/d) |
