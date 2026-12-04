@@ -38,6 +38,8 @@ Pașii se rulează în ordine și se pot anula doar cât luna nu e închisă:
 - **IPC21** (lunar) și **IRM19**: din calculele de salarii; „Previzualizează” arată rândurile și sumele de control, apoi se exportă XML în formatul oficial.
 - **5-CON** (trimestrial, în mii lei) și **ONG17**; **RSF2** (anual; previzualizarea arată anexele și sumele de control și avertizează dacă bilanțul nu e închis).
 - **TVA**: cartea de achiziții / vânzări și decontul pe cote (formatul XML TVA12 nu e implementat).
+- **Taxe locale**: în „Taxe locale — obiecte impozabile” se introduc clădirile și terenurile (valoarea impozabilă, cota consiliului local, data dobândirii); raportul „Impozit pe bunuri imobiliare” calculează impozitul anual și ratele, cu export Excel / PDF (nu există formular oficial în aplicație).
+- **BASS (CNAS)** și **CNAM**: declarații lunare pe persoană din statul de plată, cu control față de IPC21; export Excel / PDF. Fișierul depus rămâne IPC21 (XML). Termenele apar în „Sarcinile contabilului”.
 - Rapoarte financiare: bilanț, cont de profit și pierdere, OSV, fișa și analiza contului, cartea mare. Orice cifră se decriptează până la document.
 - **Pachet pentru donator** și **Execuția bugetului** pe grant. **Sarcinile contabilului** arată termenele.
 

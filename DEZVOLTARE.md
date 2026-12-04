@@ -141,6 +141,10 @@ Decizii: registrele „Cheltuieli pe proiecte” / „Executarea proiectelor” 
 
 Rămas deschis: varianta „proiect = subdiviziune” în Calcul/Concediu/Boală și salariul în valută (curs × salariu) — nu s-au implementat; ștampilarea „Calculează datorie” pe documentele existente; stingerea automată a datoriei din încasarea țintă (acum prin soldul 234.4).
 
+## Taxe locale și declarațiile BASS / CNAM (lotul `tl`)
+
+Migrarea `tl_0001` (head Alembic; peste `mrg_0013`): `local_tax_objects` (RLS). Cod: `backend/app/localtax/` (`models.py`, `service.py` — calcul și rate, `router.py` — CRUD sub `/organizations/{id}/local-tax/objects`, `POSTING_ROLES` la scriere, audit, `reports.py` — raportul), `backend/app/payroll/declarations.py` (BASS și CNAM). Rapoartele sunt în motorul L7: `local-tax` (`year`, `kind`), `bass` și `cnam` (`year`, `month`), cu Excel / PDF și decriptare; ecran de registru „Taxe locale — obiecte impozabile” (`frontend/src/screens/localtax/`). Calendarul (`l7/obligations.py`) are `BASS`, `CNAM` (25 a lunii următoare) și `TAXE-LOC-1/2` (rate; doar cu obiecte active). **Fără XML**: nu există exemplu / schemă oficială pentru taxele locale și nici pentru BASS / CNAM separat de IPC21 — vezi `docs/PUNCTE-DESCHISE.md`. Teste: `tests/test_taxe_locale_bass.py`.
+
 ## Puncte rămase deschise
 
 Versiunea consolidată (grupată pe „de confirmat / neimplementat / limitări”) e în [docs/PUNCTE-DESCHISE.md](docs/PUNCTE-DESCHISE.md); mai jos, istoricul pe loturi.

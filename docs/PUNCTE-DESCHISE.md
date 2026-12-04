@@ -17,6 +17,12 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Reevaluarea 425.x: contrapartida 537 pentru creșterea / scăderea soldului în valută (nko2).
 - TVA deductibilă pe factura primită generică: decizie net / brut (L2b).
 
+**Taxe locale și BASS / CNAM (lotul `tl`)**
+- Cotele impozitului pe bunuri imobiliare nu sunt în cod: se introduc pe obiect (stabilite de consiliul local), la fel valoarea impozabilă; de confirmat metoda de calcul pentru fiecare tip de obiect (clădiri cu valoare estimată / terenuri cu valoare normativă).
+- Proratarea pe luni: luna dobândirii / înstrăinării se numără integral (`app/localtax/service.py`).
+- Termenele ratelor (15 iulie și 15 octombrie, două rate egale) sunt valori implicite de confirmat (`INSTALLMENT_DUE`); apar în calendar ca „termen de confirmat”, doar pentru organizațiile cu obiecte impozabile active.
+- CNAM: în calcul se stochează doar prima reținută de la angajat (`cnam_employee`); prima angajatorului nu apare în raportul `cnam`.
+
 **Alte ipoteze**
 - Compensarea avansului stornează TVA-ul din avans la fiecare rând cu cotă > 0, presupunând că a fost înregistrat „TVA pe avans” (L2).
 - Casarea mijlocului fix cu fond: valoarea rămasă se regularizează Dt 341 / Kt 123.5, nu pe 537 (L4b).
@@ -29,8 +35,8 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - e-Factura pentru vânzarea prin comision și comerțul cu amănuntul (nu se emite factură pe client) (L2b).
 - Stocarea externă pe Google Drive (DEZVOLTARE, `fixb`).
 - Declarația TVA12 în XML oficial (nu există exemplu în `docs/exemple-fisc`; nu se inventează) (L7).
-- Rapoarte *Taxe locale* (impozit pe bunuri imobiliare, terenuri): fără calcul și fără format de export (DEZVOLTARE, p. 14).
-- BASS / CNAS / CNAM doar ca raport de control, nu ca declarații separate (L7).
+- *Taxe locale* (impozit pe bunuri imobiliare, terenuri): calculul și exportul de verificare (tabel / Excel / PDF) există (lotul `tl`), dar **nu există format oficial de depunere**. De furnizat de utilizator: exemplul de declarație / formular către primărie (XML sau formularul oficial) și baza legală a cotelor și a termenelor de plată; până atunci nu se generează XML.
+- BASS / CNAS / CNAM: declarațiile proprii (`bass`, `cnam`) sunt construite din salarii, cu export de verificare (Excel / PDF); fișierul depus rămâne IPC21. **De furnizat de utilizator**: un exemplu XML oficial pentru o eventuală declarație BASS / CNAM separată de IPC21 (dacă există) — fără el nu se generează XML.
 
 **Salarii (L5, nko2)**
 - Metoda de cheltuială „la plată” (refuzată explicit; doar „la calcul”).
