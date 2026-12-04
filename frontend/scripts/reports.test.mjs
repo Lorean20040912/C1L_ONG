@@ -102,7 +102,7 @@ test("rapoartele cu XML au perioadă și cod pentru „ultima generare”", () =
     assert.notEqual(r.period, "none", `${r.code}: XML fără perioadă`);
     assert.ok(r.lastCode, `${r.code}: fără lastCode`);
   }
-  assert.deepEqual(REPORTS.filter((r) => r.xml).map((r) => r.code).sort(), ["5-CON", "IPC21", "IRM19", "ONG17", "RSF2"]);
+  assert.deepEqual(REPORTS.filter((r) => r.xml).map((r) => r.code).sort(), ["5-CON", "IPC21", "IRM19", "ONG17", "RSF2", "TVA12"]);
 });
 
 // ───── L7: definițiile rapoartelor standard ─────

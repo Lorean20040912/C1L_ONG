@@ -146,7 +146,7 @@ export const SECTIONS: Section[] = [
     top: ["Toate rapoartele"],
     groups: {
       Salarii: ["IPC21", "IRM19", "Stat de plată", "Fișa de salariu", "CNAM / CNAS", "Contribuții CNAS / CNAM", "Plăți către persoane fizice"],
-      "Impozite și declarații fiscale": ["IPC21", "IRM19", "5-CON", "ONG17", "RSF2", "TVA", "Cartea de achiziții", "Cartea de vânzări", "Decont TVA"],
+      "Impozite și declarații fiscale": ["IPC21", "IRM19", "5-CON", "ONG17", "RSF2", "TVA12", "TVA", "Cartea de achiziții", "Cartea de vânzări", "Decont TVA"],
       "Taxe locale": [],
       Financiare: [
         "Bilanț",

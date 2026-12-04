@@ -57,6 +57,7 @@ import { AccountReports } from "../screens/reports/AccountReports";
 import { CostItemsScreen } from "../screens/reports/CostItemsScreen";
 import { RegulatedReport } from "../screens/reports/RegulatedReport";
 import { Rsf2Screen } from "../screens/reports/Rsf2Screen";
+import { Tva12Screen } from "../screens/reports/Tva12Screen";
 import { ReportingDataScreen } from "../screens/reports/ReportingDataScreen";
 import { EfacturaScreen } from "../screens/import/EfacturaScreen";
 import { OnecImportScreen } from "../screens/import/OnecImportScreen";
@@ -392,6 +393,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <RegulatedReport code="ONG17" periodFrom={p.periodFrom} />;
     case "rsf2":
       return <Rsf2Screen section={p.section} />;
+    case "tva12":
+      return <Tva12Screen period={p.period} />;
     case "reports-hub":
       return <ReportsScreen />;
     case "con5":

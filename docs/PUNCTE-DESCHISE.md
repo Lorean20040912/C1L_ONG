@@ -8,7 +8,10 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Cotele de salarizare din `tax_rates` (CNAS, CNAM, impozit, scutiri) înainte de folosirea în producție (DEZVOLTARE, `fixd`).
 - Indemnizația de boală: procentele după stagiu (60/65/70/80), media zilnică (concediu pe zile lucrate, boală pe zile calendaristice) și tratamentul fiscal al ajutorului material — acum se impozitează întreaga sumă (L5).
 - Schema XML 5-CON: alinierea la `5CON_xsd_2023` față de varianta implementată (`docs/07-specificatie-5CON.md`).
-- RSF2 — conturile alese (nu cifrele, care reproduc declarațiile reale): granturi = 537 (+425 cu proiect), majorări = rulaj creditor, diminuări = rulaj debitor, taxe de aderare = 425 fără proiect (DEZVOLTARE, p. 5).
+- RSF2 — conturile alese (nu cifrele, care reproduc declarațiile reale): granturi = 537 (+425 cu proiect), majorări = rulaj creditor, diminuări = rulaj debitor, taxe de aderare = 425 fără proiect (DEZVOLTARE, p. 5) — acestea au rămas doar în varianta `classic`.
+- **RSF2 2025 corectat (`tva12-rsf2`)** — cifrele din balanța 2025 sunt reproduse exact în varianta `corrected` (implicită), dar *motivele* diferențelor față de declarația inițială sunt deduse, nu confirmate: (1) Anexa 3 fără granturi (r030), fără taxe de aderare (r110) și fără excedent în fondul de autofinanțare (r160) — doar fondurile 341.2; (2) Anexa 2 (venituri și cheltuieli) necompletată (zero), deși bilanțul păstrează excedentul r210 = 238; (3) 521 cu sold debitor (avans plătit, 28 470) rămâne în r330 ca valoare negativă, nu în creanțe (r110); la fel 534 cu sold debitor în r360 (−934); (4) rotunjirea: totalurile din sume nerotunjite (r390 = 452 949). Se confirmă dacă regula e generală sau specifică acelei declarații; dacă nu, se folosește `variant=classic`.
+- **351** tratat ca cont de închidere (ca 33x): în balanța 2025 veniturile / cheltuielile se închid prin 351 → 336 → 332; denumirea contului 351 nu e în repo (de confirmat în planul oficial).
+- **TVA12 (`tva12-rsf2`)**: `row18t` = TVA nedeductibilă din proporție (reglementarea lunii) — ipoteză dedusă din 8 071,25 + 465,72 = 8 536,97 și 8 536,97 − 5 779,69 = 2 757,28; rândurile `row5t`–`row8t`, `row10t`, `row12t`, `row13t`, `row16t`, `row17t`, `row19t` rămân goale (fără corespondent confirmat); `group3t` (115 / 01) și `liberIs` (0) sunt constantele din exemplu; cumpărătorul fără IDNO = `000000000000001`; excedentul de TVA reportat și TVA de recuperat nu au rând cunoscut (apar doar ca avertisment); livrările cu cote ≠ 20% / 8%, neimpozabile și stingerile de avans nu au rând propriu; `nrFact` fără spațiile de umplere ale exportului inițial.
 
 **Conturi implicite alese de echipă (setări modificabile)**
 - Achiziții / vânzări L2: 221, 224, 521, 523, 534.4 (TVA colectată și deductibilă), 617/618, 217, 241, 712; contul taxei vamale se alege în document (L2).
@@ -28,7 +31,6 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Transportul efectiv al e-Facturii către SFS (semnare, trimitere automată); statutul se ține manual (L2, L2b).
 - e-Factura pentru vânzarea prin comision și comerțul cu amănuntul (nu se emite factură pe client) (L2b).
 - Stocarea externă pe Google Drive (DEZVOLTARE, `fixb`).
-- Declarația TVA12 în XML oficial (nu există exemplu în `docs/exemple-fisc`; nu se inventează) (L7).
 - Rapoarte *Taxe locale* (impozit pe bunuri imobiliare, terenuri): fără calcul și fără format de export (DEZVOLTARE, p. 14).
 - BASS / CNAS / CNAM doar ca raport de control, nu ca declarații separate (L7).
 
