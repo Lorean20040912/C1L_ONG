@@ -53,6 +53,18 @@ class Settings(BaseSettings):
     # la câte minute worker-ul verifică sursele scadente (0 = sincronizare automată oprită)
     document_sync_tick_minutes: int = 15
 
+    # stocarea externă a originalelor (app/storage): niciun secret în depozit, totul din mediu
+    # rădăcina folderului local (furnizorul „folder local”); goală = furnizorul local nu e disponibil
+    storage_local_root: str | None = None
+    # cont de serviciu Google: conținutul JSON al cheii sau calea fișierului (unul dintre ele)
+    google_service_account_json: str | None = None
+    google_service_account_file: str | None = None
+    # OAuth (client aplicație); refresh token-ul fiecărei organizații se introduce în ecran și se criptează în BD
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: str | None = None
+    # la câte minute worker-ul reîncearcă încărcările rămase în așteptare / cu eroare (0 = oprit)
+    storage_sweep_minutes: int = 10
+
     # utilizatorul demonstrativ creat de `python -m app.seed` (doar pentru dezvoltare)
     demo_email: str | None = None
     demo_password: str | None = None
