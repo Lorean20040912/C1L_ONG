@@ -6,7 +6,8 @@ import type { ThresholdWarning } from "../api/ffx";
 import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
-import { newId, useShell } from "../shell/tabs";
+import { OriginalButton } from "../components/OriginalButton";
+import { POSTING_ROLES, can, newId, useShell } from "../shell/tabs";
 import { ActivityKindSelect } from "./ActivityKindSelect";
 import { BudgetLineSelect } from "./BudgetLineSelect";
 import { CounterpartyField } from "./CounterpartyField";
@@ -66,7 +67,7 @@ const KIND_TAG: Record<LineKind, string> = {
 };
 
 export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; documentId?: string }) {
-  const { orgId, openTab, closeTab, updateTab } = useShell();
+  const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [documentId, setDocumentId] = useState(initialId);
   const activity = useDocumentActivityKind(orgId, documentId);
@@ -312,6 +313,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
         <button className="b" onClick={onPay} disabled={!documentId || busy}>
           Plătește
         </button>
+        <OriginalButton orgId={orgId} documentId={documentId} canAttach={can(role, POSTING_ROLES)} />
       </div>
       {error && (
         <div className="error" role="alert">

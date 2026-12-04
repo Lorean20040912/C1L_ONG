@@ -24,6 +24,7 @@ from app.grants.models import BudgetLine, CostItem, Grant
 from app.grants.router import BudgetWarningOut, warnings_out
 from app.posting.engine import PostingError
 from app.posting.router import EntryLineOut, PreviewLine, http_error, preview_out
+from app.storage.service import reconcile_document
 from app.taxes.models import TaxRate
 
 router = APIRouter(prefix="/organizations/{organization_id}/invoices", tags=["facturi primite"])
@@ -262,6 +263,7 @@ def update_invoice(
         organization_id=ctx.organization_id,
         user_id=ctx.user.id,
     )
+    reconcile_document(db, doc.id)  # linia de buget / data schimbate → originalul se mută în folderul potrivit
     db.commit()
     db.refresh(invoice)
     return _out(db, doc, invoice)

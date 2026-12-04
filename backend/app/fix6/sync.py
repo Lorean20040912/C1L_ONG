@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.core.enums import DocumentStatus, DocumentType
 from app.documents.models import Document
 from app.fix6.models import DocumentSource, ScannedFile
+from app.storage.service import register_document
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_FILES_PER_RUN = 200
@@ -225,6 +226,7 @@ def _scan(db: Session, source: DocumentSource, conn: SourceConnector, res: SyncR
         db.add(ScannedFile(document_id=doc.id, organization_id=source.organization_id, source_id=source.id, content=data,
                            note=f"sincronizat din „{source.name}”"))  # fmt: skip
         db.flush()
+        register_document(db, doc, data, doc.file_name, rf.mime)
         res.added += 1
 
 

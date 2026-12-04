@@ -31,6 +31,12 @@ def main() -> None:
         schedule_next(first=True)  # sincronizarea surselor de documente: prima verificare la pornire
     except Exception:  # noqa: BLE001 - worker-ul pornește și fără sincronizare
         pass
+    try:
+        from app.storage.jobs import schedule_sweep
+
+        schedule_sweep(first=True)  # verificarea periodică a încărcărilor în așteptare / cu eroare (stocare externă)
+    except Exception:  # noqa: BLE001
+        pass
     Worker([QUEUE_NAME], connection=connection()).work(with_scheduler=True)
 
 

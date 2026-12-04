@@ -5,12 +5,13 @@ import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
 import { useDocumentActivityKind } from "../api/activityKinds";
-import { useShell } from "../shell/tabs";
+import { OriginalButton } from "../components/OriginalButton";
+import { POSTING_ROLES, can, useShell } from "../shell/tabs";
 import { ActivityKindSelect } from "./ActivityKindSelect";
 import { CounterpartyField } from "./CounterpartyField";
 
 export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId: string; documentId?: string; invoiceId?: string }) {
-  const { orgId, openTab, closeTab, updateTab } = useShell();
+  const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [documentId, setDocumentId] = useState(initialId);
   const [currentTab, setCurrentTab] = useState(tabId);
@@ -224,6 +225,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
         <button className="b" onClick={onDtKt} disabled={busy}>
           Dt/Kt
         </button>
+        <OriginalButton orgId={orgId} documentId={documentId} canAttach={can(role, POSTING_ROLES)} />
       </div>
       {error && (
         <div className="error" role="alert">

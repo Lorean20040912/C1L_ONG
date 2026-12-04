@@ -28,6 +28,7 @@ from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.documents.posting import BASE_CURRENCY, post_payment
 from app.grants.models import Grant
 from app.posting.engine import PostingError
+from app.storage.service import register_bank_import
 from app.workspaces.models import Organization
 
 IMPORT, EXPORT = "import_statement", "export_payments"
@@ -254,6 +255,7 @@ def import_statement(
     record.rows_failed = len(errors)
     record.errors = errors
     db.flush()
+    register_bank_import(db, record, data)  # originalul extrasului pleacă în stocarea externă (dacă e configurată)
     return outcome
 
 

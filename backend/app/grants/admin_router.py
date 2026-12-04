@@ -20,6 +20,7 @@ from app.core.db import get_db
 from app.documents.models import InvoiceLine
 from app.grants.models import BudgetLine, BudgetVersion, CostItem, Grant
 from app.posting.models import EntryLine
+from app.storage.service import reconcile_org
 
 router = APIRouter(prefix="/organizations/{organization_id}", tags=["granturi"])
 
@@ -229,6 +230,7 @@ def update_grant(
         db, action="update", entity="grants", entity_id=grant.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
         old_values=old, new_values=body.model_dump(mode="json"),
     )  # fmt: skip
+    reconcile_org(db, ctx.organization_id)  # codul / titlul grantului → originalele se mută în folderul nou
     db.commit()
     return grant
 
@@ -317,6 +319,7 @@ def update_budget_line(
         db, action="update", entity="budget_lines", entity_id=line.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
         old_values=old, new_values=body.model_dump(mode="json"),
     )  # fmt: skip
+    reconcile_org(db, ctx.organization_id)
     db.commit()
     return BudgetLineDetail.model_validate(line).model_copy(update={"in_use": _in_use(db, line.id)})
 

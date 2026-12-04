@@ -31,6 +31,7 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Transportul efectiv al e-Facturii către SFS (semnare, trimitere automată); statutul se ține manual (L2, L2b).
 - e-Factura pentru vânzarea prin comision și comerțul cu amănuntul (nu se emite factură pe client) (L2b).
 - Stocarea externă pe Google Drive (DEZVOLTARE, `fixb`).
+- Declarația TVA12 în XML oficial (nu există exemplu în `docs/exemple-fisc`; nu se inventează) (L7).
 - Rapoarte *Taxe locale* (impozit pe bunuri imobiliare, terenuri): fără calcul și fără format de export (DEZVOLTARE, p. 14).
 - BASS / CNAS / CNAM doar ca raport de control, nu ca declarații separate (L7).
 

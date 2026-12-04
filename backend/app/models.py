@@ -14,6 +14,7 @@ from app.features.models import CoaTemplate, Feature, OrganizationFeature, Organ
 from app.treasury.models import TreasuryDoc, TreasuryDocLine  # noqa: F401
 from app.cashfin.models import CashFlowItem, Currency, FiscalRegister, FiscalReport, MoneyDocMovement, MoneyDocType  # noqa: F401
 from app.sales.models import SalesInvoice, SalesInvoiceLine, SalesSettlement  # noqa: F401
+from app.storage.models import StorageConnection, StoredFile  # noqa: F401
 from app.fix6.models import DocumentSource, FixedAssetEvent, PayrollCalcType, PeriodAdjustment, ScannedFile
 from app.fixed_assets.models import FixedAsset
 from app.nko.models import (  # noqa: F401
@@ -99,6 +100,8 @@ __all__ = [
     "PayrollCalcType",
     "PeriodAdjustment",
     "ScannedFile",
+    "StorageConnection",
+    "StoredFile",
     "Grant",
     "GrantDonor",
     "GrantTranche",
