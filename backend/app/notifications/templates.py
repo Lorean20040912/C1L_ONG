@@ -27,12 +27,23 @@ def task_reminder(org: str, title: str, due: date, today: date) -> tuple[str, st
     )
 
 
-def calendar_reminder(org: str, form: str, period_from: date, period_to: date, due: date, today: date) -> tuple[str, str]:
-    kind = "Declarație restantă" if due < today else "Termen de raportare apropiat"
+def event_reminder(
+    org: str, title: str, period_from: date, period_to: date, due: date, effective: date, today: date, where: str,
+    base_url: str, cumulative: bool = False,
+) -> tuple[str, str]:  # fmt: skip
+    overdue = effective < today
+    kind = "Termen depășit" if overdue else "Termen apropiat"
+    shifted = (
+        f"\nTermenul nominal ({_fmt(due)}) cade într-o zi nelucrătoare și s-a mutat în prima zi lucrătoare (Codul fiscal, art. 129 pct. 8)."
+        if effective != due
+        else ""
+    )
+    cum = "\nPlata se face cumulat, pe perioada de la începutul anului." if cumulative else ""
+    link = f"\nDeschideți în ContaHub: {where} — {base_url}" if where else ""
     return (
-        f"[{org}] {kind}: {form} pentru {period_from:%m.%Y}",
-        f"Bună ziua,\n\nDeclarația {form} ({org}) pentru perioada {_fmt(period_from)} – {_fmt(period_to)} "
-        f"are termen de depunere {_fmt(due)} și este {_when(due, today)}.\n{SIGNATURE}",
+        f"[{org}] {kind}: {title} pentru {period_from:%m.%Y}",
+        f"Bună ziua,\n\n{title} ({org}), perioada {_fmt(period_from)} – {_fmt(period_to)}, "
+        f"are termen {_fmt(effective)} și este {_when(effective, today)}.{shifted}{cum}{link}\n{SIGNATURE}",
     )
 
 

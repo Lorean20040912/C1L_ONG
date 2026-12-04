@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     smtp_ssl: bool = False
     smtp_timeout_seconds: int = 20
+    # adresa aplicației, pusă în linkurile din mesaje
+    app_base_url: str = "http://localhost:8080"
     # la câte minute worker-ul caută evenimente de notificat (0 = trimiterea programată e oprită)
     notifications_tick_minutes: int = 60
     # câte încercări de trimitere (inclusiv prima) înainte ca mesajul să rămână „eșuat”

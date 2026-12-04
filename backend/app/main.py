@@ -58,6 +58,7 @@ from app.reports.accounts_router import router as account_reports_router
 from app.reports.router import router as reports_router
 from app.posting.rules_router import router as rules_router
 from app.simple_ledger.router import router as simple_ledger_router
+from app.notifications.calendar_router import router as calendar_events_router
 from app.notifications.router import router as notifications_router
 from app.tasks.router import router as tasks_router
 from app.workspaces.router import router as workspaces_router
@@ -119,6 +120,7 @@ app.include_router(bank_router)
 app.include_router(audit_router)
 app.include_router(tasks_router)
 app.include_router(notifications_router)
+app.include_router(calendar_events_router)
 app.include_router(onec_import_router)
 app.include_router(efactura_router)
 app.include_router(assistant_router)

@@ -13,9 +13,8 @@ from app.auth.models import OrganizationMember, User
 from app.core.config import get_settings
 from app.notifications import templates
 from app.notifications.mailer import MailError, send_email, smtp_configured
-from app.notifications.models import NotificationLog, NotificationPreference
-from app.regulated.models import ReportForm, ReportingCalendar, TaxReport
-from app.regulated.service import calendar_status, sync_calendar
+from app.notifications.calendar_service import EventView, event_views, sync_events
+from app.notifications.models import CalendarEventSubscription, NotificationLog, NotificationPreference
 from app.tasks.models import Task
 from app.workspaces.models import Organization
 
@@ -63,12 +62,31 @@ def _week(today: date) -> str:
     return f"{iso.year}-W{iso.week:02d}"
 
 
+def _event_item(org: Organization, v: EventView, today: date, key: str) -> Item:
+    ev = v.event
+    where = f"{ev.link_title} (perioada {ev.period_from:%m.%Y})" if ev.link_title else ""
+    subject, body = templates.event_reminder(
+        org.name, ev.title, ev.period_from, ev.period_to, ev.due_date, v.effective, today, where,
+        get_settings().app_base_url, ev.cumulative,
+    )  # fmt: skip
+    overdue = v.effective < today
+    return Item(key, "calendar_overdue" if overdue else "calendar_due", subject, body,
+                f"{ev.title} ({ev.period_from:%m.%Y}) — termen {v.effective:%d.%m.%Y}, {templates._when(v.effective, today)}")  # fmt: skip
+
+
 def _items_for_user(
-    db: Session, org: Organization, user_id: uuid.UUID, role, pref: NotificationPreference, today: date,
-    calendar_rows: list,
+    db: Session, org: Organization, user_id: uuid.UUID, role, pref: NotificationPreference | None, today: date,
+    events: list[EventView], subs: dict[uuid.UUID, CalendarEventSubscription],
 ) -> list[Item]:  # fmt: skip
-    limit = today + timedelta(days=pref.days_before)
     items: list[Item] = []
+    # abonările pe eveniment („Amintește-mi”): un singur mesaj, când se ajunge la data amintirii; nu se repetă
+    for v in events:
+        sub = subs.get(v.event.id)
+        if sub and v.state != "done" and today >= v.effective - timedelta(days=sub.days_before):
+            items.append(_event_item(org, v, today, f"evsub:{v.event.id}:{user_id}"))
+    if pref is None or not pref.enabled:
+        return items
+    limit = today + timedelta(days=pref.days_before)
     if pref.notify_tasks:
         tasks = db.scalars(
             select(Task).where(
@@ -83,51 +101,48 @@ def _items_for_user(
             items.append(Item(key, "task_overdue" if overdue else "task_due", subject, body,
                               f"{t.title} — termen {t.due_date:%d.%m.%Y}, {templates._when(t.due_date, today)}"))  # fmt: skip
     if pref.notify_calendar and role in POSTING_ROLES:
-        for row, form in calendar_rows:
-            if row.due_date > limit:
+        for v in events:
+            if v.state == "done" or v.event.id in subs or v.effective > limit:
                 continue
-            overdue = row.due_date < today
-            key = f"cal:{row.id}:" + (f"overdue:{_week(today)}" if overdue else "soon")
-            subject, body = templates.calendar_reminder(org.name, form.code, row.period_from, row.period_to, row.due_date, today)
-            items.append(Item(key, "calendar_overdue" if overdue else "calendar_due", subject, body,
-                              f"{form.code} pentru {row.period_from:%m.%Y} — termen {row.due_date:%d.%m.%Y}, {templates._when(row.due_date, today)}"))  # fmt: skip
+            overdue = v.effective < today
+            items.append(_event_item(org, v, today, f"cal:{v.event.id}:" + (f"overdue:{_week(today)}" if overdue else "soon")))
     return items
 
 
 def scan_organization(db: Session, org: Organization, today: date) -> list[uuid.UUID]:
     """Pune în coadă mesajele scadente ale organizației; întoarce ID-urile mesajelor noi."""
-    prefs = db.execute(
-        select(NotificationPreference, OrganizationMember.role, User.email)
-        .join(OrganizationMember, (OrganizationMember.user_id == NotificationPreference.user_id) & (OrganizationMember.organization_id == org.id))
-        .join(User, User.id == NotificationPreference.user_id)
-        .where(NotificationPreference.organization_id == org.id, NotificationPreference.enabled.is_(True), User.is_active.is_not(False))
-    ).all()  # fmt: skip
-    if not prefs:
-        return []
-    sync_calendar(db, org, today)
-    calendar_rows = [
-        (row, form)
-        for row, form, report_status in db.execute(
-            select(ReportingCalendar, ReportForm, TaxReport.status)
-            .join(ReportForm, ReportForm.id == ReportingCalendar.form_id)
-            .outerjoin(TaxReport, TaxReport.id == ReportingCalendar.tax_report_id)
-            .where(ReportingCalendar.organization_id == org.id, ReportingCalendar.due_date >= today - timedelta(days=OVERDUE_HORIZON_DAYS))
+    members = {
+        uid: (email, role)
+        for uid, email, role in db.execute(
+            select(User.id, User.email, OrganizationMember.role)
+            .join(OrganizationMember, OrganizationMember.user_id == User.id)
+            .where(OrganizationMember.organization_id == org.id, User.is_active.is_not(False))
         )
-        if calendar_status(row, report_status, today) != "submitted"
-    ]  # fmt: skip
+    }  # fmt: skip
+    prefs = {p.user_id: p for p in db.scalars(select(NotificationPreference).where(NotificationPreference.organization_id == org.id))}
+    subs_by_user: dict[uuid.UUID, dict[uuid.UUID, CalendarEventSubscription]] = {}
+    for sub in db.scalars(select(CalendarEventSubscription).where(CalendarEventSubscription.organization_id == org.id)):
+        subs_by_user.setdefault(sub.user_id, {})[sub.event_id] = sub
+    users = [u for u in members if (prefs.get(u) and prefs[u].enabled) or u in subs_by_user]
+    if not users:
+        return []
+    sync_events(db, org, today)
+    events = event_views(db, org.id, today)
     created: list[uuid.UUID] = []
-    for pref, role, email in prefs:
-        items = _items_for_user(db, org, pref.user_id, role, pref, today, calendar_rows)
+    for uid in users:
+        email, role = members[uid]
+        pref = prefs.get(uid)
+        items = _items_for_user(db, org, uid, role, pref, today, events, subs_by_user.get(uid, {}))
         if not items:
             continue
-        if pref.daily_digest:
+        if pref and pref.enabled and pref.daily_digest:
             subject, body = templates.digest(org.name, [i.line for i in items], today)
             batch = [(f"digest:{today}", "digest", subject, body)]
         else:
             batch = [(i.key, i.kind, i.subject, i.body) for i in items]
         for key, kind, subject, body in batch:
             log_id = queue_message(
-                db, organization_id=org.id, user_id=pref.user_id, recipient=email, key=key, kind=kind, subject=subject, body=body
+                db, organization_id=org.id, user_id=uid, recipient=email, key=key, kind=kind, subject=subject, body=body
             )  # fmt: skip
             if log_id:
                 created.append(log_id)
