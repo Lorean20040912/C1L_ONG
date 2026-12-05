@@ -331,7 +331,7 @@ def test_scan_ai_nu_citeste_si_fara_cheie(client, db, ctx, monkeypatch):
     app.dependency_overrides[invoice_reader] = lambda: AnthropicReader(FakeLLM(None))
     assert client.post(f"{url}/{scan['id']}/extract", headers=h).status_code == 422
     app.dependency_overrides.pop(invoice_reader, None)
-    monkeypatch.setattr("app.ai.providers.get_settings", lambda: type("S", (), {"ai_provider": "anthropic", "anthropic_api_key": None})())
+    monkeypatch.setattr("app.ai.providers.get_settings", lambda: type("S", (), {"ai_provider": "anthropic", "anthropic_api_key": None, "azure_docint_endpoint": None, "azure_docint_key": None, "azure_openai_endpoint": None, "azure_openai_key": None})())
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)
     assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
 
