@@ -148,6 +148,35 @@ export function HrOrders() {
             <td>{r.position}</td><td>{r.gross_amount ? money(r.gross_amount) : ""}</td><td>{r.leave_compensation ? money(r.leave_compensation) : ""}</td></tr>
         ))}</tbody>
       </table>
+      <NetToGross base={base} contracts={contracts} nm={nm} />
+    </>
+  );
+}
+
+/** Calculul salariului de la net la brut (1C „РасчетЗПОтОбратного”): brutul care dă exact netul dorit. */
+function NetToGross({ base, contracts, nm }: { base: string; contracts: { id: string; person_id: string; number: string | null }[]; nm: (id: string) => string }) {
+  const now = new Date();
+  const [g, setG] = useState({ contract_id: "", year: now.getFullYear(), month: now.getMonth() + 1, net: "" });
+  const [res, setRes] = useState<{ gross: string; cnam: string; income_tax: string; net: string; formula: string } | null>(null);
+  const { busy, error, run } = useAction();
+  const calc = () => run(async () => {
+    setRes(await api(`${base}/contracts/${g.contract_id}/net-to-gross?year=${g.year}&month=${g.month}&net=${encodeURIComponent(g.net)}`));
+  });
+  return (
+    <>
+      <h2>Salariu de la net la brut</h2>
+      <Messages error={error} info={null} />
+      <div className="form">
+        <label htmlFor="ng-c">Contract</label>
+        <select id="ng-c" value={g.contract_id} onChange={(e) => setG({ ...g, contract_id: e.target.value })}>
+          <option value="">— alegeți —</option>{contracts.map((c) => <option key={c.id} value={c.id}>{nm(c.person_id)} — {c.number ?? c.id.slice(0, 8)}</option>)}
+        </select>
+        <label htmlFor="ng-y">Anul</label><input id="ng-y" type="number" value={g.year} onChange={(e) => setG({ ...g, year: Number(e.target.value) })} />
+        <label htmlFor="ng-m">Luna</label><input id="ng-m" type="number" min={1} max={12} value={g.month} onChange={(e) => setG({ ...g, month: Number(e.target.value) })} />
+        <label htmlFor="ng-n">Neto dorit (MDL)</label><input id="ng-n" inputMode="decimal" value={g.net} onChange={(e) => setG({ ...g, net: e.target.value })} />
+        <button type="button" disabled={busy || !g.contract_id || !g.net} onClick={calc}>Calculează brutul</button>
+      </div>
+      {res && <p>Brut <b>{money(res.gross)}</b> · CNAM {money(res.cnam)} · impozit {money(res.income_tax)} · neto {money(res.net)}<br /><small>{res.formula}</small></p>}
     </>
   );
 }

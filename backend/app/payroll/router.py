@@ -429,6 +429,17 @@ def get_contract(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_conte
     return _contract_out(_get_contract(db, ctx, contract_id))
 
 
+@router.get("/contracts/{contract_id}/net-to-gross")
+def contract_net_to_gross(contract_id: uuid.UUID, year: int, month: int, net: Decimal, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Salariul brut pentru un net dorit (1C „Calculul salariului de la net la brut”)."""
+    from app.payroll.net_to_gross import net_to_gross
+
+    if not (1 <= month <= 12) or net <= 0:
+        raise HTTPException(status_code=422, detail="Luna 1–12 și netul pozitiv")
+    r = net_to_gross(db, _get_contract(db, ctx, contract_id), year, month, net)
+    return {"gross": str(r.gross), "cnam": str(r.cnam), "income_tax": str(r.income_tax), "net": str(r.net), "formula": r.formula}
+
+
 @router.post("/contracts", response_model=ContractOut, status_code=status.HTTP_201_CREATED)
 def create_contract(body: ContractIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     ctx.require(POSTING_ROLES)

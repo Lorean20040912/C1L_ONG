@@ -246,3 +246,14 @@ def test_irm19_xml_prin_api(api):
     r = client.get(f"{base(org)}/reports/irm19/2026/11/xml", headers=h)
     assert r.status_code == 200 and b'TypeName="irm19"' in r.content and b"<c10>03.11.2026</c10>" in r.content
     assert client.get(f"{base(org)}/reports/irm19/2026/13/xml", headers=h).status_code == 422
+
+
+def test_salariu_de_la_net_la_brut_ca_in_1c(api):
+    client, h, org, grants, lines, bank = api
+    p = new_person(client, h, org)
+    c = client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).json()
+    r = client.get(f"{base(org)}/contracts/{c['id']}/net-to-gross", params={"year": 2026, "month": 11, "net": "8305"}, headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["net"] == "8305.00" and abs(float(d["gross"]) - 10000) < 0.2 and "Formula 1C" in d["formula"]
+    assert client.get(f"{base(org)}/contracts/{c['id']}/net-to-gross", params={"year": 2026, "month": 13, "net": "1"}, headers=h).status_code == 422
