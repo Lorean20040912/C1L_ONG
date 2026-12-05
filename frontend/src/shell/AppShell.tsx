@@ -529,6 +529,12 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <SalaryReports report="cost-by-project" />;
     case "l5-rep-unpaid":
       return <SalaryReports report="unpaid" />;
+    case "l5-rep-leave":
+      return <SalaryReports report="leave-balance" />;
+    case "l5-rep-hired":
+      return <SalaryReports report="hired-dismissed" />;
+    case "l5-rep-sick":
+      return <SalaryReports report="sick-register" />;
     case "l6-operations":
       return <ManualOperations />;
     case "l6-vat":

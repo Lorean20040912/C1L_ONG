@@ -142,3 +142,96 @@ def unpaid(db: Session, org: uuid.UUID) -> list[dict]:
         out.append({"sheet_id": str(sh.id), "kind": sh.kind, "year": sh.year, "month": sh.month, "number": sh.number,
                     "person_name": p.full_name, "amount": str(ln.amount), "status": ln.status})
     return out
+
+
+# ───────────── rapoarte de personal după 1C (ОстаткиОтпусков, ОтчетПоПринятымИУволенным, реестр больничных) ─────────────
+
+LEAVE_DAYS_PER_YEAR = 28  # Codul muncii, art. 113 — concediul anual de bază (zile calendaristice)
+
+
+def _add_years(d, n: int):
+    from datetime import date as _d
+
+    try:
+        return d.replace(year=d.year + n)
+    except ValueError:  # 29 februarie
+        return _d(d.year + n, 3, 1)
+
+
+def _full_months(a, b) -> int:
+    """Luni întregi între a (inclusiv) și b (inclusiv)."""
+    m = (b.year - a.year) * 12 + (b.month - a.month)
+    if b.day + 1 < a.day:
+        m -= 1
+    return max(0, m)
+
+
+def leave_balance(db: Session, org: uuid.UUID, year: int, month: int, days_per_year: int = LEAVE_DAYS_PER_YEAR) -> dict:
+    """Concedii rămase la sfârșitul lunii (1C „Остатки отпусков”): pe ani de muncă de la angajare; anii încheiați dau
+    zilele întregi, anul curent — proporțional cu lunile întregi lucrate (zile/12 pe lună); zilele luate se scad
+    începând cu cel mai vechi an de muncă."""
+    import calendar
+    from datetime import date, timedelta
+
+    from app.core.enums import ContractType
+    from app.l5.models import Absence
+
+    on = date(year, month, calendar.monthrange(year, month)[1])
+    rows, tot = [], defaultdict(Decimal)
+    contracts = db.execute(select(Contract, Person).join(Person, Person.id == Contract.person_id).where(
+        Person.organization_id == org, Contract.type == ContractType.cim, Contract.start_date <= on,
+        (Contract.end_date.is_(None)) | (Contract.end_date >= date(year, 1, 1))).order_by(Person.full_name)).all()
+    for c, p in contracts:
+        end = min(on, c.end_date) if c.end_date else on
+        used = sum((Decimal(a.calendar_days or 0) for a in db.scalars(select(Absence).where(
+            Absence.contract_id == c.id, Absence.kind == "vacation", Absence.start_date <= end))), Decimal(0))
+        earned, k = Decimal(0), 0
+        while _add_years(c.start_date, k) <= end:
+            ys, ye = _add_years(c.start_date, k), _add_years(c.start_date, k + 1)
+            if ye <= end + timedelta(days=1):
+                earned += days_per_year
+            else:
+                earned += (Decimal(days_per_year) * _full_months(ys, end) / 12).quantize(Decimal("0.01"))
+            k += 1
+        bal = earned - used
+        rows.append({"person_name": p.full_name, "start_date": c.start_date.isoformat(), "earned": str(earned), "used": str(used), "balance": str(bal)})
+        tot["earned"] += earned
+        tot["used"] += used
+        tot["balance"] += bal
+    return {"rows": rows, "totals": {k: str(v) for k, v in tot.items()}, "on": on.isoformat(), "days_per_year": days_per_year}
+
+
+def hired_dismissed(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
+    """Persoanele angajate și concediate în lună (1C „Отчет по принятым и уволенным”), din ordinele de personal."""
+    import calendar
+    from datetime import date
+
+    from app.l5.models import HrOrder
+
+    a, b = date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+    names = dict(db.execute(select(Person.id, Person.full_name).where(Person.organization_id == org)).all())
+    label = {"hire": "Angajare", "dismissal": "Concediere", "transfer": "Transfer"}
+    rows = [{"order_date": o.order_date.isoformat(), "kind": label.get(o.kind, o.kind), "number": o.number or "", "person_name": names.get(o.person_id, ""),
+             "position": o.position or "", "reason": getattr(o, "reason", None) or ""}
+            for o in db.scalars(select(HrOrder).where(HrOrder.organization_id == org, HrOrder.order_date.between(a, b), HrOrder.kind.in_(("hire", "dismissal"))).order_by(HrOrder.order_date))]
+    return {"rows": rows, "totals": {"hired": str(sum(r["kind"] == "Angajare" for r in rows)), "dismissed": str(sum(r["kind"] == "Concediere" for r in rows))}}
+
+
+def sick_register(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
+    """Registrul indemnizațiilor medicale pe lună: certificatele de concediu medical, partea angajatorului și a CNAS."""
+    import calendar
+    from datetime import date
+
+    from app.l5.models import Absence
+
+    a, b = date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+    rows, tot = [], defaultdict(Decimal)
+    q = (select(Absence, Person).join(Contract, Contract.id == Absence.contract_id).join(Person, Person.id == Contract.person_id)
+         .where(Absence.organization_id == org, Absence.kind == "sick", Absence.start_date <= b, Absence.end_date >= a).order_by(Absence.start_date))
+    for ab, p in db.execute(q).all():
+        rows.append({"person_name": p.full_name, "number": ab.number or "", "start_date": ab.start_date.isoformat(), "end_date": ab.end_date.isoformat(),
+                     "calendar_days": str(ab.calendar_days), "avg_daily": str(ab.avg_daily or ""), "percent": str(ab.percent or ""),
+                     "employer_amount": str(ab.employer_amount), "cnas_amount": str(ab.cnas_amount), "amount": str(ab.amount)})
+        for k in ("employer_amount", "cnas_amount", "amount"):
+            tot[k] += Decimal(getattr(ab, k) or 0)
+    return {"rows": rows, "totals": {k: str(v) for k, v in tot.items()}}

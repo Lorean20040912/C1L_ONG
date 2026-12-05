@@ -298,3 +298,14 @@ def test_tichete_de_masa_ca_in_1c(db, ong):
     assert got == [("713", "532.2.1", D("55") * days)]
     with pytest.raises(PostingError):
         meal.calc(db, org.id, Y, M, D("0"))
+
+
+def test_concedii_ramase_si_registre_personal(db, ong):
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    r = reports.leave_balance(db, org.id, 2026, 11)
+    row = r["rows"][0]
+    assert row["earned"] == "23.33" and row["used"] == "5" and row["balance"] == "18.33"  # 28 × 10 luni / 12 − 5
+    assert reports.leave_balance(db, org.id, 2027, 1)["rows"][0]["earned"] == "28.00"  # anul de muncă încheiat la 01.01.2027
+    assert reports.hired_dismissed(db, org.id, 2026, 11)["rows"] == []
+    assert reports.sick_register(db, org.id, 2026, 11)["totals"] == {}

@@ -431,7 +431,7 @@ export function PaySheets({ kind }: { kind: "cash" | "bank" }) {
 }
 
 /** 9.10 Rapoarte de salarii: stat de plată, contribuții, cheltuiala pe proiecte, restanțe. */
-export function SalaryReports({ report }: { report: "statement" | "contributions" | "cost-by-project" | "unpaid" }) {
+export function SalaryReports({ report }: { report: "statement" | "contributions" | "cost-by-project" | "unpaid" | "leave-balance" | "hired-dismissed" | "sick-register" }) {
   const { orgId } = useShell();
   const base = `/organizations/${orgId}`;
   const now = new Date();
@@ -439,12 +439,15 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [data, setData] = useState<{ rows?: Record<string, string>[]; totals?: Record<string, string> } | Record<string, string>[] | null>(null);
   const { busy, error, run } = useAction();
-  const TITLES = { statement: "Stat de plată", contributions: "Contribuții CNAS / CNAM", "cost-by-project": "Salarii pe proiecte și linii bugetare", unpaid: "Salarii neachitate" };
+  const TITLES = { statement: "Stat de plată", contributions: "Contribuții CNAS / CNAM", "cost-by-project": "Salarii pe proiecte și linii bugetare", unpaid: "Salarii neachitate", "leave-balance": "Concedii rămase", "hired-dismissed": "Angajați și concediați", "sick-register": "Registrul indemnizațiilor medicale" };
   const COLS: Record<string, [string, string][]> = {
     statement: [["department", "Subdiviziune"], ["person_name", "Angajat"], ["gross", "Brut"], ["cnam", "CNAM"], ["income_tax", "Impozit"], ["net", "Net"], ["garnishment", "Poprire"], ["paid", "Plătit"], ["balance", "Rest"]],
     contributions: [["person_name", "Angajat"], ["cpas", "CPAS"], ["cnas_base", "Baza CNAS"], ["cnas_employer", "CNAS angajator"], ["cnam_employee", "CNAM angajat"], ["income_tax", "Impozit"]],
     "cost-by-project": [["grant", "Proiect"], ["budget_line", "Linie bugetară"], ["gross", "Salariu brut"], ["cnas", "CNAS"], ["total", "Total"]],
     unpaid: [["year", "An"], ["month", "Luna"], ["kind", "Tip"], ["person_name", "Angajat"], ["amount", "Suma"], ["status", "Stare"]],
+    "leave-balance": [["person_name", "Angajat"], ["start_date", "Angajat din"], ["earned", "Zile cuvenite"], ["used", "Zile folosite"], ["balance", "Zile rămase"]],
+    "hired-dismissed": [["order_date", "Data"], ["kind", "Ordin"], ["number", "Nr."], ["person_name", "Angajat"], ["position", "Funcția"], ["reason", "Temei"]],
+    "sick-register": [["person_name", "Angajat"], ["number", "Nr. certificat"], ["start_date", "De la"], ["end_date", "Până la"], ["calendar_days", "Zile"], ["percent", "%"], ["employer_amount", "Angajator"], ["cnas_amount", "CNAS"], ["amount", "Total"]],
   };
   const load = () => run(async () => setData(await api(`${base}/l5/reports/${report}${report === "unpaid" ? "" : `/${year}/${month}`}`)));
   useEffect(() => { setData(null); }, [report]);
@@ -467,8 +470,8 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
         <table>
           <thead><tr>{COLS[report].map(([, t]) => <th key={t}>{t}</th>)}</tr></thead>
           <tbody>
-            {rows.map((r, i) => <tr key={i}>{COLS[report].map(([k]) => <td key={k}>{/^(gross|cnam|income_tax|net|garnishment|paid|balance|cnas.*|cnam_employee|total|amount)$/.test(k) ? money(r[k]) : r[k]}</td>)}</tr>)}
-            {totals && <tr><th>Total</th>{COLS[report].slice(1).map(([k]) => <th key={k}>{totals[k] !== undefined ? money(totals[k]) : ""}</th>)}</tr>}
+            {rows.map((r, i) => <tr key={i}>{COLS[report].map(([k]) => <td key={k}>{report !== "leave-balance" && /^(gross|cnam|income_tax|net|garnishment|paid|balance|cnas.*|cnam_employee|total|amount|employer_amount)$/.test(k) ? money(r[k]) : r[k]}</td>)}</tr>)}
+            {totals && <tr><th>Total</th>{COLS[report].slice(1).map(([k]) => <th key={k}>{totals[k] !== undefined ? (report === "leave-balance" || report === "hired-dismissed" ? totals[k] : money(totals[k])) : ""}</th>)}</tr>}
           </tbody>
         </table>
       )}

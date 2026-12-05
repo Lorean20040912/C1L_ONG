@@ -83,6 +83,9 @@ export type TabKind =
   | "l5-rep-contrib"
   | "l5-rep-cost"
   | "l5-rep-unpaid"
+  | "l5-rep-leave"
+  | "l5-rep-hired"
+  | "l5-rep-sick"
   | "l6-operations"
   | "l6-vat"
   | "l6-writeoff"
@@ -291,6 +294,9 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Contribuții CNAS / CNAM pe angajați": "l5-rep-contrib",
   "Salarii pe proiecte și linii": "l5-rep-cost",
   "Salarii neachitate": "l5-rep-unpaid",
+  "Concedii rămase": "l5-rep-leave",
+  "Angajați și concediați": "l5-rep-hired",
+  "Registrul indemnizațiilor medicale": "l5-rep-sick",
   "Operațiuni manuale și șabloane": "l6-operations",
   "Contabilizarea fiscală TVA": "l6-vat",
   "Casări liniare (OMVSD, anvelope, ANM)": "l6-writeoff",

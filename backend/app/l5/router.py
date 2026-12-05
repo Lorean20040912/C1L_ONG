@@ -543,6 +543,21 @@ def r_cost(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db
     return _run(db, lambda: reports.cost_by_project(db, ctx.organization_id, year, month))
 
 
+@router.get("/reports/leave-balance/{year}/{month}")
+def r_leave(year: int, month: int, days_per_year: int = 28, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.leave_balance(db, ctx.organization_id, year, month, days_per_year)
+
+
+@router.get("/reports/hired-dismissed/{year}/{month}")
+def r_hired(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.hired_dismissed(db, ctx.organization_id, year, month)
+
+
+@router.get("/reports/sick-register/{year}/{month}")
+def r_sick(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.sick_register(db, ctx.organization_id, year, month)
+
+
 @router.get("/reports/unpaid")
 def r_unpaid(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return reports.unpaid(db, ctx.organization_id)
