@@ -1,0 +1,637 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { api } from "../api/client";
+import { ROLE_LABELS, type OrganizationBrief, type Workspace } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
+import { StorageScreen } from "../screens/admin/StorageScreen";
+import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
+import { ChartScreen } from "../screens/l8/ChartScreen";
+import { DirectoriesScreen, PrintTemplatesScreen, ReportVariantsScreen, SyncSettingsScreen } from "../screens/l8/ConfigScreens";
+import { GlobalSearch } from "../screens/l8/GlobalSearch";
+import { OpeningBalancesScreen } from "../screens/l8/OpeningBalancesScreen";
+import { OrganizationInfoScreen } from "../screens/l8/OrganizationInfoScreen";
+import { PersonalSettingsScreen } from "../screens/l8/PersonalSettingsScreen";
+import { RightsScreen } from "../screens/l8/RightsScreen";
+import { ServiceScreen } from "../screens/l8/ServiceScreen";
+import { AssistantScreen } from "../screens/AssistantScreen";
+import { SimpleJournal } from "../screens/SimpleJournal";
+import { AccountsScreen } from "../screens/admin/AccountsScreen";
+import { BankImportScreen } from "../screens/bank/BankImportScreen";
+import { ExchangeRatesScreen } from "../screens/bank/ExchangeRatesScreen";
+import { PaymentExportScreen } from "../screens/bank/PaymentExportScreen";
+import { BankAccountsScreen } from "../screens/admin/BankAccountsScreen";
+import { GrantsScreen } from "../screens/admin/GrantsScreen";
+import { AuditScreen } from "../screens/admin/AuditScreen";
+import { MembersScreen } from "../screens/admin/MembersScreen";
+import { SecurityScreen } from "../screens/admin/SecurityScreen";
+import { TasksScreen } from "../screens/admin/TasksScreen";
+import { NotificationsScreen } from "../screens/admin/NotificationsScreen";
+import { DeadlineCalendarScreen } from "../screens/admin/DeadlineCalendarScreen";
+import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
+import { PolicyScreen } from "../screens/admin/PolicyScreen";
+import { RulesScreen } from "../screens/admin/RulesScreen";
+import { DonorsScreen } from "../screens/grants/DonorsScreen";
+import { BudgetLineRatesScreen, PayrollBudgetLinesScreen, PaymentProjectScreen } from "../screens/nko/NkoSetupScreens";
+import { Closing537Screen, CostDistributionScreen, FundingAccrualScreen, ProjectStatementScreen } from "../screens/nko/NkoScreens";
+import { GrantAdvancedScreen } from "../screens/grants/GrantAdvancedScreen";
+import { StockDistributionScreen } from "../screens/grants/StockDistributionScreen";
+import { BudgetExecution } from "../screens/BudgetExecution";
+import { ManualOperation } from "../screens/ManualOperation";
+import { ManagerDashboard } from "../screens/l7/ManagerDashboard";
+import { ObligationsScreen } from "../screens/l7/ObligationsScreen";
+import { ReportViewer } from "../screens/l7/ReportViewer";
+import { FixedAssets } from "../screens/FixedAssets";
+import { InvoiceForm } from "../screens/InvoiceForm";
+import { InvoiceList } from "../screens/InvoiceList";
+import { Absences, Garnishments, HrOrders, MealTickets, PaySheets, SalaryParams, SalaryProjects, SalaryReports } from "../screens/l5/L5Screens";
+import { ManualOperations, VatAccounting, WriteoffItems, YearClose } from "../screens/l6/L6Screens";
+import { MonthCloseScreen } from "../screens/MonthCloseScreen";
+import { PaymentForm } from "../screens/PaymentForm";
+import { PaymentList } from "../screens/PaymentList";
+import { PostingView } from "../screens/PostingView";
+import { ContractsScreen } from "../screens/payroll/ContractsScreen";
+import { IndividualPayments } from "../screens/payroll/IndividualPayments";
+import { Ipc21Screen } from "../screens/payroll/Ipc21Screen";
+import { LocalTaxObjectsScreen } from "../screens/localtax/LocalTaxObjects";
+import { Tl13Screen } from "../screens/localtax/Tl13Screen";
+import { PayrollScreen } from "../screens/payroll/PayrollScreen";
+import { PersonsScreen } from "../screens/payroll/PersonsScreen";
+import { AccountReports } from "../screens/reports/AccountReports";
+import { CostItemsScreen } from "../screens/reports/CostItemsScreen";
+import { RegulatedReport } from "../screens/reports/RegulatedReport";
+import { Rsf2Screen } from "../screens/reports/Rsf2Screen";
+import { Tva12Screen } from "../screens/reports/Tva12Screen";
+import { ReportingDataScreen } from "../screens/reports/ReportingDataScreen";
+import { EfacturaScreen } from "../screens/import/EfacturaScreen";
+import { OnecImportScreen } from "../screens/import/OnecImportScreen";
+import { AssetsFromInvoice } from "../screens/fix6/AssetsFromInvoice";
+import { Commissioning } from "../screens/fix6/Commissioning";
+import { CommissioningAct, FundFormation, MonthlyAmortization } from "../screens/ffx/AssetScreens";
+import { ControlFiguresScreen } from "../screens/ffx/ControlFiguresScreen";
+import { CurrencySale, FundingReceipt, Revaluation } from "../screens/ffx/CurrencyScreens";
+import { FundersScreen } from "../screens/ffx/FundersScreen";
+import { MfDocuments, MfInventory, MfRegister } from "../screens/mf/MfScreens";
+import { Writeoff } from "../screens/fix6/Writeoff";
+import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
+import { GrantPurchases } from "../screens/fix6/GrantPurchases";
+import { FundingReceived } from "../screens/fix6/FundingReceived";
+import { DonorPackage } from "../screens/fix6/DonorPackage";
+import { CalcTypes } from "../screens/fix6/CalcTypes";
+import { L2Docs } from "../screens/l2/L2Docs";
+import { Settlements } from "../screens/l2/Settlements";
+import { CounterpartyCard } from "../screens/l2/CounterpartyCard";
+import { EfacturaOutbox } from "../screens/l2/EfacturaOutbox";
+import { PeriodAdjustments } from "../screens/fix6/PeriodAdjustments";
+import { CounterpartiesScreen } from "../screens/fix6/CounterpartiesScreen";
+import { DepartmentsScreen } from "../screens/fix6/DepartmentsScreen";
+import { DocumentSources } from "../screens/fix6/DocumentSources";
+import { BankProfiles } from "../screens/fix6/BankProfiles";
+import { ScannedDocuments } from "../screens/fix6/ScannedDocuments";
+import { VatScreen } from "../screens/fix8/VatScreen";
+import { GeneralLedger } from "../screens/fix8/GeneralLedger";
+import { AccountingCheck } from "../screens/fix8/AccountingCheck";
+import { DepozitAssets } from "../screens/depozit/DepozitAssets";
+import { DepozitDocsScreen } from "../screens/depozit/DepozitDocsScreen";
+import { DepozitNomenclator } from "../screens/depozit/DepozitNomenclator";
+import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
+import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
+import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
+import { AdvancesScreen, BankStatementScreen, CashBookScreen, CashFlowItemsScreen, CashFlowReportScreen, CurrenciesScreen, FiscalRegistersScreen, MoneyDocsScreen, MoneyRegisterScreen } from "../screens/cashfin/CashFinScreens";
+import { TreasuryList } from "../screens/treasury/TreasuryList";
+import { TreasuryForm } from "../screens/treasury/TreasuryForm";
+import { SupplierDebts } from "../screens/treasury/SupplierDebts";
+import { ReceivedInvoices } from "../screens/treasury/ReceivedInvoices";
+import type { TreasuryKind } from "../api/treasury";
+import { SalesInvoiceList } from "../screens/sales/SalesInvoiceList";
+import { SalesInvoiceForm } from "../screens/sales/SalesInvoiceForm";
+import { CustomerBalances } from "../screens/sales/CustomerBalances";
+import { HomeScreen } from "./HomeScreen";
+import { PlaceholderScreen } from "./PlaceholderScreen";
+import { ProfileContext, useProfileLoader } from "./profile";
+import { SECTIONS } from "./sections";
+import { SectionPanel } from "./SectionPanel";
+import { ReportsScreen } from "../screens/reports/ReportsScreen";
+import { SCREEN_LINKS, ShellContext, tabForLink, type ShellApi, type Tab } from "./tabs";
+
+const HOME: Tab = { id: "home", title: "Pagina inițială", kind: "home", fixed: true };
+
+export function AppShell() {
+  const { orgId = "" } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, logout } = useAuth();
+  const [orgs, setOrgs] = useState<OrganizationBrief[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<Tab[]>([HOME]);
+  const [active, setActive] = useState(HOME.id);
+
+  useEffect(() => {
+    api<Workspace[]>("/workspaces")
+      .then((ws) => setOrgs(ws.flatMap((w) => w.organizations)))
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  // altă organizație = alt set de file (documentele deschise erau ale celeilalte)
+  useEffect(() => {
+    // „Importă din 1C” din Bazele mele deschide direct ecranul respectiv
+    const title = (location.state as { open?: string } | null)?.open;
+    if (title && SCREEN_LINKS[title]) {
+      const tab = tabForLink(title);
+      setTabs([HOME, { ...tab, key: tab.id }]);
+      setActive(tab.id);
+      return;
+    }
+    setTabs([HOME]);
+    setActive(HOME.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId]);
+
+  const profile = useProfileLoader(orgId);
+  const org = useMemo(() => orgs.find((o) => o.id === orgId), [orgs, orgId]);
+
+  const openTab = useCallback((tab: Tab) => {
+    setTabs((t) => (t.some((x) => x.id === tab.id) ? t : [...t, { ...tab, key: tab.key ?? tab.id }]));
+    setActive(tab.id);
+  }, []);
+
+  // filele curente pentru închidere: un formular poate închide fila imediat după ce
+  // i s-a schimbat id-ul (document nou salvat), înainte de următoarea randare
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const closeTab = useCallback((id: string, options?: { force?: boolean }) => {
+    const current = tabsRef.current;
+    const i = current.findIndex((x) => x.id === id);
+    if (i < 0 || current[i].fixed) return;
+    if (!options?.force && current[i].dirty && !window.confirm(`„${current[i].title}” are modificări nesalvate. Închideți fără salvare?`))
+      return;
+    const next = current.filter((x) => x.id !== id);
+    tabsRef.current = next;
+    setTabs(next);
+    setActive((a) => (a === id ? next[Math.max(0, i - 1)].id : a));
+  }, []);
+
+  const updateTab = useCallback((id: string, patch: Partial<Tab>) => {
+    const t = tabsRef.current;
+    const i = t.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const next = [...t.slice(0, i), { ...t[i], ...patch }, ...t.slice(i + 1)];
+    tabsRef.current = next;
+    setTabs(next);
+    // un document nou salvat primește id-ul lui real; fila activă îl urmează
+    if (patch.id && patch.id !== id) setActive((a) => (a === id ? patch.id! : a));
+  }, []);
+
+  // Esc închide fila curentă, Ctrl+Tab trece la următoarea (docs/08 §3)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeTab(active);
+      if (e.ctrlKey && e.key === "Tab") {
+        e.preventDefault();
+        const i = tabs.findIndex((t) => t.id === active);
+        setActive(tabs[(i + 1) % tabs.length].id);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [active, tabs, closeTab]);
+
+  // utilizatori activi (service): bătaie de inimă la fiecare minut, cu ecranul curent; sesiunea încheiată de administrator ieșe din cont
+  useEffect(() => {
+    let key = "";
+    try {
+      key = sessionStorage.getItem("contahub.session") ?? "";
+      if (!key) {
+        key = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).replace(/-/g, "");
+        sessionStorage.setItem("contahub.session", key);
+      }
+    } catch {
+      key = String(Date.now()) + "00000000";
+    }
+    const beat = () =>
+      api<{ terminated: boolean }>(`/organizations/${orgId}/service/heartbeat`, {
+        method: "POST",
+        body: { session_key: key.padEnd(8, "0").slice(0, 64), screen: tabsRef.current.find((t) => t.id === activeRef.current)?.title ?? null },
+      })
+        .then((r) => r.terminated && logout())
+        .catch(() => undefined);
+    beat();
+    const t = setInterval(beat, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId]);
+
+  const shell: ShellApi = useMemo(
+    () => ({ orgId, role: org?.role, openTab, closeTab, updateTab }),
+    [orgId, org?.role, openTab, closeTab, updateTab],
+  );
+
+  return (
+    <ShellContext.Provider value={shell}>
+      <ProfileContext.Provider value={profile}>
+      <div className="shell">
+        <header className="shell-top">
+          <button className="link" onClick={() => navigate("/")} title="Bazele mele" aria-label="Bazele mele">
+            ☰
+          </button>
+          <span className="logo">
+            Conta<b>Hub</b>
+          </span>
+          <select value={orgId} onChange={(e) => navigate(`/org/${e.target.value}`)} aria-label="Organizația curentă">
+            {!org && <option value={orgId}>…</option>}
+            {orgs.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          <GlobalSearch />
+          <span className="user" title={user?.email}>
+            {user?.full_name}
+            {org ? ` · ${ROLE_LABELS[org.role]}` : ""}
+          </span>
+          <button className="b" onClick={logout}>
+            Ieșire
+          </button>
+        </header>
+
+        <nav className="sections" aria-label="Secțiuni">
+          {SECTIONS.filter((s) => profile.sectionVisible(s.id)).map((s) => {
+            const id = s.id === "home" ? HOME.id : `section:${s.id}`;
+            return (
+              <button
+                key={s.id}
+                className={active === id ? "active" : ""}
+                onClick={() => (s.id === "home" ? setActive(HOME.id) : openTab({ id, title: s.title, kind: "section", params: { section: s.id } }))}
+              >
+                <span className="ico">{s.icon}</span>
+                <span className="t">{s.title}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="tabs" role="tablist">
+          {tabs.map((t) => (
+            <div
+              key={t.key ?? t.id}
+              role="tab"
+              tabIndex={0}
+              aria-selected={t.id === active}
+              className={`tab${t.id === active ? " active" : ""}`}
+              onClick={() => setActive(t.id)}
+              onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
+            >
+              {t.title}
+              {t.dirty ? " *" : ""}
+              {!t.fixed && (
+                <button
+                  className="x"
+                  aria-label={`Închide ${t.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeTab(t.id);
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <main className="main">
+          {error && <div className="error">{error}</div>}
+          {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare */}
+          {tabs.map((t) => (
+            <div key={t.key ?? t.id} hidden={t.id !== active}>
+              <Screen tab={t} org={org} />
+            </div>
+          ))}
+        </main>
+      </div>
+      </ProfileContext.Provider>
+    </ShellContext.Provider>
+  );
+}
+
+function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) {
+  const p = tab.params ?? {};
+  switch (tab.kind) {
+    case "home":
+      return <HomeScreen org={org} />;
+    case "section": {
+      const section = SECTIONS.find((s) => s.id === p.section);
+      return section ? <SectionPanel section={section} /> : null;
+    }
+    case "invoice-list":
+      return <InvoiceList />;
+    case "invoice":
+      return <InvoiceForm tabId={tab.id} documentId={p.documentId} />;
+    case "payment-list":
+      return <PaymentList />;
+    case "payment":
+      return <PaymentForm tabId={tab.id} documentId={p.documentId} invoiceId={p.invoiceId} />;
+    case "budget":
+      return <BudgetExecution />;
+    case "month-close":
+      return <MonthCloseScreen />;
+    case "fixed-assets":
+      return <FixedAssets />;
+    case "grants":
+      return <GrantsScreen />;
+    case "policy":
+      return <PolicyScreen />;
+    case "rules":
+      return <RulesScreen />;
+    case "bank-accounts":
+      return <BankAccountsScreen />;
+    case "bank-import":
+      return <BankImportScreen />;
+    case "payment-export":
+      return <PaymentExportScreen />;
+    case "exchange-rates":
+      return <ExchangeRatesScreen />;
+    case "members":
+      return <MembersScreen />;
+    case "security":
+      return <SecurityScreen />;
+    case "audit":
+      return <AuditScreen />;
+    case "tasks":
+      return <TasksScreen />;
+    case "notifications":
+      return <NotificationsScreen />;
+    case "deadline-calendar":
+      return <DeadlineCalendarScreen />;
+    case "periods":
+      return <PeriodsScreen />;
+    case "accounts":
+      return <AccountsScreen />;
+    case "trial-balance":
+      return <ReportViewer key={tab.id} code="osv" preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+    case "rpt":
+      return <ReportViewer key={tab.id} code={p.code} preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+    case "obligations":
+      return <ObligationsScreen />;
+    case "dashboard":
+      return <ManagerDashboard />;
+    case "manual":
+      return <ManualOperation tabId={tab.id} />;
+    case "onec-import":
+      return <OnecImportScreen />;
+    case "efactura":
+      return <EfacturaScreen />;
+    case "persons":
+      return <PersonsScreen />;
+    case "contracts":
+      return <ContractsScreen />;
+    case "payroll":
+      return <PayrollScreen />;
+    case "individual-payments":
+      return <IndividualPayments />;
+    case "local-tax-objects":
+      return <LocalTaxObjectsScreen />;
+    case "tl13":
+      return <Tl13Screen />;
+    case "ipc21":
+      return <Ipc21Screen />;
+    case "ong17":
+      return <RegulatedReport code="ONG17" periodFrom={p.periodFrom} />;
+    case "rsf2":
+      return <Rsf2Screen section={p.section} />;
+    case "tva12":
+      return <Tva12Screen period={p.period} />;
+    case "reports-hub":
+      return <ReportsScreen />;
+    case "con5":
+      return <RegulatedReport code="5-CON" periodFrom={p.periodFrom} />;
+    case "account-card":
+      return <AccountReports mode="card" accountId={p.accountId} preset={p} />;
+    case "account-analysis":
+      return <AccountReports mode="analysis" accountId={p.accountId} preset={p} />;
+    case "cost-items":
+      return <CostItemsScreen />;
+    case "features":
+      return <FeaturesScreen />;
+    case "org-info":
+      return <OrganizationInfoScreen initialTab={p.section} />;
+    case "chart":
+      return <ChartScreen />;
+    case "opening-balances":
+      return <OpeningBalancesScreen />;
+    case "personal-settings":
+      return <PersonalSettingsScreen />;
+    case "service":
+      return <ServiceScreen initialTab={p.tab} />;
+    case "rights":
+      return <RightsScreen />;
+    case "directories":
+      return <DirectoriesScreen />;
+    case "print-templates":
+      return <PrintTemplatesScreen />;
+    case "report-variants":
+      return <ReportVariantsScreen />;
+    case "sync-settings":
+      return <SyncSettingsScreen />;
+    case "activity-kinds":
+      return <ActivityKindsScreen />;
+    case "storage":
+      return <StorageScreen />;
+    case "assistant":
+      return <AssistantScreen />;
+    case "simple-journal":
+      return <SimpleJournal />;
+    case "reporting-data":
+      return <ReportingDataScreen />;
+    case "donors":
+      return <DonorsScreen />;
+    case "grant-advanced":
+      return <GrantAdvancedScreen />;
+    case "nko-statement":
+      return <ProjectStatementScreen />;
+    case "nko-distribution":
+      return <CostDistributionScreen />;
+    case "nko-closing":
+      return <Closing537Screen />;
+    case "nko-rates":
+      return <BudgetLineRatesScreen />;
+    case "nko-payroll-lines":
+      return <PayrollBudgetLinesScreen />;
+    case "nko-payments":
+      return <PaymentProjectScreen />;
+    case "nko-accrual":
+      return <FundingAccrualScreen />;
+    case "stock-distribution":
+      return <StockDistributionScreen />;
+    case "asset-invoice":
+      return <AssetsFromInvoice />;
+    case "commissioning":
+      return <Commissioning />;
+    case "funders":
+      return <FundersScreen />;
+    case "funding-receipt":
+      return <FundingReceipt />;
+    case "currency-sale":
+      return <CurrencySale />;
+    case "revaluation":
+      return <Revaluation />;
+    case "mf-register":
+      return <MfRegister />;
+    case "mf-docs":
+      return <MfDocuments />;
+    case "mf-inventory":
+      return <MfInventory />;
+    case "commissioning-act":
+      return <CommissioningAct />;
+    case "fund-formation":
+      return <FundFormation />;
+    case "monthly-amortization":
+      return <MonthlyAmortization />;
+    case "control-figures":
+      return <ControlFiguresScreen />;
+    case "writeoff":
+      return <Writeoff />;
+    case "grant-depreciation":
+      return <GrantDepreciation />;
+    case "grant-purchases":
+      return <GrantPurchases />;
+    case "funding":
+      return <FundingReceived />;
+    case "donor-package":
+      return <DonorPackage />;
+    case "calc-types":
+      return <CalcTypes />;
+    case "l5-params":
+      return <SalaryParams />;
+    case "l5-hr":
+      return <HrOrders />;
+    case "l5-absences":
+      return <Absences />;
+    case "l5-garnish":
+      return <Garnishments />;
+    case "l5-meal":
+      return <MealTickets />;
+    case "l5-projects":
+      return <SalaryProjects />;
+    case "l5-sheets-cash":
+      return <PaySheets kind="cash" />;
+    case "l5-sheets-bank":
+      return <PaySheets kind="bank" />;
+    case "l5-rep-statement":
+      return <SalaryReports report="statement" />;
+    case "l5-rep-contrib":
+      return <SalaryReports report="contributions" />;
+    case "l5-rep-cost":
+      return <SalaryReports report="cost-by-project" />;
+    case "l5-rep-unpaid":
+      return <SalaryReports report="unpaid" />;
+    case "l5-rep-leave":
+      return <SalaryReports report="leave-balance" />;
+    case "l5-rep-hired":
+      return <SalaryReports report="hired-dismissed" />;
+    case "l5-rep-sick":
+      return <SalaryReports report="sick-register" />;
+    case "l6-operations":
+      return <ManualOperations />;
+    case "l6-vat":
+      return <VatAccounting />;
+    case "l6-writeoff":
+      return <WriteoffItems />;
+    case "l6-year":
+      return <YearClose />;
+    case "period-adjustments":
+      return <PeriodAdjustments />;
+    case "l2-docs":
+      return <L2Docs key={p.kind} kind={p.kind} />;
+    case "l2-settlements":
+      return <Settlements />;
+    case "l2-counterparty":
+      return <CounterpartyCard />;
+    case "l2-efactura":
+      return <EfacturaOutbox />;
+    case "counterparties":
+      return <CounterpartiesScreen />;
+    case "departments":
+      return <DepartmentsScreen />;
+    case "doc-sources":
+      return <DocumentSources />;
+    case "bank-profiles":
+      return <BankProfiles />;
+    case "scans":
+      return <ScannedDocuments />;
+    case "vat":
+      return <VatScreen />;
+    case "general-ledger":
+      return <GeneralLedger />;
+    case "accounting-check":
+      return <AccountingCheck />;
+    case "stock-docs":
+      return <StockDocsScreen />;
+    case "depozit-docs":
+      return <DepozitDocsScreen group="depozit" />;
+    case "depozit-omvsd":
+      return <DepozitDocsScreen group="omvsd" />;
+    case "depozit-productie":
+      return <DepozitDocsScreen group="productie" />;
+    case "depozit-nomenclator":
+      return <DepozitNomenclator />;
+    case "depozit-assets":
+      return <DepozitAssets />;
+    case "verifications":
+      return <VerificationsScreen />;
+    case "verification-settings":
+      return <VerificationSettingsScreen />;
+    case "bank-receipts":
+      return <TreasuryList kind="bank_receipt" />;
+    case "bank-payments":
+      return <TreasuryList kind="bank_payment" />;
+    case "cash-receipts":
+      return <TreasuryList kind="cash_receipt" />;
+    case "cash-payments":
+      return <TreasuryList kind="cash_payment" />;
+    case "advance-reports":
+      return <TreasuryList kind="advance_report" />;
+    case "bank-transfers":
+      return <TreasuryList kind="bank_transfer" />;
+    case "currencies":
+      return <CurrenciesScreen />;
+    case "cash-flow-items":
+      return <CashFlowItemsScreen />;
+    case "cash-book":
+      return <CashBookScreen />;
+    case "money-register":
+      return <MoneyRegisterScreen />;
+    case "bank-statement":
+      return <BankStatementScreen />;
+    case "advances-outstanding":
+      return <AdvancesScreen />;
+    case "money-docs":
+      return <MoneyDocsScreen />;
+    case "fiscal-registers":
+      return <FiscalRegistersScreen />;
+    case "cash-flow-report":
+      return <CashFlowReportScreen />;
+    case "service-acts":
+      return <TreasuryList kind="service_act" />;
+    case "treasury-doc":
+      return <TreasuryForm tabId={tab.id} kind={p.kind as TreasuryKind} documentId={p.documentId} />;
+    case "sales-invoices":
+      return <SalesInvoiceList />;
+    case "sales-invoice":
+      return <SalesInvoiceForm tabId={tab.id} documentId={p.documentId} />;
+    case "customer-balances":
+      return <CustomerBalances />;
+    case "received-invoices":
+      return <ReceivedInvoices />;
+    case "supplier-debts":
+      return <SupplierDebts />;
+    case "dtkt":
+      return <PostingView route={p.route} documentId={p.documentId} title={tab.title} />;
+    default:
+      return <PlaceholderScreen title={tab.title} />;
+  }
+}

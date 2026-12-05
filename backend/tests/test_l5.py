@@ -1,0 +1,323 @@
+"""Lotul L5 „Salariu și cadre”: parametri de contabilizare, cadre, absențe, popriri, borderouri, valută, rapoarte."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from app.documents.models import Document
+from sqlalchemy import select
+
+from app.bank.models import BankAccount, ExchangeRate
+from app.core.enums import ContractType
+from app.l5 import reports, service
+from app.l5.models import AccountingParam, Garnishment, PersonAccount, SalaryProject
+from app.month_close.service import run_step
+from app.payroll import calc
+from app.payroll.models import Contract, PayrollEntry
+from app.posting.engine import PostingError
+from app.posting.models import EntryLine
+from app.catalogs.models import Account
+from tests.conftest import auth_headers, make_accounts
+from tests.test_payroll import Y, M, calc_of, contract, ong, person  # noqa: F401
+
+D = Decimal
+
+
+def staff(db, ong, gross="10000", funding=True):
+    _, org, acc, g, bl, bank = ong
+    extra = make_accounts(db, org, "241", "713")
+    ion = person(db, org, "Popescu Ion")
+    c = contract(db, ion, gross=gross, funding=[(g["sor"], bl["sal"], 100)] if funding else [])
+    return org, c, {**acc, **extra}, g, bl, bank
+
+
+def test_concediu_media_zilnica_si_brutul_lunii(db, ong):
+    org, c, *_ = staff(db, ong)
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    assert ab.avg_daily == D("476.1905") and ab.amount == D("2380.95")  # 10 000 / 21 zile lucrătoare × 5
+    r = calc_of(db, c)
+    assert r.gross == D("10000.00") and r.details["absence_days_off"] == 5
+
+
+def test_concediul_se_imparte_pe_luni_si_nu_se_suprapune(db, ong):
+    org, c, *_ = staff(db, ong)
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 10, 28), end=date(2026, 11, 3))
+    from app.l5.models import AbsenceMonth
+
+    rows = {(m.year, m.month): m.working_days for m in db.scalars(select(AbsenceMonth).where(AbsenceMonth.absence_id == ab.id))}
+    assert rows == {(2026, 10): 3, (2026, 11): 2}
+    with pytest.raises(PostingError, match="suprapune"):
+        service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 5))
+
+
+def test_foaie_de_boala_angajator_3_zile_restul_cnas(db, ong):
+    org, c, *_ = staff(db, ong)
+    ab = service.create_absence(db, org.id, None, kind="sick", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 8),
+                                contribution_years=D(4))
+    daily = D("10000") / 30 * D("0.65")  # fără istoric: salariul / zile calendaristice × 65% (stagiu 3–5 ani)
+    assert ab.percent == D(65) and ab.calendar_days == 7
+    assert ab.employer_amount == service.money(daily * 3) or abs(ab.employer_amount - daily * 3) < D("0.05")
+    assert ab.cnas_amount > 0 and ab.amount == ab.employer_amount + ab.cnas_amount
+    r = calc_of(db, c)
+    assert r.sick_benefit == ab.cnas_amount  # se raportează în IPC21, nu intră în brut
+    assert D(r.details["absence_extra_gross"]) == ab.employer_amount
+
+
+def test_ajutor_material_si_fara_plata(db, ong):
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="material_aid", contract_id=c.id, start=date(2026, 11, 20), end=date(2026, 11, 20), amount=D("1500"))
+    assert calc_of(db, c).gross == D("11500.00")
+    service.create_absence(db, org.id, None, kind="unpaid", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 6))
+    assert calc_of(db, c).gross == D("11500.00") - D("2380.95")  # 5 din 21 zile fără plată
+    with pytest.raises(PostingError, match="suma"):
+        service.create_absence(db, org.id, None, kind="material_aid", contract_id=c.id, start=date(2026, 11, 20), end=date(2026, 11, 20))
+
+
+def test_cadre_angajare_transfer_concediere(db, ong):
+    _, org, acc, g, bl, bank = ong
+    p = person(db, org, "Rusu Maria", "2009876543210")
+    o = service.create_hr_order(db, org.id, None, kind="hire", order_date=date(2026, 3, 1), person_id=p.id,
+                                gross_amount=D("8000"), position="Contabil")
+    base = db.get(Contract, o.new_contract_id)
+    assert base.is_main_job and base.cumul_kind is None and base.position == "Contabil"
+    with pytest.raises(PostingError, match="de bază activ"):
+        service.create_hr_order(db, org.id, None, kind="hire", order_date=date(2026, 4, 1), person_id=p.id, gross_amount=D("1000"))
+    intern = service.create_hr_order(db, org.id, None, kind="hire", order_date=date(2026, 4, 1), person_id=p.id,
+                                     gross_amount=D("1000"), cumul_kind="intern")
+    assert db.get(Contract, intern.new_contract_id).cumul_kind == "intern"
+    with pytest.raises(PostingError, match="angajatorul"):
+        service.create_hr_order(db, org.id, None, kind="hire", order_date=date(2026, 4, 1), person_id=p.id, gross_amount=D("1000"), cumul_kind="extern")
+    t = service.create_hr_order(db, org.id, None, kind="transfer", order_date=date(2026, 6, 1), person_id=p.id,
+                                contract_id=base.id, gross_amount=D("9000"), position="Contabil-șef")
+    new = db.get(Contract, t.new_contract_id)
+    assert base.end_date == date(2026, 5, 31) and new.start_date == date(2026, 6, 1) and new.gross_amount == D("9000.00")
+    assert new.is_main_job
+    d = service.create_hr_order(db, org.id, None, kind="dismissal", order_date=date(2026, 11, 20), person_id=p.id,
+                                contract_id=new.id, unused_leave_days=D(5), reason="art. 85")
+    assert new.end_date == date(2026, 11, 20) and d.leave_compensation > 0
+    with pytest.raises(PostingError, match="schimbă nimic"):
+        service.create_hr_order(db, org.id, None, kind="transfer", order_date=date(2026, 7, 1), person_id=p.id, contract_id=intern.new_contract_id)
+
+
+def test_parametri_contabilizare_cont_cheltuiala_si_prioritate(db, ong):
+    org, c, acc, g, bl, bank = staff(db, ong, funding=False)
+    # fără finanțare pe granturi calculul cere repartizare; folosim finanțare 100% pe grantul propriu (717) și forțăm 713
+    c.funding = []
+    from app.payroll.models import ContractFunding
+
+    db.add(ContractFunding(contract_id=c.id, grant_id=g["own"].id, budget_line_id=bl["own"].id, share_percent=D(100), valid_from=date(2026, 1, 1)))
+    db.flush()
+    db.refresh(c)
+    org_p = AccountingParam(organization_id=org.id, scope="organization", ref_key="", valid_from=date(2026, 1, 1), expense_account="713")
+    service.check_param(db, org.id, org_p)
+    db.add(org_p)
+    person_p = AccountingParam(organization_id=org.id, scope="income_type", ref_key="SAL", valid_from=date(2026, 1, 1), expense_account="718")
+    service.check_param(db, org.id, person_p)
+    db.add(person_p)
+    db.flush()
+    r = service.resolve_param(db, org.id, date(2026, 11, 30), income_code="SAL", person_id=c.person_id, department_id=None)
+    assert r.expense_account == "718"  # tipul de calcul bate organizația
+    db.delete(person_p)
+    db.flush()
+    r = service.resolve_param(db, org.id, date(2026, 11, 30), income_code="SAL", person_id=c.person_id, department_id=None)
+    assert r.expense_account == "713"
+    plan = calc.plan(db, org.id, Y, M)
+    assert not plan.errors
+    assert any(code(db, ln.line.debit_account_id) == "713" and code(db, ln.line.credit_account_id) == "531" for ln in plan.lines)
+    with pytest.raises(PostingError, match="clasa 7"):
+        service.check_param(db, org.id, AccountingParam(organization_id=org.id, scope="organization", ref_key="", valid_from=date(2026, 1, 1), expense_account="241"))
+    with pytest.raises(PostingError, match="la plată"):
+        service.check_param(db, org.id, AccountingParam(organization_id=org.id, scope="organization", ref_key="", valid_from=date(2026, 1, 1), expense_account="713", method="cash"))
+
+
+def code(db, account_id):
+    return db.get(Account, account_id).code
+
+
+def test_salariu_in_valuta_curs_bnm(db, ong):
+    org, c, *_ = staff(db, ong)
+    c.salary_currency, c.salary_currency_amount = "EUR", D("1000")
+    db.flush()
+    with pytest.raises(PostingError, match="curs"):
+        calc.calculate_contract(db, c, Y, M)
+    db.add(ExchangeRate(organization_id=org.id, currency="EUR", rate_date=date(2026, 11, 30), rate=D("19.5000")))
+    db.flush()
+    db.expire_all()
+    r = calc.calculate_contract(db, db.get(Contract, c.id), Y, M)
+    assert r.gross == D("19500.00") and r.details["salary_fx"]["rate"] == "19.5000"
+
+
+def _calc_month(db, org, user):
+    run_step(db, org.id, Y, M, "payroll", user.id)
+
+
+def test_borderou_casierie_plata_poprire_si_anulare(db, ong):
+    user, *_ = ong
+    org, c, acc, g, bl, bank = staff(db, ong)
+    gar = Garnishment(organization_id=org.id, person_id=c.person_id, method="percent", value=D(30), valid_from=date(2026, 1, 1), kind="debt", total_limit=D("1000"))
+    service.check_garnishment(db, org.id, gar)
+    db.add(gar)
+    db.flush()
+    _calc_month(db, org, user)
+    entry = db.scalar(select(PayrollEntry))
+    net = entry.net
+    sheet = service.build_sheet(db, org.id, user.id, kind="cash", year=Y, month=M, sheet_date=date(2026, 12, 1), number="B1")
+    lines = service.sheet_lines(db, sheet.id)
+    assert len(lines) == 1 and lines[0].garnishment == D("1000.00") or lines[0].garnishment == service.money(net * D("0.30"))
+    ln = lines[0]
+    assert ln.amount + ln.garnishment == net
+    with pytest.raises(PostingError, match="ndreptați"):
+        service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 2))
+    # a doua construire în aceeași lună nu mai găsește nimic de plătit
+    service.issue_sheet(db, org.id, user.id, sheet.id)
+    with pytest.raises(PostingError, match="deja incluse"):
+        service.build_sheet(db, org.id, user.id, kind="cash", year=Y, month=M, sheet_date=date(2026, 12, 1))
+    doc = service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 2))
+    rows = [(code(db, e.debit_account_id), code(db, e.credit_account_id), e.amount) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc.id).order_by(EntryLine.line_no))]
+    assert ("531", "241", ln.amount) in rows and ("531", "544", ln.garnishment) in rows
+    db.refresh(gar)
+    assert gar.withheld == ln.garnishment and service.get_sheet(db, org.id, sheet.id).status == "paid"
+    st = reports.statement(db, org.id, Y, M)
+    assert D(st["totals"]["paid"]) == ln.amount and D(st["totals"]["balance"]) == D(0)
+    service.cancel_payment(db, org.id, user.id, sheet.id, doc.id)
+    db.refresh(gar)
+    assert gar.withheld == 0 and service.get_sheet(db, org.id, sheet.id).status == "issued"
+    # depunere
+    assert service.deposit_lines(db, org.id, user.id, sheet.id) == 1
+    assert reports.unpaid(db, org.id)[0]["status"] == "deposited"
+    dep = db.scalar(select(Document).where(Document.organization_id == org.id, Document.doc_number.like("%-DEP")))
+    assert [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == dep.id))] == [("531", "531.2")]
+    doc2 = service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 20))
+    assert ("531.2", "241") in [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc2.id))]
+    assert reports.unpaid(db, org.id) == []
+
+
+def test_borderou_banca_proiect_salarial_si_fisier(db, ong):
+    user, *_ = ong
+    org, c, acc, g, bl, bank = staff(db, ong)
+    proj = SalaryProject(organization_id=org.id, name="Salarial BC", bank_account_id=bank.id)
+    service.check_salary_project(db, org.id, proj)
+    db.add(proj)
+    db.flush()
+    _calc_month(db, org, user)
+    with pytest.raises(PostingError, match="cont personal"):
+        service.build_sheet(db, org.id, user.id, kind="bank", year=Y, month=M, sheet_date=date(2026, 12, 1), project_id=proj.id)
+    bad = PersonAccount(organization_id=org.id, project_id=proj.id, person_id=c.person_id, iban="MD12")
+    with pytest.raises(PostingError, match="IBAN"):
+        service.check_person_account(db, org.id, bad)
+    pa = PersonAccount(organization_id=org.id, project_id=proj.id, person_id=c.person_id, iban="md24 ag00 0000 0000 0000 1234")
+    service.check_person_account(db, org.id, pa)
+    db.add(pa)
+    db.flush()
+    sheet = service.build_sheet(db, org.id, user.id, kind="bank", year=Y, month=M, sheet_date=date(2026, 12, 1), project_id=proj.id)
+    service.issue_sheet(db, org.id, user.id, sheet.id)
+    name, text = service.sheet_file(db, org.id, sheet.id)
+    assert name.endswith(".csv") and "MD24AG000000000000001234" in text and "Popescu Ion" in text
+    doc = service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 2))
+    rows = [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc.id))]
+    assert rows == [("531", "242")]
+
+
+def test_rapoarte_fisa_contributii_proiecte(db, ong):
+    user, *_ = ong
+    org, c, acc, g, bl, bank = staff(db, ong)
+    _calc_month(db, org, user)
+    ps = reports.payslip(db, org.id, c.person_id, Y)
+    assert ps["months"][0]["month"] == M and D(ps["totals"]["gross"]) == D("10000.00")
+    ct = reports.contributions(db, org.id, Y, M)
+    assert D(ct["totals"]["cnas_employer"]) == D("2400.00") and D(ct["totals"]["cnam_employee"]) == D("900.00")
+    cp = reports.cost_by_project(db, org.id, Y, M)
+    assert cp["rows"][0]["grant"] == "SOR-2026-01" and D(cp["totals"]["total"]) == D("12400.00")
+
+
+def test_api_l5(client, db, ong):
+    user, org, acc, g, bl, bank = ong
+    make_accounts(db, org, "713")
+    p = person(db, org, "Ceban Ana", "2005555555551")
+    h = auth_headers(user)
+    base = f"/organizations/{org.id}/l5"
+    r = client.post(f"{base}/hr-orders", json={"kind": "hire", "order_date": "2026-01-01", "person_id": str(p.id), "gross_amount": "7000"}, headers=h)
+    assert r.status_code == 201, r.text
+    cid = r.json()["new_contract_id"]
+    r = client.post(f"{base}/absences/preview", json={"kind": "vacation", "contract_id": cid, "start_date": "2026-11-09", "end_date": "2026-11-13"}, headers=h)
+    assert r.status_code == 200 and D(r.json()["amount"]) > 0
+    assert client.get(f"{base}/absences", headers=h).json() == []  # previzualizarea nu înregistrează
+    r = client.put(f"{base}/accounting-params", json={"scope": "organization", "valid_from": "2026-01-01", "expense_account": "713"}, headers=h)
+    assert r.status_code == 200, r.text
+    r = client.put(f"{base}/accounting-params", json={"scope": "organization", "valid_from": "2026-01-01", "expense_account": "241"}, headers=h)
+    assert r.status_code == 422
+    r = client.get(f"{base}/accounting-params/resolve", params={"on_date": "2026-05-01", "income_code": "SAL"}, headers=h)
+    assert r.json()["expense_account"] == "713"
+    r = client.post(f"{base}/garnishments", json={"person_id": str(p.id), "method": "percent", "value": "20", "valid_from": "2026-01-01"}, headers=h)
+    assert r.status_code == 201 and D(r.json()["max_percent"]) == 50
+    assert client.post(f"{base}/pay-sheets", json={"kind": "cash", "year": 2026, "month": 11, "sheet_date": "2026-12-01"}, headers=h).status_code == 422
+    assert client.get(f"{base}/reports/unpaid", headers=h).json() == []
+    other = client.get(f"/organizations/{org.id}/l5/hr-orders", headers={})
+    assert other.status_code in (401, 403)
+
+
+def test_borderou_de_calcul_excel_si_pdf(db, ong):
+    import io
+
+    import openpyxl
+
+    from app.l5 import borderou
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    _calc_month(db, org, user)
+    d = borderou.build(db, org.id, Y, M)
+    assert d["rows"] and d["totals"]["total"] == d["totals"]["cas"] + d["totals"]["gross"]
+    assert d["title"].startswith("BORDEROU DE CALCUL nr.") and d["period"].startswith("pentru ")
+    ws = openpyxl.load_workbook(io.BytesIO(borderou.to_xlsx(d))).active
+    assert ws["B10"].value == "Popescu Ion" and ws["C10"].value == "=D10+E10" and ws["B11"].value == "TOTAL:"
+    assert borderou.to_pdf(d)[:4] == b"%PDF"
+
+
+def test_cotizatie_sindicala_din_brut_ca_in_1c():
+    g = Garnishment(kind="union", method="percent", value=D("1"), max_percent=D("50"), withheld=D("0"))
+    assert service.garnishment_amount(g, D("8000"), D("10000")) == D("100.00")  # 1% din brut, nu din net
+    g2 = Garnishment(kind="debt", method="percent", value=D("10"), max_percent=D("50"), withheld=D("0"))
+    assert service.garnishment_amount(g2, D("8000"), D("10000")) == D("800.00")
+
+
+def test_tichete_de_masa_ca_in_1c(db, ong):
+    from app.l5 import meal
+
+    user, *_ = ong
+    org, c, acc, g, bl, bank = staff(db, ong)
+    make_accounts(db, org, "532.2.1")
+    _calc_month(db, org, user)
+    rows = meal.calc(db, org.id, Y, M, D("55"))
+    days = rows[0].days
+    assert rows[0].tickets == days and rows[0].amount == D("55") * days and rows[0].contribution == 0
+    half = meal.calc(db, org.id, Y, M, D("55"), hours_per_day={c.person_id: D(4)})
+    assert half[0].tickets == int(D(days * 4) / 8 + D("0.5"))  # graficul pe ore: ore / 8, rotunjire 1C (0,5 în sus)
+    doc_id = meal.post(db, org.id, user.id, Y, M, rows, "713")
+    got = [(code(db, e.debit_account_id), code(db, e.credit_account_id), e.amount) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc_id))]
+    assert got == [("713", "532.2.1", D("55") * days)]
+    with pytest.raises(PostingError):
+        meal.calc(db, org.id, Y, M, D("0"))
+
+
+def test_concedii_ramase_si_registre_personal(db, ong):
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    r = reports.leave_balance(db, org.id, 2026, 11)
+    row = r["rows"][0]
+    assert row["earned"] == "23.33" and row["used"] == "5" and row["balance"] == "18.33"  # 28 × 10 luni / 12 − 5
+    assert reports.leave_balance(db, org.id, 2027, 1)["rows"][0]["earned"] == "28.00"  # anul de muncă încheiat la 01.01.2027
+    assert reports.hired_dismissed(db, org.id, 2026, 11)["rows"] == []
+    assert reports.sick_register(db, org.id, 2026, 11)["totals"] == {}
+
+
+def test_stationare_si_absenta_nemotivata_ca_in_1c(db, ong):
+    org, c, *_ = staff(db, ong)
+    idle = service.create_absence(db, org.id, None, kind="idle", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    assert idle.percent == D(50) and idle.amount == D("1190.48")  # 10 000 / 21 × 5 × 50%
+    ab = service.create_absence(db, org.id, None, kind="absenteeism", contract_id=c.id, start=date(2026, 11, 16), end=date(2026, 11, 16))
+    assert ab.amount == 0
+    r = calc_of(db, c)
+    assert r.gross == service.money(D(10000) * 15 / 21) + D("1190.48")  # 21 − 5 − 1 zile lucrate + plata staționării
+    with pytest.raises(PostingError, match="suprapune"):
+        service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 13), end=date(2026, 11, 13))

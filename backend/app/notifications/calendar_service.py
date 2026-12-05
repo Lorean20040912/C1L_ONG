@@ -1,0 +1,140 @@
+"""Calendarul termenelor: evenimente periodice (depunere, plată, verificare, salariu) și zile nelucrătoare.
+
+Regula termenului: dacă ultima zi cade într-o zi nelucrătoare (sâmbătă, duminică, sărbătoare), termenul expiră în
+prima zi lucrătoare următoare — Codul fiscal al RM, art. 129 pct. 8 („termenul de stingere a obligației fiscale”).
+"""
+
+import calendar as cal
+import uuid
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.core.holidays import is_holiday
+from app.notifications.models import CalendarEvent, CalendarEventType, Holiday
+from app.regulated.models import ReportForm, ReportingCalendar, TaxReport
+from app.regulated.service import _periods, period_bounds, sync_calendar
+from app.workspaces.models import Organization
+
+WINDOW_PAST = 60
+WINDOW_FUTURE = 90
+
+
+def holiday_map(db: Session, organization_id: uuid.UUID) -> dict[date, bool]:
+    """ziua → lucrătoare? Rândurile organizației le înlocuiesc pe cele standard."""
+    rows = db.execute(
+        select(Holiday.day, Holiday.is_working, Holiday.organization_id).where(
+            or_(Holiday.organization_id.is_(None), Holiday.organization_id == organization_id)
+        )
+    ).all()
+    out: dict[date, bool] = {}
+    for day, working, org in sorted(rows, key=lambda r: r[2] is not None):  # standard întâi, organizația deasupra
+        out[day] = working
+    return out
+
+
+def is_working_day(d: date, hmap: dict[date, bool]) -> bool:
+    return hmap[d] if d in hmap else (d.weekday() < 5 and not is_holiday(d))
+
+
+def effective_due(d: date, hmap: dict[date, bool]) -> date:
+    """Prima zi lucrătoare de la `d` încoace."""
+    for _ in range(31):  # o limită de siguranță față de un calendar stricat
+        if is_working_day(d, hmap):
+            break
+        d += timedelta(days=1)
+    return d
+
+
+def resolve_types(db: Session, organization_id: uuid.UUID) -> list[CalendarEventType]:
+    """Tipurile active ale organizației: cele proprii înlocuiesc tipurile standard cu același cod."""
+    rows = db.scalars(
+        select(CalendarEventType).where(
+            or_(CalendarEventType.organization_id.is_(None), CalendarEventType.organization_id == organization_id)
+        )
+    ).all()
+    by_code: dict[str, CalendarEventType] = {}
+    for t in sorted(rows, key=lambda t: t.organization_id is not None):
+        by_code[t.code] = t
+    return sorted((t for t in by_code.values() if t.is_active), key=lambda t: t.code)
+
+
+def rule_due_date(t: CalendarEventType, period_to: date) -> date:
+    month0 = period_to.month - 1 + t.due_month_offset
+    year, month = period_to.year + month0 // 12, month0 % 12 + 1
+    return date(year, month, min(max(t.due_day, 1), cal.monthrange(year, month)[1]))
+
+
+def sync_events(db: Session, org: Organization, today: date) -> None:
+    """Materializează evenimentele din fereastra apropiată (o dată pe tip și perioadă)."""
+    sync_calendar(db, org, today)
+    lo, hi = today - timedelta(days=WINDOW_PAST), today + timedelta(days=WINDOW_FUTURE)
+    form_codes = set(db.scalars(select(ReportForm.code).distinct()).all())
+    first_entry_or_created = org.created_at.date() if org.created_at else today
+    since = min(first_entry_or_created, today)
+    rows_by_form: dict[str, list[tuple[ReportingCalendar, ReportForm]]] = {}
+    for row, form in db.execute(
+        select(ReportingCalendar, ReportForm)
+        .join(ReportForm, ReportForm.id == ReportingCalendar.form_id)
+        .where(ReportingCalendar.organization_id == org.id, ReportingCalendar.due_date.between(lo, hi))
+    ):
+        rows_by_form.setdefault(form.code, []).append((row, form))
+
+    def upsert(t: CalendarEventType, period_from: date, period_to: date, due: date, calendar_id=None) -> None:
+        values = dict(
+            organization_id=org.id, type_code=t.code, kind=t.kind, title=t.name, periodicity=t.periodicity,
+            period_from=period_from, period_to=period_to, due_date=due, cumulative=t.cumulative, form_code=t.form_code,
+            link_title=t.link_title, calendar_id=calendar_id,
+        )  # fmt: skip
+        stmt = insert(CalendarEvent).values(**values)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["organization_id", "type_code", "period_from"],
+            set_={k: values[k] for k in ("kind", "title", "period_to", "due_date", "cumulative", "link_title", "calendar_id")},
+        )
+        db.execute(stmt)
+
+    for t in resolve_types(db, org.id):
+        if t.form_code and t.form_code in form_codes:
+            # termenele formularelor reglementate vin din calendarul raportărilor
+            for row, _form in rows_by_form.get(t.form_code, []):
+                upsert(t, row.period_from, row.period_to, row.due_date, row.id)
+            continue
+        if t.periodicity not in ("month", "quarter", "year"):
+            continue
+        for start in _periods(t.periodicity, today, since):
+            end = period_bounds(t.periodicity, start)
+            due = rule_due_date(t, end)
+            if lo <= due <= hi:
+                upsert(t, start, end, due)
+    db.flush()
+
+
+@dataclass
+class EventView:
+    event: CalendarEvent
+    effective: date
+    shifted: bool
+    state: str  # done | overdue | due_soon | upcoming
+
+
+def event_views(db: Session, org_id: uuid.UUID, today: date, date_from: date | None = None, date_to: date | None = None) -> list[EventView]:
+    hmap = holiday_map(db, org_id)
+    stmt = (
+        select(CalendarEvent, TaxReport.status)
+        .outerjoin(ReportingCalendar, ReportingCalendar.id == CalendarEvent.calendar_id)
+        .outerjoin(TaxReport, TaxReport.id == ReportingCalendar.tax_report_id)
+        .where(CalendarEvent.organization_id == org_id)
+        .order_by(CalendarEvent.due_date, CalendarEvent.type_code)
+    )
+    out = []
+    for ev, report_status in db.execute(stmt):
+        eff = effective_due(ev.due_date, hmap)
+        if (date_from and eff < date_from) or (date_to and eff > date_to):
+            continue
+        done = ev.done_at is not None or (ev.calendar_id is not None and getattr(report_status, "value", report_status) == "submitted")
+        state = "done" if done else "overdue" if today > eff else "due_soon" if (eff - today).days <= 7 else "upcoming"
+        out.append(EventView(ev, eff, eff != ev.due_date, state))
+    return out
