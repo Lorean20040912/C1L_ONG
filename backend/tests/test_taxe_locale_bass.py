@@ -136,7 +136,7 @@ def test_document_taxe_locale_inregistrare_si_tl13(client, db):
 
     user = make_user(db, "tlf@exemplu.md")
     org = make_org(db, user, "Org Fee")
-    make_accounts(db, org, "7141", "5346")
+    make_accounts(db, org, "713", "534.6")
     db.commit()
     h = auth_headers(user)
     url = f"/organizations/{org.id}/local-tax/fee-docs"

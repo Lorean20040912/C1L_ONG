@@ -59,7 +59,7 @@ export function Tl13Screen() {
       <div className="form">
         <button type="button" disabled={busy} onClick={() => run(() => downloadFile(`${base}/tl13.xml`, `tl13-${f.year}-S${f.semester}.xml`, {
           method: "POST", body: { ...f, amounts: Object.fromEntries(Object.entries(amounts).filter(([, v]) => v !== "")) } }))}>Descarcă XML</button>
-        <button type="button" disabled={busy || docLines.length === 0} onClick={saveDoc}>Salvează documentul și înregistrează (Dt 7141 — Kt 5346)</button>
+        <button type="button" disabled={busy || docLines.length === 0} onClick={saveDoc}>Salvează documentul și înregistrează (Dt 713.3 — Kt 534.6)</button>
       </div>
     </>
   );

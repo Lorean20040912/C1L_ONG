@@ -78,6 +78,6 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 
 ## Din citirea exportului 1C — nerealizat încă (conturile exacte de confirmat de contabil)
 - Salariu depus: realizat după planul 1C — la depunere Dt 531 / Kt 531.2 „Obligații față de deponenți” (cont creat automat sub 531), iar plata ulterioară se face din 531.2. Cartea deponenților = raportul „Salarii neachitate”.
-- Reținerea contribuțiilor sindicale (УдержаниеПрофсоюзныхВзносов): în 1C e o reținere planificată (procent din salariu); în ONG se contabilizează în 617 analitic — de adăugat ca tip de reținere în stat.
+- Cotizația sindicală: realizată ca în 1C (ПРФВЗ = baza × % / 100, baza fără indemnizații de boală), ca fel de reținere „Cotizație sindicală”; la plată Dt 531 / Kt 544 (în 1C contul se alege pe reținere, fără implicit).
 - Foaie de parcurs (ПутевойЛист), tichete de masă (ТалоныНаПитание), absențe nemotivate / staționări (ПрогулНеявка, ПростойСотрудников), cerere de plată (ПлатежноеТребование): netratate.
-- Taxe locale: contul cheltuielii implicit 7141 și contul taxei 5346 (după 1C) se pot schimba pe rând; de confirmat în planul de conturi al clientului.
+- Taxe locale: ca în planul 1C — Dt 713.3 / Kt 534.6 (dacă subconturile lipsesc, se folosesc 713 / 534); se pot schimba pe rând.

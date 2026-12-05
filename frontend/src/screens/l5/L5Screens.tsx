@@ -237,7 +237,7 @@ export function Garnishments() {
           <label htmlFor="g-i">Emitent (executor)</label><input id="g-i" value={f.issuer} onChange={(e) => setF({ ...f, issuer: e.target.value })} />
           <label htmlFor="g-k">Felul</label>
           <select id="g-k" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
-            <option value="debt">Datorie</option><option value="alimony">Pensie de întreținere</option><option value="fine">Amendă</option>
+            <option value="debt">Datorie</option><option value="alimony">Pensie de întreținere</option><option value="fine">Amendă</option><option value="union">Cotizație sindicală (% din brut)</option>
           </select>
           <label htmlFor="g-m">Reținere</label>
           <select id="g-m" value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}><option value="percent">% din net</option><option value="fixed">Sumă fixă lunară</option></select>

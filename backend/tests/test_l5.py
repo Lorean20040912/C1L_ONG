@@ -272,3 +272,10 @@ def test_borderou_de_calcul_excel_si_pdf(db, ong):
     ws = openpyxl.load_workbook(io.BytesIO(borderou.to_xlsx(d))).active
     assert ws["B10"].value == "Popescu Ion" and ws["C10"].value == "=D10+E10" and ws["B11"].value == "TOTAL:"
     assert borderou.to_pdf(d)[:4] == b"%PDF"
+
+
+def test_cotizatie_sindicala_din_brut_ca_in_1c():
+    g = Garnishment(kind="union", method="percent", value=D("1"), max_percent=D("50"), withheld=D("0"))
+    assert service.garnishment_amount(g, D("8000"), D("10000")) == D("100.00")  # 1% din brut, nu din net
+    g2 = Garnishment(kind="debt", method="percent", value=D("10"), max_percent=D("50"), withheld=D("0"))
+    assert service.garnishment_amount(g2, D("8000"), D("10000")) == D("800.00")

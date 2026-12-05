@@ -145,7 +145,8 @@ def tl13_xml(body: Tl13In, ctx: OrgContext = Depends(get_org_context), db: Sessi
 
 # ---- documentul „Taxe locale” (1C МестныеСборы) ----
 
-FEE_TAX_ACCOUNT = "5346"  # „Alte impozite și taxe” (după 1C: ПрочиеНалогиИСборы)
+FEE_TAX_ACCOUNT = "534.6"  # 1C: ПрочиеНалогиИСборы „Obligații privind alte impozite și taxe”
+FEE_EXPENSE_ACCOUNT = "713.3"  # 1C: cheltuieli privind impozitele și taxele (cu excepția impozitului pe venit)
 
 
 class FeeLineIn(BaseModel):
@@ -154,7 +155,7 @@ class FeeLineIn(BaseModel):
     rate: Decimal = Field(ge=0)
     facilities: Decimal = Field(default=Decimal(0), ge=0)  # facilități — total
     facilities_local: Decimal = Field(default=Decimal(0), ge=0)  # din care acordate de autoritățile locale
-    expense_account: str = "7141"
+    expense_account: str = FEE_EXPENSE_ACCOUNT
     tax_account: str = FEE_TAX_ACCOUNT
 
 
@@ -227,8 +228,17 @@ def post_fee_doc(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), 
 
     ctx.require(POSTING_ROLES)
     d = _fee_get(db, ctx, doc_id)
+    from app.catalogs.models import Account
+
+    codes = {c for c, in db.execute(select(Account.code).where(Account.organization_id == ctx.organization_id, Account.is_group.is_not(True)))}
+
+    def acc(code: str) -> str:  # subcontul 1C (713.3 / 534.6) dacă există în plan, altfel contul sintetic (713 / 534)
+        while code not in codes and "." in code:
+            code = code.rsplit(".", 1)[0]
+        return code
+
     try:
-        specs = [LineSpec(debit=ln["expense_account"], credit=ln["tax_account"], amount=Decimal(ln["to_pay"]),
+        specs = [LineSpec(debit=acc(ln["expense_account"]), credit=acc(ln["tax_account"]), amount=Decimal(ln["to_pay"]),
                           description=f"Taxe locale {d.semester}/{d.year}, rând {ln['code']}") for ln in d.lines if Decimal(ln["to_pay"]) > 0]
         if not specs:
             raise PostingError("Nicio sumă de plată de înregistrat")

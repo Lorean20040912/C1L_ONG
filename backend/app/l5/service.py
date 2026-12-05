@@ -418,11 +418,15 @@ def create_hr_order(
 # ───────────── 9.4.4 popriri ─────────────
 
 
-def garnishment_amount(g: Garnishment, net_available: Decimal) -> Decimal:
-    """Reținerea lunii: % din net sau suma fixă, plafonată la `max_percent` din net și la datoria rămasă."""
+def garnishment_amount(g: Garnishment, net_available: Decimal, gross_base: Decimal | None = None) -> Decimal:
+    """Reținerea lunii: % din net sau suma fixă, plafonată la `max_percent` din net și la datoria rămasă.
+    Cotizația sindicală (kind `union`, 1C „ПРФВЗ”): baza × % / 100, unde baza = brutul fără indemnizațiile de boală."""
     if net_available <= 0:
         return Decimal(0)
-    raw = net_available * g.value / 100 if g.method == "percent" else Decimal(g.value)
+    if g.kind == "union" and g.method == "percent" and gross_base is not None:
+        raw = gross_base * g.value / 100
+    else:
+        raw = net_available * g.value / 100 if g.method == "percent" else Decimal(g.value)
     cap = net_available * g.max_percent / 100
     amount = min(raw, cap)
     if g.total_limit is not None:
@@ -437,8 +441,8 @@ def check_garnishment(db: Session, org: uuid.UUID, g: Garnishment) -> None:
     _person(db, org, g.person_id)
     if g.method not in ("percent", "fixed"):
         raise PostingError("Metoda reținerii: procent sau sumă fixă")
-    if g.kind not in ("alimony", "debt", "fine"):
-        raise PostingError("Felul popririi: pensie de întreținere, datorie sau amendă")
+    if g.kind not in ("alimony", "debt", "fine", "union"):
+        raise PostingError("Felul reținerii: pensie de întreținere, datorie, amendă sau cotizație sindicală")
     if g.value <= 0 or (g.method == "percent" and g.value > 100):
         raise PostingError("Valoarea reținerii nu este validă")
     if not (0 < g.max_percent <= 100):
@@ -514,11 +518,13 @@ def build_sheet(
         raise PostingError("Borderoul de casierie nu are proiect salarial")
     rows = _period_rows(db, org, year, month)
     net_by_person: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    gross_by_person: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
     names: dict[uuid.UUID, str] = {}
     for r in rows:
         if department_id and r.contract.department_id != department_id:
             continue
         net_by_person[r.person.id] += Decimal(r.entry.net or 0)
+        gross_by_person[r.person.id] += Decimal(r.entry.gross or 0) - Decimal(r.entry.sick_benefit or 0)
         names[r.person.id] = r.person.full_name
     allocated = _allocated(db, org, year, month)
     month_start, month_end = date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
@@ -548,7 +554,7 @@ def build_sheet(
         for g in garns.get(pid, []):
             if g.id in done_garn:
                 continue
-            amt = garnishment_amount(g, left - held)
+            amt = garnishment_amount(g, left - held, gross_by_person.get(pid))
             if amt > 0:
                 held += amt
                 g_id = g_id or g.id
