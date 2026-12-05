@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from app.documents.models import Document
 from sqlalchemy import select
 
 from app.bank.models import BankAccount, ExchangeRate
@@ -184,7 +185,10 @@ def test_borderou_casierie_plata_poprire_si_anulare(db, ong):
     # depunere
     assert service.deposit_lines(db, org.id, user.id, sheet.id) == 1
     assert reports.unpaid(db, org.id)[0]["status"] == "deposited"
-    service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 20))
+    dep = db.scalar(select(Document).where(Document.organization_id == org.id, Document.doc_number.like("%-DEP")))
+    assert [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == dep.id))] == [("531", "531.2")]
+    doc2 = service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 20))
+    assert ("531.2", "241") in [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc2.id))]
     assert reports.unpaid(db, org.id) == []
 
 

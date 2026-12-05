@@ -625,7 +625,7 @@ def pay_sheet(
         who = [AnalyticsInput(side="D", subconto_type=SubcontoType.person, ref_id=ln.person_id)]
         label = f"{'Plată salariu' if s.kind == 'cash' else 'Transfer salariu'} {s.month:02d}.{s.year} — {names[ln.person_id]}"
         if ln.amount > 0:
-            inputs.append(LineInput(debit_account_id=d531.id, credit_account_id=k_acc, amount=ln.amount, entry_date=pay_date,
+            inputs.append(LineInput(debit_account_id=(_deposit_account(db, org).id if ln.status == "deposited" else d531.id), credit_account_id=k_acc, amount=ln.amount, entry_date=pay_date,
                                     description=label, analytics=list(who)))
             total += ln.amount
         if ln.garnishment > 0 and not ln.payment_document_id and ln.status == "pending":
@@ -671,18 +671,39 @@ def cancel_payment(db: Session, org: uuid.UUID, user_id, sheet_id: uuid.UUID, do
     return s
 
 
+def _deposit_account(db: Session, org: uuid.UUID) -> Account:
+    """531.2 „Obligații față de deponenți” (după planul de conturi 1C); se creează sub 531 dacă lipsește."""
+    acc = db.scalar(select(Account).where(Account.organization_id == org, Account.code == "531.2"))
+    if acc is None:
+        parent = account_by_code(db, org, "531")
+        acc = Account(organization_id=org, code="531.2", name="Obligații față de deponenți", parent_id=parent.id, account_kind=parent.account_kind)
+        db.add(acc)
+        db.flush()
+    return acc
+
+
 def deposit_lines(db: Session, org: uuid.UUID, user_id, sheet_id: uuid.UUID, line_ids: list[uuid.UUID] | None = None) -> int:
     """9.6.4 Depunere: sumele neridicate în termen se marchează „depuse” (rămân datorie 531, nu se mai așteaptă la casă)."""
     s = get_sheet(db, org, sheet_id, lock=True)
     if s.kind != "cash" or s.status == "draft":
         raise PostingError("Depunerea se face doar pe borderouri de casierie îndreptate spre plată")
     n = 0
+    moved: list[PaySheetLine] = []
     for ln in sheet_lines(db, s.id):
         if ln.status == "pending" and (not line_ids or ln.id in line_ids):
             ln.status = "deposited"
+            moved.append(ln)
             n += 1
     if not n:
         raise PostingError("Nu sunt rânduri nerealizate de depus")
+    # depunerea ca în 1C: Dt 531.1 (salarii) — Kt 531.2 (deponenți), pe suma netă de plată a rândului
+    dep, d531 = _deposit_account(db, org), account_by_code(db, org, "531")
+    day = date.today() if date.today() >= date(s.year, s.month, 1) else date(s.year, s.month, 1)
+    inputs = [LineInput(debit_account_id=d531.id, credit_account_id=dep.id, amount=ln.amount, entry_date=day,
+                        description=f"Depunere salariu {s.month:02d}.{s.year}") for ln in moved if ln.amount > 0]
+    if inputs:
+        doc = new_document(db, org, f"{s.number}-DEP", day, user_id, None, sum((i.amount for i in inputs), Decimal(0)))
+        post_document(db, organization_id=org, document_id=doc.id, lines=inputs, user_id=user_id, rule_refs=["l5.deposit"])
     _refresh_status(db, s)
     _audit(db, org, user_id, "update", "l5_pay_sheets", s.id, {"deposited": n})
     return n
