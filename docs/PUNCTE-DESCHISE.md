@@ -75,3 +75,9 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Restabilirea copiei de rezervă cere aceeași versiune de schemă; utilizatorii inexistenți devin NULL unde coloana permite (L8).
 - Tipărirea documentelor din trezorerie / vânzări se face din browser („Salvare ca PDF”), nu pe server (DEZVOLTARE, `fix7`, `fixa`).
 - Interdicția de modificare se aplică la înregistrare / anulare; editarea antetelor neînregistrate nu o verifică în toate loturile (L8).
+
+## Din citirea exportului 1C — nerealizat încă (conturile exacte de confirmat de contabil)
+- Salariu depus (ДепонированиеЗарплаты / СписаниеДепонированнойЗарплаты / КнигаУчетаДepoнентов): în 1C depunerea e înregistrată prin registrul de decontări cu deponenții; contul de datorii pentru salariul nedepus nu e fixat în exportul citit.
+- Reținerea contribuțiilor sindicale (УдержаниеПрофсоюзныхВзносов): în 1C e o reținere planificată (procent din salariu); în ONG se contabilizează în 617 analitic — de adăugat ca tip de reținere în stat.
+- Foaie de parcurs (ПутевойЛист), tichete de masă (ТалоныНаПитание), absențe nemotivate / staționări (ПрогулНеявка, ПростойСотрудников), cerere de plată (ПлатежноеТребование): netratate.
+- Taxe locale: contul cheltuielii implicit 7141 și contul taxei 5346 (după 1C) se pot schimba pe rând; de confirmat în planul de conturi al clientului.

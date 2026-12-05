@@ -170,6 +170,7 @@ interface LineRow {
   name: string;
   planned_amount: string;
   cofinancing_amount: string;
+  income_kind: string;
   in_use: boolean;
   dirty: boolean;
 }
@@ -190,6 +191,7 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
             name: l.name,
             planned_amount: money(l.planned_amount),
             cofinancing_amount: l.cofinancing_amount ? money(l.cofinancing_amount) : "",
+            income_kind: (l as { income_kind?: string | null }).income_kind ?? "",
             in_use: l.in_use,
             dirty: false,
           })),
@@ -213,6 +215,7 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
         name: r.name.trim(),
         planned_amount: planned,
         cofinancing_amount: r.cofinancing_amount ? parseAmount(r.cofinancing_amount) : null,
+        income_kind: r.income_kind || null,
       };
       if (r.id) await api(`${base}/budget-lines/${r.id}`, { method: "PUT", body });
       else await api(`${base}/grants/${grantId}/budget-lines`, { method: "POST", body });
@@ -244,6 +247,7 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
             <th>Denumire</th>
             <th className="num">Planificat</th>
             <th className="num">din care cofinanțare</th>
+            <th>Forma primirii (5-CON)</th>
             <th style={{ width: 170 }} />
           </tr>
         </thead>
@@ -263,6 +267,15 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
                 <input aria-label={`Cofinanțare linie ${i + 1}`} className="num" value={r.cofinancing_amount} disabled={!editable} onChange={(e) => set(i, { cofinancing_amount: e.target.value })} />
               </td>
               <td>
+                <select aria-label={`Forma primirii linie ${i + 1}`} value={r.income_kind} disabled={!editable} onChange={(e) => set(i, { income_kind: e.target.value })}>
+                  <option value="">Numerar (implicit)</option>
+                  <option value="non_cash">Non-numerar</option>
+                  <option value="fixed_assets">Active pe termen lung</option>
+                  <option value="stocks">Stocuri</option>
+                  <option value="services">Servicii</option>
+                </select>
+              </td>
+              <td>
                 {editable && (
                   <span className="pair">
                     <button className="b" disabled={busy || !r.dirty} onClick={() => save(r)}>
@@ -279,7 +292,7 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
           <tr className="total-row">
             <td colSpan={2}>Total linii</td>
             <td className="num">{money(total)}</td>
-            <td colSpan={2} />
+            <td colSpan={3} />
           </tr>
         </tbody>
       </table>
@@ -287,7 +300,7 @@ function BudgetLines({ grantId, editable }: { grantId: string; editable: boolean
         <div className="bar" style={{ marginTop: 8 }}>
           <button
             className="b"
-            onClick={() => setRows((rs) => [...rs, { id: null, code: "", name: "", planned_amount: "", cofinancing_amount: "", in_use: false, dirty: true }])}
+            onClick={() => setRows((rs) => [...rs, { id: null, code: "", name: "", planned_amount: "", cofinancing_amount: "", income_kind: "", in_use: false, dirty: true }])}
           >
             Adaugă linie
           </button>
