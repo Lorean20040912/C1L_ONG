@@ -279,3 +279,22 @@ def test_cotizatie_sindicala_din_brut_ca_in_1c():
     assert service.garnishment_amount(g, D("8000"), D("10000")) == D("100.00")  # 1% din brut, nu din net
     g2 = Garnishment(kind="debt", method="percent", value=D("10"), max_percent=D("50"), withheld=D("0"))
     assert service.garnishment_amount(g2, D("8000"), D("10000")) == D("800.00")
+
+
+def test_tichete_de_masa_ca_in_1c(db, ong):
+    from app.l5 import meal
+
+    user, *_ = ong
+    org, c, acc, g, bl, bank = staff(db, ong)
+    make_accounts(db, org, "532.2.1")
+    _calc_month(db, org, user)
+    rows = meal.calc(db, org.id, Y, M, D("55"))
+    days = rows[0].days
+    assert rows[0].tickets == days and rows[0].amount == D("55") * days and rows[0].contribution == 0
+    half = meal.calc(db, org.id, Y, M, D("55"), hours_per_day={c.person_id: D(4)})
+    assert half[0].tickets == int(D(days * 4) / 8 + D("0.5"))  # graficul pe ore: ore / 8, rotunjire 1C (0,5 în sus)
+    doc_id = meal.post(db, org.id, user.id, Y, M, rows, "713")
+    got = [(code(db, e.debit_account_id), code(db, e.credit_account_id), e.amount) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc_id))]
+    assert got == [("713", "532.2.1", D("55") * days)]
+    with pytest.raises(PostingError):
+        meal.calc(db, org.id, Y, M, D("0"))

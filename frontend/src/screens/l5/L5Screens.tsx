@@ -475,3 +475,43 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
     </>
   );
 }
+
+/** Tichete de masă (1C „Calculul tichetelor de masă”): număr = zile lucrate, sumă = nominal × număr; Dt cheltuială — Kt 532.2.1. */
+export function MealTickets() {
+  const { orgId, role } = useShell();
+  const base = `/organizations/${orgId}/l5`;
+  const now = new Date();
+  const [f, setF] = useState({ year: now.getFullYear(), month: now.getMonth() + 1, nominal: "", contribution_rate: "0", expense_account: "713" });
+  const [res, setRes] = useState<{ document_id: string | null; total: string; rows: { person_id: string; name: string; days: number; tickets: number; amount: string; contribution: string }[] } | null>(null);
+  const { busy, error, info, run } = useAction();
+  const go = (post: boolean) => run(async () => {
+    const r = await api<NonNullable<typeof res>>(`${base}/meal-tickets`, { method: "POST", body: { ...f, post } });
+    setRes(r);
+    return post ? "Calculul tichetelor a fost înregistrat" : undefined;
+  });
+  return (
+    <>
+      <h1>Tichete de masă</h1>
+      <Messages error={error} info={info} />
+      <div className="form">
+        <label htmlFor="mt-y">Anul</label><input id="mt-y" type="number" value={f.year} onChange={(e) => setF({ ...f, year: Number(e.target.value) })} />
+        <label htmlFor="mt-m">Luna</label><input id="mt-m" type="number" min={1} max={12} value={f.month} onChange={(e) => setF({ ...f, month: Number(e.target.value) })} />
+        <label htmlFor="mt-n">Valoarea nominală (MDL)</label><input id="mt-n" inputMode="decimal" value={f.nominal} onChange={(e) => setF({ ...f, nominal: e.target.value })} />
+        <label htmlFor="mt-r">Cota contribuțiilor, % (de regulă 0)</label><input id="mt-r" inputMode="decimal" value={f.contribution_rate} onChange={(e) => setF({ ...f, contribution_rate: e.target.value })} />
+        <label htmlFor="mt-a">Contul cheltuielii</label><input id="mt-a" value={f.expense_account} onChange={(e) => setF({ ...f, expense_account: e.target.value })} />
+        <button type="button" disabled={busy || !f.nominal} onClick={() => go(false)}>Calculează</button>
+        {can(role, POSTING_ROLES) && <button type="button" disabled={busy || !f.nominal} onClick={() => go(true)}>Înregistrează</button>}
+      </div>
+      {res && (
+        <table>
+          <thead><tr><th>Angajat</th><th>Zile lucrate</th><th>Tichete</th><th>Suma</th><th>Contribuții</th></tr></thead>
+          <tbody>
+            {res.rows.map((r) => <tr key={r.person_id}><td>{r.name}</td><td>{r.days}</td><td>{r.tickets}</td><td>{money(r.amount)}</td><td>{money(r.contribution)}</td></tr>)}
+            <tr><th colSpan={3}>Total</th><th>{money(res.total)}</th><th /></tr>
+          </tbody>
+        </table>
+      )}
+      <p className="footer-note">Cumpărarea și eliberarea tichetelor: „Documente bănești” (cont 246.1; la eliberare Dt 532.2.1).</p>
+    </>
+  );
+}

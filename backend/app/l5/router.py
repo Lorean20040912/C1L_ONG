@@ -546,3 +546,32 @@ def r_cost(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db
 @router.get("/reports/unpaid")
 def r_unpaid(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return reports.unpaid(db, ctx.organization_id)
+
+
+class MealIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+    nominal: Decimal = Field(gt=0)
+    contribution_rate: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    expense_account: str = "713"
+    contribution_account: str = "533"
+    grant_id: uuid.UUID | None = None
+    post: bool = False
+
+
+@router.post("/meal-tickets")
+def meal_tickets(body: MealIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Tichete de masă (1C „Calculul tichetelor de masă”): calcul pe zilele lucrate; cu `post` se înregistrează Dt cheltuială — Kt 532.2.1."""
+    from app.l5 import meal
+
+    def work():
+        rows = meal.calc(db, ctx.organization_id, body.year, body.month, body.nominal, body.contribution_rate)
+        doc_id = None
+        if body.post:
+            ctx.require(POSTING_ROLES)
+            doc_id = meal.post(db, ctx.organization_id, ctx.user.id, body.year, body.month, rows, body.expense_account, body.contribution_account, body.grant_id)
+        return {"document_id": str(doc_id) if doc_id else None,
+                "rows": [{"person_id": str(r.person_id), "name": r.name, "days": r.days, "tickets": r.tickets, "amount": str(r.amount), "contribution": str(r.contribution)} for r in rows],
+                "total": str(sum((r.amount for r in rows), Decimal(0)))}
+
+    return _run(db, work)
