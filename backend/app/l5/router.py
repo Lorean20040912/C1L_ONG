@@ -173,6 +173,7 @@ class AbsenceIn(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     contribution_years: Decimal | None = Field(default=None, ge=0)
     note: str | None = None
+    percent: Decimal | None = Field(default=None, gt=0, le=100)  # staționare: % din salariul tarifar
 
 
 class AbsenceOut(Out):

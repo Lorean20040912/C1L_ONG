@@ -187,13 +187,13 @@ export function Absences() {
   const base = `/organizations/${orgId}`;
   const { contracts } = usePeople(base);
   const [rows, setRows] = useState<{ id: string; kind: string; contract_id: string; start_date: string; end_date: string; calendar_days: number; avg_daily: string | null; amount: string; employer_amount: string; cnas_amount: string }[]>([]);
-  const [f, setF] = useState({ kind: "vacation", contract_id: "", start_date: today(), end_date: today(), amount: "", contribution_years: "" });
+  const [f, setF] = useState({ kind: "vacation", contract_id: "", start_date: today(), end_date: today(), amount: "", contribution_years: "", percent: "50" });
   const [preview, setPreview] = useState<string | null>(null);
   const { busy, error, info, run } = useAction();
   const load = useCallback(async () => setRows(await api(`${base}/l5/absences`)), [base]);
   useEffect(() => { load().catch(() => undefined); }, [load]);
-  const KIND: Record<string, string> = { vacation: "Concediu", sick: "Foaie de boală", material_aid: "Ajutor material", unpaid: "Concediu fără plată" };
-  const body = () => ({ kind: f.kind, contract_id: f.contract_id, start_date: f.start_date, end_date: f.kind === "material_aid" ? f.start_date : f.end_date, amount: f.amount || null, contribution_years: f.contribution_years || null });
+  const KIND: Record<string, string> = { vacation: "Concediu", sick: "Foaie de boală", material_aid: "Ajutor material", unpaid: "Concediu fără plată", absenteeism: "Absență nemotivată", idle: "Staționare (inactivitate)" };
+  const body = () => ({ kind: f.kind, contract_id: f.contract_id, start_date: f.start_date, end_date: f.kind === "material_aid" ? f.start_date : f.end_date, amount: f.amount || null, contribution_years: f.contribution_years || null, percent: f.kind === "idle" ? f.percent || null : null });
   const cn = (id: string) => contracts.find((c) => c.id === id)?.person_name ?? id.slice(0, 8);
   const calc = () => run(async () => {
     const r = await api<{ avg_daily: string | null; amount: string; employer_amount: string; cnas_amount: string }>(`${base}/l5/absences/preview`, { method: "POST", body: body() });
@@ -223,6 +223,8 @@ export function Absences() {
             <input id="ab-a" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></>)}
           {f.kind === "sick" && (<><label htmlFor="ab-y">Stagiu de cotizare (ani)</label>
             <input id="ab-y" value={f.contribution_years} onChange={(e) => setF({ ...f, contribution_years: e.target.value })} /></>)}
+          {f.kind === "idle" && (<><label htmlFor="ab-p">% din salariul tarifar (min. 50)</label>
+            <input id="ab-p" value={f.percent} onChange={(e) => setF({ ...f, percent: e.target.value })} /></>)}
           <button type="button" disabled={busy || !f.contract_id} onClick={calc}>Calculează</button>
           <button type="button" disabled={busy || !f.contract_id} onClick={save}>Înregistrează</button>
         </div>

@@ -26,7 +26,8 @@ from app.posting.engine import AnalyticsInput, LineInput, PostingError, post_doc
 
 CENT = Decimal("0.01")
 PARAM_SCOPES = ("income_type", "person", "department", "organization")  # prioritatea 1C: tip → angajat → subdiviziune → organizație
-ABSENCE_KINDS = ("sick", "vacation", "unpaid", "material_aid", "compensation")
+ABSENCE_KINDS = ("sick", "vacation", "unpaid", "material_aid", "compensation", "absenteeism", "idle")
+IDLE_PERCENT = Decimal(50)  # Codul muncii art. 80: staționarea nu din vina salariatului — cel puțin 50% din salariul de bază
 SICK_EMPLOYER_DAYS = 3  # primele 3 zile calendaristice de boală le plătește angajatorul, restul CNAS
 
 
@@ -196,10 +197,10 @@ def sick_percent(years: Decimal) -> Decimal:
 def create_absence(
     db: Session, org: uuid.UUID, user_id, *, kind: str, contract_id: uuid.UUID, start: date, end: date,
     number: str | None = None, amount: Decimal | None = None, contribution_years: Decimal | None = None,
-    note: str | None = None,
+    note: str | None = None, percent: Decimal | None = None,
 ) -> Absence:
     if kind not in ABSENCE_KINDS:
-        raise PostingError("Tipul: boală, concediu, fără plată, ajutor material sau compensație")
+        raise PostingError("Tipul: boală, concediu, fără plată, ajutor material, compensație, absență nemotivată sau staționare")
     if end < start:
         raise PostingError("Data de sfârșit este înainte de început")
     contract = _contract(db, org, contract_id)
@@ -211,7 +212,7 @@ def create_absence(
     if kind != "material_aid" and kind != "compensation":
         overlap = db.scalar(
             select(Absence.id).where(
-                Absence.contract_id == contract_id, Absence.kind.in_(("sick", "vacation", "unpaid")),
+                Absence.contract_id == contract_id, Absence.kind.in_(("sick", "vacation", "unpaid", "absenteeism", "idle")),
                 Absence.start_date <= end, Absence.end_date >= start,
             )
         )
@@ -227,7 +228,25 @@ def create_absence(
             raise PostingError("Indicați suma ajutorului material")
         ab.amount = ab.employer_amount = money(amount)
         months.append(AbsenceMonth(contract_id=contract_id, year=start.year, month=start.month, working_days=0, extra_gross=ab.amount))
-    elif kind == "unpaid":
+    elif kind == "idle":
+        # 1C „Plata orelor de inactivitate din salariul tarifar”: salariul pe zi lucrătoare × zile × %
+        from app.l5.payhooks import monthly_base
+
+        pct = Decimal(percent if percent is not None else IDLE_PERCENT)
+        if not (0 < pct <= 100):
+            raise PostingError("Procentul plății staționării: între 0 și 100")
+        ab.percent, total = pct, Decimal(0)
+        for y, m in month_range(start, end):
+            a, b = max(start, date(y, m, 1)), min(end, date(y, m, calendar.monthrange(y, m)[1]))
+            month_end = date(y, m, calendar.monthrange(y, m)[1])
+            base, _fx = monthly_base(db, org, contract, month_end)
+            norm = working_days_between(date(y, m, 1), month_end)
+            wd = working_days_between(a, b)
+            pay = money(Decimal(base) / norm * wd * pct / 100) if norm else Decimal(0)
+            total += pay
+            months.append(AbsenceMonth(contract_id=contract_id, year=y, month=m, working_days=wd, extra_gross=pay))
+        ab.amount = ab.employer_amount = total
+    elif kind in ("unpaid", "absenteeism"):
         for y, m in month_range(start, end):
             a, b = max(start, date(y, m, 1)), min(end, date(y, m, calendar.monthrange(y, m)[1]))
             months.append(AbsenceMonth(contract_id=contract_id, year=y, month=m, working_days=working_days_between(a, b)))

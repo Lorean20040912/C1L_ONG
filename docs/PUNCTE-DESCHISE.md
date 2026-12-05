@@ -80,5 +80,6 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Salariu depus: realizat după planul 1C — la depunere Dt 531 / Kt 531.2 „Obligații față de deponenți” (cont creat automat sub 531), iar plata ulterioară se face din 531.2. Cartea deponenților = raportul „Salarii neachitate”.
 - Cotizația sindicală: realizată ca în 1C (ПРФВЗ = baza × % / 100, baza fără indemnizații de boală), ca fel de reținere „Cotizație sindicală”; la plată Dt 531 / Kt 544 (în 1C contul se alege pe reținere, fără implicit).
 - Tichete de masă: realizat ca în 1C (zile lucrate / ore÷8, Dt cheltuială — Kt 532.2.1; cumpărare/eliberare prin Documente bănești 246.1). Salariu net→brut: realizat (formula 1C, verificată cu calculul direct). Foaia de parcurs există în Depozit.
-- Încă netratate: absențe nemotivate / staționări (ПрогулНеявка, ПростойСотрудников), cerere de plată (ПлатежноеТребование — nu se folosește în MD), IU17 / TAXI18 (nu privesc ONG).
+- Absență nemotivată (fără plată) și staționare (% din salariul tarifar, implicit 50% — Codul muncii art. 80): realizate ca în 1C. Rapoarte noi: concedii rămase (28 zile/an, pe ani de muncă), angajați/concediați, registrul indemnizațiilor medicale.
+- Încă netratate: cerere de plată (ПлатежноеТребование — nu se folosește în MD), IU17 / TAXI18 (nu privesc ONG).
 - Taxe locale: ca în planul 1C — Dt 713.3 / Kt 534.6 (dacă subconturile lipsesc, se folosesc 713 / 534); se pot schimba pe rând.

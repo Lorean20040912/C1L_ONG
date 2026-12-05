@@ -309,3 +309,15 @@ def test_concedii_ramase_si_registre_personal(db, ong):
     assert reports.leave_balance(db, org.id, 2027, 1)["rows"][0]["earned"] == "28.00"  # anul de muncă încheiat la 01.01.2027
     assert reports.hired_dismissed(db, org.id, 2026, 11)["rows"] == []
     assert reports.sick_register(db, org.id, 2026, 11)["totals"] == {}
+
+
+def test_stationare_si_absenta_nemotivata_ca_in_1c(db, ong):
+    org, c, *_ = staff(db, ong)
+    idle = service.create_absence(db, org.id, None, kind="idle", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    assert idle.percent == D(50) and idle.amount == D("1190.48")  # 10 000 / 21 × 5 × 50%
+    ab = service.create_absence(db, org.id, None, kind="absenteeism", contract_id=c.id, start=date(2026, 11, 16), end=date(2026, 11, 16))
+    assert ab.amount == 0
+    r = calc_of(db, c)
+    assert r.gross == service.money(D(10000) * 15 / 21) + D("1190.48")  # 21 − 5 − 1 zile lucrate + plata staționării
+    with pytest.raises(PostingError, match="suprapune"):
+        service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 13), end=date(2026, 11, 13))
