@@ -8,7 +8,8 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Integer
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -39,4 +40,26 @@ class LocalTaxObject(Base):
     exemption_note: Mapped[str | None] = mapped_column(String)
     note: Mapped[str | None] = mapped_column(String)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class LocalFeeDoc(Base):
+    """Document „Taxe locale” (1C МестныеСборы): calculul taxelor pe semestru; alimentează declarația TL13."""
+
+    __tablename__ = "local_fee_docs"
+    __table_args__ = (
+        Index("ix_local_fee_docs_org", "organization_id", "year", "semester"),
+        CheckConstraint("semester IN (1,2)", name="ck_local_fee_docs_semester"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    year: Mapped[int] = mapped_column(Integer)
+    semester: Mapped[int] = mapped_column(Integer)
+    doc_date: Mapped[date] = mapped_column(Date)
+    lines: Mapped[list] = mapped_column(JSONB)  # code, qty, rate, facilities, facilities_local, expense_account, tax_account
+    total: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    posted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

@@ -129,3 +129,28 @@ def test_tl13_xml_identic_cu_exemplul_oficial():
                     fisc_title="000, INSPECTORAT EXEMPLU", year=2026, semester=1, amounts={"12228": "233.30", "12230": "2400"},
                     director="Director Exemplu", accountant="Contabil Exemplu", caem="4711")
     assert got == ref
+
+
+def test_document_taxe_locale_inregistrare_si_tl13(client, db):
+    from tests.conftest import make_accounts
+
+    user = make_user(db, "tlf@exemplu.md")
+    org = make_org(db, user, "Org Fee")
+    make_accounts(db, org, "7141", "5346")
+    db.commit()
+    h = auth_headers(user)
+    url = f"/organizations/{org.id}/local-tax/fee-docs"
+    body = {"year": 2026, "semester": 1, "lines": [{"code": "12228", "qty": "100", "rate": "2.5", "facilities": "16.70", "facilities_local": "10"}]}
+    r = client.post(url, json=body, headers=h)
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["lines"][0]["calculated"] == "250.00" and d["lines"][0]["to_pay"] == "233.30" and d["total"] == "233.30"
+    assert client.post(url, json={**body, "lines": [{"code": "99999", "qty": "1", "rate": "1"}]}, headers=h).status_code == 422
+    assert client.post(url, json={**body, "lines": [{"code": "12228", "qty": "1", "rate": "1", "facilities": "5"}]}, headers=h).status_code == 422
+    p = client.post(f"{url}/{d['id']}/post", headers=h)
+    assert p.status_code == 200 and p.json()["posted"], p.text
+    assert client.delete(f"{url}/{d['id']}", headers=h).status_code == 409
+    xml = client.post(f"/organizations/{org.id}/local-tax/tl13.xml", json={"year": 2026, "semester": 1}, headers=h).text
+    assert "233.30" in xml
+    assert client.post(f"{url}/{d['id']}/unpost", headers=h).json()["posted"] is False
+    assert client.delete(f"{url}/{d['id']}", headers=h).status_code == 204
