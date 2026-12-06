@@ -1,7 +1,7 @@
 """Lotul L5 „Salariu și cadre”: parametri de contabilizare, cadre, absențe, popriri, borderouri, valută, rapoarte."""
 
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from app.documents.models import Document
@@ -383,3 +383,36 @@ def test_controlul_scutirilor(db, ong):
     r = reports.exemptions_control(db, org.id, Y, M)
     e = db.scalar(select(PayrollEntry))
     assert r["rows"][-1]["month"] == f"{M:02d}.{Y}" and D(r["rows"][-1]["income_tax"]) == e.income_tax
+
+
+def test_m1_raport_trimestrial(db, ong):
+    from app.l5 import m1
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    _calc_month(db, org, user)
+    r = {x["row"]: x["value"] for x in m1.build(db, org.id, Y, (M - 1) // 3 + 1)["rows"]}
+    e = db.scalar(select(PayrollEntry))
+    assert r["10"] == "1" and r["20"] == "0"
+    assert D(r["70"]) == (e.gross / 1000).quantize(D("0.1"))
+    r30 = D(r["30"])
+    assert r30 > 0 and D(r["120"]) == (((D(r["70"]) - D(r["73"])) / r30) / 3 * 1000).quantize(D("0.1"), ROUND_HALF_UP)
+
+
+def test_acorduri_date_personale(client, db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    db.commit()
+    h, base = auth_headers(user), f"/organizations/{org.id}/l5"
+    pid = str(c.person_id)
+    bad = client.post(f"{base}/pd-consents", json={"person_id": pid, "received_date": "2026-05-01", "valid_until": "2026-04-01"}, headers=h)
+    assert bad.status_code == 422
+    a = client.post(f"{base}/pd-consents", json={"person_id": pid, "number": "1", "received_date": "2026-01-10", "valid_until": "2026-12-31"}, headers=h).json()
+    act = client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-06-01"}, headers=h).json()["rows"]
+    assert len(act) == 1 and act[0]["valid_until"] == "2026-12-31"
+    exp = client.get(f"{base}/reports/pd-consents/expiring", params={"start": "2026-12-01", "end": "2026-12-31"}, headers=h).json()["rows"]
+    assert len(exp) == 1
+    assert client.post(f"{base}/pd-consents/{a['id']}/revoke", json={"revoked_date": "2026-07-01"}, headers=h).status_code == 200
+    assert client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-08-01"}, headers=h).json()["rows"] == []
+    assert client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-06-01"}, headers=h).json()["rows"] != []
+    assert client.delete(f"{base}/pd-consents/{a['id']}", headers=h).status_code == 204

@@ -88,6 +88,8 @@ export type TabKind =
   | "l5-rep-hired"
   | "l5-rep-sick"
   | "l5-m3"
+  | "l5-m1"
+  | "l5-pd"
   | "l5-rep-exempt"
   | "l6-operations"
   | "l6-vat"
@@ -301,6 +303,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Concedii rămase": "l5-rep-leave",
   "Angajați și concediați": "l5-rep-hired",
   "Registrul indemnizațiilor medicale": "l5-rep-sick",
+  "Acorduri date personale": "l5-pd",
+  "M1 — raport trimestrial salariu": "l5-m1",
   "M3 — raport statistic salariu": "l5-m3",
   "Controlul utilizării scutirilor": "l5-rep-exempt",
   "Operațiuni manuale și șabloane": "l6-operations",

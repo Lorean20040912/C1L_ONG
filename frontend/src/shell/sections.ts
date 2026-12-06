@@ -93,7 +93,7 @@ export const SECTIONS: Section[] = [
       ],
       Rapoarte: [
         "Stat de plată", "Stat de plată detaliat", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",
-        "Salarii neachitate", "Concedii rămase", "Angajați și concediați", "Registrul indemnizațiilor medicale", "M3 — raport statistic salariu", "Controlul utilizării scutirilor", "IPC21",
+        "Salarii neachitate", "Concedii rămase", "Angajați și concediați", "Registrul indemnizațiilor medicale", "Acorduri date personale", "M1 — raport trimestrial salariu", "M3 — raport statistic salariu", "Controlul utilizării scutirilor", "IPC21",
       ],
       Cataloage: ["Persoane fizice", "Tipuri de calcul", "Parametrii de contabilizare a salariului", "Proiect salarial și conturi personale"],
     },

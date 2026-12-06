@@ -84,4 +84,6 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Încă netratate: cerere de plată (ПлатежноеТребование — nu se folosește în MD), IU17 / TAXI18 (nu privesc ONG).
 - Taxe locale: ca în planul 1C — Dt 713.3 / Kt 534.6 (dacă subconturile lipsesc, se folosesc 713 / 534); se pot schimba pe rând.
 
+- Raportul M1 (trimestrial): rândurile 10–120 după 1C; rândurile pentru medici (31, 74) și în natură (72) sunt 0, aplicația nu ține aceste categorii.
+- Controlul utilizării scutirilor și acordurile la prelucrarea datelor personale (cu retragere, rapoarte valabile / care expiră) — realizate ca în 1C.
 - Rezerva de concedii: realizată ca în 1C (РезервОтпусков) — metoda obligațiilor (media zilnică × zile rămase + CNAS, ajustare la soldul 538.1.1/538.1.2) și metoda normativă (fond salarii × %). Plata concediului rămâne pe cheltuieli; rezerva se reajustează lunar (în 1C plata se trece direct pe 538 — de decis dacă se dorește la fel).

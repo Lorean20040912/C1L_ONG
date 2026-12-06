@@ -13,8 +13,9 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.l5 import borderou, reports, service
 from app.l5.models import (
-    Absence, AccountingParam, Garnishment, HrOrder, PaySheet, PersonAccount, SalaryProject,
+    Absence, AccountingParam, Garnishment, HrOrder, PaySheet, PdConsent, PersonAccount, SalaryProject,
 )
+from app.payroll.models import Person
 from app.posting.engine import PostingError
 from app.posting.router import http_error
 
@@ -421,7 +422,6 @@ class SheetOut(Out):
 
 
 def _sheet_out(db: Session, s: PaySheet, with_lines: bool = True) -> SheetOut:
-    from app.payroll.models import Person
 
     out = SheetOut.model_validate(s)
     if with_lines:
@@ -629,6 +629,15 @@ def vacation_reserve(body: ReserveIn, ctx: OrgContext = Depends(get_org_context)
     return _run(db, work)
 
 
+@router.get("/reports/m1/{year}/{quarter}")
+def r_m1(year: int, quarter: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    from app.l5 import m1
+
+    if quarter not in (1, 2, 3, 4):
+        raise HTTPException(422, "Trimestrul trebuie să fie 1–4")
+    return m1.build(db, ctx.organization_id, year, quarter)
+
+
 @router.get("/reports/m3/{year}")
 def r_m3(year: int, training: Decimal = Decimal(0), other_costs: Decimal = Decimal(0), ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     """Raportul statistic M3 „Salariu” (BNS): capitolele I, II și V din calculul salariilor și absențe."""
@@ -651,3 +660,102 @@ def r_certificate(person_id: uuid.UUID, start: date, end: date, fmt: str = "json
     if fmt == "pdf":
         return Response(certificate.to_pdf(d), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="certificat-salariu.pdf"'})
     return d
+
+
+# ---------------- acorduri la prelucrarea datelor personale (1C СогласиеНаОбработкуПерсональныхДанных) ----------------
+class ConsentIn(BaseModel):
+    person_id: uuid.UUID
+    number: str | None = None
+    received_date: date
+    valid_until: date | None = None
+    responsible: str | None = None
+    comment: str | None = None
+
+
+class ConsentOut(ConsentIn, Out):
+    id: uuid.UUID
+    revoked_date: date | None = None
+
+
+class RevokeIn(BaseModel):
+    revoked_date: date
+
+
+def _consent(db: Session, org: uuid.UUID, row_id: uuid.UUID) -> PdConsent:
+    c = db.scalar(select(PdConsent).where(PdConsent.id == row_id, PdConsent.organization_id == org))
+    if c is None:
+        raise LookupError("Acordul nu a fost găsit")
+    return c
+
+
+def _check_consent(db: Session, org: uuid.UUID, body: ConsentIn) -> None:
+    if body.valid_until and body.valid_until < body.received_date:
+        raise HTTPException(422, "Termenul de valabilitate a acordului contravine cu data primirii.")
+    if db.scalar(select(Person.id).where(Person.id == body.person_id, Person.organization_id == org)) is None:
+        raise HTTPException(422, "Persoana nu aparține organizației")
+
+
+@router.get("/pd-consents", response_model=list[ConsentOut])
+def list_consents(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return list(db.scalars(select(PdConsent).where(PdConsent.organization_id == ctx.organization_id).order_by(PdConsent.received_date.desc())))
+
+
+@router.post("/pd-consents", response_model=ConsentOut, status_code=201)
+def create_consent(body: ConsentIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    ctx.require(POSTING_ROLES)
+    _check_consent(db, ctx.organization_id, body)
+
+    def work():
+        c = PdConsent(organization_id=ctx.organization_id, created_by=ctx.user.id, **body.model_dump())
+        db.add(c)
+        db.flush()
+        return c
+
+    return _run(db, work)
+
+
+@router.put("/pd-consents/{row_id}", response_model=ConsentOut)
+def update_consent(row_id: uuid.UUID, body: ConsentIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    ctx.require(POSTING_ROLES)
+    _check_consent(db, ctx.organization_id, body)
+
+    def work():
+        c = _consent(db, ctx.organization_id, row_id)
+        for k, v in body.model_dump().items():
+            setattr(c, k, v)
+        db.flush()
+        return c
+
+    return _run(db, work)
+
+
+@router.post("/pd-consents/{row_id}/revoke", response_model=ConsentOut)
+def revoke_consent(row_id: uuid.UUID, body: RevokeIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Retragerea acordului (1C ОтзывСогласияНаОбработкуПерсональныхДанных)."""
+    ctx.require(POSTING_ROLES)
+
+    def work():
+        c = _consent(db, ctx.organization_id, row_id)
+        if body.revoked_date < c.received_date:
+            raise HTTPException(422, "Data retragerii este anterioară datei primirii acordului")
+        c.revoked_date = body.revoked_date
+        db.flush()
+        return c
+
+    return _run(db, work)
+
+
+@router.delete("/pd-consents/{row_id}", status_code=204)
+def delete_consent(row_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    ctx.require(POSTING_ROLES)
+    _run(db, lambda: db.delete(_consent(db, ctx.organization_id, row_id)))
+
+
+@router.get("/reports/pd-consents/active")
+def r_consents_active(on: date, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.consents_active(db, ctx.organization_id, on)
+
+
+@router.get("/reports/pd-consents/expiring")
+def r_consents_expiring(start: date, end: date, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.consents_expiring(db, ctx.organization_id, start, end)

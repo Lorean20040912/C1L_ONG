@@ -593,6 +593,90 @@ export function M3Report() {
   );
 }
 
+/** Acorduri la prelucrarea datelor personale (1C СогласиеНаОбработкуПерсональныхДанных, retragerea, rapoarte valabile / care expiră). */
+export function PdConsents() {
+  const { orgId, role } = useShell();
+  const base = `/organizations/${orgId}`;
+  const { people } = usePeople(base);
+  type Row = { id: string; person_id: string; number: string | null; received_date: string; valid_until: string | null; responsible: string | null; revoked_date: string | null };
+  type Rep = { person_name: string; number: string; received_date: string; valid_until: string; responsible: string };
+  const [rows, setRows] = useState<Row[]>([]);
+  const [f, setF] = useState({ person_id: "", number: "", received_date: today(), valid_until: "", responsible: "" });
+  const [q, setQ] = useState({ on: today(), start: today(), end: today() });
+  const [rep, setRep] = useState<{ title: string; rows: Rep[] } | null>(null);
+  const { busy, error, info, run } = useAction();
+  const load = useCallback(async () => setRows(await api(`${base}/l5/pd-consents`)), [base]);
+  useEffect(() => { load().catch(() => undefined); }, [load]);
+  const nm = (id: string) => people.find((p) => p.id === id)?.full_name ?? id.slice(0, 8);
+  const save = () => run(async () => {
+    await api(`${base}/l5/pd-consents`, { method: "POST", body: { ...f, number: f.number || null, valid_until: f.valid_until || null, responsible: f.responsible || null } });
+    await load();
+    return "Acordul a fost înregistrat";
+  });
+  const revoke = (id: string) => run(async () => {
+    await api(`${base}/l5/pd-consents/${id}/revoke`, { method: "POST", body: { revoked_date: today() } });
+    await load();
+    return "Acordul a fost retras";
+  });
+  const report = (title: string, path: string) => run(async () => setRep({ title, rows: (await api<{ rows: Rep[] }>(`${base}/l5/reports/pd-consents/${path}`)).rows }));
+  return (
+    <>
+      <h1>Acorduri la prelucrarea datelor personale</h1>
+      <Messages error={error} info={info} />
+      {can(role, POSTING_ROLES) && (
+        <div className="form">
+          <label htmlFor="pd-p">Subiectul</label>{PERSON_SELECT("pd-p", f.person_id, (v) => setF({ ...f, person_id: v }), people)}
+          <label htmlFor="pd-n">Nr.</label><input id="pd-n" value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} />
+          <label htmlFor="pd-d">Data primirii</label><input id="pd-d" type="date" value={f.received_date} onChange={(e) => setF({ ...f, received_date: e.target.value })} />
+          <label htmlFor="pd-v">Termenul de valabilitate (gol = nelimitat)</label><input id="pd-v" type="date" value={f.valid_until} onChange={(e) => setF({ ...f, valid_until: e.target.value })} />
+          <label htmlFor="pd-r">Responsabil de prelucrare</label><input id="pd-r" value={f.responsible} onChange={(e) => setF({ ...f, responsible: e.target.value })} />
+          <button type="button" disabled={busy || !f.person_id} onClick={save}>Înregistrează</button>
+        </div>
+      )}
+      <table>
+        <thead><tr><th>Subiect</th><th>Nr.</th><th>Primit</th><th>Valabil până</th><th>Responsabil</th><th>Retras</th><th /></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.id}><td>{nm(r.person_id)}</td><td>{r.number}</td><td>{day(r.received_date)}</td><td>{r.valid_until ? day(r.valid_until) : "nelimitat"}</td><td>{r.responsible}</td>
+            <td>{r.revoked_date ? day(r.revoked_date) : ""}</td>
+            <td>{!r.revoked_date && can(role, POSTING_ROLES) && <button type="button" disabled={busy} onClick={() => revoke(r.id)}>Retrage</button>}</td></tr>
+        ))}</tbody>
+      </table>
+      <h2>Rapoarte</h2>
+      <div className="form">
+        <label htmlFor="pd-on">Valabile la data</label><input id="pd-on" type="date" value={q.on} onChange={(e) => setQ({ ...q, on: e.target.value })} />
+        <button type="button" disabled={busy} onClick={() => report("Acorduri valabile", `active?on=${q.on}`)}>Acorduri valabile</button>
+        <label htmlFor="pd-s">Expiră de la</label><input id="pd-s" type="date" value={q.start} onChange={(e) => setQ({ ...q, start: e.target.value })} />
+        <label htmlFor="pd-e">până la</label><input id="pd-e" type="date" value={q.end} onChange={(e) => setQ({ ...q, end: e.target.value })} />
+        <button type="button" disabled={busy} onClick={() => report("Acorduri care expiră", `expiring?start=${q.start}&end=${q.end}`)}>Acorduri care expiră</button>
+      </div>
+      {rep && <><h2>{rep.title}</h2><table><thead><tr><th>Subiect</th><th>Nr.</th><th>Primit</th><th>Valabil până</th><th>Responsabil</th></tr></thead>
+        <tbody>{rep.rows.map((r, i) => <tr key={i}><td>{r.person_name}</td><td>{r.number}</td><td>{day(r.received_date)}</td><td>{r.valid_until === "nelimitat" ? r.valid_until : day(r.valid_until)}</td><td>{r.responsible}</td></tr>)}</tbody></table></>}
+    </>
+  );
+}
+
+/** Raportul statistic trimestrial M1 (1C „Заработная плата М1”). */
+export function M1Report() {
+  const { orgId } = useShell();
+  const now = new Date();
+  const [p, setP] = useState({ year: now.getFullYear(), quarter: Math.floor(now.getMonth() / 3) + 1 });
+  const [rows, setRows] = useState<{ row: string; name: string; value: string }[] | null>(null);
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <h1>M1 — câștigul salarial și numărul salariaților</h1>
+      <Messages error={error} info={null} />
+      <div className="form">
+        <label htmlFor="m1-y">Anul</label><input id="m1-y" type="number" value={p.year} onChange={(e) => setP({ ...p, year: Number(e.target.value) })} />
+        <label htmlFor="m1-q">Trimestrul</label>
+        <select id="m1-q" value={p.quarter} onChange={(e) => setP({ ...p, quarter: Number(e.target.value) })}>{[1, 2, 3, 4].map((q) => <option key={q} value={q}>{q}</option>)}</select>
+        <button type="button" disabled={busy} onClick={() => run(async () => setRows((await api<{ rows: { row: string; name: string; value: string }[] }>(`/organizations/${orgId}/l5/reports/m1/${p.year}/${p.quarter}`)).rows))}>Generează</button>
+      </div>
+      {rows && <table><thead><tr><th>Rând</th><th>Indicator</th><th className="num">Valoare</th></tr></thead><tbody>{rows.map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.name}</td><td className="num">{r.value}</td></tr>)}</tbody></table>}
+    </>
+  );
+}
+
 /** Certificat privind salariul (1C „Справка по зарплате”), PDF. */
 function SalaryCertificate({ base, people }: { base: string; people: { id: string; full_name: string }[] }) {
   const y = new Date().getFullYear();

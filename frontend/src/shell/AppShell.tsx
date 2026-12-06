@@ -44,7 +44,7 @@ import { ReportViewer } from "../screens/l7/ReportViewer";
 import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
-import { Absences, Garnishments, HrOrders, M3Report, MealTickets, VacationReserve, PaySheets, SalaryParams, SalaryProjects, SalaryReports } from "../screens/l5/L5Screens";
+import { Absences, Garnishments, HrOrders, M1Report, M3Report, MealTickets, VacationReserve, PaySheets, PdConsents, SalaryParams, SalaryProjects, SalaryReports } from "../screens/l5/L5Screens";
 import { ManualOperations, VatAccounting, WriteoffItems, YearClose } from "../screens/l6/L6Screens";
 import { MonthCloseScreen } from "../screens/MonthCloseScreen";
 import { PaymentForm } from "../screens/PaymentForm";
@@ -539,6 +539,10 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <SalaryReports report="sick-register" />;
     case "l5-rep-exempt":
       return <SalaryReports report="exemptions" />;
+    case "l5-pd":
+      return <PdConsents />;
+    case "l5-m1":
+      return <M1Report />;
     case "l5-m3":
       return <M3Report />;
     case "l6-operations":

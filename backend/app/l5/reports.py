@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.catalogs.models import Department
 from app.grants.models import BudgetLine, Grant
-from app.l5.models import PaySheet, PaySheetLine
+from app.l5.models import PaySheet, PaySheetLine, PdConsent
 from app.payroll.models import Contract, PayrollEntry, PayrollPeriod, Person
 from app.payroll.service import period_entries
 
@@ -255,3 +255,32 @@ def exemptions_control(db: Session, org: uuid.UUID, year: int, month: int) -> di
                      "taxable": str(Decimal(e.taxable_income or 0)), "income_tax": str(Decimal(e.income_tax or 0)), "warnings": warn})
         tot["income_tax"] += Decimal(e.income_tax or 0)
     return {"rows": rows, "totals": {k: str(v) for k, v in tot.items()}}
+
+
+def _consent_rows(db: Session, org: uuid.UUID, on) -> list:
+    """Ultimul acord al fiecărui subiect primit până la data dată (ca „срез последних” din 1C)."""
+    rows = db.execute(select(PdConsent, Person.full_name).join(Person, Person.id == PdConsent.person_id)
+                      .where(PdConsent.organization_id == org, PdConsent.received_date <= on)
+                      .order_by(PdConsent.person_id, PdConsent.received_date.desc())).all()
+    last = {}
+    for c, name in rows:
+        last.setdefault(c.person_id, (c, name))
+    return sorted(last.values(), key=lambda x: x[1])
+
+
+def _consent_dict(c, name) -> dict:
+    return {"person_name": name, "number": c.number or "", "received_date": c.received_date.isoformat(),
+            "valid_until": c.valid_until.isoformat() if c.valid_until else "nelimitat", "responsible": c.responsible or ""}
+
+
+def consents_active(db: Session, org: uuid.UUID, on) -> dict:
+    """Acorduri valabile la dată (1C „Согласия на обработку ПДн действующие”): nerevocate, fără termen sau cu termen ≥ data."""
+    rows = [_consent_dict(c, n) for c, n in _consent_rows(db, org, on)
+            if not (c.revoked_date and c.revoked_date <= on) and (c.valid_until is None or c.valid_until >= on)]
+    return {"rows": rows, "totals": {}}
+
+
+def consents_expiring(db: Session, org: uuid.UUID, start, end) -> dict:
+    """Acorduri care expiră în perioadă (1C „... истекающие”): termenul ultimului acord este între început și sfârșit."""
+    rows = [_consent_dict(c, n) for c, n in _consent_rows(db, org, end) if c.valid_until and start <= c.valid_until <= end]
+    return {"rows": rows, "totals": {}}

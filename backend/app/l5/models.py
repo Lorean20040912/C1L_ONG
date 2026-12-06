@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -192,3 +192,22 @@ class PaySheetLine(Base):
     iban: Mapped[str | None] = mapped_column(String)
     paid_date: Mapped[date | None] = mapped_column(Date)
     payment_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+
+
+class PdConsent(Base):
+    """Acordul subiectului la prelucrarea datelor personale (1C СогласиеНаОбработкуПерсональныхДанных) și retragerea lui
+    (ОтзывСогласия...). Fără termen de valabilitate — acord pe termen nelimitat."""
+
+    __tablename__ = "l5_pd_consents"
+    __table_args__ = (Index("ix_l5_pd_consents_org", "organization_id", "person_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(_ORG))
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("persons.id"))
+    number: Mapped[str | None] = mapped_column(String)
+    received_date: Mapped[date] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    responsible: Mapped[str | None] = mapped_column(String)
+    revoked_date: Mapped[date | None] = mapped_column(Date)
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
