@@ -291,3 +291,58 @@ def received_invoices(
         vat=sum((r.vat for r in rows), Decimal(0)), paid=sum((r.paid for r in rows), Decimal(0)),
         remaining=sum((r.remaining for r in rows), Decimal(0)),
         by_rate=[VatRateTotal(vat_rate=r, base=v[0], vat=v[1]) for r, v in sorted(by_rate.items())])
+
+
+def _period_ends(a: date, b: date, step: str) -> list[date]:
+    months = {"month": 1, "quarter": 3, "half": 6, "year": 12}[step]
+    out, m = [], ((a.month - 1) // months) * months  # începutul perioadei, ca БухгалтерскиеОтчетыКлиентСервер.НачалоПериода
+    y = a.year
+    while True:
+        m += months
+        ey, em = y + (m - 1) // 12, (m - 1) % 12 + 1
+        end = date(ey + (em == 12), em % 12 + 1, 1) - timedelta(days=1)
+        out.append(min(end, b) if end >= b else end)
+        if end >= b:
+            return out
+
+
+@router.get("/debt-dynamics")
+def debt_dynamics(
+    date_from: date,
+    date_to: date,
+    kind: str = "customers",
+    step: str = "month",
+    ctx: OrgContext = Depends(get_org_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Dinamica datoriilor cumpărătorilor / către furnizori (1C ДинамикаЗадолженностиПокупателей / ...Поставщикам):
+    soldul desfășurat (pe contrapartidă și cont) la sfârșitul fiecărei perioade — debitor pentru cumpărători,
+    creditor pentru furnizori — pe toate conturile ținute pe contrapartide."""
+    if date_from > date_to or kind not in ("customers", "suppliers") or step not in ("month", "quarter", "half", "year"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Parametri nevalizi")
+    org = ctx.organization_id
+    moves: dict = defaultdict(list)  # (cp, cont) -> [(data, +debit / -credit)]
+    for column, side, sign in ((EntryLine.debit_account_id, "D", 1), (EntryLine.credit_account_id, "K", -1)):
+        for d, amount, cp, acc in db.execute(
+            select(EntryLine.entry_date, EntryLine.amount, EntryLineAnalytics.ref_id, column)
+            .join(EntryLineAnalytics, (EntryLineAnalytics.entry_line_id == EntryLine.id) & (EntryLineAnalytics.entry_date == EntryLine.entry_date)
+                  & (EntryLineAnalytics.side == side) & (EntryLineAnalytics.subconto_type == SubcontoType.counterparty))
+            .where(EntryLine.organization_id == org, EntryLine.entry_date <= date_to)
+        ).all():
+            moves[(cp, acc)].append((d, sign * amount))
+    ends = _period_ends(date_from, date_to, step)
+    sign = 1 if kind == "customers" else -1
+    by_cp: dict = defaultdict(lambda: [Decimal(0)] * (len(ends) + 1))
+    for (cp, _acc), mv in moves.items():
+        points = [date_from - timedelta(days=1), *ends]
+        for i, p in enumerate(points):
+            bal = sign * sum((s for d, s in mv if d <= p), Decimal(0))
+            if bal > 0:
+                by_cp[cp][i] += bal
+    names = {c.id: c.name for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org, Counterparty.id.in_(list(by_cp))))}
+    rows = [{"name": names.get(cp, "—"), "opening": str(v[0]), "balances": [str(x) for x in v[1:]]}
+            for cp, v in by_cp.items() if any(v)]
+    rows.sort(key=lambda r: r["name"].lower())
+    totals = [str(sum((Decimal(r["balances"][i]) for r in rows), Decimal(0))) for i in range(len(ends))]
+    return {"kind": kind, "periods": [e.isoformat() for e in ends], "rows": rows, "totals": totals,
+            "total_opening": str(sum((Decimal(r["opening"]) for r in rows), Decimal(0)))}

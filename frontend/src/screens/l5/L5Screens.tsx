@@ -434,7 +434,7 @@ export function PaySheets({ kind }: { kind: "cash" | "bank" }) {
 }
 
 /** 9.10 Rapoarte de salarii: stat de plată, contribuții, cheltuiala pe proiecte, restanțe. */
-export function SalaryReports({ report }: { report: "statement" | "contributions" | "cost-by-project" | "unpaid" | "leave-balance" | "hired-dismissed" | "sick-register" | "exemptions" }) {
+export function SalaryReports({ report }: { report: "statement" | "contributions" | "cost-by-project" | "unpaid" | "leave-balance" | "hired-dismissed" | "sick-register" | "exemptions" | "accruals" | "labor-cost" }) {
   const { orgId } = useShell();
   const base = `/organizations/${orgId}`;
   const now = new Date();
@@ -442,7 +442,7 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [data, setData] = useState<{ rows?: Record<string, string>[]; totals?: Record<string, string> } | Record<string, string>[] | null>(null);
   const { busy, error, run } = useAction();
-  const TITLES = { statement: "Stat de plată", contributions: "Contribuții CNAS / CNAM", "cost-by-project": "Salarii pe proiecte și linii bugetare", unpaid: "Salarii neachitate", "leave-balance": "Concedii rămase", "hired-dismissed": "Angajați și concediați", "sick-register": "Registrul indemnizațiilor medicale", exemptions: "Controlul utilizării scutirilor" };
+  const TITLES = { statement: "Stat de plată", contributions: "Contribuții CNAS / CNAM", "cost-by-project": "Salarii pe proiecte și linii bugetare", unpaid: "Salarii neachitate", "leave-balance": "Concedii rămase", "hired-dismissed": "Angajați și concediați", "sick-register": "Registrul indemnizațiilor medicale", exemptions: "Controlul utilizării scutirilor", accruals: "Analiza calculelor și reținerilor", "labor-cost": "Analiza cheltuielilor pentru retribuirea muncii" };
   const COLS: Record<string, [string, string][]> = {
     statement: [["department", "Subdiviziune"], ["person_name", "Angajat"], ["gross", "Brut"], ["cnam", "CNAM"], ["income_tax", "Impozit"], ["net", "Net"], ["garnishment", "Poprire"], ["paid", "Plătit"], ["balance", "Rest"]],
     contributions: [["person_name", "Angajat"], ["cpas", "CPAS"], ["cnas_base", "Baza CNAS"], ["cnas_employer", "CNAS angajator"], ["cnam_employee", "CNAM angajat"], ["income_tax", "Impozit"]],
@@ -450,7 +450,9 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
     unpaid: [["year", "An"], ["month", "Luna"], ["kind", "Tip"], ["person_name", "Angajat"], ["amount", "Suma"], ["status", "Stare"]],
     "leave-balance": [["person_name", "Angajat"], ["start_date", "Angajat din"], ["earned", "Zile cuvenite"], ["used", "Zile folosite"], ["balance", "Zile rămase"]],
     "hired-dismissed": [["order_date", "Data"], ["kind", "Ordin"], ["number", "Nr."], ["person_name", "Angajat"], ["position", "Funcția"], ["reason", "Temei"]],
-    exemptions: [["person_name", "Angajat"], ["month", "Luna"], ["contract", "Contract"], ["personal", "Scutire personală (cumulat)"], ["dependents", "Întreținuți (cumulat)"], ["taxable", "Baza impozabilă"], ["income_tax", "Impozit"], ["warnings", "Avertismente"]],
+    accruals: [["person_name", "Angajat"], ["group", "Grupa"], ["kind", "Tipul de calcul"], ["days", "Zile"], ["amount", "Suma"]],
+    "labor-cost": [["account", "Cont de cheltuieli"], ["department", "Subdiviziune"], ["person_name", "Angajat"], ["gross", "Salariu calculat"], ["cnas", "Contribuția angajatorului"], ["total", "Total"]],
+    exemptions: [["person_name", "Angajat"], ["month", "Luna"], ["contract", "Contract"], ["claimed", "Scutiri declarate"], ["dependents_count", "Nr. persoane întreținute"], ["personal", "Scutire personală (cumulat)"], ["dependents", "Întreținuți (cumulat)"], ["taxable", "Baza impozabilă"], ["income_tax", "Impozit"], ["warnings", "Avertismente"]],
     "sick-register": [["person_name", "Angajat"], ["number", "Nr. certificat"], ["start_date", "De la"], ["end_date", "Până la"], ["calendar_days", "Zile"], ["percent", "%"], ["employer_amount", "Angajator"], ["cnas_amount", "CNAS"], ["amount", "Total"]],
   };
   const load = () => run(async () => setData(await api(`${base}/l5/reports/${report}${report === "unpaid" ? "" : `/${year}/${month}`}`)));
@@ -475,7 +477,8 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
           <thead><tr>{COLS[report].map(([, t]) => <th key={t}>{t}</th>)}</tr></thead>
           <tbody>
             {rows.map((r, i) => <tr key={i}>{COLS[report].map(([k]) => <td key={k}>{report !== "leave-balance" && /^(gross|cnam|income_tax|net|garnishment|paid|balance|cnas.*|cnam_employee|total|amount|employer_amount)$/.test(k) ? money(r[k]) : r[k]}</td>)}</tr>)}
-            {totals && <tr><th>Total</th>{COLS[report].slice(1).map(([k]) => <th key={k}>{totals[k] !== undefined ? (report === "leave-balance" || report === "hired-dismissed" ? totals[k] : money(totals[k])) : ""}</th>)}</tr>}
+            {totals && report === "accruals" && Object.entries(totals).map(([g, v]) => <tr key={g}><th>Total</th><th>{g}</th><th /><th /><th>{money(v)}</th></tr>)}
+            {totals && report !== "accruals" && <tr><th>Total</th>{COLS[report].slice(1).map(([k]) => <th key={k}>{totals[k] !== undefined ? (report === "leave-balance" || report === "hired-dismissed" ? totals[k] : money(totals[k])) : ""}</th>)}</tr>}
           </tbody>
         </table>
       )}
@@ -601,7 +604,7 @@ export function PdConsents() {
   type Row = { id: string; person_id: string; number: string | null; received_date: string; valid_until: string | null; responsible: string | null; revoked_date: string | null };
   type Rep = { person_name: string; number: string; received_date: string; valid_until: string; responsible: string };
   const [rows, setRows] = useState<Row[]>([]);
-  const [f, setF] = useState({ person_id: "", number: "", received_date: today(), valid_until: "", responsible: "" });
+  const [f, setF] = useState({ person_id: "", number: "", received_date: today(), valid_until: "", responsible: "", operator_address: "", subject_address: "", id_document: "" });
   const [q, setQ] = useState({ on: today(), start: today(), end: today() });
   const [rep, setRep] = useState<{ title: string; rows: Rep[] } | null>(null);
   const { busy, error, info, run } = useAction();
@@ -609,7 +612,7 @@ export function PdConsents() {
   useEffect(() => { load().catch(() => undefined); }, [load]);
   const nm = (id: string) => people.find((p) => p.id === id)?.full_name ?? id.slice(0, 8);
   const save = () => run(async () => {
-    await api(`${base}/l5/pd-consents`, { method: "POST", body: { ...f, number: f.number || null, valid_until: f.valid_until || null, responsible: f.responsible || null } });
+    await api(`${base}/l5/pd-consents`, { method: "POST", body: { ...f, number: f.number || null, valid_until: f.valid_until || null, responsible: f.responsible || null, operator_address: f.operator_address || null, subject_address: f.subject_address || null, id_document: f.id_document || null } });
     await load();
     return "Acordul a fost înregistrat";
   });
@@ -630,6 +633,9 @@ export function PdConsents() {
           <label htmlFor="pd-d">Data primirii</label><input id="pd-d" type="date" value={f.received_date} onChange={(e) => setF({ ...f, received_date: e.target.value })} />
           <label htmlFor="pd-v">Termenul de valabilitate (gol = nelimitat)</label><input id="pd-v" type="date" value={f.valid_until} onChange={(e) => setF({ ...f, valid_until: e.target.value })} />
           <label htmlFor="pd-r">Responsabil de prelucrare</label><input id="pd-r" value={f.responsible} onChange={(e) => setF({ ...f, responsible: e.target.value })} />
+          <label htmlFor="pd-oa">Adresa operatorului</label><input id="pd-oa" value={f.operator_address} onChange={(e) => setF({ ...f, operator_address: e.target.value })} />
+          <label htmlFor="pd-sa">Adresa subiectului</label><input id="pd-sa" value={f.subject_address} onChange={(e) => setF({ ...f, subject_address: e.target.value })} />
+          <label htmlFor="pd-id">Datele b/i</label><input id="pd-id" value={f.id_document} onChange={(e) => setF({ ...f, id_document: e.target.value })} />
           <button type="button" disabled={busy || !f.person_id} onClick={save}>Înregistrează</button>
         </div>
       )}
@@ -638,7 +644,8 @@ export function PdConsents() {
         <tbody>{rows.map((r) => (
           <tr key={r.id}><td>{nm(r.person_id)}</td><td>{r.number}</td><td>{day(r.received_date)}</td><td>{r.valid_until ? day(r.valid_until) : "nelimitat"}</td><td>{r.responsible}</td>
             <td>{r.revoked_date ? day(r.revoked_date) : ""}</td>
-            <td>{!r.revoked_date && can(role, POSTING_ROLES) && <button type="button" disabled={busy} onClick={() => revoke(r.id)}>Retrage</button>}</td></tr>
+            <td><button type="button" disabled={busy} onClick={() => run(() => apiDownload(`${base}/l5/pd-consents/${r.id}/pdf`, "acord-date-personale.pdf"))}>PDF</button>
+              {!r.revoked_date && can(role, POSTING_ROLES) && <button type="button" disabled={busy} onClick={() => revoke(r.id)}>Retrage</button>}</td></tr>
         ))}</tbody>
       </table>
       <h2>Rapoarte</h2>

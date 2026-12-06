@@ -39,7 +39,7 @@ export const SECTIONS: Section[] = [
     title: "Vânzări",
     groups: {
       Documente: ["Facturi emise", "Facturi de plată către cumpărători", "Prestări către mai multe contrapartide", "Ajustarea comercializării", "Vânzări prin comision", "Comerț cu amănuntul", "Încasări pe cont", "Încasări numerar"],
-      Rapoarte: ["Sold clienți", "TVA", "Cartea mare"],
+      Rapoarte: ["Sold clienți", "Dinamica datoriilor cumpărătorilor", "TVA", "Cartea mare"],
       "e-Factura": ["e-Factura emise"],
     },
   },
@@ -51,7 +51,7 @@ export const SECTIONS: Section[] = [
       Documente: ["Facturi primite", "Facturi de plată de la furnizori", "Procuri", "Cheltuieli suplimentare", "Mărfuri importate", "Returnări către furnizori", "Ajustarea intrării", "Achiziții prin comision", "Plăți către persoane fizice", "Servicii primite (acte)"],
       Decontări: ["Decontări cu contrapartide", "Compensarea avansurilor acordate", "Compensarea avansurilor primite", "TVA pe avans primit", "TVA pe avans acordat", "Ajustarea creanței", "Act de verificare a decontărilor", "Act de inventariere a decontărilor"],
       Jurnale: ["Documente scanate (AI)", "Facturi fiscale primite"],
-      Rapoarte: ["Datorii față de furnizori", "Achiziții pe granturi"],
+      Rapoarte: ["Datorii față de furnizori", "Dinamica datoriilor către furnizori", "Achiziții pe granturi"],
     },
   },
   {
@@ -93,7 +93,7 @@ export const SECTIONS: Section[] = [
       ],
       Rapoarte: [
         "Stat de plată", "Stat de plată detaliat", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",
-        "Salarii neachitate", "Concedii rămase", "Angajați și concediați", "Registrul indemnizațiilor medicale", "Acorduri date personale", "M1 — raport trimestrial salariu", "M3 — raport statistic salariu", "Controlul utilizării scutirilor", "IPC21",
+        "Salarii neachitate", "Concedii rămase", "Angajați și concediați", "Registrul indemnizațiilor medicale", "Acorduri date personale", "M1 — raport trimestrial salariu", "M3 — raport statistic salariu", "Controlul utilizării scutirilor", "Analiza calculelor și reținerilor", "Analiza cheltuielilor pentru retribuirea muncii", "IPC21",
       ],
       Cataloage: ["Persoane fizice", "Tipuri de calcul", "Parametrii de contabilizare a salariului", "Proiect salarial și conturi personale"],
     },

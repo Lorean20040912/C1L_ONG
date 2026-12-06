@@ -559,6 +559,16 @@ def r_sick(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db
     return reports.sick_register(db, ctx.organization_id, year, month)
 
 
+@router.get("/reports/accruals/{year}/{month}")
+def r_accruals(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.accruals_analysis(db, ctx.organization_id, year, month)
+
+
+@router.get("/reports/labor-cost/{year}/{month}")
+def r_labor_cost(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.labor_cost_analysis(db, ctx.organization_id, year, month)
+
+
 @router.get("/reports/exemptions/{year}/{month}")
 def r_exemptions(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return reports.exemptions_control(db, ctx.organization_id, year, month)
@@ -669,6 +679,9 @@ class ConsentIn(BaseModel):
     received_date: date
     valid_until: date | None = None
     responsible: str | None = None
+    operator_address: str | None = None
+    subject_address: str | None = None
+    id_document: str | None = None
     comment: str | None = None
 
 
@@ -688,11 +701,16 @@ def _consent(db: Session, org: uuid.UUID, row_id: uuid.UUID) -> PdConsent:
     return c
 
 
-def _check_consent(db: Session, org: uuid.UUID, body: ConsentIn) -> None:
+def _check_consent(db: Session, org: uuid.UUID, body: ConsentIn, row_id: uuid.UUID | None = None) -> None:
     if body.valid_until and body.valid_until < body.received_date:
         raise HTTPException(422, "Termenul de valabilitate a acordului contravine cu data primirii.")
     if db.scalar(select(Person.id).where(Person.id == body.person_id, Person.organization_id == org)) is None:
         raise HTTPException(422, "Persoana nu aparține organizației")
+    q = select(PdConsent.id).where(PdConsent.organization_id == org, PdConsent.person_id == body.person_id, PdConsent.received_date == body.received_date)
+    if row_id is not None:
+        q = q.where(PdConsent.id != row_id)
+    if db.scalar(q) is not None:
+        raise HTTPException(422, "Pentru data indicată deja este înregistrat acordul.")
 
 
 @router.get("/pd-consents", response_model=list[ConsentOut])
@@ -717,7 +735,7 @@ def create_consent(body: ConsentIn, ctx: OrgContext = Depends(get_org_context), 
 @router.put("/pd-consents/{row_id}", response_model=ConsentOut)
 def update_consent(row_id: uuid.UUID, body: ConsentIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     ctx.require(POSTING_ROLES)
-    _check_consent(db, ctx.organization_id, body)
+    _check_consent(db, ctx.organization_id, body, row_id)
 
     def work():
         c = _consent(db, ctx.organization_id, row_id)
@@ -759,3 +777,15 @@ def r_consents_active(on: date, ctx: OrgContext = Depends(get_org_context), db: 
 @router.get("/reports/pd-consents/expiring")
 def r_consents_expiring(start: date, end: date, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return reports.consents_expiring(db, ctx.organization_id, start, end)
+
+
+@router.get("/pd-consents/{row_id}/pdf")
+def consent_pdf(row_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Formularul tipărit al acordului (1C ПФ_MXL_СогласиеНаОбработкуПерсональныхДанных)."""
+    from app.l5 import consent_pdf as cp
+
+    try:
+        c = _consent(db, ctx.organization_id, row_id)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    return Response(cp.to_pdf(db, c), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="acord-date-personale.pdf"'})

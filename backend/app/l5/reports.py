@@ -1,7 +1,9 @@
 """Rapoarte de salarii L5 (9.10): stat de plată cu reținuți/plătit, fișa de salariu pe an, contribuții CNAS/CNAM,
 cheltuiala pe proiecte / linii bugetare (inclusiv ONG), restanțe la plată."""
 
+import calendar
 import uuid
+from datetime import date
 from collections import defaultdict
 from decimal import Decimal
 
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.catalogs.models import Department
 from app.grants.models import BudgetLine, Grant
 from app.l5.models import PaySheet, PaySheetLine, PdConsent
-from app.payroll.models import Contract, PayrollEntry, PayrollPeriod, Person
+from app.payroll.models import Contract, ExemptionClaim, PayrollEntry, PayrollPeriod, Person
 from app.payroll.service import period_entries
 
 Z = Decimal(0)
@@ -245,12 +247,21 @@ def exemptions_control(db: Session, org: uuid.UUID, year: int, month: int) -> di
          .join(Contract, Contract.id == PayrollEntry.contract_id).join(Person, Person.id == Contract.person_id)
          .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year, PayrollPeriod.month <= month)
          .order_by(Person.full_name, PayrollPeriod.month))
+    claims = defaultdict(list)
+    for x in db.scalars(select(ExemptionClaim).join(Contract, Contract.id == ExemptionClaim.contract_id)
+                        .join(Person, Person.id == Contract.person_id).where(Person.organization_id == org)):
+        claims[x.contract_id].append(x)
     for e, p, c, person in db.execute(q).all():
         det = e.calc_details or {}
         cum = det.get("cumulative") or {}
+        ms, me = date(p.year, p.month, 1), date(p.year, p.month, calendar.monthrange(p.year, p.month)[1])
+        act = [x for x in claims[c.id] if x.valid_from <= me and (x.valid_to is None or x.valid_to >= ms)]
+        codes = ", ".join(sorted({x.kind for x in act}))
+        children = sum(int(x.dependents_count or 0) for x in act)
         warn = "; ".join(det.get("exemption_warnings") or [])
         rows.append({"person_name": person.full_name, "month": f"{p.month:02d}.{p.year}", "contract": c.number or "",
-                     "personal": str(Decimal(cum.get("personal_exemption") or e.personal_exemption or 0)),
+                     "claimed": codes, "dependents_count": children,
+                     "personal": str(Decimal(cum.get("personal_exemption") or 0)),
                      "dependents": str(Decimal(cum.get("dependents_exemption") or 0) + Decimal(cum.get("spouse_exemption") or 0)),
                      "taxable": str(Decimal(e.taxable_income or 0)), "income_tax": str(Decimal(e.income_tax or 0)), "warnings": warn})
         tot["income_tax"] += Decimal(e.income_tax or 0)
@@ -284,3 +295,60 @@ def consents_expiring(db: Session, org: uuid.UUID, start, end) -> dict:
     """Acorduri care expiră în perioadă (1C „... истекающие”): termenul ultimului acord este între început și sfârșit."""
     rows = [_consent_dict(c, n) for c, n in _consent_rows(db, org, end) if c.valid_until and start <= c.valid_until <= end]
     return {"rows": rows, "totals": {}}
+
+
+KIND_LABEL = {"vacation": "Concediu de odihnă", "idle": "Staționare", "sick": "Indemnizație boală (angajator)", "material_aid": "Ajutor material",
+              "compensation": "Compensație concediu nefolosit"}
+
+
+def accruals_analysis(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
+    """Analiza calculelor și reținerilor (1C „Анализ начислений и удержаний”): pe angajat, grupele Calculat / Reținut / Plătit
+    și tipurile de calcul, cu zilele lucrate și plătite."""
+    from app.l5.models import Absence, AbsenceMonth
+
+    rows, tot = [], defaultdict(Decimal)
+    ab = defaultdict(list)
+    for k, cid, wd, x in db.execute(select(Absence.kind, Absence.contract_id, AbsenceMonth.working_days, AbsenceMonth.extra_gross)
+                                    .join(Absence, Absence.id == AbsenceMonth.absence_id)
+                                    .where(Absence.organization_id == org, AbsenceMonth.year == year, AbsenceMonth.month == month)):
+        ab[cid].append((k, int(wd or 0), _f(x)))
+    paid, garn, _ = _paid_by_person(db, org, year, month)
+
+    def add(name, group, kind, amount, days=""):
+        if amount:
+            rows.append({"person_name": name, "group": group, "kind": kind, "days": str(days), "amount": str(amount)})
+            tot[group] += amount
+
+    seen = set()
+    for r in period_entries(db, org, year, month):
+        e, name = r.entry, r.person.full_name
+        extra = sum((x for _, _, x in ab[r.contract.id]), Z)
+        worked = ((e.calc_details or {}).get("working_days") or {}).get("worked", "")
+        add(name, "Calculat", f"Salariu ({e.income_code})", _f(e.gross) - extra, worked)
+        for k, wd, x in ab[r.contract.id]:
+            add(name, "Calculat", KIND_LABEL.get(k, k), x, wd or "")
+        add(name, "Calculat", "Indemnizație din BASS (CNAS)", _f(e.sick_benefit))
+        add(name, "Reținut", "Prima CNAM", _f(e.cnam_employee))
+        add(name, "Reținut", "Impozit pe venit", _f(e.income_tax))
+        if r.person.id not in seen:
+            seen.add(r.person.id)
+            add(name, "Reținut", "Poprire / cotizație", _f(garn.get(r.person.id)))
+            add(name, "Plătit", "Achitat prin borderou", _f(paid.get(r.person.id)))
+    return {"year": year, "month": month, "rows": rows, "totals": {k: str(v) for k, v in tot.items()}}
+
+
+def labor_cost_analysis(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
+    """Analiza cheltuielilor pentru retribuirea muncii (1C „Анализ расходов на оплату труда”): pe contul de cheltuieli,
+    subdiviziune și angajat — salariul calculat, contribuția angajatorului și totalul."""
+    deps = {d.id: d.name for d in db.scalars(select(Department).where(Department.organization_id == org))}
+    acc: dict[tuple, dict] = {}
+    for r in period_entries(db, org, year, month):
+        e = r.entry
+        account = ((e.calc_details or {}).get("accounting_param") or {}).get("account") or "—"
+        key = (account, deps.get(r.contract.department_id, "—"), r.person.full_name)
+        a = acc.setdefault(key, {"account": key[0], "department": key[1], "person_name": key[2], "gross": Z, "cnas": Z, "total": Z})
+        a["gross"] += _f(e.gross)
+        a["cnas"] += _f(e.cnas_employer)
+        a["total"] = a["gross"] + a["cnas"]
+    out = [{k: str(v) if isinstance(v, Decimal) else v for k, v in a.items()} for _, a in sorted(acc.items())]
+    return {"year": year, "month": month, "rows": out, "totals": {k: str(sum((Decimal(x[k]) for x in out), Z)) for k in ("gross", "cnas", "total")}}

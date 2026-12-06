@@ -50,16 +50,19 @@ def build(db: Session, org: uuid.UUID, year: int, quarter: int) -> dict:
     allc = _cim(db, org, a, b)
     own = [c for c in allc if c.is_main_job and c.cumul_kind != "extern"]
     ext = [c for c in allc if c.cumul_kind == "extern"]
-    active_end = {c.id: c.person_id for c in own if c.start_date <= b and (c.end_date is None or c.end_date > a)}
+    active_end = {c.id: c.person_id for c in own if c.start_date <= b and (c.end_date is None or c.end_date >= b)}
     idle = set(db.scalars(select(Absence.contract_id).where(Absence.organization_id == org, Absence.kind == "unpaid",
                                                             Absence.start_date <= b, Absence.end_date >= b)))
     r20 = len({p for cid, p in active_end.items() if cid in idle})
     r10 = len(set(active_end.values())) - r20
-    r30, r40 = _avg(own, year, months), _avg(ext, year, months)
     ext_ids = {c.id for c in ext}
     entries = db.execute(select(PayrollEntry).join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
                          .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year,
                                 PayrollPeriod.month.in_(months), PayrollEntry.contract_id.in_([c.id for c in allc] or [uuid.uuid4()]))).scalars().all()
+    # ca în 1C: media trimestrului se împarte la numărul lunilor cu date (МассивМесяцев.Количество())
+    data_months = sorted({m for m in db.scalars(select(PayrollPeriod.month).join(PayrollEntry, PayrollEntry.period_id == PayrollPeriod.id)
+                          .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year, PayrollPeriod.month.in_(months)))}) or months
+    r30, r40 = _avg(own, year, data_months), _avg(ext, year, data_months)
     ab = db.execute(select(Absence.kind, Absence.contract_id, AbsenceMonth.working_days, AbsenceMonth.extra_gross)
                     .join(Absence, Absence.id == AbsenceMonth.absence_id)
                     .where(Absence.organization_id == org, AbsenceMonth.year == year, AbsenceMonth.month.in_(months))).all()

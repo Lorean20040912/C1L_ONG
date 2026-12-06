@@ -208,6 +208,9 @@ class PdConsent(Base):
     received_date: Mapped[date] = mapped_column(Date)
     valid_until: Mapped[date | None] = mapped_column(Date)
     responsible: Mapped[str | None] = mapped_column(String)
+    operator_address: Mapped[str | None] = mapped_column(String)
+    subject_address: Mapped[str | None] = mapped_column(String)
+    id_document: Mapped[str | None] = mapped_column(String)  # datele buletinului de identitate
     revoked_date: Mapped[date | None] = mapped_column(Date)
     comment: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

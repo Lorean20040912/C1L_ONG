@@ -101,6 +101,7 @@ import { AdvancesScreen, BankStatementScreen, CashBookScreen, CashFlowItemsScree
 import { TreasuryList } from "../screens/treasury/TreasuryList";
 import { TreasuryForm } from "../screens/treasury/TreasuryForm";
 import { SupplierDebts } from "../screens/treasury/SupplierDebts";
+import { DebtDynamics } from "../screens/treasury/DebtDynamics";
 import { ReceivedInvoices } from "../screens/treasury/ReceivedInvoices";
 import type { TreasuryKind } from "../api/treasury";
 import { SalesInvoiceList } from "../screens/sales/SalesInvoiceList";
@@ -537,6 +538,10 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <SalaryReports report="hired-dismissed" />;
     case "l5-rep-sick":
       return <SalaryReports report="sick-register" />;
+    case "l5-rep-accruals":
+      return <SalaryReports report="accruals" />;
+    case "l5-rep-laborcost":
+      return <SalaryReports report="labor-cost" />;
     case "l5-rep-exempt":
       return <SalaryReports report="exemptions" />;
     case "l5-pd":
@@ -637,6 +642,10 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <CustomerBalances />;
     case "received-invoices":
       return <ReceivedInvoices />;
+    case "debt-dyn-customers":
+      return <DebtDynamics kind="customers" />;
+    case "debt-dyn-suppliers":
+      return <DebtDynamics kind="suppliers" />;
     case "supplier-debts":
       return <SupplierDebts />;
     case "dtkt":

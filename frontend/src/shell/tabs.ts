@@ -89,8 +89,12 @@ export type TabKind =
   | "l5-rep-sick"
   | "l5-m3"
   | "l5-m1"
+  | "debt-dyn-customers"
+  | "debt-dyn-suppliers"
   | "l5-pd"
   | "l5-rep-exempt"
+  | "l5-rep-accruals"
+  | "l5-rep-laborcost"
   | "l6-operations"
   | "l6-vat"
   | "l6-writeoff"
@@ -307,6 +311,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "M1 — raport trimestrial salariu": "l5-m1",
   "M3 — raport statistic salariu": "l5-m3",
   "Controlul utilizării scutirilor": "l5-rep-exempt",
+  "Analiza calculelor și reținerilor": "l5-rep-accruals",
+  "Analiza cheltuielilor pentru retribuirea muncii": "l5-rep-laborcost",
   "Operațiuni manuale și șabloane": "l6-operations",
   "Contabilizarea fiscală TVA": "l6-vat",
   "Casări liniare (OMVSD, anvelope, ANM)": "l6-writeoff",
@@ -356,6 +362,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Servicii primite (acte)": "service-acts",
   "Facturi fiscale primite": "received-invoices",
   "Datorii față de furnizori": "supplier-debts",
+  "Dinamica datoriilor cumpărătorilor": "debt-dyn-customers",
+  "Dinamica datoriilor către furnizori": "debt-dyn-suppliers",
   "Facturi emise": "sales-invoices",
   "Sold clienți": "customer-balances",
   TVA: "vat",

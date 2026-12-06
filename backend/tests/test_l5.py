@@ -18,7 +18,7 @@ from app.posting.engine import PostingError
 from app.posting.models import EntryLine
 from app.catalogs.models import Account
 from tests.conftest import auth_headers, make_accounts
-from tests.test_payroll import Y, M, calc_of, contract, ong, person  # noqa: F401
+from tests.test_payroll import Y, M, calc_of, contract, exempt, ong, person  # noqa: F401
 
 D = Decimal
 
@@ -379,10 +379,15 @@ def test_certificat_privind_salariul(db, ong):
 def test_controlul_scutirilor(db, ong):
     user, *_ = ong
     org, c, *_ = staff(db, ong)
+    exempt(db, c, "personal")
+    exempt(db, c, "dependents", 2)
     _calc_month(db, org, user)
     r = reports.exemptions_control(db, org.id, Y, M)
     e = db.scalar(select(PayrollEntry))
-    assert r["rows"][-1]["month"] == f"{M:02d}.{Y}" and D(r["rows"][-1]["income_tax"]) == e.income_tax
+    last = r["rows"][-1]
+    assert last["month"] == f"{M:02d}.{Y}" and D(last["income_tax"]) == e.income_tax
+    assert last["claimed"] == "dependents, personal" and last["dependents_count"] == 2
+    assert D(last["dependents"]) > 0 and D(last["personal"]) > 0
 
 
 def test_m1_raport_trimestrial(db, ong):
@@ -390,6 +395,7 @@ def test_m1_raport_trimestrial(db, ong):
 
     user, *_ = ong
     org, c, *_ = staff(db, ong)
+    contract(db, person(db, org, "Rusu Ana", idnp="2001234567891"), funding=[], start=date(2026, 1, 1), end=date(2026, 10, 15))
     _calc_month(db, org, user)
     r = {x["row"]: x["value"] for x in m1.build(db, org.id, Y, (M - 1) // 3 + 1)["rows"]}
     e = db.scalar(select(PayrollEntry))
@@ -412,7 +418,25 @@ def test_acorduri_date_personale(client, db, ong):
     assert len(act) == 1 and act[0]["valid_until"] == "2026-12-31"
     exp = client.get(f"{base}/reports/pd-consents/expiring", params={"start": "2026-12-01", "end": "2026-12-31"}, headers=h).json()["rows"]
     assert len(exp) == 1
+    dup = client.post(f"{base}/pd-consents", json={"person_id": pid, "received_date": "2026-01-10"}, headers=h)
+    assert dup.status_code == 422
+    pdf = client.get(f"{base}/pd-consents/{a['id']}/pdf", headers=h)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
     assert client.post(f"{base}/pd-consents/{a['id']}/revoke", json={"revoked_date": "2026-07-01"}, headers=h).status_code == 200
     assert client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-08-01"}, headers=h).json()["rows"] == []
     assert client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-06-01"}, headers=h).json()["rows"] != []
     assert client.delete(f"{base}/pd-consents/{a['id']}", headers=h).status_code == 204
+
+
+def test_analiza_calculelor_si_cheltuielilor(db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    _calc_month(db, org, user)
+    e = db.scalar(select(PayrollEntry))
+    r = reports.accruals_analysis(db, org.id, Y, M)
+    assert D(r["totals"]["Calculat"]) == e.gross + (e.sick_benefit or 0)
+    assert D(r["totals"]["Reținut"]) == e.cnam_employee + e.income_tax
+    assert any(x["kind"] == "Concediu de odihnă" and x["days"] == "5" for x in r["rows"])
+    lc = reports.labor_cost_analysis(db, org.id, Y, M)
+    assert D(lc["totals"]["total"]) == e.gross + e.cnas_employer
