@@ -83,3 +83,5 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Absență nemotivată (fără plată) și staționare (% din salariul tarifar, implicit 50% — Codul muncii art. 80): realizate ca în 1C. Rapoarte noi: concedii rămase (28 zile/an, pe ani de muncă), angajați/concediați, registrul indemnizațiilor medicale.
 - Încă netratate: cerere de plată (ПлатежноеТребование — nu se folosește în MD), IU17 / TAXI18 (nu privesc ONG).
 - Taxe locale: ca în planul 1C — Dt 713.3 / Kt 534.6 (dacă subconturile lipsesc, se folosesc 713 / 534); se pot schimba pe rând.
+
+- Rezerva de concedii: realizată ca în 1C (РезервОтпусков) — metoda obligațiilor (media zilnică × zile rămase + CNAS, ajustare la soldul 538.1.1/538.1.2) și metoda normativă (fond salarii × %). Plata concediului rămâne pe cheltuieli; rezerva se reajustează lunar (în 1C plata se trece direct pe 538 — de decis dacă se dorește la fel).

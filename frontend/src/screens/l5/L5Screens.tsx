@@ -520,3 +520,45 @@ export function MealTickets() {
     </>
   );
 }
+
+/** Rezerva de concedii (1C „Начисление оценочных обязательств по отпускам”): metoda obligațiilor sau normativă. */
+export function VacationReserve() {
+  const { orgId, role } = useShell();
+  const base = `/organizations/${orgId}/l5`;
+  const now = new Date();
+  const [f, setF] = useState({ year: now.getFullYear(), month: now.getMonth() + 1, method: "obligations", normative_pct: "", days_per_year: "28", expense_account: "713" });
+  type Res = { document_id: string | null; required: string; required_contrib: string; balance: string; balance_contrib: string; charge: string; charge_contrib: string;
+    rows: { person_id: string; name: string; remaining_days: string; avg_daily: string; reserve: string; contributions: string }[] };
+  const [res, setRes] = useState<Res | null>(null);
+  const { busy, error, info, run } = useAction();
+  const go = (post: boolean) => run(async () => {
+    setRes(await api<Res>(`${base}/vacation-reserve`, { method: "POST", body: { ...f, normative_pct: f.normative_pct || null, days_per_year: Number(f.days_per_year), post } }));
+    return post ? "Rezerva a fost înregistrată" : undefined;
+  });
+  const obl = f.method === "obligations";
+  return (
+    <>
+      <h1>Rezerva de concedii</h1>
+      <div className="hint">Metoda obligațiilor: rezerva = media zilnică × zilele de concediu rămase (+ CNAS); se înregistrează diferența față de soldul contului 538.1.1 / 538.1.2. Metoda normativă: fondul de salarii al lunii × normativul %.</div>
+      <Messages error={error} info={info} />
+      <div className="form">
+        <label htmlFor="vr-y">Anul</label><input id="vr-y" type="number" value={f.year} onChange={(e) => setF({ ...f, year: Number(e.target.value) })} />
+        <label htmlFor="vr-m">Luna</label><input id="vr-m" type="number" min={1} max={12} value={f.month} onChange={(e) => setF({ ...f, month: Number(e.target.value) })} />
+        <label htmlFor="vr-k">Metoda</label>
+        <select id="vr-k" value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}><option value="obligations">Metoda obligațiilor</option><option value="normative">Metoda normativă</option></select>
+        {obl ? (<><label htmlFor="vr-d">Zile de concediu pe an</label><input id="vr-d" value={f.days_per_year} onChange={(e) => setF({ ...f, days_per_year: e.target.value })} /></>)
+          : (<><label htmlFor="vr-n">Normativul, %</label><input id="vr-n" inputMode="decimal" value={f.normative_pct} onChange={(e) => setF({ ...f, normative_pct: e.target.value })} /></>)}
+        <label htmlFor="vr-a">Contul cheltuielii</label><input id="vr-a" value={f.expense_account} onChange={(e) => setF({ ...f, expense_account: e.target.value })} />
+        <button type="button" disabled={busy} onClick={() => go(false)}>Calculează</button>
+        {can(role, POSTING_ROLES) && <button type="button" disabled={busy} onClick={() => go(true)}>Înregistrează</button>}
+      </div>
+      {res && (<>
+        <table>
+          <thead><tr><th>Angajat</th>{obl && <><th>Zile rămase</th><th>Media zilnică</th></>}<th>Rezerva</th><th>Contribuții</th></tr></thead>
+          <tbody>{res.rows.map((r) => <tr key={r.person_id}><td>{r.name}</td>{obl && <><td>{r.remaining_days}</td><td>{r.avg_daily}</td></>}<td>{money(r.reserve)}</td><td>{money(r.contributions)}</td></tr>)}</tbody>
+        </table>
+        <p>Necesar {money(res.required)} + {money(res.required_contrib)}{obl && <> · sold existent {money(res.balance)} + {money(res.balance_contrib)}</>} · de înregistrat <b>{money(res.charge)}</b> + <b>{money(res.charge_contrib)}</b></p>
+      </>)}
+    </>
+  );
+}

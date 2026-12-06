@@ -321,3 +321,28 @@ def test_stationare_si_absenta_nemotivata_ca_in_1c(db, ong):
     assert r.gross == service.money(D(10000) * 15 / 21) + D("1190.48")  # 21 − 5 − 1 zile lucrate + plata staționării
     with pytest.raises(PostingError, match="suprapune"):
         service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 13), end=date(2026, 11, 13))
+
+
+def test_rezerva_de_concedii_ca_in_1c(db, ong):
+    from app.l5 import vacation_reserve as vr
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    make_accounts(db, org, "538.1.1", "538.1.2")
+    _calc_month(db, org, user)
+    p = vr.plan(db, org.id, Y, M)
+    row = p.rows[0]
+    assert row.reserve == (row.avg_daily * row.remaining_days).quantize(D("0.01")) and row.reserve > 0
+    assert row.contributions == (row.reserve * D(24) / 100).quantize(D("0.01"))  # cota CNAS a angajatorului
+    assert p.charge == p.required and p.balance == 0
+    doc = vr.post(db, org.id, user.id, Y, M, p)
+    got = sorted((code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc)))
+    assert got == [("713", "538.1.1"), ("713", "538.1.2")]
+    again = vr.plan(db, org.id, Y, M)  # rezerva e deja constituită: doar diferența
+    assert again.balance == p.required and again.charge == 0 and again.charge_contrib == 0
+    with pytest.raises(PostingError, match="nu se modifică"):
+        vr.post(db, org.id, user.id, Y, M, again)
+    n = vr.plan(db, org.id, Y, M, method="normative", normative_pct=D("8"))
+    assert n.rows[0].reserve == D("800.00") and n.rows[0].contributions == D("192.00")  # 10 000 × 8% ; CNAS 2 400 × 8%
+    with pytest.raises(PostingError, match="normativul"):
+        vr.plan(db, org.id, Y, M, method="normative")

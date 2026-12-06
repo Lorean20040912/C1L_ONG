@@ -591,3 +591,34 @@ def meal_tickets(body: MealIn, ctx: OrgContext = Depends(get_org_context), db: S
                 "total": str(sum((r.amount for r in rows), Decimal(0)))}
 
     return _run(db, work)
+
+
+class ReserveIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+    method: str = Field(default="obligations", pattern="^(obligations|normative)$")
+    normative_pct: Decimal | None = Field(default=None, gt=0, le=100)
+    days_per_year: int = Field(default=28, ge=1, le=60)
+    expense_account: str = "713"
+    grant_id: uuid.UUID | None = None
+    post: bool = False
+
+
+@router.post("/vacation-reserve")
+def vacation_reserve(body: ReserveIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Rezerva de concedii (1C „Certificat-calcul Rezerve de concedii”); cu `post` se înregistrează Dt cheltuială — Kt 538.1.1 / 538.1.2."""
+    from app.l5 import vacation_reserve as vr
+
+    def work():
+        p = vr.plan(db, ctx.organization_id, body.year, body.month, method=body.method, normative_pct=body.normative_pct, days_per_year=body.days_per_year)
+        doc_id = None
+        if body.post:
+            ctx.require(POSTING_ROLES)
+            doc_id = vr.post(db, ctx.organization_id, ctx.user.id, body.year, body.month, p, body.expense_account, body.grant_id)
+        s = lambda v: str(v)  # noqa: E731
+        return {"method": p.method, "document_id": str(doc_id) if doc_id else None, "required": s(p.required), "required_contrib": s(p.required_contrib),
+                "balance": s(p.balance), "balance_contrib": s(p.balance_contrib), "charge": s(p.charge), "charge_contrib": s(p.charge_contrib),
+                "rows": [{"person_id": str(r.person_id), "name": r.name, "remaining_days": s(r.remaining_days), "avg_daily": s(r.avg_daily),
+                          "reserve": s(r.reserve), "contributions": s(r.contributions)} for r in p.rows]}
+
+    return _run(db, work)

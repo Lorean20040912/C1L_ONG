@@ -89,7 +89,7 @@ export const SECTIONS: Section[] = [
     groups: {
       Documente: [
         "Angajare", "Cadre: angajare, transfer, concediere", "Calcul salariu", "Foaie de boală, concediu, ajutor material",
-        "Foi executive (popriri)", "Tichete de masă", "Borderouri casierie", "Borderouri bancă", "Plată către persoană fizică", "Contracte civile", "Cereri de scutire",
+        "Foi executive (popriri)", "Tichete de masă", "Rezerva de concedii", "Borderouri casierie", "Borderouri bancă", "Plată către persoană fizică", "Contracte civile", "Cereri de scutire",
       ],
       Rapoarte: [
         "Stat de plată", "Stat de plată detaliat", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",

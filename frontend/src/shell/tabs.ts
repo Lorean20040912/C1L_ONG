@@ -76,6 +76,7 @@ export type TabKind =
   | "l5-absences"
   | "l5-garnish"
   | "l5-meal"
+  | "l5-reserve"
   | "l5-projects"
   | "l5-sheets-cash"
   | "l5-sheets-bank"
@@ -287,6 +288,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Foaie de boală, concediu, ajutor material": "l5-absences",
   "Foi executive (popriri)": "l5-garnish",
   "Tichete de masă": "l5-meal",
+  "Rezerva de concedii": "l5-reserve",
   "Proiect salarial și conturi personale": "l5-projects",
   "Borderouri casierie": "l5-sheets-cash",
   "Borderouri bancă": "l5-sheets-bank",
