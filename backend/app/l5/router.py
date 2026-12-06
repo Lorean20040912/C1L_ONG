@@ -622,3 +622,11 @@ def vacation_reserve(body: ReserveIn, ctx: OrgContext = Depends(get_org_context)
                           "reserve": s(r.reserve), "contributions": s(r.contributions)} for r in p.rows]}
 
     return _run(db, work)
+
+
+@router.get("/reports/m3/{year}")
+def r_m3(year: int, training: Decimal = Decimal(0), other_costs: Decimal = Decimal(0), ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Raportul statistic M3 „Salariu” (BNS): capitolele I, II și V din calculul salariilor și absențe."""
+    from app.l5 import m3
+
+    return m3.build(db, ctx.organization_id, year, training, other_costs)

@@ -346,3 +346,19 @@ def test_rezerva_de_concedii_ca_in_1c(db, ong):
     assert n.rows[0].reserve == D("800.00") and n.rows[0].contributions == D("192.00")  # 10 000 × 8% ; CNAS 2 400 × 8%
     with pytest.raises(PostingError, match="normativul"):
         vr.plan(db, org.id, Y, M, method="normative")
+
+
+def test_m3_raport_statistic_salariu(db, ong):
+    from app.l5 import m3
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    _calc_month(db, org, user)
+    r = m3.build(db, org.id, 2026, training=D("100"))
+    assert r["cap1"]["c1_headcount_end"] == 1 and r["cap1"]["c2_average"] == "1.0"
+    assert r["cap1"]["c8_hours_paid_unworked_full"] == 5 * 8 and r["cap1"]["c6_hours_worked_full"] == 16 * 8
+    e = db.scalar(select(PayrollEntry))
+    assert D(r["cap2"]["r2_worked"]) + D(r["cap2"]["r4_unworked"]) == e.gross
+    assert D(r["cap2"]["r7_income_tax"]) == e.income_tax and D(r["cap5"]["r2_employer_cnas"]) == e.cnas_employer
+    assert D(r["cap5"]["r1_total"]) == e.cnas_employer + D(100)
