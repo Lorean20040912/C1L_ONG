@@ -255,6 +255,8 @@ def test_acte_si_datorii_furnizori(api, ong, db):
     assert dyn["periods"] == ["2026-10-31", "2026-11-30"]
     drow = next(x for x in dyn["rows"] if x["name"] == "Moldtelecom SA")
     assert drow["opening"] == "1000.00" and drow["balances"] == ["300.00", "300.00"]
+    cust = api.c.get(f"{rep}/debt-dynamics?date_from=2026-10-01&date_to=2026-11-30&kind=customers&exclude=537", headers=api.h).json()
+    assert all(x["name"] != "Moldtelecom SA" for x in cust["rows"])
 
 
 def test_jurnalul_facturilor_primite(api, ong, db):

@@ -210,7 +210,7 @@ class PdConsent(Base):
     responsible: Mapped[str | None] = mapped_column(String)
     operator_address: Mapped[str | None] = mapped_column(String)
     subject_address: Mapped[str | None] = mapped_column(String)
-    id_document: Mapped[str | None] = mapped_column(String)  # datele buletinului de identitate
+    id_document_enc: Mapped[str | None] = mapped_column(String)  # datele buletinului (conțin IDNP) — criptate ca idnp_enc
     revoked_date: Mapped[date | None] = mapped_column(Date)
     comment: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

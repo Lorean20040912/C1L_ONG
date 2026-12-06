@@ -256,7 +256,7 @@ def exemptions_control(db: Session, org: uuid.UUID, year: int, month: int) -> di
         cum = det.get("cumulative") or {}
         ms, me = date(p.year, p.month, 1), date(p.year, p.month, calendar.monthrange(p.year, p.month)[1])
         act = [x for x in claims[c.id] if x.valid_from <= me and (x.valid_to is None or x.valid_to >= ms)]
-        codes = ", ".join(sorted({x.kind for x in act}))
+        codes = ", ".join(sorted({CLAIM_LABEL.get(x.kind, x.kind) for x in act}))
         children = sum(int(x.dependents_count or 0) for x in act)
         warn = "; ".join(det.get("exemption_warnings") or [])
         rows.append({"person_name": person.full_name, "month": f"{p.month:02d}.{p.year}", "contract": c.number or "",
@@ -293,12 +293,15 @@ def consents_active(db: Session, org: uuid.UUID, on) -> dict:
 
 def consents_expiring(db: Session, org: uuid.UUID, start, end) -> dict:
     """Acorduri care expiră în perioadă (1C „... истекающие”): termenul ultimului acord este între început și sfârșit."""
-    rows = [_consent_dict(c, n) for c, n in _consent_rows(db, org, end) if c.valid_until and start <= c.valid_until <= end]
+    rows = [_consent_dict(c, n) for c, n in _consent_rows(db, org, end)
+            if c.valid_until and start <= c.valid_until <= end and not (c.revoked_date and c.revoked_date <= end)]
     return {"rows": rows, "totals": {}}
 
 
 KIND_LABEL = {"vacation": "Concediu de odihnă", "idle": "Staționare", "sick": "Indemnizație boală (angajator)", "material_aid": "Ajutor material",
-              "compensation": "Compensație concediu nefolosit"}
+              "compensation": "Compensație concediu nefolosit", "absenteeism": "Absență nemotivată", "unpaid": "Concediu neplătit"}
+CLAIM_LABEL = {"personal": "personală", "major_personal": "personală majorată", "spouse": "soț/soție", "dependents": "persoane întreținute",
+               "disabled_dependents": "întreținuți cu dizabilități"}
 
 
 def accruals_analysis(db: Session, org: uuid.UUID, year: int, month: int) -> dict:

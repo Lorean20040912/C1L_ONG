@@ -685,9 +685,32 @@ class ConsentIn(BaseModel):
     comment: str | None = None
 
 
-class ConsentOut(ConsentIn, Out):
+class ConsentOut(Out):
     id: uuid.UUID
+    person_id: uuid.UUID
+    number: str | None = None
+    received_date: date
+    valid_until: date | None = None
+    responsible: str | None = None
+    operator_address: str | None = None
+    subject_address: str | None = None
+    has_id_document: bool = False
+    comment: str | None = None
     revoked_date: date | None = None
+
+    @classmethod
+    def of(cls, c: PdConsent) -> "ConsentOut":
+        return cls.model_validate({**{k: getattr(c, k) for k in cls.model_fields if k != "has_id_document"}, "has_id_document": bool(c.id_document_enc)})
+
+
+def _consent_fields(body: ConsentIn) -> dict:
+    """Câmpurile de salvat; datele b/i se criptează (conțin IDNP)."""
+    from app.core import crypto
+
+    d = body.model_dump(exclude={"id_document"})
+    if body.id_document:
+        d["id_document_enc"] = crypto.encrypt(body.id_document)
+    return d
 
 
 class RevokeIn(BaseModel):
@@ -715,7 +738,7 @@ def _check_consent(db: Session, org: uuid.UUID, body: ConsentIn, row_id: uuid.UU
 
 @router.get("/pd-consents", response_model=list[ConsentOut])
 def list_consents(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
-    return list(db.scalars(select(PdConsent).where(PdConsent.organization_id == ctx.organization_id).order_by(PdConsent.received_date.desc())))
+    return [ConsentOut.of(c) for c in db.scalars(select(PdConsent).where(PdConsent.organization_id == ctx.organization_id).order_by(PdConsent.received_date.desc()))]
 
 
 @router.post("/pd-consents", response_model=ConsentOut, status_code=201)
@@ -724,10 +747,10 @@ def create_consent(body: ConsentIn, ctx: OrgContext = Depends(get_org_context), 
     _check_consent(db, ctx.organization_id, body)
 
     def work():
-        c = PdConsent(organization_id=ctx.organization_id, created_by=ctx.user.id, **body.model_dump())
+        c = PdConsent(organization_id=ctx.organization_id, created_by=ctx.user.id, **_consent_fields(body))
         db.add(c)
         db.flush()
-        return c
+        return ConsentOut.of(c)
 
     return _run(db, work)
 
@@ -739,10 +762,10 @@ def update_consent(row_id: uuid.UUID, body: ConsentIn, ctx: OrgContext = Depends
 
     def work():
         c = _consent(db, ctx.organization_id, row_id)
-        for k, v in body.model_dump().items():
+        for k, v in _consent_fields(body).items():
             setattr(c, k, v)
         db.flush()
-        return c
+        return ConsentOut.of(c)
 
     return _run(db, work)
 
@@ -758,7 +781,7 @@ def revoke_consent(row_id: uuid.UUID, body: RevokeIn, ctx: OrgContext = Depends(
             raise HTTPException(422, "Data retragerii este anterioară datei primirii acordului")
         c.revoked_date = body.revoked_date
         db.flush()
-        return c
+        return ConsentOut.of(c)
 
     return _run(db, work)
 

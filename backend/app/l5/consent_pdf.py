@@ -6,6 +6,7 @@ import io
 
 from sqlalchemy.orm import Session
 
+from app.core import crypto
 from app.l5.models import PdConsent
 from app.payroll.models import Person
 from app.workspaces.models import Organization
@@ -58,7 +59,7 @@ def to_pdf(db: Session, c: PdConsent) -> bytes:
               p(f"Denumirea organizației: {org.name} (cod fiscal {org.idno})"), p(f"Adresa operatorului: {c.operator_address or ''}"),
               p(f"Responsabilul pentru procesarea datelor personale: {c.responsible or ''}"), Spacer(1, 4 * mm),
               p("Subiectul datelor personale:", bold), p(f"Numele, prenumele: {person.full_name}"), p(f"Adresa: {c.subject_address or ''}"),
-              p(f"Datele b/i: {c.id_document or ''}"), Spacer(1, 12 * mm),
+              p(f"Datele b/i: {crypto.decrypt(c.id_document_enc) if c.id_document_enc else ''}"), Spacer(1, 12 * mm),
               p(f"__________________ (semnătura)          {person.full_name}", al=0)]
     buf = io.BytesIO()
     SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=15 * mm, topMargin=15 * mm, bottomMargin=15 * mm).build(story)

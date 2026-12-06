@@ -312,15 +312,21 @@ def debt_dynamics(
     date_to: date,
     kind: str = "customers",
     step: str = "month",
+    exclude: str = "",
     ctx: OrgContext = Depends(get_org_context),
     db: Session = Depends(get_db),
 ) -> dict:
     """Dinamica datoriilor cumpărătorilor / către furnizori (1C ДинамикаЗадолженностиПокупателей / ...Поставщикам):
     soldul desfășurat (pe contrapartidă și cont) la sfârșitul fiecărei perioade — debitor pentru cumpărători,
-    creditor pentru furnizori — pe toate conturile ținute pe contrapartide."""
+    creditor pentru furnizori — pe conturile ținute pe contrapartide, fără conturile extrabilanțiere (clasa 9) și fără
+    conturile excluse de utilizator (`exclude`, coduri separate prin virgulă, cu subconturile lor — ca „ИсключенныеСчета” din 1C)."""
     if date_from > date_to or kind not in ("customers", "suppliers") or step not in ("month", "quarter", "half", "year"):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Parametri nevalizi")
     org = ctx.organization_id
+    prefixes = ("9", *[x.strip() for x in exclude.split(",") if x.strip()])
+    skip = set(db.scalars(select(Account.id).where(Account.organization_id == org, func.substr(Account.code, 1, 1) == "9")))
+    for pfx in prefixes[1:]:
+        skip |= set(db.scalars(select(Account.id).where(Account.organization_id == org, Account.code.like(f"{pfx}%"))))
     moves: dict = defaultdict(list)  # (cp, cont) -> [(data, +debit / -credit)]
     for column, side, sign in ((EntryLine.debit_account_id, "D", 1), (EntryLine.credit_account_id, "K", -1)):
         for d, amount, cp, acc in db.execute(
@@ -329,7 +335,8 @@ def debt_dynamics(
                   & (EntryLineAnalytics.side == side) & (EntryLineAnalytics.subconto_type == SubcontoType.counterparty))
             .where(EntryLine.organization_id == org, EntryLine.entry_date <= date_to)
         ).all():
-            moves[(cp, acc)].append((d, sign * amount))
+            if acc not in skip:
+                moves[(cp, acc)].append((d, sign * amount))
     ends = _period_ends(date_from, date_to, step)
     sign = 1 if kind == "customers" else -1
     by_cp: dict = defaultdict(lambda: [Decimal(0)] * (len(ends) + 1))

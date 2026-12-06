@@ -601,7 +601,7 @@ export function PdConsents() {
   const { orgId, role } = useShell();
   const base = `/organizations/${orgId}`;
   const { people } = usePeople(base);
-  type Row = { id: string; person_id: string; number: string | null; received_date: string; valid_until: string | null; responsible: string | null; revoked_date: string | null };
+  type Row = { id: string; person_id: string; number: string | null; received_date: string; valid_until: string | null; responsible: string | null; revoked_date: string | null; has_id_document: boolean };
   type Rep = { person_name: string; number: string; received_date: string; valid_until: string; responsible: string };
   const [rows, setRows] = useState<Row[]>([]);
   const [f, setF] = useState({ person_id: "", number: "", received_date: today(), valid_until: "", responsible: "", operator_address: "", subject_address: "", id_document: "" });

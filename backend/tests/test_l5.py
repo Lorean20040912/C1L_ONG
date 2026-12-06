@@ -1,5 +1,6 @@
 """Lotul L5 „Salariu și cadre”: parametri de contabilizare, cadre, absențe, popriri, borderouri, valută, rapoarte."""
 
+import uuid
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -386,7 +387,7 @@ def test_controlul_scutirilor(db, ong):
     e = db.scalar(select(PayrollEntry))
     last = r["rows"][-1]
     assert last["month"] == f"{M:02d}.{Y}" and D(last["income_tax"]) == e.income_tax
-    assert last["claimed"] == "dependents, personal" and last["dependents_count"] == 2
+    assert last["claimed"] == "persoane întreținute, personală" and last["dependents_count"] == 2
     assert D(last["dependents"]) > 0 and D(last["personal"]) > 0
 
 
@@ -413,7 +414,11 @@ def test_acorduri_date_personale(client, db, ong):
     pid = str(c.person_id)
     bad = client.post(f"{base}/pd-consents", json={"person_id": pid, "received_date": "2026-05-01", "valid_until": "2026-04-01"}, headers=h)
     assert bad.status_code == 422
-    a = client.post(f"{base}/pd-consents", json={"person_id": pid, "number": "1", "received_date": "2026-01-10", "valid_until": "2026-12-31"}, headers=h).json()
+    a = client.post(f"{base}/pd-consents", json={"person_id": pid, "number": "1", "received_date": "2026-01-10", "valid_until": "2026-12-31",
+                                                "id_document": "B 123 IDNP 2001234567890"}, headers=h).json()
+    assert a["has_id_document"] is True and "id_document" not in a
+    from app.l5.models import PdConsent
+    assert "2001234567890" not in db.get(PdConsent, uuid.UUID(a["id"])).id_document_enc
     act = client.get(f"{base}/reports/pd-consents/active", params={"on": "2026-06-01"}, headers=h).json()["rows"]
     assert len(act) == 1 and act[0]["valid_until"] == "2026-12-31"
     exp = client.get(f"{base}/reports/pd-consents/expiring", params={"start": "2026-12-01", "end": "2026-12-31"}, headers=h).json()["rows"]
@@ -440,3 +445,20 @@ def test_analiza_calculelor_si_cheltuielilor(db, ong):
     assert any(x["kind"] == "Concediu de odihnă" and x["days"] == "5" for x in r["rows"])
     lc = reports.labor_cost_analysis(db, org.id, Y, M)
     assert D(lc["totals"]["total"]) == e.gross + e.cnas_employer
+
+
+def test_analize_cu_boala_partea_cnas_nu_se_dubleaza(db, ong):
+    from app.l5 import m1
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    service.create_absence(db, org.id, None, kind="sick", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 8),
+                           contribution_years=D("10"))
+    _calc_month(db, org, user)
+    e = db.scalar(select(PayrollEntry))
+    sick_emp = D(e.calc_details.get("absence_extra_gross") or 0)
+    assert e.sick_benefit > 0 and sick_emp > 0  # partea angajatorului în brut, partea CNAS separat
+    r = reports.accruals_analysis(db, org.id, Y, M)
+    assert D(r["totals"]["Calculat"]) == e.gross + e.sick_benefit
+    rows = {x["row"]: x["value"] for x in m1.build(db, org.id, Y, 4)["rows"]}
+    assert D(rows["70"]) == ((e.gross - sick_emp) / 1000).quantize(D("0.1"), ROUND_HALF_UP)  # fondul fără boală și fără BASS

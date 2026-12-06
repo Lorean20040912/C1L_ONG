@@ -10,10 +10,10 @@ interface Data { periods: string[]; rows: { name: string; opening: string; balan
 /** Dinamica datoriilor (1C ДинамикаЗадолженностиПокупателей / ...Поставщикам): soldul pe contrapartide la sfârșitul fiecărei perioade. */
 export function DebtDynamics({ kind }: { kind: "customers" | "suppliers" }) {
   const { orgId } = useShell();
-  const [f, setF] = useState({ from: `${today().slice(0, 4)}-01-01`, to: today(), step: "month" });
+  const [f, setF] = useState({ from: `${today().slice(0, 4)}-01-01`, to: today(), step: "month", exclude: "" });
   const [d, setD] = useState<Data | null>(null);
   const { busy, error, run } = useAction();
-  const load = () => run(async () => setD(await api<Data>(`/organizations/${orgId}/treasury/reports/debt-dynamics?date_from=${f.from}&date_to=${f.to}&kind=${kind}&step=${f.step}`)));
+  const load = () => run(async () => setD(await api<Data>(`/organizations/${orgId}/treasury/reports/debt-dynamics?date_from=${f.from}&date_to=${f.to}&kind=${kind}&step=${f.step}&exclude=${encodeURIComponent(f.exclude)}`)));
   return (
     <>
       <h1>{kind === "customers" ? "Dinamica datoriilor cumpărătorilor" : "Dinamica datoriilor către furnizori"}</h1>
@@ -25,6 +25,7 @@ export function DebtDynamics({ kind }: { kind: "customers" | "suppliers" }) {
         <select id="dd-s" value={f.step} onChange={(e) => setF({ ...f, step: e.target.value })}>
           <option value="month">Lună</option><option value="quarter">Trimestru</option><option value="half">Semestru</option><option value="year">An</option>
         </select>
+        <label htmlFor="dd-x">Conturi excluse (ex. 537, 225)</label><input id="dd-x" value={f.exclude} onChange={(e) => setF({ ...f, exclude: e.target.value })} />
         <button type="button" disabled={busy} onClick={load}>Generează</button>
       </div>
       {d && (
