@@ -235,3 +235,23 @@ def sick_register(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
         for k in ("employer_amount", "cnas_amount", "amount"):
             tot[k] += Decimal(getattr(ab, k) or 0)
     return {"rows": rows, "totals": {k: str(v) for k, v in tot.items()}}
+
+
+def exemptions_control(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
+    """Controlul utilizării scutirilor (1C „Контроль использования освобождений”): pe persoană și lună, de la începutul
+    anului — scutirea personală și pentru persoanele întreținute aplicate, baza impozabilă, impozitul și avertismentele."""
+    rows, tot = [], defaultdict(Decimal)
+    q = (select(PayrollEntry, PayrollPeriod, Contract, Person).join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+         .join(Contract, Contract.id == PayrollEntry.contract_id).join(Person, Person.id == Contract.person_id)
+         .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year, PayrollPeriod.month <= month)
+         .order_by(Person.full_name, PayrollPeriod.month))
+    for e, p, c, person in db.execute(q).all():
+        det = e.calc_details or {}
+        cum = det.get("cumulative") or {}
+        warn = "; ".join(det.get("exemption_warnings") or [])
+        rows.append({"person_name": person.full_name, "month": f"{p.month:02d}.{p.year}", "contract": c.number or "",
+                     "personal": str(Decimal(cum.get("personal_exemption") or e.personal_exemption or 0)),
+                     "dependents": str(Decimal(cum.get("dependents_exemption") or 0) + Decimal(cum.get("spouse_exemption") or 0)),
+                     "taxable": str(Decimal(e.taxable_income or 0)), "income_tax": str(Decimal(e.income_tax or 0)), "warnings": warn})
+        tot["income_tax"] += Decimal(e.income_tax or 0)
+    return {"rows": rows, "totals": {k: str(v) for k, v in tot.items()}}

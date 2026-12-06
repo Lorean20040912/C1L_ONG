@@ -374,3 +374,12 @@ def test_certificat_privind_salariul(db, ong):
     e = db.scalar(select(PayrollEntry))
     assert d["rows"][-1]["label"] == "noiembrie 2026" and D(d["rows"][-1]["gross"]) == e.gross and D(d["totals"]["net"]) >= e.net - D("0.01")
     assert certificate.to_pdf(d)[:4] == b"%PDF"
+
+
+def test_controlul_scutirilor(db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    _calc_month(db, org, user)
+    r = reports.exemptions_control(db, org.id, Y, M)
+    e = db.scalar(select(PayrollEntry))
+    assert r["rows"][-1]["month"] == f"{M:02d}.{Y}" and D(r["rows"][-1]["income_tax"]) == e.income_tax

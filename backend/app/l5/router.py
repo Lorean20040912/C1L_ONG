@@ -559,6 +559,11 @@ def r_sick(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db
     return reports.sick_register(db, ctx.organization_id, year, month)
 
 
+@router.get("/reports/exemptions/{year}/{month}")
+def r_exemptions(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return reports.exemptions_control(db, ctx.organization_id, year, month)
+
+
 @router.get("/reports/unpaid")
 def r_unpaid(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return reports.unpaid(db, ctx.organization_id)

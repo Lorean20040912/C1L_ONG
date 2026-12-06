@@ -537,6 +537,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <SalaryReports report="hired-dismissed" />;
     case "l5-rep-sick":
       return <SalaryReports report="sick-register" />;
+    case "l5-rep-exempt":
+      return <SalaryReports report="exemptions" />;
     case "l5-m3":
       return <M3Report />;
     case "l6-operations":
