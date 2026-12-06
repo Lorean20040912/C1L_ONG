@@ -630,3 +630,19 @@ def r_m3(year: int, training: Decimal = Decimal(0), other_costs: Decimal = Decim
     from app.l5 import m3
 
     return m3.build(db, ctx.organization_id, year, training, other_costs)
+
+
+@router.get("/reports/salary-certificate/{person_id}")
+def r_certificate(person_id: uuid.UUID, start: date, end: date, fmt: str = "json", ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Certificat privind salariul (1C „Справка по зарплате”): JSON sau PDF (`fmt=pdf`)."""
+    from app.l5 import certificate
+
+    if end < start:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Perioada nu este validă")
+    try:
+        d = certificate.data(db, ctx.organization_id, person_id, start, end)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    if fmt == "pdf":
+        return Response(certificate.to_pdf(d), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="certificat-salariu.pdf"'})
+    return d

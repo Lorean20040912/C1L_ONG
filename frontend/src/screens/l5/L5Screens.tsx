@@ -149,6 +149,7 @@ export function HrOrders() {
         ))}</tbody>
       </table>
       <NetToGross base={base} contracts={contracts} nm={nm} />
+      <SalaryCertificate base={base} people={people} />
     </>
   );
 }
@@ -587,6 +588,26 @@ export function M3Report() {
         <button type="button" disabled={busy} onClick={load}>Generează</button>
       </div>
       {r && (<>{tbl("Cap. I. Numărul salariaților și timpul de lucru", L1, r.cap1, false)}{tbl("Cap. II. Sume calculate", L2, r.cap2, true)}{tbl("Cap. V. Cheltuieli cu forța de muncă", L5, r.cap5, true)}</>)}
+    </>
+  );
+}
+
+/** Certificat privind salariul (1C „Справка по зарплате”), PDF. */
+function SalaryCertificate({ base, people }: { base: string; people: { id: string; full_name: string }[] }) {
+  const y = new Date().getFullYear();
+  const [f, setF] = useState({ person_id: "", start: `${y}-01-01`, end: today() });
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <h2>Certificat privind salariul</h2>
+      <Messages error={error} info={null} />
+      <div className="form">
+        <label htmlFor="sc-p">Angajat</label>
+        {PERSON_SELECT("sc-p", f.person_id, (v) => setF({ ...f, person_id: v }), people)}
+        <label htmlFor="sc-s">De la</label><input id="sc-s" type="date" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} />
+        <label htmlFor="sc-e">Până la</label><input id="sc-e" type="date" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} />
+        <button type="button" disabled={busy || !f.person_id} onClick={() => run(() => apiDownload(`${base}/l5/reports/salary-certificate/${f.person_id}?start=${f.start}&end=${f.end}&fmt=pdf`, "certificat-salariu.pdf"))}>Descarcă PDF</button>
+      </div>
     </>
   );
 }

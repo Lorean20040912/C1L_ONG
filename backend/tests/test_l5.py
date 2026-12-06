@@ -362,3 +362,15 @@ def test_m3_raport_statistic_salariu(db, ong):
     assert D(r["cap2"]["r2_worked"]) + D(r["cap2"]["r4_unworked"]) == e.gross
     assert D(r["cap2"]["r7_income_tax"]) == e.income_tax and D(r["cap5"]["r2_employer_cnas"]) == e.cnas_employer
     assert D(r["cap5"]["r1_total"]) == e.cnas_employer + D(100)
+
+
+def test_certificat_privind_salariul(db, ong):
+    from app.l5 import certificate
+
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    _calc_month(db, org, user)
+    d = certificate.data(db, org.id, c.person_id, date(2026, 1, 1), date(2026, 12, 31))
+    e = db.scalar(select(PayrollEntry))
+    assert d["rows"][-1]["label"] == "noiembrie 2026" and D(d["rows"][-1]["gross"]) == e.gross and D(d["totals"]["net"]) >= e.net - D("0.01")
+    assert certificate.to_pdf(d)[:4] == b"%PDF"
