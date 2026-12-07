@@ -35,9 +35,10 @@ def staff(db, ong, gross="10000", funding=True):
 def test_concediu_media_zilnica_si_brutul_lunii(db, ong):
     org, c, *_ = staff(db, ong)
     ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
-    assert ab.avg_daily == D("476.1905") and ab.amount == D("2380.95")  # 10 000 / 21 zile lucrătoare × 5
+    # ca în 1C: fără istoric 10 000 / 30 zile calendaristice (fără sărbători) = 333.33 × 5 zile de concediu
+    assert ab.avg_daily == D("333.33") and ab.amount == D("1666.65")
     r = calc_of(db, c)
-    assert r.gross == D("10000.00") and r.details["absence_days_off"] == 5
+    assert r.gross == D("7619.05") + D("1666.65") and r.details["absence_days_off"] == 5
 
 
 def test_concediul_se_imparte_pe_luni_si_nu_se_suprapune(db, ong):
@@ -462,3 +463,79 @@ def test_analize_cu_boala_partea_cnas_nu_se_dubleaza(db, ong):
     assert D(r["totals"]["Calculat"]) == e.gross + e.sick_benefit
     rows = {x["row"]: x["value"] for x in m1.build(db, org.id, Y, 4)["rows"]}
     assert D(rows["70"]) == ((e.gross - sick_emp) / 1000).quantize(D("0.1"), ROUND_HALF_UP)  # fondul fără boală și fără BASS
+
+
+def _reserve_balance(db, org, user, amount, contrib):
+    from app.l6.service import LineSpec, line_inputs, new_document
+    from app.posting.engine import post_document
+
+    doc = new_document(db, org.id, "REZ-1", date(2026, 10, 31), user.id)
+    specs = [LineSpec("713", "538.1.1", D(amount), "Rezerva concedii"), LineSpec("713", "538.1.2", D(contrib), "Rezerva contribuții")]
+    post_document(db, organization_id=org.id, document_id=doc.id, lines=line_inputs(db, org.id, specs, date(2026, 10, 31)), user_id=user.id,
+                  rule_refs=["test"])
+
+
+def _policy(db, org, **settings):
+    from app.posting.models import AccountingPolicy
+    from app.posting.rules import policy_in_force
+
+    pol = policy_in_force(db, org.id, date(Y, M, 1))
+    if pol is None:
+        pol = AccountingPolicy(organization_id=org.id, valid_from=date(2026, 1, 1), settings={})
+        db.add(pol)
+    pol.settings = {**(pol.settings or {}), **settings}
+    db.flush()
+
+
+def test_plata_concediului_din_rezerva_538_ca_in_1c(db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    make_accounts(db, org, "538.1.1", "538.1.2")
+    _reserve_balance(db, org, user, "1000", "100")
+    _policy(db, org, vacation_from_reserve=True)
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    _calc_month(db, org, user)
+    e = db.scalar(select(PayrollEntry))
+    lines = [(code(db, x.debit_account_id), code(db, x.credit_account_id), x.amount) for x in db.scalars(
+        select(EntryLine).where(EntryLine.organization_id == org.id, EntryLine.entry_date == date(Y, M, 30)))]
+    # rezerva (1 000) nu acoperă concediul (2 380,95): coeficientul = 1000 / 2380,95, deci exact soldul se trece pe 538.1.1
+    assert ("538.1.1", "531", D("1000.00")) in lines and ("538.1.2", "533", D("100.00")) in lines
+    salary = sum(a for d, k, a in lines if k == "531" and d != "538.1.1")
+    assert salary == e.gross - D("1000.00")
+    det = e.calc_details["vacation_reserve"]
+    assert D(det["vacation"]) == ab.amount and D(det["from_reserve"]) == D("1000.00")
+    # la recalcul folosirea din luna curentă nu micșorează soldul: aceleași sume
+    _calc_month(db, org, user)
+    again = [(code(db, x.debit_account_id), x.amount) for x in db.scalars(
+        select(EntryLine).where(EntryLine.organization_id == org.id, EntryLine.entry_date == date(Y, M, 30)))]
+    assert ("538.1.1", D("1000.00")) in again and sum(1 for d, _ in again if d == "538.1.1") == 1
+
+
+def test_concediu_acoperit_integral_si_fara_setare(db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    make_accounts(db, org, "538.1.1", "538.1.2")
+    _reserve_balance(db, org, user, "5000", "2000")
+    service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    _calc_month(db, org, user)  # fără setare: concediul rămâne pe cheltuieli
+    q = select(EntryLine).where(EntryLine.organization_id == org.id, EntryLine.entry_date == date(Y, M, 30))
+    assert not [x for x in db.scalars(q) if code(db, x.debit_account_id).startswith("538")]
+    _policy(db, org, vacation_from_reserve=True)
+    _calc_month(db, org, user)
+    e = db.scalar(select(PayrollEntry))
+    det = e.calc_details["vacation_reserve"]
+    assert det["from_reserve"] == det["vacation"] and det["coef_amount"] == "1.0000"
+    cnas_part = (e.cnas_employer * D(det["vacation"]) / e.gross).quantize(D("0.01"))
+    assert D(det["cnas_from_reserve"]) == cnas_part
+
+
+def test_boala_media_zilnica_ca_in_1c_fara_sarbatori(db, ong):
+    user, *_ = ong
+    org, c, *_ = staff(db, ong)
+    run_step(db, org.id, 2026, 8, "payroll", user.id)  # august: 27 și 31 sunt sărbători
+    ab = service.create_absence(db, org.id, None, kind="sick", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 8),
+                                contribution_years=D(10))
+    avg = (D("10000") / (31 - 2)).quantize(D("0.0001"))  # (venit / lucrate × normă) / (zile calendaristice − sărbători)
+    assert ab.avg_daily == avg and ab.base_days == 29
+    daily = (avg * 80 / 100).quantize(D("0.01"))  # Окр(media × % / 100, 2)
+    assert ab.employer_amount == daily * 3 and ab.cnas_amount == daily * 4

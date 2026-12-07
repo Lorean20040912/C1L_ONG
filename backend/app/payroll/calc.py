@@ -467,6 +467,76 @@ class ContractCalc:
     cost_item_id: uuid.UUID | None = None
     param_budget_line_id: uuid.UUID | None = None
     param_line_grant_id: uuid.UUID | None = None
+    # plata concediului din rezerva 538 (1C РезервОтпусков.СписатьРасходыПоОплатеОтпускаЗаСчетОценочныхОбязательств)
+    reserve_amount: Decimal = Decimal(0)
+    reserve_cnas: Decimal = Decimal(0)
+    reserve_account_id: uuid.UUID | None = None
+    reserve_contrib_account_id: uuid.UUID | None = None
+
+
+RESERVE_LABEL = "Concediu din rezervă"
+
+
+def apply_vacation_reserve(db: Session, organization_id: uuid.UUID, year: int, month: int, calcs: list[ContractCalc]) -> None:
+    """Ca în 1C (РезервОтпусков.СписатьРасходыПоОплатеОтпускаЗаСчетОценочныхОбязательств), dacă în Setări e bifat
+    `vacation_from_reserve`: suma concediilor și a compensațiilor lunii se trece pe rezerva 538.1.1 cât acoperă soldul
+    acumulat, contribuțiile aferente pe 538.1.2; dacă soldul ajunge — integral, altfel proporțional
+    (coeficientul = Мин(sold / sumă, 1), separat pentru sumă și pentru contribuții), restul rămâne pe cheltuieli.
+    Rezerva e la nivel de organizație (varianta 1C fără „rezervă pe angajați”)."""
+    from sqlalchemy import func
+
+    from app.catalogs.models import Account
+    from app.l5.models import Absence, AbsenceMonth
+    from app.posting.models import EntryLine
+    from app.posting.rules import policy_in_force
+
+    start, end = month_bounds(year, month)
+    policy = policy_in_force(db, organization_id, end)
+    if not (policy and (policy.settings or {}).get("vacation_from_reserve")):
+        return
+    vac: dict[uuid.UUID, Decimal] = {}
+    for cid, amount in db.execute(
+        select(Absence.contract_id, func.sum(AbsenceMonth.extra_gross)).join(Absence, Absence.id == AbsenceMonth.absence_id)
+        .where(Absence.organization_id == organization_id, Absence.kind.in_(("vacation", "compensation")),
+               AbsenceMonth.year == year, AbsenceMonth.month == month).group_by(Absence.contract_id)
+    ):
+        vac[cid] = Decimal(amount or 0)
+    items = [(c, min(vac.get(c.contract.id, Decimal(0)), c.gross)) for c in calcs if not c.error and vac.get(c.contract.id)]
+    if not items:
+        return
+    codes = {a.code: a.id for a in db.scalars(select(Account).where(Account.organization_id == organization_id, Account.is_group.is_not(True)))}
+
+    def resolve(code: str) -> uuid.UUID | None:
+        while code not in codes and "." in code:
+            code = code.rsplit(".", 1)[0]
+        return codes.get(code)
+
+    def balance(acc: uuid.UUID | None) -> Decimal:
+        if acc is None:
+            return Decimal(0)
+        base = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == organization_id, EntryLine.entry_date <= end)
+        k = db.scalar(base.where(EntryLine.credit_account_id == acc))
+        # fără folosirea rezervei din calculul acestei luni (la recalcul liniile vechi sunt încă înregistrate)
+        d = db.scalar(base.where(EntryLine.debit_account_id == acc, ~((EntryLine.entry_date >= start) & EntryLine.description.like(f"{RESERVE_LABEL}%"))))
+        return Decimal(k) - Decimal(d)
+
+    acc1, acc2 = resolve("538.1.1"), resolve("538.1.2")
+    total = sum((v for _, v in items), Decimal(0))
+    total_cnas = sum((money(c.cnas * v / c.gross) for c, v in items if c.gross), Decimal(0))
+    b1 = max(balance(acc1), Decimal(0))
+    if acc2 == acc1:  # planul fără subconturi: un singur cont 538 pentru sumă și contribuții
+        k1 = k2 = min(b1 / (total + total_cnas), Decimal(1)) if total + total_cnas else Decimal(0)
+    else:
+        b2 = max(balance(acc2), Decimal(0))
+        k1 = min(b1 / total, Decimal(1)) if total else Decimal(0)
+        k2 = min(b2 / total_cnas, Decimal(1)) if total_cnas else Decimal(0)
+    for c, v in items:
+        c.reserve_account_id, c.reserve_contrib_account_id = acc1, acc2
+        c.reserve_amount = money(v * k1)
+        c.reserve_cnas = money(c.cnas * v / c.gross * k2) if c.gross else Decimal(0)
+        if c.reserve_amount or c.reserve_cnas:
+            c.details["vacation_reserve"] = {"vacation": str(v), "from_reserve": str(c.reserve_amount), "cnas_from_reserve": str(c.reserve_cnas),
+                                             "coef_amount": str(k1.quantize(Decimal("0.0001"))), "coef_cnas": str(k2.quantize(Decimal("0.0001")))}
 
 
 def calculate_contract(
@@ -732,12 +802,23 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
                 analytics=list(analytics),
             )
 
+        # partea concediului acoperită din rezerva 538, repartizată pe sursele de finanțare ca și brutul
+        r_sum = money(calc.reserve_amount * a["gross"] / calc.gross) if calc.reserve_amount and calc.gross else Decimal(0)
+        r_cnas = money(calc.reserve_cnas * a["cnas"] / calc.cnas) if calc.reserve_cnas and calc.cnas else Decimal(0)
         candidates = [
-            op("salary_expense", a["gross"], person, "Salariu calculat"),
-            op("employer_contribution", a["cnas"], [], "Contribuția CNAS"),
+            op("salary_expense", a["gross"] - r_sum, person, "Salariu calculat"),
+            op("employer_contribution", a["cnas"] - r_cnas, [], "Contribuția CNAS"),
         ]
-        if funding == "special_purpose":
-            candidates.append(op("income_recognition", a["gross"] + a["cnas"], [], "Venituri din grant"))
+        if r_sum:
+            o = op("salary_expense", r_sum, person, RESERVE_LABEL)
+            o.debit_account_id, o.cost_item_id, o.budget_line_id, o.description = calc.reserve_account_id, None, None, f"{RESERVE_LABEL}: {label}"
+            candidates.append(o)
+        if r_cnas:
+            o = op("employer_contribution", r_cnas, [], RESERVE_LABEL)
+            o.debit_account_id, o.cost_item_id, o.budget_line_id, o.description = calc.reserve_contrib_account_id, None, None, f"{RESERVE_LABEL} (CNAS): {label}"
+            candidates.append(o)
+        if funding == "special_purpose":  # partea din rezervă a fost recunoscută ca cheltuială la constituirea rezervei
+            candidates.append(op("income_recognition", a["gross"] + a["cnas"] - r_sum - r_cnas, [], "Venituri din grant"))
         candidates += [
             op("cnam_withholding", a["cnam"], person_d, "Prima CNAM reținută"),
             op("income_tax_withholding", a["income_tax"], person_d, "Impozit pe venit reținut"),
@@ -789,7 +870,11 @@ def plan(db: Session, organization_id: uuid.UUID, year: int, month: int, allow_r
         result.calcs.append(calc)
         if calc.error:
             result.errors.append(f"{who}: {calc.error}")
+    apply_vacation_reserve(db, organization_id, year, month, result.calcs)
+    for calc in result.calcs:
+        if calc.error:
             continue
+        who = f"{calc.person.full_name} ({calc.contract.number or calc.contract.type.value})"
         ops = contract_operations(calc, year, month)
         if not ops:
             continue

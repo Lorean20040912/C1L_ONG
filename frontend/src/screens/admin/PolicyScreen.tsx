@@ -6,6 +6,7 @@ import { day, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "./Messages";
+import { Checkbox } from "../../components/Checkbox";
 
 const RECOGNITION: Record<string, string> = {
   on_signing: "La semnarea contractului (creanța pe tot grantul)",
@@ -46,6 +47,7 @@ export function PolicyScreen() {
   const [settings, setSettings] = useState<Record<string, unknown>>({});
   const [rateAge, setRateAge] = useState("5");
   const [threshold, setThreshold] = useState("12000");
+  const [vacReserve, setVacReserve] = useState(false);
   const [accs, setAccs] = useState<Record<string, string>>({});
   const { busy, error, info, run } = useAction();
   const editable = can(role, ADMIN_ROLES);
@@ -65,6 +67,7 @@ export function PolicyScreen() {
           setSettings(current.settings ?? {});
           setRateAge(String(current.settings?.max_rate_age_days ?? 5));
           setThreshold(String(current.settings?.fa_threshold ?? 12000));
+          setVacReserve(Boolean(current.settings?.vacation_from_reserve));
           setAccs(
             Object.fromEntries(FFX_ACCOUNTS.map(([key]) => [key, String((current.settings as Record<string, unknown> | null)?.[key] ?? "")])),
           );
@@ -93,6 +96,7 @@ export function PolicyScreen() {
             ...withoutFfx(settings),
             max_rate_age_days: Number.isInteger(Number(rateAge)) && rateAge.trim() !== "" ? Number(rateAge) : 5,
             fa_threshold: threshold.trim() ? threshold.trim().replace(",", ".") : "12000",
+            vacation_from_reserve: vacReserve,
             ...Object.fromEntries(Object.entries(accs).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()])),
           },
         },
@@ -127,6 +131,9 @@ export function PolicyScreen() {
             <input id="p-age" type="number" min={0} max={60} value={rateAge} onChange={(e) => setRateAge(e.target.value)} />
             <label htmlFor="p-thr">Pragul mijlocului fix, lei (Cod fiscal art. 261 alin. 2)</label>
             <input id="p-thr" className="num" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <span />
+            <Checkbox checked={vacReserve} onChange={(e) => setVacReserve(e.target.checked)}
+              label="Concediile și compensațiile se plătesc din rezerva de concedii (Dt 538.1.1 / 538.1.2), ca în 1C" />
             {FFX_ACCOUNTS.map(([key, label, def]) => (
               <Fragment key={key}>
                 <label htmlFor={`p-${key}`}>{label}</label>

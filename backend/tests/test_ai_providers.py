@@ -161,6 +161,8 @@ def test_mesaje_clare_cand_lipsesc_variabilele():
     with pytest.raises(AINotConfigured, match="AZURE_DOCINT_ENDPOINT"):
         reader_for("azure_docint", settings(azure_docint_endpoint=None))
     with pytest.raises(AINotConfigured, match="AI_PROVIDER necunoscut"):
+        reader_for("mistral", settings())
+    with pytest.raises(AINotConfigured, match="GEMINI_API_KEY"):
         reader_for("gemini", settings())
     assert isinstance(reader_for("azure_openai", settings()), AzureOpenAIReader)
     assert isinstance(reader_for("azure_docint", settings()), AzureDocIntReader)

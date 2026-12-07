@@ -4,6 +4,7 @@
 - `azure_openai` — model cu vision (ex. gpt-4o) implementat în Azure OpenAI: apel REST direct (httpx), PDF → imagini,
   răspuns JSON structurat (`AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT`,
   `AZURE_OPENAI_API_VERSION`);
+- `gemini` — Google Gemini din AI Studio (`GEMINI_API_KEY`, `GEMINI_MODEL`), PDF-ul se trimite direct;
 - `azure_docint` — Azure AI Document Intelligence, modelul `prebuilt-invoice`, REST v4
   (`AZURE_DOCINT_ENDPOINT`, `AZURE_DOCINT_KEY`).
 
@@ -26,7 +27,7 @@ FIELD_NAMES = (
     "document_type", "supplier_name", "supplier_idno", "series", "doc_number", "doc_date", "currency",
     "total_amount", "vat_total", "vat_breakdown", "lines", "confidence",
 )  # fmt: skip
-PROVIDERS = ("anthropic", "azure_openai", "azure_docint")
+PROVIDERS = ("anthropic", "gemini", "azure_openai", "azure_docint")
 MAX_PDF_PAGES = 5
 
 
@@ -248,6 +249,10 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
     idno = re.sub(r"\D", "", _text(f.get("VendorTaxId")) or "")
     invoice_id = _text(f.get("InvoiceId")) or ""
     series, number = (m.group(1), m.group(2)) if (m := re.fullmatch(r"([A-Za-zĂÂÎȘȚăâîșț]+)[\s\-/]*(\d+)", invoice_id)) else (None, invoice_id)
+    if not series and number:  # facturile din Moldova: „Seria EAA nr. 1234567” — seria e separată de număr în text
+        content = (result.get("analyzeResult") or {}).get("content") or ""
+        if m := re.search(r"[Ss]eria\s+([A-ZĂÂÎȘȚ]{1,5})\s*(?:nr\.?|№)?\s*" + re.escape(number), content):
+            series = m.group(1)
     date_value = (f.get("InvoiceDate") or {}).get("valueDate")
     lines = []
     for item in ((f.get("Items") or {}).get("valueArray")) or []:
@@ -266,7 +271,7 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
         breakdown.append({"rate": _rate(_text(o.get("Rate"))), "base": _amount(o.get("NetAmount")), "vat": _amount(o.get("Amount"))})
     fields: dict[str, Any] = {
         "document_type": "invoice",
-        "supplier_name": _text(f.get("VendorName")),
+        "supplier_name": (_text(f.get("VendorName")) or "").strip(" ,;:") or None,
         "supplier_idno": idno or None,
         "series": series,
         "doc_number": number or None,
@@ -348,6 +353,12 @@ def reader_for(provider: str, settings, anthropic_client=None, http: httpx.Clien
         from app.assistant.llm import AnthropicClient
 
         return AnthropicReader(AnthropicClient(settings.anthropic_api_key, settings.ai_model))
+    if provider == "gemini":
+        if not getattr(settings, "gemini_api_key", None):
+            raise AINotConfigured("Recunoașterea AI prin Gemini nu este configurată (lipsește GEMINI_API_KEY); completați câmpurile manual")
+        from app.assistant.llm import GeminiClient
+
+        return AnthropicReader(GeminiClient(settings.gemini_api_key, getattr(settings, "gemini_model", "gemini-2.5-flash"), http))
     if provider == "azure_openai":
         missing = [
             name
@@ -391,4 +402,6 @@ def get_invoice_reader(anthropic_client=None) -> InvoiceReader:
             provider = "azure_docint"
         elif settings.azure_openai_endpoint and settings.azure_openai_api_key and settings.azure_openai_deployment:
             provider = "azure_openai"
+        elif getattr(settings, "gemini_api_key", None):
+            provider = "gemini"
     return reader_for(provider, settings, anthropic_client)

@@ -71,6 +71,14 @@ def working_days_between(start: date, end: date) -> int:
     return n
 
 
+def paid_leave_days(start: date, end: date) -> int:
+    """Zilele de concediu plătite, ca în 1C (КоличествоДнейОтпуска): zile calendaristice − sărbători."""
+    from app.core.holidays import holidays
+
+    hol = {d for y in range(start.year, end.year + 1) for d in holidays(y)}
+    return (end - start).days + 1 - sum(1 for d in hol if start <= d <= end)
+
+
 def _check_months_open(db: Session, org: uuid.UUID, start: date, end: date) -> None:
     for y, m in month_range(start, end):
         closed = db.scalar(
@@ -154,13 +162,30 @@ def _past_entries(db: Session, org: uuid.UUID, person_id: uuid.UUID, before: dat
     return keys, [r for r in rows if (r[1].year, r[1].month) in keys]
 
 
+def _calendar_days_without_holidays(y: int, m: int) -> int:
+    from app.core.holidays import holidays
+
+    return calendar.monthrange(y, m)[1] - sum(1 for d in holidays(y) if d.month == m)
+
+
 def average_daily(db: Session, org: uuid.UUID, contract: Contract, before: date, *, calendar_basis: bool) -> dict:
-    """Venitul mediu zilnic din ultimele 12 luni calculate: brut / zile lucrate (concediu) sau / zile calendaristice (boală).
-    Fără istoric: salariul contractului / zilele lucrătoare ale lunii (concediu) sau / zilele calendaristice (boală)."""
+    """Venitul mediu zilnic din ultimele 12 luni calculate. calendar_basis (concediu și boală, ca în 1C):
+    (brut / zile lucrate × norma) / (zile calendaristice − sărbători); altfel brut / zile lucrate. Fără istoric:
+    salariul contractului / zilele calendaristice fără sărbători (sau / zilele lucrătoare ale lunii)."""
     keys, rows = _past_entries(db, org, contract.person_id, before)
     total = sum((Decimal(e.gross) for e, _, _ in rows), Decimal(0))
     if calendar_basis:
-        days = Decimal(sum(calendar.monthrange(y, m)[1] for y, m in {(p.year, p.month) for _, p, _ in rows}))
+        # 1C (БольничныйЛист, de la 01.07.2019): (venit / zile lucrate × norma de zile) / (zile calendaristice − sărbători)
+        months = {(p.year, p.month) for _, p, _ in rows}
+        worked = norm = Decimal(0)
+        for e, _, _ in rows:
+            wd = (e.calc_details or {}).get("working_days") or {}
+            worked += Decimal(wd.get("worked") or 0)
+            norm += Decimal(wd.get("month") or 0)
+        cal = Decimal(sum(_calendar_days_without_holidays(y, m) for y, m in months))
+        if worked > 0 and norm > 0:
+            total = total / worked * norm
+        days = cal
     else:
         days = Decimal(0)
         for e, p, _ in rows:
@@ -173,7 +198,7 @@ def average_daily(db: Session, org: uuid.UUID, contract: Contract, before: date,
         base = Decimal(contract.gross_amount)
         total = base
         if calendar_basis:
-            days = Decimal(calendar.monthrange(y, m)[1])
+            days = Decimal(_calendar_days_without_holidays(y, m))
         else:
             days = Decimal(working_days_between(date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])))
     return {"base_total": money(total), "base_days": days, "avg_daily": (total / days).quantize(Decimal("0.0001")), "source": source,
@@ -251,14 +276,17 @@ def create_absence(
             a, b = max(start, date(y, m, 1)), min(end, date(y, m, calendar.monthrange(y, m)[1]))
             months.append(AbsenceMonth(contract_id=contract_id, year=y, month=m, working_days=working_days_between(a, b)))
     elif kind == "vacation":
-        avg = average_daily(db, org, contract, start, calendar_basis=False)
-        ab.base_total, ab.base_days, ab.avg_daily = avg["base_total"], avg["base_days"], avg["avg_daily"]
+        # 1C (Отпуск): СреднедневнойЗаработок = Окр((Σ venit / zile lucrate × norma) / Σ(zile calendaristice −
+        # sărbători), 2); Результат = Средний × (zile calendaristice ale concediului − sărbători)
+        avg = average_daily(db, org, contract, start, calendar_basis=True)
+        avg_daily = money(avg["avg_daily"])
+        ab.base_total, ab.base_days, ab.avg_daily = avg["base_total"], avg["base_days"], avg_daily
         details["source"] = avg["source"]
         total = Decimal(0)
         for y, m in month_range(start, end):
             a, b = max(start, date(y, m, 1)), min(end, date(y, m, calendar.monthrange(y, m)[1]))
             wd = working_days_between(a, b)
-            pay = money(avg["avg_daily"] * wd)
+            pay = money(avg_daily * paid_leave_days(a, b))
             total += pay
             months.append(AbsenceMonth(contract_id=contract_id, year=y, month=m, working_days=wd, extra_gross=pay))
         ab.amount = ab.employer_amount = total
@@ -267,7 +295,7 @@ def create_absence(
         pct = sick_percent(Decimal(contribution_years if contribution_years is not None else 0))
         ab.base_total, ab.base_days, ab.avg_daily, ab.percent = avg["base_total"], avg["base_days"], avg["avg_daily"], pct
         details["source"] = avg["source"]
-        daily = avg["avg_daily"] * pct / 100
+        daily = money(avg["avg_daily"] * pct / 100)  # 1C: ДневноеПособие = Окр(СреднийДневной × % / 100, 2)
         emp_total = cnas_total = Decimal(0)
         day, n = start, 0
         per_month: dict[tuple[int, int], list[Decimal]] = defaultdict(lambda: [Decimal(0), Decimal(0)])
@@ -420,9 +448,9 @@ def create_hr_order(
             _check_months_open(db, org, order_date, order_date)
             old.end_date = order_date
             if unused_leave_days and unused_leave_days > 0:
-                avg = average_daily(db, org, old, order_date, calendar_basis=False)
+                avg = average_daily(db, org, old, order_date, calendar_basis=True)  # ca la concediu (1C)
                 order.unused_leave_days = unused_leave_days
-                order.leave_compensation = money(avg["avg_daily"] * unused_leave_days)
+                order.leave_compensation = money(money(avg["avg_daily"]) * unused_leave_days)
                 if order.leave_compensation > 0:
                     create_absence(db, org, user_id, kind="compensation", contract_id=old.id, start=order_date, end=order_date,
                                    number=number, amount=order.leave_compensation, note="Compensație pentru concediul neutilizat")

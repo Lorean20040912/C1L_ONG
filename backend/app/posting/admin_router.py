@@ -53,6 +53,8 @@ class PolicyIn(BaseModel):
         method = value.get("nko_expense_method")
         if method is not None and method not in ("cash", "accrual"):
             raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")
+        if "vacation_from_reserve" in value and not isinstance(value["vacation_from_reserve"], bool):
+            raise ValueError("vacation_from_reserve: da sau nu (plata concediilor din rezerva 538)")
         threshold = value.get("fa_threshold")
         if threshold is not None:
             try:

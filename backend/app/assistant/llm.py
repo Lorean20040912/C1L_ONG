@@ -1,8 +1,9 @@
-"""Clientul LLM abstractizat. Producția folosește Claude API; testele, un client fals.
+"""Clientul LLM abstractizat: Claude API sau Google Gemini (AI Studio, are nivel gratuit); testele, un client fals.
 
 Mesajele au formatul Messages API: {"role": "user"|"assistant", "content": str | [blocuri]}.
 """
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -11,6 +12,7 @@ import httpx
 from app.core.config import get_settings
 
 API_URL = "https://api.anthropic.com/v1/messages"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
 class LLMNotConfigured(Exception):
@@ -64,9 +66,115 @@ class AnthropicClient:
         return reply
 
 
+def _gemini_schema(schema: dict) -> dict:
+    """JSON Schema → subsetul OpenAPI acceptat de Gemini (fără tipuri multiple / additionalProperties)."""
+    out: dict = {}
+    for k, v in schema.items():
+        if k in ("additionalProperties", "$schema"):
+            continue
+        if k == "type" and isinstance(v, list):
+            types = [t for t in v if t != "null"]
+            out["type"] = types[0] if types else "string"
+            if "null" in v:
+                out["nullable"] = True
+        elif k == "properties":
+            out[k] = {name: _gemini_schema(sub) for name, sub in v.items()}
+        elif k == "items":
+            out[k] = _gemini_schema(v)
+        else:
+            out[k] = v
+    return out
+
+
+def to_gemini(system: str, messages: list[dict], tools: list[dict]) -> dict:
+    """Mesajele în formatul Messages API (text, document/imagine base64, tool_use, tool_result) → cererea Gemini."""
+    names: dict[str, str] = {}
+    contents = []
+    for m in messages:
+        blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
+        parts = []
+        for b in blocks:
+            t = b.get("type")
+            if t == "text" and b.get("text"):
+                parts.append({"text": b["text"]})
+            elif t in ("document", "image"):
+                src = b["source"]
+                parts.append({"inline_data": {"mime_type": src["media_type"], "data": src["data"]}})
+            elif t == "tool_use":
+                names[b["id"]] = b["name"]
+                parts.append({"functionCall": {"name": b["name"], "args": b.get("input") or {}}})
+            elif t == "tool_result":
+                raw = b.get("content")
+                try:
+                    data = json.loads(raw) if isinstance(raw, str) else raw
+                except ValueError:
+                    data = raw
+                parts.append({"functionResponse": {"name": names.get(b["tool_use_id"], "tool"),
+                                                   "response": data if isinstance(data, dict) else {"result": data}}})
+        if parts:
+            contents.append({"role": "model" if m["role"] == "assistant" else "user", "parts": parts})
+    body: dict = {"contents": contents, "generationConfig": {"maxOutputTokens": 4096, "temperature": 0.2}}
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    if tools:
+        body["tools"] = [{"functionDeclarations": [
+            {"name": t["name"], "description": t.get("description", ""), "parameters": _gemini_schema(t["input_schema"])} for t in tools]}]
+    return body
+
+
+def from_gemini(data: dict) -> LLMReply:
+    reply = LLMReply()
+    try:
+        cands = data.get("candidates") or []
+        if not cands:
+            reason = (data.get("promptFeedback") or {}).get("blockReason")
+            raise LLMError(f"Gemini a refuzat cererea ({reason})." if reason else "Gemini nu a întors niciun răspuns.")
+        for i, part in enumerate((cands[0].get("content") or {}).get("parts") or []):
+            if "text" in part and not part.get("thought"):
+                reply.text += part["text"]
+            elif "functionCall" in part:
+                fc = part["functionCall"]
+                reply.tool_calls.append(ToolCall(fc.get("id") or f"call_{i}_{fc['name']}", fc["name"], fc.get("args") or {}))
+    except (KeyError, AttributeError, TypeError) as exc:
+        raise LLMError("Răspuns neașteptat de la Gemini.") from exc
+    return reply
+
+
+class GeminiClient:
+    """Google Gemini prin API-ul AI Studio (`GEMINI_API_KEY`, `GEMINI_MODEL`)."""
+
+    def __init__(self, api_key: str, model: str, http: httpx.Client | None = None):
+        self.api_key = api_key
+        self.model = model
+        self.http = http
+
+    def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMReply:
+        url = GEMINI_URL.format(model=self.model)
+        body = to_gemini(system, messages, tools)
+        try:
+            post = self.http.post if self.http else httpx.post
+            resp = post(url, json=body, headers={"x-goog-api-key": self.api_key}, timeout=90)
+            if resp.status_code == 429:
+                raise LLMError("Limita gratuită Gemini a fost atinsă. Încercați peste un minut.")
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise LLMError(f"Gemini a refuzat cererea (HTTP {exc.response.status_code}). Verificați cheia și modelul.") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LLMError("Serviciul AI nu a răspuns. Încercați din nou.") from exc
+        return from_gemini(data)
+
+
 def get_llm_client() -> LLMClient:
-    """Dependență FastAPI (suprascrisă în teste cu un client fals)."""
+    """Dependență FastAPI (suprascrisă în teste cu un client fals). `ASSISTANT_PROVIDER`: anthropic | gemini;
+    gol — Claude dacă are cheie, altfel Gemini."""
     settings = get_settings()
+    provider = (getattr(settings, "assistant_provider", None) or "").strip().lower()
+    gemini_key = getattr(settings, "gemini_api_key", None)
+    if provider == "gemini" or (not provider and not settings.anthropic_api_key and gemini_key):
+        if not gemini_key:
+            raise LLMNotConfigured
+        return GeminiClient(gemini_key, getattr(settings, "gemini_model", "gemini-2.5-flash"))
     if not settings.anthropic_api_key:
         raise LLMNotConfigured
     return AnthropicClient(settings.anthropic_api_key, settings.ai_model)

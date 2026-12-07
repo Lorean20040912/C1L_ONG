@@ -106,7 +106,7 @@ def plan(db: Session, org: uuid.UUID, year: int, month: int, *, method: str = "o
         if person.id in seen:
             continue
         days = max(Decimal(0), bal.get(person.full_name, Decimal(0)))
-        avg = Decimal(average_daily(db, org, c, end + timedelta(days=1), calendar_basis=False)["avg_daily"])
+        avg = Decimal(average_daily(db, org, c, end + timedelta(days=1), calendar_basis=True)["avg_daily"]).quantize(CENT, ROUND_HALF_UP)
         reserve = (avg * days).quantize(CENT, ROUND_HALF_UP)
         seen[person.id] = ReserveRow(person.id, person.full_name, days, avg.quantize(Decimal("0.0001")), reserve,
                                      (reserve * cnas / 100).quantize(CENT, ROUND_HALF_UP))
