@@ -90,6 +90,7 @@ class AssetOut(BaseModel):
     depreciation_rate: Decimal | None
     useful_life_months: int | None
     fund_managed: bool | None
+    acceleration_factor: Decimal | None = None
 
 
 def _asset_out(a: FixedAsset, acc: Decimal) -> AssetOut:
@@ -99,6 +100,7 @@ def _asset_out(a: FixedAsset, acc: Decimal) -> AssetOut:
         department_id=a.department_id, responsible_person_id=a.responsible_person_id, location=a.location,
         commissioning_date=a.commissioning_date, depreciation_method=a.depreciation_method,
         depreciation_rate=a.depreciation_rate, useful_life_months=a.useful_life_months, fund_managed=a.fund_managed,
+        acceleration_factor=a.acceleration_factor,
     )  # fmt: skip
 
 
@@ -229,7 +231,7 @@ class ReceiptIn(BaseModel):
 def _card(card: dict) -> dict:
     """Valorile numerice și identificatorii din JSON → tipurile serviciului."""
     out = dict(card)
-    for k in ("depreciation_rate", "residual_value", "total_output"):
+    for k in ("depreciation_rate", "residual_value", "total_output", "acceleration_factor"):
         if out.get(k) not in (None, ""):
             out[k] = Decimal(str(out[k]))
     for k in ("department_id", "responsible_person_id", "supplier_id", "grant_id", "funder_id"):
@@ -354,6 +356,7 @@ class DepreciationParamsIn(BaseModel):
     residual_value: Decimal | None = Field(default=None, ge=0)
     total_output: Decimal | None = Field(default=None, gt=0)
     output_unit: str | None = None
+    acceleration_factor: Decimal | None = Field(default=None, gt=0, le=10)
     note: str | None = None
 
 

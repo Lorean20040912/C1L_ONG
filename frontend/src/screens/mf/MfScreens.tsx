@@ -145,7 +145,7 @@ export function MfDocuments() {
           };
         } else {
           path = "/depreciation-params";
-          body = { asset_id: assetId, doc_date: date, depreciation_method: v.method || null, depreciation_rate: v.rate ? decimal(v.rate) : null, useful_life_months: v.months ? Number(v.months) : null };
+          body = { asset_id: assetId, doc_date: date, depreciation_method: v.method || null, depreciation_rate: v.rate ? decimal(v.rate) : null, useful_life_months: v.months ? Number(v.months) : null, acceleration_factor: v.accel ? decimal(v.accel) : null };
         }
       }
       const doc = await api<Doc>(base + path, { method: "POST", body });
@@ -231,10 +231,13 @@ export function MfDocuments() {
                   <option value="">— neschimbată —</option>
                   <option value="linear">Liniară</option>
                   <option value="declining">Soldul degresiv</option>
+                  <option value="sum_years">Suma cifrelor anilor (cumulativă)</option>
                   <option value="units">Proporțională cu volumul</option>
                 </select>
                 <label htmlFor="m-pmonths">Durata, luni</label>
                 <input id="m-pmonths" className="num" inputMode="numeric" value={v.months ?? ""} onChange={set("months")} />
+                <label htmlFor="m-accel">Coeficientul de accelerare (soldul degresiv)</label>
+                <input id="m-accel" className="num" inputMode="decimal" placeholder="de ex. 2" value={v.accel ?? ""} onChange={set("accel")} />
               </>
             )}
             {form === "writeoff" && (

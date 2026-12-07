@@ -46,7 +46,8 @@ def _months_between(first: date, current: date) -> int:
 
 
 def accumulated(
-    db: Session, organization_id: uuid.UUID, asset_ids: list[uuid.UUID], exclude_document: uuid.UUID | None = None
+    db: Session, organization_id: uuid.UUID, asset_ids: list[uuid.UUID], exclude_document: uuid.UUID | None = None,
+    before: date | None = None,
 ) -> dict[uuid.UUID, Decimal]:
     if not asset_ids:
         return {}
@@ -72,6 +73,8 @@ def accumulated(
     )
     if exclude_document is not None:
         query = query.where(EntryLine.document_id != exclude_document)
+    if before is not None:
+        query = query.where(EntryLine.entry_date < before)
     return dict(db.execute(query).all())
 
 

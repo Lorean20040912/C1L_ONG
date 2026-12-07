@@ -35,7 +35,8 @@ from app.posting.engine import AnalyticsInput, LineInput, PostingError, post_doc
 from app.posting.rules import policy_in_force
 
 CENT = Decimal("0.01")
-METHODS = {"linear": "Liniară", "declining": "Soldul degresiv", "units": "Proporțională cu volumul"}
+METHODS = {"linear": "Liniară", "declining": "Soldul degresiv", "units": "Proporțională cu volumul",
+           "sum_years": "Suma cifrelor anilor (cumulativă)"}
 
 # cod → denumire (conturile ANM; de confirmat cu planul oficial 119/2013)
 L4_ACCOUNTS = {
@@ -224,7 +225,7 @@ def _check_date(doc_date: date) -> None:
 CARD_FIELDS = (
     "name", "asset_code", "asset_group", "location", "serial_no", "manufacture_year", "acquired_date",
     "department_id", "responsible_person_id", "supplier_id", "grant_id", "funder_id", "depreciation_method",
-    "depreciation_rate", "useful_life_months", "residual_value", "total_output", "output_unit",
+    "depreciation_rate", "useful_life_months", "residual_value", "total_output", "output_unit", "acceleration_factor",
 )
 
 
@@ -235,7 +236,10 @@ def validate_card(db: Session, organization_id: uuid.UUID, values: dict) -> None
     )
     method = values.get("depreciation_method")
     if method is not None and method not in METHODS:
-        raise PostingError("Metoda de amortizare: liniară, soldul degresiv sau proporțională cu volumul")
+        raise PostingError("Metoda de amortizare: liniară, soldul degresiv, suma cifrelor anilor sau proporțională cu volumul")
+    factor = values.get("acceleration_factor")
+    if factor is not None and not (0 < factor <= 10):
+        raise PostingError("Coeficientul de accelerare: între 0 și 10 (de regulă 2)")
     if method == "units" and values.get("total_output") is not None and values["total_output"] <= 0:
         raise PostingError("Volumul total de producție trebuie să fie pozitiv")
     rate = values.get("depreciation_rate")
@@ -684,7 +688,7 @@ def set_depreciation_params(
     if asset.status == "written_off":
         raise PostingError("Obiectul este casat")
     allowed = {"depreciation_method", "depreciation_rate", "useful_life_months", "residual_value", "total_output",
-               "output_unit"}  # fmt: skip
+               "output_unit", "acceleration_factor"}  # fmt: skip
     values = {k: v for k, v in params.items() if k in allowed and v is not None}
     if not values:
         raise PostingError("Nu s-a indicat niciun parametru de amortizare")
@@ -723,11 +727,22 @@ def set_output(db: Session, organization_id: uuid.UUID, *, asset_id: uuid.UUID, 
 # ───────────────────────── metodele de amortizare ─────────────────────────
 
 
-def special_amount(db: Session, asset: FixedAsset, accumulated_before: Decimal, year: int, month: int) -> Decimal | None:
-    """Suma lunii pentru metodele altele decât cea liniară; `None` = metoda liniară (calculul existent).
+def _accumulated_before(db: Session, asset: FixedAsset, before: date) -> Decimal:
+    from app.month_close.depreciation import accumulated
 
-    - soldul degresiv: (valoarea − amortizarea acumulată) × norma anuală dublată / 12; nu coboară sub valoarea reziduală;
-    - proporțională cu volumul: (valoarea − reziduala) × volumul lunii / volumul total."""
+    return accumulated(db, asset.organization_id, [asset.id], before=before).get(asset.id, Decimal(0))
+
+
+def special_amount(db: Session, asset: FixedAsset, accumulated_before: Decimal, year: int, month: int) -> Decimal | None:
+    """Suma lunii pentru metodele altele decât cea liniară; `None` = metoda liniară (calculul existent). Ca în 1C
+    (УчетОС.ПодготовитьТаблицуАмортизацияОС):
+
+    - soldul degresiv: baza anului = (valoarea − reziduala) în anul începerii amortizării, apoi valoarea rămasă la
+      începutul anului; suma lunii = baza / durata în luni × coeficientul de accelerare;
+    - suma cifrelor anilor: N = durata în ani (rotunjită în sus), ani trecuți = [luni de la începutul amortizării / 12];
+      anual = (valoarea − reziduala) × (N − ani trecuți) / (N(N+1)/2); lunar = anual / 12;
+    - proporțională cu volumul: (valoarea − reziduala) × volumul lunii / volumul total.
+    Suma se rotunjește la bani și nu depășește restul de amortizat (Окр(Макс(0, Мин(Сумма, ОсталосьСписать)), 2))."""
     method = asset.depreciation_method or "linear"
     if method == "linear":
         return None
@@ -735,14 +750,25 @@ def special_amount(db: Session, asset: FixedAsset, accumulated_before: Decimal, 
     remaining = asset.initial_cost - residual - accumulated_before
     if remaining <= 0:
         return Decimal(0)
+    if method in ("declining", "sum_years") and not asset.useful_life_months:
+        raise PostingError("durata de utilizare este zero")
     if method == "declining":
-        rate = asset.depreciation_rate or (
-            Decimal(1200) / asset.useful_life_months if asset.useful_life_months else Decimal(0)
-        )
-        if not rate:
-            raise PostingError("lipsește norma de amortizare (metoda soldului degresiv)")
-        amount = ((asset.initial_cost - accumulated_before) * (rate * 2) / Decimal(1200)).quantize(CENT, ROUND_HALF_UP)
-        return min(amount, remaining)
+        if not asset.acceleration_factor:
+            raise PostingError("lipsește coeficientul de accelerare (metoda soldului degresiv)")
+        start = asset.depreciation_start or date(year, month, 1)
+        if start.year == year:
+            base = asset.initial_cost - residual
+        else:
+            base = asset.initial_cost - _accumulated_before(db, asset, date(year, 1, 1))
+        amount = base / asset.useful_life_months * asset.acceleration_factor
+        return max(Decimal(0), min(amount, remaining)).quantize(CENT, ROUND_HALF_UP)
+    if method == "sum_years":
+        start = asset.depreciation_start or date(year, month, 1)
+        years = -(-asset.useful_life_months // 12)
+        passed = ((year - start.year) * 12 + month - start.month) // 12
+        left = max(0, years - passed)
+        annual = (asset.initial_cost - residual) * left / Decimal(years * (years + 1) / 2)
+        return max(Decimal(0), min(annual / 12, remaining)).quantize(CENT, ROUND_HALF_UP)
     if method == "units":
         if not asset.total_output:
             raise PostingError("lipsește volumul total de producție în fișă (metoda pe volum)")
@@ -887,7 +913,7 @@ def cancel(db: Session, organization_id: uuid.UUID, user_id, doc_id: uuid.UUID) 
         old = (header.payload or {}).get("old") or {}
         for k, v in old.items():
             setattr(asset, k, None if v == "None" else (Decimal(v) if k in ("depreciation_rate", "residual_value",
-                    "total_output") else (int(v) if k == "useful_life_months" else v)))  # fmt: skip
+                    "total_output", "acceleration_factor") else (int(v) if k == "useful_life_months" else v)))  # fmt: skip
     elif kind in ("writeoff", "anm_writeoff"):
         if asset.status != "written_off":
             raise PostingError("Obiectul nu este casat")

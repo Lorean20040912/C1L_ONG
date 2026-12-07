@@ -44,7 +44,7 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 
 **Salarii (L5, nko2)**
 - Metoda de cheltuială „la plată” (refuzată explicit; doar „la calcul”).
-- Ajutor material cu scutire legală; sărbători legale la concediu (doar luni–vineri); concediu plătit în avans.
+- Ajutor material cu scutire legală; concediu plătit în avans. (Sărbătorile legale se scad acum din zilele de concediu, ca în 1C.)
 - Tipărirea ordinului de angajare și a foii de calcul; import de la bancă al confirmării transferurilor salariale; comision bancar pe proiect salarial.
 - Varianta „proiect = subdiviziune” în Calcul / Concediu / Boală; salariul în valută; „Calculează datorie” pe documente existente; stingerea automată a datoriei din încasarea țintă; selector de persoane pentru cheia liniilor pe salarii.
 
@@ -90,3 +90,5 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Controlul utilizării scutirilor și acordurile la prelucrarea datelor personale (cu retragere, rapoarte valabile / care expiră) — realizate ca în 1C.
 - Rezerva de concedii: realizată ca în 1C (РезервОтпусков) — metoda obligațiilor (media zilnică × zile rămase + CNAS, ajustare la soldul 538.1.1/538.1.2) și metoda normativă (fond salarii × %). Plata concediului/compensației din rezervă (Dt 538.1.1 / 538.1.2, coeficient Мин(sold/sumă, 1), restul pe cheltuieli) — ca în 1C, se activează din Politica contabilă.
 - Asistent AI / citirea facturilor: Anthropic, Gemini (GEMINI_API_KEY, model implicit gemini-2.5-flash) sau Azure Document Intelligence. Azure verificat pe o factură de test; Gemini testat doar cu răspunsuri simulate (cheia nu este configurată în mediul de test).
+- Amortizarea MF comparată cu 1C (УчетОС.ПодготовитьТаблицуАмортизацияОС): liniară și pe volum — identice; soldul degresiv rescris ca în 1C (baza anului × coeficientul de accelerare din fișă); adăugată metoda „suma cifrelor anilor”. Diferență păstrată: amortizarea începe din luna următoare punerii în funcțiune (SNC; în 1C e opțiune de politică, implicit de la data punerii în funcțiune, pro rata zilelor). Metoda „după normă %” (ПоЕНАОФ) se acoperă prin norma → durata în luni (diferențe de rotunjire la norme care nu împart exact 1200).
+- Module 1C neaplicabile în Moldova sau neimplementate: РасчетИмущественныхНалогов (impozitele rusești pe proprietate, transport, teren — baza rusă; la noi taxele locale sunt în lotul `tl`); УчетНалогов — contribuțiile pentru rezidenții parcurilor IT (impozit unic) nu sunt implementate; restul modulului e baza rusă (ПФР/ФСС/ФОМС). Modulul НКО (Dt 537 Kt 616 la cheltuielile 716.1, linia bugetară din subdiviziune la salarii) corespunde loturilor nko.

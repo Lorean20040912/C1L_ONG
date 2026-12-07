@@ -352,3 +352,27 @@ def test_pasii_nu_ruleaza_si_nu_se_anuleaza_intr_o_luna_inchisa(db, ong):
         run_step(db, org.id, 2026, 6, "payroll", user.id)
     with pytest.raises(PostingError, match="Perioada închisă"):
         revert_step(db, org.id, 2026, 6, "payroll", user.id)
+
+
+def test_metodele_degresiva_si_suma_cifrelor_anilor_ca_in_1c(db, ong, monkeypatch):
+    from app.mf import service as mf
+
+    user, org, acc, grant, lines, supplier = ong
+    asset = buy_asset(db, org, user, supplier, lines["2.1"], amount="36000", life=60)  # 5 ani, din 01.04.2026
+    asset.depreciation_start, asset.residual_value = date(2026, 4, 1), Decimal(6000)
+    # soldul degresiv: în anul începerii (36 000 − 6 000) / 60 × 2 = 1 000 pe lună
+    asset.depreciation_method = "declining"
+    with pytest.raises(PostingError, match="accelerare"):
+        mf.special_amount(db, asset, Decimal(0), 2026, 4)
+    asset.acceleration_factor = Decimal(2)
+    assert mf.special_amount(db, asset, Decimal(0), 2026, 4) == Decimal("1000.00")
+    # anul următor: valoarea rămasă la 01.01 (36 000 − 9 000) / 60 × 2 = 900
+    monkeypatch.setattr(mf, "_accumulated_before", lambda db_, a, before: Decimal(9000))
+    assert mf.special_amount(db, asset, Decimal(9000), 2027, 1) == Decimal("900.00")
+    assert mf.special_amount(db, asset, Decimal(29500), 2030, 1) == Decimal("500.00")  # nu depășește restul
+    # suma cifrelor anilor: N = 5, S = 15; primul an 30 000 × 5/15 / 12 = 833.33; al doilea 30 000 × 4/15 / 12 = 666.67
+    asset.depreciation_method = "sum_years"
+    assert mf.special_amount(db, asset, Decimal(0), 2026, 4) == Decimal("833.33")
+    assert mf.special_amount(db, asset, Decimal(0), 2027, 3) == Decimal("833.33")
+    assert mf.special_amount(db, asset, Decimal(0), 2027, 4) == Decimal("666.67")
+    assert mf.special_amount(db, asset, Decimal(0), 2031, 4) == Decimal("0.00")

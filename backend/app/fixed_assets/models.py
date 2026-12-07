@@ -51,4 +51,5 @@ class FixedAsset(Base):
     modernization_total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), server_default=text("0"))
     total_output: Mapped[Decimal | None] = mapped_column(Numeric(15, 3))  # volumul total de producție (metoda pe unități)
     output_unit: Mapped[str | None] = mapped_column(String)
+    acceleration_factor: Mapped[Decimal | None] = mapped_column(Numeric(6, 3))  # soldul degresiv (1C КоэффициентУскорения)
     installed_into_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("fixed_assets.id"))
