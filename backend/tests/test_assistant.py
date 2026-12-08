@@ -151,3 +151,21 @@ def test_starea_asistentului_gemini_si_cititorul_azure(client, db, monkeypatch):
     assert j == {"ready": True, "engine": "Gemini (gemini-3.5-flash-lite)", "document_reader": "Azure Document Intelligence"}
     s.gemini_api_key = None
     assert client.get(f"/organizations/{org.id}/assistant/status", headers=auth_headers(user)).json()["ready"] is False
+
+
+def test_gemini_503_reincearca_si_trece_pe_modelul_de_rezerva():
+    import httpx
+
+    from app.assistant.llm import GeminiClient
+
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        if "lite" in req.url.path:
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+        return httpx.Response(503, json={"error": {"code": 503}})
+
+    c = GeminiClient("k", "gemini-3.5-flash", http=httpx.Client(transport=httpx.MockTransport(handler)), retry_delay=0)
+    assert c.complete("s", [{"role": "user", "content": "x"}], []).text == "ok"
+    assert len(seen) == 4 and "lite" in seen[-1]

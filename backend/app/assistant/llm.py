@@ -4,6 +4,7 @@ Mesajele au formatul Messages API: {"role": "user"|"assistant", "content": str |
 """
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -13,6 +14,7 @@ from app.core.config import get_settings
 
 API_URL = "https://api.anthropic.com/v1/messages"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 
 class LLMNotConfigured(Exception):
@@ -143,19 +145,27 @@ def from_gemini(data: dict) -> LLMReply:
 class GeminiClient:
     """Google Gemini prin API-ul AI Studio (`GEMINI_API_KEY`, `GEMINI_MODEL`)."""
 
-    def __init__(self, api_key: str, model: str, http: httpx.Client | None = None):
+    def __init__(self, api_key: str, model: str, http: httpx.Client | None = None, retry_delay: float = 2.0):
         self.api_key = api_key
         self.model = model
         self.http = http
+        self.retry_delay = retry_delay
 
     def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMReply:
-        url = GEMINI_URL.format(model=self.model)
         body = to_gemini(system, messages, tools)
         try:
             post = self.http.post if self.http else httpx.post
-            resp = post(url, json=body, headers={"x-goog-api-key": self.api_key}, timeout=90)
+            # 503 = modelul e suprasolicitat la Google: încă două încercări, apoi modelul de rezervă (lite)
+            models = [self.model] * 3 + ([FALLBACK_MODEL] if self.model != FALLBACK_MODEL else [])
+            for i, model in enumerate(models):
+                resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=90)
+                if resp.status_code not in (500, 503) or i == len(models) - 1:
+                    break
+                time.sleep(self.retry_delay * (i + 1))
             if resp.status_code == 429:
                 raise LLMError("Limita gratuită Gemini a fost atinsă. Încercați peste un minut.")
+            if resp.status_code in (500, 503):
+                raise LLMError("Gemini este suprasolicitat acum (HTTP 503). Încercați peste un minut.")
             resp.raise_for_status()
             data = resp.json()
         except httpx.HTTPStatusError as exc:

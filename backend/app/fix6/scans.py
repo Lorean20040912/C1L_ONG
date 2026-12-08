@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.ai.providers import AIError, AINotConfigured, InvoiceReader, get_invoice_reader
@@ -52,6 +52,8 @@ class ScanOut(BaseModel):
     ai_fields: dict | None
     ai_at: datetime | None
     is_posted: bool
+    # furnizorul citit de AI care nu există încă în catalog: se propune adăugarea lui
+    new_supplier: dict | None = None
 
 
 class ScanIn(BaseModel):
@@ -78,8 +80,40 @@ def _out(db: Session, doc: Document) -> ScanOut:
         counterparty_id=doc.counterparty_id, counterparty=cp.name if cp else None, doc_number=doc.doc_number,
         doc_date=doc.doc_date, total_amount=doc.total_amount, currency=doc.currency,
         source_id=sf.source_id if sf else None, ai_fields=sf.ai_fields if sf else None, ai_at=sf.ai_at if sf else None,
-        is_posted=bool(doc.is_posted),
+        is_posted=bool(doc.is_posted), new_supplier=_new_supplier(doc, sf),
     )  # fmt: skip
+
+
+def _new_supplier(doc: Document, sf) -> dict | None:
+    f = (sf.ai_fields or {}) if sf else {}
+    if doc.counterparty_id or not f.get("supplier_name"):
+        return None
+    return {"name": f["supplier_name"], "idno": f.get("supplier_idno")}
+
+
+class SupplierIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    idno: str | None = Field(default=None, pattern=r"^\d{13}$")
+
+
+@router.post("/{doc_id}/create-supplier", response_model=ScanOut)
+def create_supplier(doc_id: uuid.UUID, body: SupplierIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Adaugă în catalog furnizorul nou citit de AI (după verificarea denumirii și a IDNO) și îl pune pe document."""
+    ctx.require(POSTING_ROLES)
+    doc = _doc(db, ctx, doc_id, lock=True)
+    cp = None
+    if body.idno:
+        cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == ctx.organization_id, Counterparty.idno == body.idno))
+    if cp is None:
+        cp = Counterparty(organization_id=ctx.organization_id, name=body.name.strip(), idno=body.idno, kind="supplier",
+                          is_resident=True, country="MD")  # fmt: skip
+        db.add(cp)
+        db.flush()
+        write_audit(db, action="create", entity="counterparties", entity_id=cp.id, organization_id=ctx.organization_id,
+                    user_id=ctx.user.id, new_values={"name": cp.name, "idno": cp.idno, "source": "scan"})  # fmt: skip
+    doc.counterparty_id = cp.id
+    db.commit()
+    return _out(db, doc)
 
 
 def _doc(db: Session, ctx: OrgContext, doc_id: uuid.UUID, lock: bool = False) -> Document:
@@ -157,6 +191,12 @@ def extract_fields(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
     if not raw:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "AI nu a putut citi documentul; completați manual")
     fields = {k: v for k, v in raw.items() if v not in (None, "")}
+    prev = sf.ai_fields or {}
+    # la o nouă citire, valorile puse anterior tot de AI (necorectate de om) se înlocuiesc
+    if doc.currency and doc.currency == prev.get("currency"):
+        doc.currency = None
+    if doc.doc_date and str(doc.doc_date) == str(prev.get("doc_date")):
+        doc.doc_date = None
     sf.ai_fields = fields
     sf.ai_at = datetime.now(timezone.utc)
     if not doc.doc_number and fields.get("doc_number"):
@@ -175,6 +215,10 @@ def extract_fields(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
     if not doc.counterparty_id and fields.get("supplier_idno"):
         doc.counterparty_id = db.scalar(select(Counterparty.id).where(
             Counterparty.organization_id == ctx.organization_id, Counterparty.idno == str(fields["supplier_idno"])))  # fmt: skip
+    if not doc.counterparty_id and fields.get("supplier_name") and not fields.get("supplier_idno"):
+        doc.counterparty_id = db.scalar(select(Counterparty.id).where(
+            Counterparty.organization_id == ctx.organization_id,
+            func.lower(Counterparty.name) == str(fields["supplier_name"]).strip().lower()).limit(1))  # fmt: skip
     doc.status = DocumentStatus.to_review
     write_audit(db, action="update", entity="scanned_documents", entity_id=doc.id, organization_id=ctx.organization_id,
                 user_id=ctx.user.id, new_values={"ai_fields": sorted(fields)})  # fmt: skip

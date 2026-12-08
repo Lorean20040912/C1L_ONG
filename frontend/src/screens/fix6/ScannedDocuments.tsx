@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, openFile } from "../../api/client";
 import { OriginalButton } from "../../components/OriginalButton";
 import type { DocSource, Scan } from "../../api/fix6";
-import { useCatalogs } from "../../catalog/useCatalogs";
+import { refreshCatalogs, useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
@@ -26,6 +26,19 @@ function toBase64(buf: ArrayBuffer): string {
 }
 
 /** Documente scanate: încărcare, citirea câmpurilor de către AI, verificare și validare de contabil. */
+interface AiLine {
+  description?: string;
+  quantity?: number;
+  unit?: string;
+  unit_price?: number;
+  vat_rate?: number;
+  amount?: number;
+}
+const AI_LABELS: Record<string, string> = {
+  document_type: "tip", supplier_name: "furnizor", supplier_idno: "IDNO", series: "seria", doc_number: "nr.",
+  doc_date: "data", currency: "valuta", total_amount: "total", vat_total: "TVA",
+};
+
 export function ScannedDocuments() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -117,6 +130,17 @@ export function ScannedDocuments() {
       const r = await api<{ lines: number; decisions: { account: string; reason: string }[] }>(`${base}/${s.id}/to-invoice`, { method: "POST" });
       load();
       return `Factura primită a fost creată (${r.lines} rânduri, poza rămâne atașată). ` + r.decisions.map((d) => `${d.account}: ${d.reason}`).join(" ");
+    });
+  const addSupplier = (s: Scan) =>
+    run(async () => {
+      const ns = s.new_supplier!;
+      const name = window.prompt("Denumirea furnizorului (verificați):", ns.name);
+      if (!name) return "";
+      const idno = window.prompt("IDNO (13 cifre; gol dacă nu are):", ns.idno ?? "") ?? "";
+      const r = await api<Scan>(`${base}/${s.id}/create-supplier`, { method: "POST", body: { name: name.trim(), idno: idno.trim() || null } });
+      refreshCatalogs(orgId);
+      refresh(r);
+      return `Furnizorul „${name.trim()}” a fost adăugat și pus pe document.`;
     });
   const remove = (s: Scan) =>
     run(async () => {
@@ -217,8 +241,32 @@ export function ScannedDocuments() {
             <div className="hint">
               Propus de AI:{" "}
               {Object.entries(sel.ai_fields)
-                .map(([k, v]) => `${k} = ${String(v)}`)
+                .filter(([k]) => !["lines", "vat_breakdown", "confidence"].includes(k))
+                .map(([k, v]) => `${AI_LABELS[k] ?? k}: ${String(v)}`)
                 .join("; ")}
+              {Array.isArray(sel.ai_fields.lines) && sel.ai_fields.lines.length > 0 && (
+                <table className="grid" style={{ marginTop: 6 }}>
+                  <thead><tr><th>Poziția</th><th>Cant.</th><th>U.m.</th><th>Preț</th><th>TVA %</th><th>Suma</th></tr></thead>
+                  <tbody>
+                    {(sel.ai_fields.lines as AiLine[]).map((l, i) => (
+                      <tr key={i}>
+                        <td>{l.description}</td>
+                        <td className="num">{l.quantity ?? ""}</td>
+                        <td>{l.unit ?? ""}</td>
+                        <td className="num">{l.unit_price ?? ""}</td>
+                        <td className="num">{l.vat_rate ?? ""}</td>
+                        <td className="num">{l.amount ?? ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+          {sel.new_supplier && editable && !locked && (
+            <div className="hint">
+              Furnizor nou, nu e în catalog: <b>{sel.new_supplier.name}</b> {sel.new_supplier.idno ? `(IDNO ${sel.new_supplier.idno})` : "(fără IDNO)"}.{" "}
+              <button className="b" disabled={busy} onClick={() => addSupplier(sel)}>Verific și adaug furnizorul</button>
             </div>
           )}
           <div className="form">

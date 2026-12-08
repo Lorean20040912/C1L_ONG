@@ -374,3 +374,29 @@ def test_scan_devine_factura_cu_regula_furnizorului(client, db, ctx):
     assert inv.series == "EAA" and [ln.amount for ln in sorted(inv.lines, key=lambda x: x.position)] == [Decimal("1200.00"), Decimal("360.00")]
     assert {ln.account_id for ln in inv.lines} == {acc["628"].id}
     assert client.post(f"{url}/{scan['id']}/to-invoice", headers=h).status_code == 409
+
+
+def test_furnizor_nou_din_scan_se_propune_si_se_adauga(client, db, ctx):
+    from app.fix6.models import ScannedFile
+
+    user, org, acc, h, base = ctx
+    url = f"{base}/scanned-documents"
+    scan = client.post(url, json={"file_name": "g.pdf", "mime_type": "application/pdf", "content_base64": PDF}, headers=h).json()
+    db.get(ScannedFile, scan["id"]).ai_fields = {"supplier_name": "UP SERVICII SRL", "supplier_idno": "1017600044889"}
+    db.flush()
+    s = client.get(url, headers=h).json()
+    assert next(x for x in s if x["id"] == scan["id"])["new_supplier"] == {"name": "UP SERVICII SRL", "idno": "1017600044889"}
+    r = client.post(f"{url}/{scan['id']}/create-supplier", json={"name": "UP SERVICII SRL", "idno": "1017600044889"}, headers=h)
+    assert r.status_code == 200 and r.json()["counterparty"] == "UP SERVICII SRL" and r.json()["new_supplier"] is None
+    assert db.scalar(select(Counterparty).where(Counterparty.organization_id == org.id, Counterparty.idno == "1017600044889")).kind == "supplier"
+
+
+def test_azure_data_din_text_si_valuta_verificata():
+    from app.ai.providers import docint_to_fields
+
+    res = {"analyzeResult": {"content": "Factura fiscală Seria EBN nr. 000021506 din 05.12.2026\nTotal 641,79 lei", "documents": [{
+        "fields": {"VendorName": {"valueString": "UP SERVICII SRL"}, "VendorTaxId": {"valueString": "1017600044889"},
+                   "InvoiceId": {"valueString": "000021506"},
+                   "InvoiceTotal": {"valueCurrency": {"amount": 641.79, "currencyCode": "RUB"}}}}]}}  # fmt: skip
+    f = docint_to_fields(res)
+    assert f["doc_date"] == "2026-12-05" and f["currency"] == "MDL" and f["series"] == "EBN"

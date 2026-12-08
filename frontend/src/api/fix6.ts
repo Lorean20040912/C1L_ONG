@@ -127,6 +127,7 @@ export interface Scan {
   currency: string | null;
   source_id: string | null;
   ai_fields: Record<string, unknown> | null;
+  new_supplier?: { name: string; idno: string | null } | null;
   ai_at: string | null;
   is_posted: boolean;
 }

@@ -253,7 +253,8 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
         content = (result.get("analyzeResult") or {}).get("content") or ""
         if m := re.search(r"[Ss]eria\s+([A-ZĂÂÎȘȚ]{1,5})\s*(?:nr\.?|№)?\s*" + re.escape(number), content):
             series = m.group(1)
-    date_value = (f.get("InvoiceDate") or {}).get("valueDate")
+    content = (result.get("analyzeResult") or {}).get("content") or ""
+    date_value = (f.get("InvoiceDate") or {}).get("valueDate") or _date_from_text(content)
     lines = []
     for item in ((f.get("Items") or {}).get("valueArray")) or []:
         o = item.get("valueObject") or {}
@@ -276,7 +277,7 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
         "series": series,
         "doc_number": number or None,
         "doc_date": date_value,
-        "currency": _currency(f.get("InvoiceTotal"), f.get("AmountDue"), f.get("SubTotal")),
+        "currency": _checked_currency(_currency(f.get("InvoiceTotal"), f.get("AmountDue"), f.get("SubTotal")), content, idno),
         "total_amount": _amount(f.get("InvoiceTotal")),
         "vat_total": _amount(f.get("TotalTax")),
         "vat_breakdown": breakdown,
@@ -284,6 +285,31 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
         "confidence": docs[0].get("confidence"),
     }
     return _clean(fields)
+
+
+_DATE_RE = re.compile(r"(?<!\d)(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](20\d{2})(?!\d)")
+_SYMBOLS = {"EUR": ("EUR", "€"), "USD": ("USD", "$"), "RON": ("RON",), "RUB": ("RUB", "РУБ"), "UAH": ("UAH", "ГРН")}
+
+
+def _date_from_text(content: str) -> str | None:
+    """Data facturii din text când modelul nu o întoarce (formatul moldovenesc ZZ.LL.AAAA): prima dată de după
+    „data”/„din”, altfel prima dată din document."""
+    m = re.search(r"(?:[Dd]ata|din|от)\D{0,25}" + _DATE_RE.pattern, content) or _DATE_RE.search(content)
+    if not m:
+        return None
+    d, mo, y = m.groups()[-3:]
+    return f"{y}-{int(mo):02d}-{int(d):02d}"
+
+
+def _checked_currency(code: str | None, content: str, idno: str) -> str | None:
+    """Modelul ghicește uneori valuta (ex. RUB pentru „lei”): valuta străină se păstrează doar dacă apare în text;
+    altfel, la „lei”/MDL sau furnizor moldovenesc (IDNO din 13 cifre), MDL."""
+    up = content.upper()
+    if code and code.upper() != "MDL" and any(sym in up for sym in _SYMBOLS.get(code.upper(), (code.upper(),))):
+        return code.upper()
+    if "MDL" in up or re.search(r"\bLEI\b", up) or len(idno) == 13 or code:
+        return "MDL"
+    return None
 
 
 def _rate(text: str | None) -> float | None:
