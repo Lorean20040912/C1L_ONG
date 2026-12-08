@@ -174,7 +174,7 @@ def get_llm_client() -> LLMClient:
     if provider == "gemini" or (not provider and not settings.anthropic_api_key and gemini_key):
         if not gemini_key:
             raise LLMNotConfigured
-        return GeminiClient(gemini_key, getattr(settings, "gemini_model", "gemini-2.5-flash"))
+        return GeminiClient(gemini_key, getattr(settings, "gemini_model", "gemini-3.5-flash-lite"))
     if not settings.anthropic_api_key:
         raise LLMNotConfigured
     return AnthropicClient(settings.anthropic_api_key, settings.ai_model)

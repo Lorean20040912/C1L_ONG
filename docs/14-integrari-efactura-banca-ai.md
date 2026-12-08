@@ -34,7 +34,7 @@ server/calculator din MD).
 
 - Asistentul (butonul „Asistent” din colțul paginii, pe orice ecran): Claude sau Gemini.
   `ASSISTANT_PROVIDER` = anthropic | gemini; gol — Claude dacă are cheie, altfel Gemini (`GEMINI_API_KEY`,
-  `GEMINI_MODEL`, implicit gemini-2.5-flash). Starea: `GET /assistant/status`.
+  `GEMINI_MODEL`, implicit gemini-3.5-flash-lite). Starea: `GET /assistant/status`.
 - Citirea facturilor scanate: `AI_PROVIDER` = anthropic | azure_openai | azure_docint (Azure Document
   Intelligence: `AZURE_DOCINT_ENDPOINT`, `AZURE_DOCINT_KEY`).
 - Cheile stau doar în `.env` / secretele mediului, niciodată în depozit.

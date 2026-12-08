@@ -358,7 +358,7 @@ def reader_for(provider: str, settings, anthropic_client=None, http: httpx.Clien
             raise AINotConfigured("Recunoașterea AI prin Gemini nu este configurată (lipsește GEMINI_API_KEY); completați câmpurile manual")
         from app.assistant.llm import GeminiClient
 
-        return AnthropicReader(GeminiClient(settings.gemini_api_key, getattr(settings, "gemini_model", "gemini-2.5-flash"), http))
+        return AnthropicReader(GeminiClient(settings.gemini_api_key, getattr(settings, "gemini_model", "gemini-3.5-flash-lite"), http))
     if provider == "azure_openai":
         missing = [
             name

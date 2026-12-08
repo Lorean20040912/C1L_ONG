@@ -143,11 +143,11 @@ def test_limita_de_pasi(client, db):
 def test_starea_asistentului_gemini_si_cititorul_azure(client, db, monkeypatch):
     user = make_user(db, "ai9@test.md")
     org = make_org(db, user, "ONG AI 9")
-    s = type("S", (), {"anthropic_api_key": None, "gemini_api_key": "k", "gemini_model": "gemini-2.5-flash",
+    s = type("S", (), {"anthropic_api_key": None, "gemini_api_key": "k", "gemini_model": "gemini-3.5-flash-lite",
                        "assistant_provider": "", "ai_model": "x", "ai_provider": "azure_docint"})()  # fmt: skip
     monkeypatch.setattr("app.assistant.llm.get_settings", lambda: s)
     monkeypatch.setattr("app.core.config.get_settings", lambda: s)
     j = client.get(f"/organizations/{org.id}/assistant/status", headers=auth_headers(user)).json()
-    assert j == {"ready": True, "engine": "Gemini (gemini-2.5-flash)", "document_reader": "Azure Document Intelligence"}
+    assert j == {"ready": True, "engine": "Gemini (gemini-3.5-flash-lite)", "document_reader": "Azure Document Intelligence"}
     s.gemini_api_key = None
     assert client.get(f"/organizations/{org.id}/assistant/status", headers=auth_headers(user)).json()["ready"] is False
