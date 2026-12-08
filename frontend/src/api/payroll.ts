@@ -51,6 +51,7 @@ export interface Contract {
   start_date: string;
   end_date: string | null;
   gross_amount: string;
+  amount_basis?: string;
   funding: Funding[];
   exemptions: Exemption[];
 }

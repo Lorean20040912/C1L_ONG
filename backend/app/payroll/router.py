@@ -223,6 +223,7 @@ class ContractIn(BaseModel):
     start_date: date
     end_date: date | None = None
     gross_amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
+    amount_basis: str = Field(default="gross", pattern="^(gross|total)$")  # total = brut + CNAS angajator
     funding: list[FundingIn] = []
     exemptions: list[ExemptionIn] = []
 
@@ -241,6 +242,7 @@ class ContractOut(BaseModel):
     start_date: date
     end_date: date | None
     gross_amount: Decimal
+    amount_basis: str = "gross"
     funding: list[FundingIn]
     exemptions: list[ExemptionIn]
 
@@ -260,6 +262,7 @@ def _contract_out(c: Contract) -> ContractOut:
         start_date=c.start_date,
         end_date=c.end_date,
         gross_amount=c.gross_amount,
+        amount_basis=c.amount_basis or "gross",
         funding=[
             FundingIn(
                 grant_id=f.grant_id,
@@ -415,6 +418,7 @@ def _apply_contract(contract: Contract, body: ContractIn) -> None:
     contract.start_date = body.start_date
     contract.end_date = body.end_date
     contract.gross_amount = body.gross_amount
+    contract.amount_basis = body.amount_basis
     contract.funding = [ContractFunding(**f.model_dump()) for f in body.funding]
     contract.exemptions = [ExemptionClaim(person_id=body.person_id, **e.model_dump()) for e in body.exemptions]
 
@@ -438,6 +442,28 @@ def contract_net_to_gross(contract_id: uuid.UUID, year: int, month: int, net: De
         raise HTTPException(status_code=422, detail="Luna 1–12 și netul pozitiv")
     r = net_to_gross(db, _get_contract(db, ctx, contract_id), year, month, net)
     return {"gross": str(r.gross), "cnam": str(r.cnam), "income_tax": str(r.income_tax), "net": str(r.net), "formula": r.formula}
+
+
+@router.get("/salary-calculator")
+def salary_calculator(
+    amount: Decimal, basis: str = "gross", on_date: date | None = None, personal: bool = True, major: bool = False,
+    dependents: int = 0, it_park: bool | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db),
+) -> dict:  # fmt: skip
+    """Calculator brut – net – total pe o lună (fără cumul anual): una din cele trei sume dă celelalte două."""
+    from app.payroll.calc import it_park_resident
+    from app.payroll.salary_calc import calculate
+
+    if amount <= 0 or basis not in ("net", "gross", "total") or not (0 <= dependents <= 20):
+        raise HTTPException(status_code=422, detail="Suma pozitivă; baza: net, gross sau total")
+    on = on_date or date.today()
+    if it_park is None:
+        it_park = it_park_resident(db, ctx.organization_id, on)
+    try:
+        r = calculate(db, amount=amount, basis=basis, on=on, personal=personal, major=major, dependents=dependents, it_park=it_park)
+    except PostingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    out = {k: str(getattr(r, k)) for k in ("gross", "cnas", "cnam", "exemptions", "taxable", "income_tax", "net", "total")}
+    return {**out, "rates": r.rates, "it_park": it_park}
 
 
 @router.post("/contracts", response_model=ContractOut, status_code=status.HTTP_201_CREATED)

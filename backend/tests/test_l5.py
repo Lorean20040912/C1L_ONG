@@ -569,3 +569,23 @@ def test_rezident_it_park_salariu_fara_impozite_si_impozit_unic(db, ong):
     m, doc_id2 = itpark.post(db, org.id, None, Y, M)  # recalcularea înlocuiește documentul
     lines = db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id, EntryLine.document_id.in_([doc_id, doc_id2]))).all()
     assert [(x.document_id, x.amount) for x in lines] == [(doc_id2, D("9000.00"))]
+
+
+def test_calculator_brut_net_total_si_contract_pe_salariu_total(client, db, ong):
+    from tests.conftest import auth_headers
+
+    org, c, *_ = staff(db, ong)
+    user = ong[0]
+    base = f"/organizations/{org.id}/salary-calculator"
+    h = auth_headers(user)
+    g = client.get(base, params={"amount": "10000", "basis": "gross", "on_date": "2026-12-01", "personal": "false"}, headers=h).json()
+    assert g["total"] == "12400.00" and g["cnam"] == "900.00" and g["income_tax"] == "1092.00" and g["net"] == "8008.00"
+    t = client.get(base, params={"amount": "12400", "basis": "total", "on_date": "2026-12-01", "personal": "false"}, headers=h).json()
+    assert t["gross"] == "10000.00"
+    n = client.get(base, params={"amount": "8008", "basis": "net", "on_date": "2026-12-01", "personal": "false"}, headers=h).json()
+    assert n["gross"] == "10000.00"
+    # contractul cu „salariul total” 12400 (fondul social inclus) → brut 10000
+    c.gross_amount, c.amount_basis = D("12400.00"), "total"
+    db.flush()
+    r = calc_of(db, c)
+    assert r.gross == D("10000.00") and r.cnas == D("2400.00")

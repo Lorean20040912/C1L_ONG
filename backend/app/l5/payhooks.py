@@ -35,7 +35,20 @@ def month_adjust(db: Session, contract_id: uuid.UUID, year: int, month: int) -> 
 
 
 def monthly_base(db: Session, organization_id: uuid.UUID, contract, end: date) -> tuple[Decimal, dict | None]:
-    """Salariul lunar de bază în MDL: din valută la cursul BNM de la sfârșitul lunii, dacă contractul e în valută."""
+    """Salariul lunar brut de bază în MDL; contractul pe „salariu total” (brut + CNAS angajator) se convertește în brut."""
+    base, fx = _monthly_amount(db, organization_id, contract, end)
+    if getattr(contract, "amount_basis", "gross") != "total":
+        return base, fx
+    from app.payroll.calc import it_park_resident, rate_in_force
+    from app.payroll.salary_calc import gross_from_total
+
+    pct = Decimal(0) if it_park_resident(db, organization_id, end) else Decimal(rate_in_force(db, "CNAS_EMPLOYER", contract.type, end).value)
+    gross = gross_from_total(base, pct)
+    return gross, {**(fx or {}), "total": str(base), "gross_from_total": str(gross)}
+
+
+def _monthly_amount(db: Session, organization_id: uuid.UUID, contract, end: date) -> tuple[Decimal, dict | None]:
+    """Suma lunară din contract în MDL: din valută la cursul BNM de la sfârșitul lunii, dacă contractul e în valută."""
     cur = (contract.salary_currency or "").upper()
     if not cur or cur == "MDL" or contract.salary_currency_amount is None:
         return contract.gross_amount, None

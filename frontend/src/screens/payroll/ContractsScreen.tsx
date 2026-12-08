@@ -17,6 +17,7 @@ interface Form {
   start_date: string;
   end_date: string;
   gross: string;
+  basis: string;
   special_function_code: string;
   funding: Funding[];
   exemptions: Exemption[];
@@ -32,6 +33,7 @@ const EMPTY: Form = {
   start_date: START,
   end_date: "",
   gross: "",
+  basis: "gross",
   special_function_code: "",
   funding: [],
   exemptions: [],
@@ -68,6 +70,7 @@ export function ContractsScreen() {
             start_date: c.start_date,
             end_date: c.end_date ?? "",
             gross: c.gross_amount,
+            basis: c.amount_basis ?? "gross",
             special_function_code: c.special_function_code ?? "",
             funding: c.funding,
             exemptions: c.exemptions,
@@ -100,6 +103,7 @@ export function ContractsScreen() {
         start_date: form.start_date,
         end_date: form.end_date || null,
         gross_amount: gross,
+        amount_basis: form.type === "cim" ? form.basis : "gross",
         special_function_code: form.special_function_code.trim() || null,
         funding: form.funding.map((f) => ({ ...f, budget_line_id: f.budget_line_id || null, valid_to: f.valid_to || null })),
         exemptions: exemptionsAllowed ? form.exemptions.map((e) => ({ ...e, valid_to: e.valid_to || null })) : [],
@@ -142,7 +146,7 @@ export function ContractsScreen() {
               <td>
                 {day(c.start_date)} – {c.end_date ? day(c.end_date) : "nedeterminat"}
               </td>
-              <td className="num">{money(c.gross_amount)}</td>
+              <td className="num">{money(c.gross_amount)}{c.amount_basis === "total" ? " (total)" : ""}</td>
               <td>{c.funding.map((f) => `${grantCode(f.grant_id)} ${Number(f.share_percent)}%`).join(", ")}</td>
               <td>{c.exemptions.map((e) => EXEMPTION_LABELS[e.kind] ?? e.kind).join(", ")}</td>
             </tr>
@@ -206,6 +210,15 @@ export function ContractsScreen() {
             <input id="c-end" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
             <label htmlFor="c-gross">{form.type === "cim" ? "Salariul lunar" : "Onorariul lunar"}</label>
             <input id="c-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} placeholder="10 000,00" />
+            {form.type === "cim" && (
+              <>
+                <label htmlFor="c-basis">Suma este</label>
+                <select id="c-basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}>
+                  <option value="gross">salariul brut (din contract)</option>
+                  <option value="total">salariul total (brut + CNAS 24%, ca în bugetul grantului)</option>
+                </select>
+              </>
+            )}
             <label htmlFor="c-func">Codul funcției (condiții speciale)</label>
             <input id="c-func" value={form.special_function_code} onChange={(e) => setForm({ ...form, special_function_code: e.target.value })} />
           </div>
