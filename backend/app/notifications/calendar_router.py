@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.notifications.calendar_service import event_views, holiday_map, is_working_day, sync_events
+from app.notifications.calendar_service import (
+    event_views, holiday_map, is_working_day, missing_for, sync_events,
+)
 from app.notifications.models import (
     EVENT_KINDS,
     EVENT_PERIODICITIES,
@@ -42,6 +44,7 @@ class EventOut(BaseModel):
     link_title: str | None
     subscribed: bool
     days_before: int | None
+    missing: list[str] = []
     manual_done: bool  # starea se schimbă manual (plăți, verificări); depunerile se închid prin raportul depus
 
 
@@ -123,7 +126,7 @@ def list_events(
             )
         )
     }
-    out = []
+    out, cache = [], {}
     for v in event_views(db, ctx.organization_id, today, date_from, date_to):
         e, sub = v.event, subs.get(v.event.id)
         out.append(EventOut(
@@ -131,6 +134,8 @@ def list_events(
             period_to=e.period_to, due_date=e.due_date, effective_due=v.effective, shifted=v.shifted, state=v.state,
             cumulative=e.cumulative, form_code=e.form_code, link_title=e.link_title, subscribed=sub is not None,
             days_before=sub.days_before if sub else None, manual_done=e.calendar_id is None,
+            missing=[] if v.state == "done" or v.state == "upcoming" and e.period_to >= today else
+            missing_for(db, ctx.organization_id, e.type_code, e.period_from, e.period_to, cache),
         ))  # fmt: skip
     return out
 

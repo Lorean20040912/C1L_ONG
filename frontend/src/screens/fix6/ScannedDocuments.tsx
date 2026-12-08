@@ -111,6 +111,13 @@ export function ScannedDocuments() {
       refresh(await api<Scan>(`${base}/${s.id}/${action}`, { method: "POST" }));
       return done;
     });
+  const toInvoice = (s: Scan) =>
+    run(async () => {
+      if (!locked) await api(`${base}/${s.id}`, { method: "PATCH", body: patchBody() });
+      const r = await api<{ lines: number; decisions: { account: string; reason: string }[] }>(`${base}/${s.id}/to-invoice`, { method: "POST" });
+      load();
+      return `Factura primită a fost creată (${r.lines} rânduri, poza rămâne atașată). ` + r.decisions.map((d) => `${d.account}: ${d.reason}`).join(" ");
+    });
   const remove = (s: Scan) =>
     run(async () => {
       if (!window.confirm(`Ștergeți documentul „${s.file_name}”?`)) return;
@@ -255,6 +262,11 @@ export function ScannedDocuments() {
                     Respinge
                   </button>
                 </>
+              )}
+              {sel.status !== "rejected" && !sel.is_posted && (
+                <button className="b" onClick={() => toInvoice(sel)} disabled={busy}>
+                  Factură din scan
+                </button>
               )}
               {(locked || sel.status === "rejected") && !sel.is_posted && (
                 <button className="b" onClick={() => post(sel, "reopen", "Documentul a fost redeschis pentru verificare.")} disabled={busy}>

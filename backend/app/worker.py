@@ -38,6 +38,9 @@ def main() -> None:
         from app.notifications.jobs import schedule_next as schedule_notifications
 
         schedule_notifications(first=True)  # notificările pe e-mail: scanare periodică
+        from app.efactura.sync import schedule_next as schedule_efactura
+
+        schedule_efactura(first=True)  # facturile primite din e-Factura (API), zilnic
     except Exception:  # noqa: BLE001
         pass
     Worker([QUEUE_NAME], connection=connection()).work(with_scheduler=True)

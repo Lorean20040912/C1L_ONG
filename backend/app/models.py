@@ -38,7 +38,7 @@ from app.l6.models import (  # noqa: F401
 )
 from app.grants.models import Allocation, BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor, GrantTranche
 from app.month_close.models import MonthCloseRun
-from app.efactura.models import EfacturaMessage
+from app.efactura.models import EfacturaApiSettings, EfacturaMessage
 from app.onec_import.models import OnecIdMap, OnecImportRun, OpeningBalance
 from app.payroll.models import (
     Contract,
@@ -97,6 +97,7 @@ __all__ = [
     "Counterparty",
     "Department",
     "Document",
+    "EfacturaApiSettings",
     "EfacturaMessage",
     "ExchangeRate",
     "EntryLine",
@@ -154,3 +155,4 @@ __all__ = [
     "Workspace",
 ]
 from app.mf.models import FaDocument, FaDocumentLine, FaOutput  # noqa: F401
+from app.autopost.models import PostingDecision, PostingRule  # noqa: F401

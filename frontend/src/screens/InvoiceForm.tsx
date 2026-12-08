@@ -12,6 +12,7 @@ import { ActivityKindSelect } from "./ActivityKindSelect";
 import { BudgetLineSelect } from "./BudgetLineSelect";
 import { CounterpartyField } from "./CounterpartyField";
 import { Checkbox } from "../components/Checkbox";
+import { WhyNote } from "./saldo/WhyNote";
 
 interface Row {
   key: number;
@@ -315,6 +316,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
         </button>
         <OriginalButton orgId={orgId} documentId={documentId} canAttach={can(role, POSTING_ROLES)} />
       </div>
+      <WhyNote orgId={orgId} documentId={documentId} version={busy ? 0 : 1} />
       {error && (
         <div className="error" role="alert">
           {error}

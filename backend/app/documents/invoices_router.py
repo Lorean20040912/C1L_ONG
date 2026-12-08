@@ -253,8 +253,12 @@ def update_invoice(
     doc.total_amount = sum(ln.amount for ln in body.lines)
     doc.version = (doc.version or 1) + 1
     invoice.series = body.series
+    before = {ln.position: ln.account_id for ln in invoice.lines}
     _set_lines(invoice, body)
     db.flush()
+    from app.autopost.service import record_manual_edit  # corectura contului decis de aplicație → regulă
+
+    record_manual_edit(db, ctx.organization_id, doc, before, ctx.user.id)
     write_audit(
         db,
         action="update",

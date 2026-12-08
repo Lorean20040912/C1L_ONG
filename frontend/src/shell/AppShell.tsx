@@ -15,6 +15,9 @@ import { PersonalSettingsScreen } from "../screens/l8/PersonalSettingsScreen";
 import { RightsScreen } from "../screens/l8/RightsScreen";
 import { ServiceScreen } from "../screens/l8/ServiceScreen";
 import { AssistantScreen } from "../screens/AssistantScreen";
+import { AssistantDock } from "../screens/saldo/AssistantDock";
+import { ItParkScreen } from "../screens/saldo/ItParkScreen";
+import { ReviewScreen } from "../screens/saldo/ReviewScreen";
 import { SimpleJournal } from "../screens/SimpleJournal";
 import { AccountsScreen } from "../screens/admin/AccountsScreen";
 import { BankImportScreen } from "../screens/bank/BankImportScreen";
@@ -313,6 +316,7 @@ export function AppShell() {
             </div>
           ))}
         </main>
+        <AssistantDock />
       </div>
       </ProfileContext.Provider>
     </ShellContext.Provider>
@@ -444,6 +448,10 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <StorageScreen />;
     case "assistant":
       return <AssistantScreen />;
+    case "review":
+      return <ReviewScreen />;
+    case "it-park":
+      return <ItParkScreen />;
     case "simple-journal":
       return <SimpleJournal />;
     case "reporting-data":

@@ -67,6 +67,10 @@ def period_bounds(periodicity: str, period_from: date) -> date:
         if period_from.month not in (1, 4, 7, 10):
             raise ReportError("Trimestrul începe în ianuarie, aprilie, iulie sau octombrie")
         return _month_end(period_from.replace(month=period_from.month + 2))
+    if periodicity == "half":
+        if period_from.month not in (1, 7):
+            raise ReportError("Semestrul începe în ianuarie sau iulie")
+        return _month_end(period_from.replace(month=period_from.month + 5))
     if periodicity == "year":
         if period_from.month != 1:
             raise ReportError("Anul fiscal începe la 1 ianuarie")
@@ -397,7 +401,7 @@ def _periods(periodicity: str, today: date, since: date, back_days: int = 400) -
     """Începuturile perioadelor încheiate în ultimele ~13 luni, dar nu înainte de `since`."""
     starts = []
     d = date(today.year - 2, 1, 1)
-    step = {"month": 1, "quarter": 3, "year": 12}[periodicity]
+    step = {"month": 1, "quarter": 3, "half": 6, "year": 12}[periodicity]
     while d <= today:
         end = period_bounds(periodicity, d)
         if today > end >= max(today - timedelta(days=back_days), since):

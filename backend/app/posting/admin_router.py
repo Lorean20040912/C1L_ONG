@@ -55,6 +55,22 @@ class PolicyIn(BaseModel):
             raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")
         if "vacation_from_reserve" in value and not isinstance(value["vacation_from_reserve"], bool):
             raise ValueError("vacation_from_reserve: da sau nu (plata concediilor din rezerva 538)")
+        if value.get("tax_regime") not in (None, "general", "imm4"):
+            raise ValueError("tax_regime: general sau imm4")
+        if "it_park_resident" in value and not isinstance(value["it_park_resident"], bool):
+            raise ValueError("it_park_resident: da sau nu (rezident IT Park)")
+        avg = value.get("it_park_avg_salary")
+        if avg is not None:
+            try:
+                ok = not isinstance(avg, bool) and Decimal(str(avg)) > 0
+            except ArithmeticError:
+                ok = False
+            if not ok:
+                raise ValueError("it_park_avg_salary: salariul mediu prognozat, număr pozitiv (lei)")
+        for key in ("it_park_expense_account", "it_park_tax_account"):
+            code = value.get(key)
+            if code is not None and not (isinstance(code, str) and re.fullmatch(r"\d{3}(\.\d{1,2}){0,2}", code)):
+                raise ValueError(f"{key}: cod de cont de forma 731 sau 534.1")
         threshold = value.get("fa_threshold")
         if threshold is not None:
             try:

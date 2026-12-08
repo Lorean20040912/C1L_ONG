@@ -62,6 +62,8 @@ export type TabKind =
   | "onec-import"
   | "efactura"
   | "assistant"
+  | "review"
+  | "it-park"
   | "asset-invoice"
   | "commissioning"
   | "writeoff"
@@ -282,6 +284,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Import din 1C": "onec-import",
   "e-Factura": "efactura",
   "Asistent AI": "assistant",
+  "De verificat": "review",
+  "IT Park": "it-park",
   "Mijloace fixe (din factură)": "asset-invoice",
   "Punere în funcțiune": "commissioning",
   "Casare": "writeoff",

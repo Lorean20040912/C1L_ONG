@@ -276,3 +276,76 @@ def delete_scan(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
         raise HTTPException(status.HTTP_409_CONFLICT, "Documentul validat sau înregistrat nu se șterge")
     doc.deletion_mark = True
     db.commit()
+
+
+class ToInvoiceOut(BaseModel):
+    document_id: uuid.UUID
+    lines: int
+    decisions: list[dict]
+
+
+def _lines_from_ai(fields: dict, total: Decimal) -> list[tuple[str, Decimal | None, str | None, Decimal | None, Decimal | None, Decimal]]:
+    """Rândurile citite de AI → (descriere, cant., u.m., preț, TVA %, sumă cu TVA); suma totală se păstrează exact."""
+    cent = Decimal("0.01")
+    raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict) and isinstance(r.get("amount"), (int, float))]
+
+    def dec(v):
+        return Decimal(str(v)) if isinstance(v, (int, float)) else None
+
+    rows = []
+    for r in raw:
+        net, rate = dec(r["amount"]), dec(r.get("vat_rate"))
+        rows.append([str(r.get("description") or "Rând")[:300], dec(r.get("quantity")), r.get("unit"), dec(r.get("unit_price")),
+                     rate, net, (net * (1 + (rate or 0) / 100)).quantize(cent)])  # fmt: skip
+    if not rows:
+        return [(f"Factura {fields.get('doc_number') or ''}".strip(), None, None, None, None, total)]
+    gross = sum(r[6] for r in rows)
+    net = sum(r[5] for r in rows)
+    use = 6 if abs(gross - total) <= abs(net - total) else 5
+    out = [(r[0], r[1], r[2], r[3], r[4], r[use]) for r in rows]
+    diff = total - sum(r[5] for r in out)
+    if diff and abs(diff) <= Decimal("1.00"):  # rotunjirile pe rânduri: diferența de bani merge pe ultimul rând
+        d, q, u, p, v, a = out[-1]
+        out[-1] = (d, q, u, p, v, a + diff)
+    return out
+
+
+@router.post("/{doc_id}/to-invoice", response_model=ToInvoiceOut)
+def scan_to_invoice(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Factura primită din documentul scanat: rândurile citite de AI, contul după regula furnizorului (cu motivul),
+    originalul rămâne atașat (același document)."""
+    from app.autopost.service import apply_rules
+    from app.documents.models import Invoice, InvoiceLine
+
+    ctx.require(POSTING_ROLES)
+    doc = _doc(db, ctx, doc_id, lock=True)
+    if db.scalar(select(Invoice.id).where(Invoice.document_id == doc.id)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura a fost deja creată din acest document")
+    if doc.type in (None, DocumentType.other):
+        doc.type = DocumentType.invoice
+    if doc.type not in (DocumentType.invoice, DocumentType.e_invoice, DocumentType.act):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Doar o factură sau un act se transformă în factură primită")
+    miss = _missing(doc)
+    if not doc.doc_number:
+        miss.append("numărul")
+    if miss:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Completați întâi: " + ", ".join(miss))
+    _refuse_duplicate(db, doc)
+    sf = db.get(ScannedFile, doc.id)
+    fields = (sf.ai_fields if sf else None) or {}
+    rows = _lines_from_ai(fields, Decimal(doc.total_amount))
+    invoice = Invoice(document_id=doc.id, series=(str(fields["series"])[:10] if fields.get("series") else None))
+    invoice.lines = [InvoiceLine(position=i, description=d, quantity=q, unit=u, unit_price=p, vat_rate=v, amount=a)
+                     for i, (d, q, u, p, v, a) in enumerate(rows)]  # fmt: skip
+    db.add(invoice)
+    doc.total_amount = sum(r[5] for r in rows)
+    if doc.status != DocumentStatus.validated:
+        doc.status, doc.validated_by, doc.validated_at = DocumentStatus.validated, ctx.user.id, datetime.now()
+    db.flush()
+    decisions = apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
+    write_audit(db, action="scan_to_invoice", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"lines": len(rows)})  # fmt: skip
+    out = ToInvoiceOut(document_id=doc.id, lines=len(rows),
+                       decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions])  # fmt: skip
+    db.commit()
+    return out

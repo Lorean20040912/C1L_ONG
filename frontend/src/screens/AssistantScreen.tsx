@@ -10,7 +10,7 @@ interface Message {
 }
 
 /** Chatul asistentului AI: răspunde din datele organizației; nu aplică nimic singur. */
-export function AssistantScreen() {
+export function AssistantScreen({ compact = false }: { compact?: boolean }) {
   const { orgId } = useShell();
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -53,9 +53,9 @@ export function AssistantScreen() {
 
   return (
     <>
-      <h1>Asistent AI</h1>
-      <p className="muted">Răspunde din datele organizației, cu drepturile dumneavoastră. Sugestiile de înregistrări nu se aplică singure.</p>
-      <div style={{ minHeight: 240, maxHeight: "55vh", overflowY: "auto", border: "1px solid #ccc", padding: 8 }}>
+      {!compact && <h1>Asistent AI</h1>}
+      {!compact && <p className="muted">Răspunde din datele organizației, cu drepturile dumneavoastră. Sugestiile de înregistrări nu se aplică singure.</p>}
+      <div style={{ minHeight: compact ? 160 : 240, maxHeight: compact ? "45vh" : "55vh", overflowY: "auto", border: "1px solid #ccc", padding: 8 }}>
         {messages.length === 0 && <p className="muted">Întrebați, de ex.: „Ce înseamnă Dt 242 / Kt 521?” sau „Care este soldul contului 521?”.</p>}
         {messages.map((m) => (
           <p key={m.id} style={{ whiteSpace: "pre-wrap", fontWeight: m.role === "user" ? 600 : 400 }}>

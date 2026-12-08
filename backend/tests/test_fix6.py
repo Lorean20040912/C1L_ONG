@@ -345,3 +345,32 @@ def test_scanurile_sunt_izolate_pe_organizatie(client, db, ctx):
     assert client.get(f"/organizations/{org2.id}/scanned-documents", headers=h2).json() == []
     assert client.get(f"/organizations/{org2.id}/scanned-documents/{scan['id']}/file", headers=h2).status_code == 404
     assert client.get(f"/organizations/{org.id}/scanned-documents", headers=h2).status_code in (403, 404)
+
+
+def test_scan_devine_factura_cu_regula_furnizorului(client, db, ctx):
+    from app.autopost.models import PostingRule
+    from app.fix6.models import ScannedFile
+
+    user, org, acc, h, base = ctx
+    cp = Counterparty(organization_id=org.id, name="Moldtelecom SA", idno="1002600000052")
+    db.add(cp)
+    db.flush()
+    db.add(PostingRule(organization_id=org.id, counterparty_id=cp.id, account_id=acc["628"].id, created_by=user.id))
+    url = f"{base}/scanned-documents"
+    scan = client.post(url, json={"file_name": "f.pdf", "mime_type": "application/pdf", "content_base64": PDF}, headers=h).json()
+    assert client.post(f"{url}/{scan['id']}/to-invoice", headers=h).status_code == 422  # fără câmpuri
+    doc = db.get(Document, scan["id"])
+    doc.type, doc.counterparty_id, doc.doc_number, doc.doc_date = DocumentType.invoice, cp.id, "1234567", date(2026, 12, 5)
+    doc.total_amount = Decimal("1560.00")
+    db.get(ScannedFile, doc.id).ai_fields = {"series": "EAA", "lines": [
+        {"description": "Internet", "quantity": 1, "amount": 1000.0, "vat_rate": 20},
+        {"description": "Telefonie", "quantity": 2, "amount": 300.0, "vat_rate": 20}]}
+    db.flush()
+    r = client.post(f"{url}/{scan['id']}/to-invoice", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["lines"] == 2 and "după regula din" in r.json()["decisions"][0]["reason"]
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    db.refresh(inv)
+    assert inv.series == "EAA" and [ln.amount for ln in sorted(inv.lines, key=lambda x: x.position)] == [Decimal("1200.00"), Decimal("360.00")]
+    assert {ln.account_id for ln in inv.lines} == {acc["628"].id}
+    assert client.post(f"{url}/{scan['id']}/to-invoice", headers=h).status_code == 409

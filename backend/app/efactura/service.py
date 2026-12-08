@@ -140,9 +140,38 @@ def parse_invoice(text: str) -> ParsedInvoice:
     return parsed
 
 
-def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, text: str) -> tuple[Document, EfacturaMessage]:
-    """Factură primită din e-Factura. Același `efactura_id` nu se importă de două ori."""
-    p = parse_invoice(text)
+def parse_any(text: str, seria: str | None = None, number: str | None = None) -> ParsedInvoice:
+    """UBL 2.1 sau formatul SIA e-Factura (`<Documents><Document>…`, cel descărcat prin API)."""
+    from app.efactura import sfs
+
+    if not sfs.is_sfs(text):
+        return parse_invoice(text)
+    try:
+        docs = sfs.parse(text, seria, number)
+    except sfs.SfsFormatError as exc:
+        raise EfacturaError(str(exc)) from None
+    if len(docs) != 1:
+        raise EfacturaError("Se importă câte o factură; fișierul are mai multe <Document>")
+    d = docs[0]
+    full = f"{d.seria or ''}{d.number or ''}"
+    if not full:
+        raise EfacturaError("Factura nu are serie și număr (vin din SIA e-Factura)")
+    if d.supplier_idno and len(d.supplier_idno) > 13:
+        raise EfacturaError("IDNO-ul furnizorului depășește 13 caractere")
+    parsed = ParsedInvoice(
+        efactura_id=f"{d.supplier_idno or ''}:{full}", number=full, issue_date=d.delivery_date or date.today(),
+        currency="MDL", supplier_name=d.supplier_name or f"Furnizor IDNO {d.supplier_idno}",
+        supplier_idno=d.supplier_idno, supplier_vat=None,
+    )  # fmt: skip
+    parsed.lines = [ParsedLine(description=r.name, quantity=r.quantity, unit=r.unit, unit_price=r.unit_price,
+                               vat_rate=r.vat_rate, amount=r.total) for r in d.rows]  # fmt: skip
+    return parsed
+
+
+def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, text: str,
+                   seria: str | None = None, number: str | None = None) -> tuple[Document, EfacturaMessage]:  # fmt: skip
+    """Factură primită din e-Factura (UBL sau formatul SIA). Același `efactura_id` nu se importă de două ori."""
+    p = parse_any(text, seria, number)
     if db.scalar(select(EfacturaMessage.id).where(EfacturaMessage.organization_id == organization_id,
                                                     EfacturaMessage.efactura_id == p.efactura_id)) is not None:  # fmt: skip
         raise EfacturaError(f"Factura {p.efactura_id} a fost deja importată")
@@ -175,6 +204,9 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
     db.flush()
     write_audit(db, action="import_efactura", entity="documents", entity_id=doc.id, organization_id=organization_id,
                 user_id=user_id, new_values={"efactura_id": p.efactura_id})  # fmt: skip
+    from app.autopost.service import apply_rules  # contul rândurilor după regula furnizorului, cu motivul
+
+    apply_rules(db, organization_id, doc.id, user_id)
     return doc, msg
 
 

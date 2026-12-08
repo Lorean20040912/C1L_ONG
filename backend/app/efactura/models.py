@@ -1,9 +1,9 @@
 """Mesajele e-Factura (SFS) legate de facturi."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, ForeignKey, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,3 +23,19 @@ class EfacturaMessage(Base):
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
     counterparty_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counterparties.id"))  # clientul (la prestări multi-contrapartidă)
     synced_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+
+
+class EfacturaApiSettings(Base):
+    """Utilizatorul API e-Factura al organizației (parola criptată) și starea sincronizării zilnice."""
+
+    __tablename__ = "efactura_api_settings"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    username: Mapped[str] = mapped_column(String)
+    password_enc: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(String, server_default=text("'https://api-test.fisc.md/Service.svc'"))
+    auto_sync: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    last_status: Mapped[str | None] = mapped_column(String)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    synced_until: Mapped[date | None] = mapped_column(Date)

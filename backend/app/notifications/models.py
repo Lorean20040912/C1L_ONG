@@ -83,6 +83,10 @@ class CalendarEventType(Base):
     # titlul ecranului din meniu care se deschide din eveniment (ex. „TVA12”, „Ordine de plată”)
     link_title: Mapped[str | None] = mapped_column(String)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
+    # regimurile fiscale cărora li se aplică (general, imm4, it_park; gol = tuturor)
+    regimes: Mapped[str | None] = mapped_column(String)
+    # termenul care cade în zi liberă se mută înapoi, pe ultima zi lucrătoare (situațiile financiare, MITP)
+    shift_back: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
 
 
 class CalendarEvent(Base):
@@ -107,6 +111,7 @@ class CalendarEvent(Base):
     link_title: Mapped[str | None] = mapped_column(String)
     calendar_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reporting_calendar.id", ondelete="SET NULL"))
     done_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    shift_back: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
 
 
 class CalendarEventSubscription(Base):

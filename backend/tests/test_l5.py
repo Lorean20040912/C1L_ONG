@@ -539,3 +539,33 @@ def test_boala_media_zilnica_ca_in_1c_fara_sarbatori(db, ong):
     assert ab.avg_daily == avg and ab.base_days == 29
     daily = (avg * 80 / 100).quantize(D("0.01"))  # Окр(media × % / 100, 2)
     assert ab.employer_amount == daily * 3 and ab.cnas_amount == daily * 4
+
+
+def test_rezident_it_park_salariu_fara_impozite_si_impozit_unic(db, ong):
+    from app.itpark import service as itpark
+    from app.l6.service import LineSpec, line_inputs, new_document
+    from app.posting.engine import post_document
+
+    org, c, acc, *_ = staff(db, ong)
+    with pytest.raises(PostingError, match="IT Park"):
+        itpark.compute(db, org.id, Y, M)
+    _policy(db, org, it_park_resident=True)
+    r = calc_of(db, c)
+    assert r.gross == D("10000.00") and r.net == D("10000.00") and r.cnas == r.cnam == r.income_tax == 0
+    assert "it_park" in r.details
+    with pytest.raises(PostingError, match="salariul mediu"):
+        itpark.compute(db, org.id, Y, M)
+    _policy(db, org, it_park_avg_salary=15000)
+    have = set(db.scalars(select(Account.code).where(Account.organization_id == org.id)))
+    make_accounts(db, org, *[c for c in ("611", "221", "731", "534") if c not in have])
+    doc = new_document(db, org.id, "V-1", date(Y, M, 10), None)
+    post_document(db, organization_id=org.id, document_id=doc.id, rule_refs=["test"], user_id=None,
+                  lines=line_inputs(db, org.id, [LineSpec("221", "611", D("100000"), "Servicii IT")], date(Y, M, 10)))
+    m = itpark.compute(db, org.id, Y, M)
+    assert m.revenue == D("100000") and m.employees == 1 and m.tax == D("7000.00") and m.applied == "rate"
+    _policy(db, org, it_park_avg_salary=30000)  # 30% × 30 000 × 1 = 9 000 > 7 000 → minimul
+    m, doc_id = itpark.post(db, org.id, None, Y, M)
+    assert m.tax == D("9000.00") and m.applied == "minimum"
+    m, doc_id2 = itpark.post(db, org.id, None, Y, M)  # recalcularea înlocuiește documentul
+    lines = db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id, EntryLine.document_id.in_([doc_id, doc_id2]))).all()
+    assert [(x.document_id, x.amount) for x in lines] == [(doc_id2, D("9000.00"))]

@@ -135,6 +135,8 @@ export const SECTIONS: Section[] = [
         "Casări liniare (OMVSD, anvelope, ANM)",
         "Ajustarea perioadei",
         "Asistent AI",
+        "De verificat",
+        "IT Park",
       ],
       Rapoarte: ["Verificarea contabilității", "Verificări contabile"],
     },

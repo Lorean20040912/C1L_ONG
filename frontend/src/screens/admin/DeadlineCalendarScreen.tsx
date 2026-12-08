@@ -22,6 +22,7 @@ interface Ev {
   subscribed: boolean;
   days_before: number | null;
   manual_done: boolean;
+  missing?: string[];
 }
 interface EvType {
   id: string;
@@ -118,11 +119,12 @@ export function DeadlineCalendarScreen() {
             <tr key={e.id}>
               <td>
                 {day(e.effective_due)}
-                {e.shifted && <span title="Ultima zi a termenului este nelucrătoare: termenul expiră în prima zi lucrătoare următoare (Codul fiscal, art. 129 pct. 8)"> ← {day(e.due_date)}</span>}
+                {e.shifted && <span title={e.effective_due < e.due_date ? "Termen legal care nu se amână: ultima zi lucrătoare dinainte" : "Ultima zi a termenului este nelucrătoare: termenul expiră în prima zi lucrătoare următoare (Codul fiscal, art. 129 pct. 8)"}> ← {day(e.due_date)}</span>}
               </td>
               <td>
                 {e.title}
                 {e.cumulative && " (cumulat)"}
+                {e.missing && e.missing.length > 0 && <div className="late">Lipsește: {e.missing.join("; ")}</div>}
               </td>
               <td>{KIND[e.kind] ?? e.kind}</td>
               <td>

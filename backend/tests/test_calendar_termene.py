@@ -132,3 +132,35 @@ def test_izolare_calendar_pe_organizatii(client, db):
     t = client.post(f"/organizations/{org_a.id}/calendar/event-types", json={"code": "BIJ17", "name": "BIJ17", "kind": "file", "periodicity": "year"}, headers=ha).json()
     assert client.delete(f"/organizations/{org_b.id}/calendar/event-types/{t['id']}", headers=hb).status_code == 404
     assert db.scalar(select(CalendarEventType.id).where(CalendarEventType.id == t["id"])) is not None
+
+
+def test_termene_pe_regim_fiscal_mutare_inapoi_si_ce_lipseste(db):
+    from datetime import datetime
+
+    from app.posting.models import AccountingPolicy
+
+    u = make_user(db, "cal9@x.md")
+    org = make_org(db, u, "Org C9")
+    o = db.get(Organization, org.id)
+    o.created_at = datetime(2025, 1, 1)
+    pol = AccountingPolicy(organization_id=org.id, valid_from=date(2025, 1, 1), settings={"it_park_resident": True})
+    db.add(pol)
+    db.flush()
+    today = date(2026, 12, 8)
+    cs.sync_events(db, o, today)
+    codes = set(db.scalars(select(CalendarEvent.type_code).where(CalendarEvent.organization_id == org.id)))
+    assert {"IU17", "TAXA_MITP", "IPC21"} <= codes
+    assert not codes & {"PLATA_IMPOZIT_VENIT", "PLATA_IMM4", "TL13"}
+    # IMM 4%: plata trimestrială, fără IU17
+    pol.settings = {"tax_regime": "imm4"}
+    db.flush()
+    cs.sync_events(db, o, today)
+    codes = set(db.scalars(select(CalendarEvent.type_code).where(CalendarEvent.organization_id == org.id)))
+    assert "PLATA_IMM4" in codes
+    # situațiile financiare: 30.05.2027 e duminică → vineri 28.05, nu luni
+    hm = cs.holiday_map(db, org.id)
+    assert cs.effective_due(date(2027, 5, 30), hm, back=True) == date(2027, 5, 28)
+    # ce lipsește: salariile necalculate pe noiembrie pentru IPC21
+    miss = cs.missing_for(db, org.id, "IPC21", date(2026, 11, 1), date(2026, 11, 30), {})
+    assert any("salariile necalculate: 11.2026" in m for m in miss)
+    assert cs.missing_for(db, org.id, "TVA12", date(2026, 11, 1), date(2026, 11, 30), {}) == []

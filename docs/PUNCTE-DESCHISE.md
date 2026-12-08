@@ -62,6 +62,13 @@ Consolidare a secțiunilor „Rămas / limite / de confirmat” din `docs/analiz
 - Casarea din ecranul vechi „Casare” (`fix6`) nu creează document `l4_documents` — pentru actul tipărit se folosește ecranul nou (L4b).
 - `docker compose up --build` de verificat o dată pe o mașină cu Docker (DEZVOLTARE, p. 4).
 
+### Inspirate din Saldo (realizate; de confirmat)
+- Regulile pe furnizor + „De ce” + „De verificat” (eșantion ~10%): pragul eșantionului de confirmat.
+- IT Park: minimul impozitului unic = 30% × salariul mediu prognozat × angajați (setat în Politică); conturile Dt 731 / Kt 534 implicite — de confirmat.
+- Calendar pe regim (general / IMM 4% / IT Park); EI-7/EI-8 și INR14 inactive implicit.
+- e-Factura API: de probat de pe o rețea din Moldova cu un utilizator API real (vezi `docs/14-integrari-efactura-banca-ai.md`).
+- maib: necesită contract (Open Banking TPP sau integrare directă).
+
 ## 3. Limitări
 
 - Formulele documentelor L2 sunt construite în cod (`app/l2/service.py`), nu în `posting_rules`; de mutat în reguli standard dacă se cer formule editabile (L2).

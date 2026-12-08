@@ -211,3 +211,99 @@ def outbox(status_filter: str | None = None, ctx: OrgContext = Depends(get_org_c
     return [{"id": m.id, "efactura_id": m.efactura_id, "status": m.status, "document_id": m.document_id,
              "doc_number": d.doc_number, "doc_date": d.doc_date, "total": d.total_amount,
              "counterparty": c.name if c else None, "synced_at": m.synced_at} for m, d, c in rows]  # fmt: skip
+
+
+# ───────────── API SIA e-Factura (utilizatorul API, preluarea zilnică) ─────────────
+
+
+class ApiSettingsIn(BaseModel):
+    username: str = Field(min_length=1, max_length=200)
+    password: str | None = Field(default=None, max_length=500)  # gol = rămâne parola salvată
+    url: str = Field(default="https://api-test.fisc.md/Service.svc", pattern=r"^https://[^\s]+$")
+    auto_sync: bool = True
+
+
+class ApiSettingsOut(BaseModel):
+    configured: bool
+    username: str | None = None
+    url: str | None = None
+    auto_sync: bool | None = None
+    last_sync_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    synced_until: str | None = None
+
+
+class SyncIn(BaseModel):
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+def _api_out(s) -> ApiSettingsOut:
+    if s is None:
+        return ApiSettingsOut(configured=False)
+    return ApiSettingsOut(configured=True, username=s.username, url=s.url, auto_sync=s.auto_sync,
+                          last_sync_at=s.last_sync_at, last_status=s.last_status, last_error=s.last_error,
+                          synced_until=s.synced_until.isoformat() if s.synced_until else None)  # fmt: skip
+
+
+@router.get("/api-settings", response_model=ApiSettingsOut)
+def get_api_settings(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    from app.efactura.models import EfacturaApiSettings
+
+    return _api_out(db.get(EfacturaApiSettings, ctx.organization_id))
+
+
+@router.put("/api-settings", response_model=ApiSettingsOut)
+def put_api_settings(body: ApiSettingsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    from app.audit.service import write_audit
+    from app.auth.deps import ADMIN_ROLES
+    from app.core.crypto import encrypt
+    from app.efactura.models import EfacturaApiSettings
+
+    ctx.require(ADMIN_ROLES)
+    s = db.get(EfacturaApiSettings, ctx.organization_id)
+    if s is None:
+        if not body.password:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Introduceți parola utilizatorului API")
+        s = EfacturaApiSettings(organization_id=ctx.organization_id, username=body.username,
+                                password_enc=encrypt(body.password), url=body.url, auto_sync=body.auto_sync)  # fmt: skip
+        db.add(s)
+    else:
+        s.username, s.url, s.auto_sync = body.username, body.url, body.auto_sync
+        if body.password:
+            s.password_enc = encrypt(body.password)
+    db.flush()
+    write_audit(db, action="update", entity="efactura_api_settings", entity_id=ctx.organization_id,
+                organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"username": body.username, "url": body.url, "auto_sync": body.auto_sync})  # fmt: skip
+    db.commit()
+    return _api_out(s)
+
+
+@router.post("/api-sync")
+def api_sync(body: SyncIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Preia acum facturile primite (implicit de la ultima preluare); conturile — după regula furnizorului."""
+    from datetime import date as _date
+
+    from app.efactura.api import EfacturaApiError
+    from app.efactura.models import EfacturaApiSettings
+    from app.efactura.sync import client_for, run_for, sync_received
+
+    ctx.require(POSTING_ROLES)
+    s = db.get(EfacturaApiSettings, ctx.organization_id)
+    if s is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Configurați întâi utilizatorul API e-Factura")
+    try:
+        if body.date_from:
+            res = sync_received(db, ctx.organization_id, client_for(s), _date.fromisoformat(body.date_from),
+                                _date.fromisoformat(body.date_to) if body.date_to else _date.today(), ctx.user.id)  # fmt: skip
+        else:
+            res = run_for(db, s)
+    except EfacturaApiError as exc:
+        db.commit()  # starea erorii rămâne vizibilă
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Datele trebuie să fie AAAA-LL-ZZ") from None
+    db.commit()
+    return {"found": res.found, "imported": res.imported, "skipped": res.skipped, "errors": res.errors}

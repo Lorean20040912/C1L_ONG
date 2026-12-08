@@ -184,3 +184,10 @@ def health(db: Session = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001 — /health nu are voie să cadă
         database = "indisponibilă"
     return {"status": "ok" if database == "ok" else "degradat", "database": database}
+
+from app.autopost.router import router as autopost_router  # noqa: E402
+
+app.include_router(autopost_router)
+from app.itpark.router import router as itpark_router  # noqa: E402
+
+app.include_router(itpark_router)

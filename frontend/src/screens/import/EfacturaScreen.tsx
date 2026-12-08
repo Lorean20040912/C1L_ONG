@@ -5,6 +5,7 @@ import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { EfacturaApiPanel } from "./EfacturaApiPanel";
 
 interface Message {
   id: string;
@@ -78,6 +79,7 @@ export function EfacturaScreen() {
       <h1>e-Factura</h1>
       <Messages error={error} info={info} />
       <ReadOnlyNote show={!allowed} what="importul și exportul sunt permise contabililor" />
+      {allowed && <EfacturaApiPanel onSynced={() => void load()} />}
       {allowed && (
         <div className="form">
           <label htmlFor="e-file">Import: fișier XML (UBL)</label>

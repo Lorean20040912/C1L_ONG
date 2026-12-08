@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.assistant.llm import LLMClient, LLMError, LLMNotConfigured, get_llm_client
+from app.assistant.llm import GeminiClient, LLMClient, LLMError, LLMNotConfigured, get_llm_client
 from app.assistant.models import AiConversation, AiMessage
 from app.assistant.tools import TOOLS, run_tool
 from app.audit.service import write_audit
@@ -177,3 +177,20 @@ def _answer(db: Session, ctx: OrgContext, conv: AiConversation, body: MessageIn,
                 user_id=ctx.user.id, new_values={"tools": [u["name"] for u in used]})
     db.commit()
     return answer
+
+
+@router.get("/status")
+def assistant_status(ctx: OrgContext = Depends(get_org_context)) -> dict:
+    """Ce motor folosește asistentul și cine citește documentele scanate (fără a arăta cheile)."""
+    from app.core.config import get_settings
+
+    s = get_settings()
+    try:
+        c = get_llm_client()
+        engine = f"Gemini ({c.model})" if isinstance(c, GeminiClient) else f"Claude ({s.ai_model})"
+        ready = True
+    except LLMNotConfigured:
+        engine, ready = None, False
+    reader = (getattr(s, "ai_provider", None) or "anthropic").strip().lower()
+    return {"ready": ready, "engine": engine, "document_reader": {
+        "azure_docint": "Azure Document Intelligence", "azure_openai": "Azure OpenAI"}.get(reader, "Claude")}  # fmt: skip

@@ -154,3 +154,17 @@ def test_sume_cu_semn_spatii_si_encoding_declarat():
     assert p.counterparties[0].name == "Ștefan SRL"
     assert (p.balances[0].debit, p.balances[0].credit) == (0, Decimal("50.00"))
     assert p.balances[1].credit == Decimal("1234.50")
+
+
+def test_comparatie_lunara_cu_1c(client, db, org):
+    user, o = org
+    h = auth_headers(user)
+    assert client.post(f"/organizations/{o.id}/onec-import/runs", json={"xml": EXPORT}, headers=h).status_code == 201
+    ob = client.get(f"/organizations/{o.id}/onec-import/opening-balances", headers=h).json()
+    good = [{"account_code": x["account_code"], "debit": x["debit"], "credit": x["credit"]} for x in ob]
+    bad = good + [{"account_code": "242", "debit": "5"}]
+    r = client.post(f"/organizations/{o.id}/onec-import/reconcile-months", headers=h, json={"months": [
+        {"date": "2026-03-31", "rows": bad}, {"date": "2026-02-28", "rows": good}]})  # fmt: skip
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert [m["ok"] for m in j["months"]] == [True, False] and j["first_difference"] == "2026-03-31"

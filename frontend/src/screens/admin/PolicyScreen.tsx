@@ -48,6 +48,9 @@ export function PolicyScreen() {
   const [rateAge, setRateAge] = useState("5");
   const [threshold, setThreshold] = useState("12000");
   const [vacReserve, setVacReserve] = useState(false);
+  const [itPark, setItPark] = useState(false);
+  const [itAvg, setItAvg] = useState("");
+  const [regime, setRegime] = useState("general");
   const [accs, setAccs] = useState<Record<string, string>>({});
   const { busy, error, info, run } = useAction();
   const editable = can(role, ADMIN_ROLES);
@@ -68,6 +71,9 @@ export function PolicyScreen() {
           setRateAge(String(current.settings?.max_rate_age_days ?? 5));
           setThreshold(String(current.settings?.fa_threshold ?? 12000));
           setVacReserve(Boolean(current.settings?.vacation_from_reserve));
+          setItPark(Boolean(current.settings?.it_park_resident));
+          setItAvg(String(current.settings?.it_park_avg_salary ?? ""));
+          setRegime(String(current.settings?.tax_regime ?? "general"));
           setAccs(
             Object.fromEntries(FFX_ACCOUNTS.map(([key]) => [key, String((current.settings as Record<string, unknown> | null)?.[key] ?? "")])),
           );
@@ -97,6 +103,9 @@ export function PolicyScreen() {
             max_rate_age_days: Number.isInteger(Number(rateAge)) && rateAge.trim() !== "" ? Number(rateAge) : 5,
             fa_threshold: threshold.trim() ? threshold.trim().replace(",", ".") : "12000",
             vacation_from_reserve: vacReserve,
+            it_park_resident: itPark,
+            tax_regime: regime,
+            ...(itAvg.trim() ? { it_park_avg_salary: itAvg.trim().replace(",", ".") } : {}),
             ...Object.fromEntries(Object.entries(accs).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()])),
           },
         },
@@ -134,6 +143,16 @@ export function PolicyScreen() {
             <span />
             <Checkbox checked={vacReserve} onChange={(e) => setVacReserve(e.target.checked)}
               label="Concediile și compensațiile se plătesc din rezerva de concedii (Dt 538.1.1 / 538.1.2), ca în 1C" />
+            <label htmlFor="p-regime">Regimul fiscal (pentru calendarul termenelor)</label>
+            <select id="p-regime" value={regime} onChange={(e) => setRegime(e.target.value)}>
+              <option value="general">general</option>
+              <option value="imm4">IMM — impozit 4%</option>
+            </select>
+            <span />
+            <Checkbox checked={itPark} onChange={(e) => setItPark(e.target.checked)}
+              label="Rezident IT Park: impozit unic 7% (minim 30% din salariul mediu × angajați), salarii fără impozit/CNAS/CNAM" />
+            <label htmlFor="p-itavg">Salariul mediu lunar prognozat pe economie, lei (IT Park)</label>
+            <input id="p-itavg" className="num" inputMode="decimal" value={itAvg} onChange={(e) => setItAvg(e.target.value)} />
             {FFX_ACCOUNTS.map(([key, label, def]) => (
               <Fragment key={key}>
                 <label htmlFor={`p-${key}`}>{label}</label>

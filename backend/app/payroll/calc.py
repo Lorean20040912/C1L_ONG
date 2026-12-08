@@ -645,6 +645,12 @@ def calculate_contract(
         if ctype == ContractType.cim:
             details["cumul_extern"] = {"employer": contract.external_employer, "note": "fără scutiri la noi"}
     net = gross - cnam - income_tax
+    if ctype == ContractType.cim and it_park_resident(db, contract.person.organization_id, end):
+        # rezident IT Park (Legea 77/2016, art. 19): impozitul pe venit, CNAS și CNAM sunt incluse în impozitul unic
+        cnas = cnam = income_tax = taxable = personal = spouse = dependents = Decimal(0)
+        net = gross
+        details.pop("cumulative", None)
+        details["it_park"] = "impozit unic IT Park: fără impozit pe venit, CNAS și CNAM separate"
 
     calc = ContractCalc(
         contract=contract,
@@ -667,6 +673,13 @@ def calculate_contract(
     _split_funding(db, calc, start, end)
     _apply_accounting_params(db, calc, end)
     return calc
+
+
+def it_park_resident(db: Session, organization_id, on_date: date) -> bool:
+    from app.posting.rules import policy_in_force
+
+    policy = policy_in_force(db, organization_id, on_date)
+    return bool(policy and (policy.settings or {}).get("it_park_resident"))
 
 
 def _apply_accounting_params(db: Session, calc: ContractCalc, on_date: date) -> None:

@@ -4,6 +4,7 @@ import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { OnecMonthly } from "./OnecMonthly";
 
 interface Difference {
   account_code: string;
@@ -279,6 +280,7 @@ export function OnecImportScreen() {
           )}
         </tbody>
       </table>
+      {can(role, ADMIN_ROLES) && <OnecMonthly />}
     </>
   );
 }

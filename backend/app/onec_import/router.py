@@ -199,3 +199,20 @@ def opening_balances(ctx: OrgContext = Depends(get_org_context), db: Session = D
                           debit=b.debit or Decimal(0), credit=b.credit or Decimal(0))  # fmt: skip
         for b, code, name in rows
     ]
+
+
+class MonthlyIn(BaseModel):
+    months: list[ReconcileIn] = Field(min_length=1, max_length=24)
+
+
+@router.post("/reconcile-months")
+def reconcile_months(body: MonthlyIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Trecerea de la 1C: balanța de la sfârșitul fiecărei luni (până la 12+) comparată lună de lună cu aplicația;
+    prima lună cu diferențe arată unde a apărut abaterea."""
+    ctx.require(ADMIN_ROLES)
+    out = []
+    for m in sorted(body.months, key=lambda x: x.date):
+        r = reconcile(db, ctx.organization_id, m.date, [BalanceRow(x.account_code, x.debit, x.credit) for x in m.rows])
+        out.append(r)
+    first_bad = next((r["date"] for r in out if not r["ok"]), None)
+    return {"months": out, "ok": first_bad is None, "first_difference": first_bad}
