@@ -66,7 +66,7 @@ def llm_client() -> LLMClient:
     except LLMNotConfigured:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Asistentul AI nu este configurat: administratorul trebuie să seteze ANTHROPIC_API_KEY în .env.",
+            "Asistentul AI nu este configurat: administratorul trebuie să seteze GEMINI_API_KEY (sau ANTHROPIC_API_KEY) în .env și să repornească aplicația.",
         ) from None
 
 
