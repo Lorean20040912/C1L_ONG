@@ -64,6 +64,7 @@ export type TabKind =
   | "assistant"
   | "review"
   | "salary-calculator"
+  | "tax-settlements"
   | "it-park"
   | "asset-invoice"
   | "commissioning"
@@ -287,6 +288,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Asistent AI": "assistant",
   "De verificat": "review",
   "Calculator salarii": "salary-calculator",
+  "Decontări cu bugetul pe salarii": "tax-settlements",
   "IT Park": "it-park",
   "Mijloace fixe (din factură)": "asset-invoice",
   "Punere în funcțiune": "commissioning",

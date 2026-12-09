@@ -20,6 +20,7 @@ import { handleHotkey, isTyping } from "./hotkeys";
 import { ItParkScreen } from "../screens/saldo/ItParkScreen";
 import { ReviewScreen } from "../screens/saldo/ReviewScreen";
 import { SalaryCalculator } from "../screens/payroll/SalaryCalculator";
+import { TaxSettlements } from "../screens/payroll/TaxSettlements";
 import { SimpleJournal } from "../screens/SimpleJournal";
 import { AccountsScreen } from "../screens/admin/AccountsScreen";
 import { BankImportScreen } from "../screens/bank/BankImportScreen";
@@ -459,6 +460,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <StorageScreen />;
     case "assistant":
       return <AssistantScreen />;
+    case "tax-settlements":
+      return <TaxSettlements />;
     case "salary-calculator":
       return <SalaryCalculator />;
     case "review":

@@ -975,3 +975,64 @@ def irm19_xml(year: int, month: int, ctx: OrgContext = Depends(get_org_context),
         media_type="application/xml",
         headers={"Content-Disposition": f'attachment; filename="IRM19_{year}_{month:02d}.xml"'},
     )
+
+
+# ───────────────────────── decontările cu bugetul pe salarii ─────────────────────────
+
+
+class TaxFixIn(BaseModel):
+    document_id: uuid.UUID
+    tax_kind: str = Field(pattern="^(income_tax|cnas|cnam)$")
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+
+
+class TaxDiffIn(BaseModel):
+    tax_kind: str = Field(pattern="^(income_tax|cnas|cnam)$")
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+    bank_account_id: uuid.UUID
+    doc_date: date
+
+
+@router.get("/tax-settlements/{year}")
+def tax_settlements(year: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Impozitele pe salarii calculate vs. plătite, pe lună, cu greșelile găsite în ordinele de plată."""
+    from app.payroll.tax_settle import settlements
+
+    return [{
+        "year": s.year, "month": s.month, "tax_kind": s.tax_kind, "calculated": str(s.calculated), "paid": str(s.paid),
+        "difference": str(s.difference), "issues": s.issues,
+        "orders": [{"document_id": str(o.document_id), "number": o.number, "date": o.doc_date.isoformat() if o.doc_date else None,
+                    "amount": str(o.amount), "kind": o.kind, "is_posted": o.is_posted, "purpose": o.purpose} for o in s.orders],
+    } for s in settlements(db, ctx.organization_id, year)]  # fmt: skip
+
+
+@router.post("/tax-settlements/reclassify")
+def tax_reclassify(body: TaxFixIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Corectează ordinul: devine plată de impozitul și luna corectă, repartizată pe persoane, și se reînregistrează."""
+    from app.payroll.tax_settle import reclassify
+
+    ctx.require(POSTING_ROLES)
+    try:
+        doc = reclassify(db, ctx.organization_id, body.document_id, body.tax_kind, body.year, body.month, ctx.user.id)
+    except PostingError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    db.commit()
+    return {"document_id": str(doc.id), "is_posted": bool(doc.is_posted)}
+
+
+@router.post("/tax-settlements/difference", status_code=status.HTTP_201_CREATED)
+def tax_difference(body: TaxDiffIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Ordinul de plată (ciornă) pentru suma rămasă neplătită din impozitul lunii."""
+    from app.payroll.tax_settle import difference_order
+
+    ctx.require(POSTING_ROLES)
+    try:
+        doc = difference_order(db, ctx.organization_id, body.year, body.month, body.tax_kind, body.bank_account_id, body.doc_date, ctx.user.id)
+    except PostingError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    db.commit()
+    return {"document_id": str(doc.id), "amount": str(doc.total_amount)}
