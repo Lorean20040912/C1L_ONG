@@ -865,3 +865,52 @@ code {
 }
 .checks li.bad{color:#b3261e;font-weight:600}
 .bad{color:#b3261e}
+/* meniul secțiunii: principalele (stea / folosite des) sus, mari; restul mai mic, pe grupuri */
+.navtiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  margin: 6px 0 18px;
+}
+.navtile {
+  position: relative;
+}
+.navtile .tile {
+  width: 100%;
+  min-height: 58px;
+  text-align: left;
+  padding: 10px 30px 10px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--link);
+  background: #fffbea;
+  border: 1px solid var(--side-active);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.navtile .tile:hover {
+  background: var(--side-hover);
+}
+.navtile .star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.star {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #b9b9b9;
+  font-size: 14px;
+  padding: 0 4px 0 0;
+}
+.star.on,
+.star:hover {
+  color: #e0a800;
+}
+.navgroups.small {
+  font-size: 12.5px;
+}
+.navgroups.small li {
+  padding: 3px 0;
+}

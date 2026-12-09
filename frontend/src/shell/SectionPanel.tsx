@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Section } from "./sections";
+import { countOpen, stars as readStars, toggleStar, usage } from "./menuPrefs";
 import { useProfile } from "./profile";
 import { tabForLink, useShell } from "./tabs";
 
@@ -26,7 +27,30 @@ export function SectionPanel({ section }: { section: Section }) {
   const { openTab } = useShell();
   const profile = useProfile();
   const [closed, setClosed] = useState<string[]>(readClosed);
+  const [starred, setStarred] = useState<string[]>(readStars);
+  const [used, setUsed] = useState<Record<string, number>>(usage);
   const groups = Object.entries(section.groups ?? {});
+  const all = [...new Set([...(section.top ?? []), ...groups.flatMap(([, l]) => l)])].filter((t) => profile.screenVisible(t));
+  // sus, mari: cele cu stea, apoi cele mai deschise (de cel puțin 3 ori), cel mult 8
+  const main = [
+    ...all.filter((t) => starred.includes(t)),
+    ...all.filter((t) => !starred.includes(t) && (used[t] ?? 0) >= 3).sort((a, b) => (used[b] ?? 0) - (used[a] ?? 0)),
+  ].slice(0, Math.max(8, all.filter((t) => starred.includes(t)).length));
+  const open = (title: string) => {
+    countOpen(title);
+    setUsed(usage());
+    openTab(tabForLink(title, section.id));
+  };
+  const star = (title: string) => (
+    <button
+      className={`star ${starred.includes(title) ? "on" : ""}`}
+      title={starred.includes(title) ? "Scoate din principale" : "Pune la principale (sus, mare)"}
+      aria-label={`Stea: ${title}`}
+      onClick={() => setStarred(toggleStar(title))}
+    >
+      {starred.includes(title) ? "★" : "☆"}
+    </button>
+  );
 
   const toggle = (id: string, open: boolean) =>
     setClosed((c) => {
@@ -39,7 +63,8 @@ export function SectionPanel({ section }: { section: Section }) {
     const tab = tabForLink(title, section.id);
     return (
       <li key={title}>
-        <button className="link" onClick={() => openTab(tab)}>
+        {star(title)}
+        <button className="link" onClick={() => open(title)}>
           {title}
         </button>
         {tab.kind === "placeholder" && <span className="muted"> · în lucru</span>}
@@ -51,8 +76,19 @@ export function SectionPanel({ section }: { section: Section }) {
     <>
       <h1>{section.title}</h1>
       {groups.length === 0 && <p className="muted">Secțiunea se completează odată cu modulele ei.</p>}
-      {section.top && <ul className="navtop">{section.top.filter((t) => profile.screenVisible(t)).map(link)}</ul>}
-      <div className="navgroups">
+      {main.length > 0 && (
+        <div className="navtiles">
+          {main.map((t) => (
+            <div key={t} className="navtile">
+              <button className="tile" onClick={() => open(t)}>{t}</button>
+              {star(t)}
+            </div>
+          ))}
+        </div>
+      )}
+      {main.length === 0 && <p className="muted">Puneți ☆ la ecranele folosite des: apar sus, mari. Cele deschise des urcă singure.</p>}
+      {section.top && <ul className="navtop">{section.top.filter((t) => profile.screenVisible(t) && !main.includes(t)).map(link)}</ul>}
+      <div className="navgroups small">
         {groups.map(([group, links]) => {
           const id = `${section.id}:${group}`;
           return (
@@ -61,7 +97,7 @@ export function SectionPanel({ section }: { section: Section }) {
               {links.length === 0 ? (
                 <p className="muted">Niciun raport încă.</p>
               ) : (
-                <ul>{links.filter((title) => profile.screenVisible(title)).map(link)}</ul>
+                <ul>{links.filter((title) => profile.screenVisible(title) && !main.includes(title)).map(link)}</ul>
               )}
             </details>
           );
