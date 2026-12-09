@@ -319,6 +319,28 @@ def unpost(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
     db.commit()
 
 
+class DeletionMarkIn(BaseModel):
+    mark: bool = True
+
+
+@router.post("/documents/{document_id}/deletion-mark")
+def deletion_mark(
+    document_id: uuid.UUID, body: DeletionMarkIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
+) -> dict:
+    """Marcaj de ștergere ca în 1C (meniul click-dreapta / Del): documentul înregistrat trebuie întâi anulat."""
+    ctx.require(POSTING_ROLES)
+    doc = _document(db, ctx, document_id)
+    if body.mark and doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Documentul e înregistrat; anulați înregistrarea înainte de marcare")
+    doc.deletion_mark = body.mark
+    write_audit(
+        db, action="mark_deletion" if body.mark else "unmark_deletion", entity="documents", entity_id=doc.id,
+        organization_id=ctx.organization_id, user_id=ctx.user.id,
+    )
+    db.commit()
+    return {"document_id": str(doc.id), "deletion_mark": doc.deletion_mark}
+
+
 @router.get("/documents/{document_id}/entries", response_model=list[EntryLineOut])
 def entries(
     document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)

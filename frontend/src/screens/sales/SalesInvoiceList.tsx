@@ -143,6 +143,7 @@ export function SalesInvoiceList() {
             {rows.map((r) => (
               <tr
                 key={r.document_id}
+                data-doc={r.document_id}
                 className={selected === r.document_id ? "sel" : ""}
                 style={r.status === "cancelled" ? { textDecoration: "line-through", opacity: 0.6 } : undefined}
                 tabIndex={0}

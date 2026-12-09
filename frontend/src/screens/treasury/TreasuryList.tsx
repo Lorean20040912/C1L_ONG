@@ -153,6 +153,7 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
             {rows.map((r) => (
               <tr
                 key={r.document_id}
+                data-doc={r.document_id}
                 className={selected === r.document_id ? "sel" : ""}
                 tabIndex={0}
                 onClick={() => setSelected(r.document_id)}

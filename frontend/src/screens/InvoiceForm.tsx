@@ -79,6 +79,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const [counterpartyId, setCounterpartyId] = useState("");
   const [extraCounterparties, setExtraCounterparties] = useState<Counterparty[]>([]);
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [version, setVersion] = useState<number | null>(null);
   const [posted, setPosted] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -269,6 +270,9 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   };
 
   const counterparties = [...catalogs.counterparties, ...extraCounterparties];
+  // coloanele rar folosite apar doar la cerere sau când au deja valori (ca să nu încarce formularul)
+  const advanced = showAdvanced || rows.some((r) => r.cost_item_id || r.account_id);
+  const hasAssets = rows.some((r) => r.line_kind === "fixed_asset" || r.line_kind === "low_value_item" || r.fixed_asset_id);
   const supplierPaysVat = Boolean(counterparties.find((c) => c.id === counterpartyId)?.vat_code?.trim());
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
   const ro = posted || busy;
@@ -351,21 +355,6 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       )}
 
       <div className="form">
-        <label htmlFor={`${tabId}-act`}>Genul de activitate</label>
-        <ActivityKindSelect
-          id={`${tabId}-act`}
-          kinds={activity.kinds}
-          value={activity.kindId}
-          disabled={ro}
-          onChange={(v) => (touch(), activity.setKindId(v))}
-        />
-        <label htmlFor={`${tabId}-nr`}>Număr</label>
-        <div className="pair">
-          <input id={`${tabId}-series`} aria-label="Seria" placeholder="Seria" value={series} disabled={ro} onChange={(e) => (touch(), setSeries(e.target.value))} style={{ width: 70 }} />
-          <input id={`${tabId}-nr`} value={docNumber} disabled={ro} onChange={(e) => (touch(), setDocNumber(e.target.value))} />
-        </div>
-        <label htmlFor={`${tabId}-date`}>Data</label>
-        <input id={`${tabId}-date`} type="date" value={docDate} disabled={ro} onChange={(e) => (touch(), setDocDate(e.target.value))} />
         <label htmlFor={`${tabId}-cp`}>Furnizor</label>
         <CounterpartyField
           id={`${tabId}-cp`}
@@ -379,6 +368,22 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
             setCounterpartyId(cp.id);
           }}
         />
+        <label htmlFor={`${tabId}-nr`}>Numărul facturii (seria, nr.)</label>
+        <div className="pair">
+          <input id={`${tabId}-series`} aria-label="Seria" placeholder="Seria" value={series} disabled={ro} onChange={(e) => (touch(), setSeries(e.target.value))} style={{ width: 70 }} />
+          <input id={`${tabId}-nr`} value={docNumber} disabled={ro} onChange={(e) => (touch(), setDocNumber(e.target.value))} />
+        </div>
+        <label htmlFor={`${tabId}-date`}>Data facturii</label>
+        <input id={`${tabId}-date`} type="date" value={docDate} disabled={ro} onChange={(e) => (touch(), setDocDate(e.target.value))} />
+        <label htmlFor={`${tabId}-act`}>Genul de activitate</label>
+        <ActivityKindSelect
+          id={`${tabId}-act`}
+          kinds={activity.kinds}
+          value={activity.kindId}
+          disabled={ro}
+          onChange={(v) => (touch(), activity.setKindId(v))}
+        />
+        <p className="muted full">Pentru ONG: activitate nonprofit / economică (decide deductibilitatea și TVA). Implicit — cel din politica contabilă.</p>
       </div>
 
       <div className="inner-tabs">
@@ -395,6 +400,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
           <button className="b" onClick={() => (touch(), setRows((r) => [...r, emptyRow()]))}>
             Adaugă
           </button>
+          <Checkbox label="arată articolul și contul (avansat)" checked={advanced} onChange={(e) => setShowAdvanced(e.target.checked)} />
         </div>
       )}
       <div className="table-scroll">
@@ -403,15 +409,15 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
             <tr>
               <th>N</th>
               <th>Denumire</th>
-              <th>Tip rând</th>
+              <th title="Ce se cumpără: servicii, materiale, mijloc fix... — decide contul și dacă se creează fișa MF">Tip rând</th>
               <th className="num">Cant.</th>
               <th className="num">Preț</th>
               <th className="num">Suma</th>
-              <th>Linie de buget</th>
-              <th title="Articolul de cheltuieli: rândul 5-CON">Articol</th>
-              <th>Cont</th>
+              <th title="Grantul și linia de buget din care se acoperă cheltuiala">Linie de buget</th>
+              {advanced && <th title="Articolul de cheltuieli (rândul din 5-CON); gol = cel din linia de buget">Articol</th>}
+              {advanced && <th title="Contul de cheltuieli/stocuri; gol = contul din regula de înregistrare">Cont</th>}
               {supplierPaysVat && <th title="Cota TVA inclusă în sumă; „Fără TVA” sau „Scutit” dacă nu se aplică">TVA</th>}
-              <th>În exploatare</th>
+              {hasAssets && <th title="Bifat: mijlocul fix / OMVSD se dă în exploatare la înregistrare">În exploatare</th>}
               <th />
             </tr>
           </thead>
@@ -461,7 +467,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                     onChange={(v) => setRow(r.key, { budget_line_id: v })}
                   />
                 </td>
-                <td>
+                {advanced && <td>
                   <select aria-label={`Articol de cheltuieli rând ${i + 1}`} value={r.cost_item_id} disabled={ro} onChange={(e) => setRow(r.key, { cost_item_id: e.target.value })}>
                     <option value="">{r.budget_line_id ? "din linia de buget" : "—"}</option>
                     {catalogs.costItems.map((c) => (
@@ -470,8 +476,8 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                       </option>
                     ))}
                   </select>
-                </td>
-                <td>
+                </td>}
+                {advanced && <td>
                   <select aria-label={`Cont rând ${i + 1}`} value={r.account_id} disabled={ro} onChange={(e) => setRow(r.key, { account_id: e.target.value })}>
                     <option value="">după regulă</option>
                     {accounts.map((a) => (
@@ -480,7 +486,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                       </option>
                     ))}
                   </select>
-                </td>
+                </td>}
                 {supplierPaysVat && (
                   <td>
                     <select aria-label={`Cota TVA rând ${i + 1}`} value={r.vat_rate} disabled={ro} onChange={(e) => setRow(r.key, { vat_rate: e.target.value })}>
@@ -494,7 +500,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                     </select>
                   </td>
                 )}
-                <td>
+                {hasAssets && <td>
                   {(r.line_kind === "fixed_asset" || r.line_kind === "low_value_item") && (
                     <Checkbox
                       aria-label={`Dat în exploatare rând ${i + 1}`}
@@ -504,7 +510,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                     />
                   )}
                   {r.fixed_asset_id && <span className="ok"> → fișa MF creată</span>}
-                </td>
+                </td>}
                 <td>
                   {!ro && rows.length > 1 && (
                     <button className="x-btn" aria-label={`Șterge rândul ${i + 1}`} onClick={() => (touch(), setRows((rs) => rs.filter((x) => x.key !== r.key)))}>

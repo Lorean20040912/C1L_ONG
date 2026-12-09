@@ -165,7 +165,7 @@ export function ContractsScreen() {
         <section>
           <h2>{editId ? "Modificarea contractului" : "Contract nou"}</h2>
           <div className="form">
-            <label htmlFor="c-person">Persoana</label>
+            <label htmlFor="c-person">Angajatul / prestatorul</label>
             <select id="c-person" value={form.person_id} onChange={(e) => setForm({ ...form, person_id: e.target.value })}>
               <option value="">— alegeți —</option>
               {persons.map((p) => (
@@ -174,11 +174,30 @@ export function ContractsScreen() {
                 </option>
               ))}
             </select>
-            <label htmlFor="c-type">Tipul</label>
+            <label htmlFor="c-type">Tipul contractului</label>
             <select id="c-type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ContractType })}>
               <option value="cim">Contract individual de muncă (cod SAL)</option>
               <option value="civil">Contract civil / prestări servicii (cod PL)</option>
             </select>
+            <label htmlFor="c-number">Numărul contractului</label>
+            <input id="c-number" value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} placeholder="ex. 12/2026" />
+            <label htmlFor="c-start">Data angajării (de la)</label>
+            <input id="c-start" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
+            <label htmlFor="c-end">Data încetării (până la)</label>
+            <input id="c-end" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} title="Gol = pe durată nedeterminată" />
+            <p className="muted full">Lăsați „până la” gol pentru contract pe durată nedeterminată.</p>
+            <label htmlFor="c-gross">{form.type === "cim" ? "Salariul lunar" : "Onorariul lunar"}</label>
+            <input id="c-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} placeholder="10 000,00" />
+            <label htmlFor="c-basis">Suma de mai sus este</label>
+            <select id="c-basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}>
+              <option value="gross">{form.type === "cim" ? "salariul brut (din contract)" : "onorariul brut"}</option>
+              <option value="total">suma totală (brut + CNAS 24%, ca în bugetul grantului)</option>
+            </select>
+            <p className="muted full">
+              {form.basis === "total"
+                ? "Programul scoate CNAS-ul din sumă și calculează brutul (vedeți „Calculator salarii”)."
+                : "Brutul din contract; impozitul și CNAM se rețin din el, CNAS 24% se adaugă peste."}
+            </p>
             {form.type === "cim" && (
               <>
                 <label htmlFor="c-kind">Locul de muncă</label>
@@ -196,32 +215,19 @@ export function ContractsScreen() {
                   </>
                 )}
                 <p className="muted full">
-                  {form.cumul_kind === "baza" && "Scutirile se aplică o singură dată, aici."}
-                  {form.cumul_kind === "intern" && "Același angajator: veniturile se adună în baza cumulativă, fără scutiri la acest contract."}
-                  {form.cumul_kind === "extern" && "Alt angajator: fără scutiri la noi, impozit 12% pe baza proprie; scutirea se aplică la locul de bază."}
+                  {form.cumul_kind === "baza" && "Locul de bază: scutirile (personală, întreținuți) se aplică aici, o singură dată."}
+                  {form.cumul_kind === "intern" && "Cumul la același angajator: veniturile se adună în baza cumulativă, fără scutiri la acest contract."}
+                  {form.cumul_kind === "extern" && "Cumul extern (alt angajator e cel de bază): fără scutiri la noi, impozit 12% pe baza proprie."}
                 </p>
               </>
             )}
-            <label htmlFor="c-number">Numărul</label>
-            <input id="c-number" value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} />
-            <label htmlFor="c-start">De la</label>
-            <input id="c-start" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
-            <label htmlFor="c-end">Până la</label>
-            <input id="c-end" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
-            <label htmlFor="c-gross">{form.type === "cim" ? "Salariul lunar" : "Onorariul lunar"}</label>
-            <input id="c-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} placeholder="10 000,00" />
-            <>
-                <label htmlFor="c-basis">Suma este</label>
-                <select id="c-basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}>
-                  <option value="gross">{form.type === "cim" ? "salariul brut (din contract)" : "onorariul brut"}</option>
-                  <option value="total">suma totală (brut + CNAS 24%, ca în bugetul grantului)</option>
-                </select>
-            </>
-            <label htmlFor="c-func">Codul funcției (condiții speciale)</label>
-            <input id="c-func" value={form.special_function_code} onChange={(e) => setForm({ ...form, special_function_code: e.target.value })} />
+            <label htmlFor="c-func">Codul funcției (opțional)</label>
+            <input id="c-func" value={form.special_function_code} onChange={(e) => setForm({ ...form, special_function_code: e.target.value })} placeholder="doar pentru condiții speciale de muncă" />
+            <p className="muted full">Se completează doar pentru funcțiile cu condiții speciale (pensie anticipată) — apare în darea de seamă IPC21/REV5. Altfel lăsați gol.</p>
           </div>
 
           <h2>Repartizarea pe granturi</h2>
+          <p className="muted">Din ce grant (și linie de buget) se plătește salariul. Cotele trebuie să dea 100%; la o singură sursă puneți 100.</p>
           <table className="grid edit">
             <thead>
               <tr>
@@ -293,6 +299,7 @@ export function ContractsScreen() {
           </div>
 
           <h2>Cereri de scutire</h2>
+          <p className="muted">Scutirile din cererea angajatului (personală, pentru soț/soție, întreținuți) — micșorează impozitul pe venit.</p>
           {!exemptionsAllowed ? (
             <div className="hint">Scutirile (CF art. 33–35) se acordă doar la contractul individual de muncă de bază.</div>
           ) : (

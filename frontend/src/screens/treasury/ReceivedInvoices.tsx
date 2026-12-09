@@ -154,7 +154,7 @@ export function ReceivedInvoices() {
             </thead>
             <tbody>
               {journal.rows.map((r) => (
-                <tr key={r.document_id} tabIndex={0} className={selected?.document_id === r.document_id ? "sel" : ""} onClick={() => pick(r)} onDoubleClick={() => open(r)} onKeyDown={(e) => e.key === "Enter" && open(r)}>
+                <tr key={r.document_id} data-doc={r.document_id} data-base="invoice" tabIndex={0} className={selected?.document_id === r.document_id ? "sel" : ""} onClick={() => pick(r)} onDoubleClick={() => open(r)} onKeyDown={(e) => e.key === "Enter" && open(r)}>
                   <td>
                     <StatusIcon posted={r.is_posted} />
                   </td>

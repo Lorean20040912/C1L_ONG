@@ -87,7 +87,7 @@ export function IndividualPayments() {
         </thead>
         <tbody>
           {rows?.map((p) => (
-            <tr key={p.document_id} className={editing?.document_id === p.document_id ? "sel" : ""} onDoubleClick={() => editable && !p.is_posted && edit(p)}>
+            <tr key={p.document_id} data-doc={p.document_id} className={editing?.document_id === p.document_id ? "sel" : ""} onDoubleClick={() => editable && !p.is_posted && edit(p)}>
               <td>
                 <StatusIcon posted={!!p.is_posted} />
               </td>

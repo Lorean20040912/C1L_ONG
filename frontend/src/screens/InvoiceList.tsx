@@ -96,6 +96,8 @@ export function InvoiceList() {
             {visible.map((r) => (
               <tr
                 key={r.document_id}
+                data-doc={r.document_id}
+                data-base="invoice"
                 className={selected === r.document_id ? "sel" : ""}
                 tabIndex={0}
                 onClick={() => setSelected(r.document_id)}

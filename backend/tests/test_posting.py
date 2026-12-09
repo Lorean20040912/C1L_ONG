@@ -281,3 +281,21 @@ def test_dt_kt_arata_subconto_ca_in_1c(client, db, setup):
     db.flush()
     e = client.get(f"/organizations/{org.id}/documents/{doc.id}/entries", headers=auth_headers(user)).json()[0]
     assert e["credit_analytics"] == ["Contrapartidă: Furnizor Subconto 1002600000052"] and e["debit_analytics"] == []
+
+
+def test_marcaj_stergere_din_meniul_contextual(client, db, setup):
+    user, org, acc = setup
+    doc = new_doc(db, org)
+    base = f"/organizations/{org.id}/documents/{doc.id}"
+    body = {"lines": [{"debit_account_id": str(acc["211"].id), "credit_account_id": str(acc["521"].id), "amount": "15"}]}
+    assert client.post(f"{base}/post", json=body, headers=auth_headers(user)).status_code == 200
+    # înregistrat: întâi se anulează
+    assert client.post(f"{base}/deletion-mark", json={"mark": True}, headers=auth_headers(user)).status_code == 409
+    assert client.post(f"{base}/unpost", headers=auth_headers(user)).status_code == 204
+    r = client.post(f"{base}/deletion-mark", json={"mark": True}, headers=auth_headers(user))
+    assert r.status_code == 200 and r.json()["deletion_mark"] is True
+    r = client.post(f"{base}/deletion-mark", json={"mark": False}, headers=auth_headers(user))
+    assert r.json()["deletion_mark"] is False
+    intrus = make_user(db, "intrus2@exemplu.md")
+    make_org(db, intrus, "AO Intrus2")
+    assert client.post(f"{base}/deletion-mark", json={"mark": True}, headers=auth_headers(intrus)).status_code == 404

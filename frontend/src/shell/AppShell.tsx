@@ -17,6 +17,7 @@ import { ServiceScreen } from "../screens/l8/ServiceScreen";
 import { AssistantScreen } from "../screens/AssistantScreen";
 import { AssistantDock } from "../screens/saldo/AssistantDock";
 import { handleHotkey, isTyping } from "./hotkeys";
+import { ContextMenu } from "./ContextMenu";
 import { ItParkScreen } from "../screens/saldo/ItParkScreen";
 import { ReviewScreen } from "../screens/saldo/ReviewScreen";
 import { SalaryCalculator } from "../screens/payroll/SalaryCalculator";
@@ -329,6 +330,7 @@ export function AppShell() {
           ))}
         </main>
         <AssistantDock />
+        <ContextMenu active={active} />
       </div>
       </ProfileContext.Provider>
     </ShellContext.Provider>
