@@ -12,18 +12,20 @@ import { Checkbox } from "../../components/Checkbox";
 export function PaymentExportScreen() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
-  const [orders, setOrders] = useState<PaymentOrder[]>([]);
+  const [all, setAll] = useState<PaymentOrder[]>([]);
   const [batches, setBatches] = useState<PaymentBatch[]>([]);
   const [formats, setFormats] = useState<BankFormat[]>([]);
   const [formatId, setFormatId] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [force, setForce] = useState(false);
   const { busy, error, info, run } = useAction();
+  // ordinele salvate (înregistrate sau nu) care încă nu au plecat în bancă; „Reexport” le arată și pe cele exportate
+  const orders = all.filter((o) => force || !["exported", "executed"].includes(o.bank_status ?? ""));
   const allowed = can(role, POSTING_ROLES);
 
   const load = useCallback(() => {
     api<PaymentOrder[]>(`/organizations/${orgId}/payment-orders`)
-      .then((rows) => setOrders(rows.filter((o) => o.direction === "outgoing" && !o.is_posted)))
+      .then((rows) => setAll(rows.filter((o) => o.direction === "outgoing")))
       .catch(() => {});
     api<PaymentBatch[]>(`/organizations/${orgId}/payment-batches`).then(setBatches).catch(() => {});
   }, [orgId]);
