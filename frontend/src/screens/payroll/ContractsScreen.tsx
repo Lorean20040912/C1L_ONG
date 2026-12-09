@@ -103,7 +103,7 @@ export function ContractsScreen() {
         start_date: form.start_date,
         end_date: form.end_date || null,
         gross_amount: gross,
-        amount_basis: form.type === "cim" ? form.basis : "gross",
+        amount_basis: form.basis,
         special_function_code: form.special_function_code.trim() || null,
         funding: form.funding.map((f) => ({ ...f, budget_line_id: f.budget_line_id || null, valid_to: f.valid_to || null })),
         exemptions: exemptionsAllowed ? form.exemptions.map((e) => ({ ...e, valid_to: e.valid_to || null })) : [],
@@ -210,15 +210,13 @@ export function ContractsScreen() {
             <input id="c-end" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
             <label htmlFor="c-gross">{form.type === "cim" ? "Salariul lunar" : "Onorariul lunar"}</label>
             <input id="c-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} placeholder="10 000,00" />
-            {form.type === "cim" && (
-              <>
+            <>
                 <label htmlFor="c-basis">Suma este</label>
                 <select id="c-basis" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })}>
-                  <option value="gross">salariul brut (din contract)</option>
-                  <option value="total">salariul total (brut + CNAS 24%, ca în bugetul grantului)</option>
+                  <option value="gross">{form.type === "cim" ? "salariul brut (din contract)" : "onorariul brut"}</option>
+                  <option value="total">suma totală (brut + CNAS 24%, ca în bugetul grantului)</option>
                 </select>
-              </>
-            )}
+            </>
             <label htmlFor="c-func">Codul funcției (condiții speciale)</label>
             <input id="c-func" value={form.special_function_code} onChange={(e) => setForm({ ...form, special_function_code: e.target.value })} />
           </div>

@@ -4,7 +4,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -44,6 +44,11 @@ def monthly_base(db: Session, organization_id: uuid.UUID, contract, end: date) -
 
     pct = Decimal(0) if it_park_resident(db, organization_id, end) else Decimal(rate_in_force(db, "CNAS_EMPLOYER", contract.type, end).value)
     gross = gross_from_total(base, pct)
+    from app.posting.rules import policy_in_force
+
+    policy = policy_in_force(db, organization_id, end)
+    if ((policy.settings or {}) if policy else {}).get("total_gross_rounding") == "lei":
+        gross = gross.to_integral_value(rounding=ROUND_DOWN)  # brutul în lei întregi, în jos (ca în contractele din 1C)
     return gross, {**(fx or {}), "total": str(base), "gross_from_total": str(gross)}
 
 

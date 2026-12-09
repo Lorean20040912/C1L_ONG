@@ -589,3 +589,17 @@ def test_calculator_brut_net_total_si_contract_pe_salariu_total(client, db, ong)
     db.flush()
     r = calc_of(db, c)
     assert r.gross == D("10000.00") and r.cnas == D("2400.00")
+
+
+def test_suma_totala_la_contract_civil_si_rotunjire_in_lei(db, ong):
+    org, c, *_ = staff(db, ong)
+    _, _, _, g, bl, _ = ong
+    ana = person(db, org, "Petreanu Ana")
+    civ = contract(db, ana, kind=ContractType.civil, gross="1600", main=False, funding=[(g["sor"], bl["sal"], 100)])
+    civ.amount_basis = "total"
+    c.gross_amount, c.amount_basis = D("15600.00"), "total"
+    db.flush()
+    assert calc_of(db, civ).gross == D("1290.32")  # ca în 1C: 1600 / 1,24
+    assert calc_of(db, c).gross == D("12580.64")
+    _policy(db, org, total_gross_rounding="lei")
+    assert calc_of(db, c).gross == D("12580.00")

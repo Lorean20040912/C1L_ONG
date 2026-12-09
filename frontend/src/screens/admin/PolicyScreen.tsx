@@ -51,6 +51,7 @@ export function PolicyScreen() {
   const [itPark, setItPark] = useState(false);
   const [itAvg, setItAvg] = useState("");
   const [regime, setRegime] = useState("general");
+  const [totalRound, setTotalRound] = useState("bani");
   const [accs, setAccs] = useState<Record<string, string>>({});
   const { busy, error, info, run } = useAction();
   const editable = can(role, ADMIN_ROLES);
@@ -74,6 +75,7 @@ export function PolicyScreen() {
           setItPark(Boolean(current.settings?.it_park_resident));
           setItAvg(String(current.settings?.it_park_avg_salary ?? ""));
           setRegime(String(current.settings?.tax_regime ?? "general"));
+          setTotalRound(String(current.settings?.total_gross_rounding ?? "bani"));
           setAccs(
             Object.fromEntries(FFX_ACCOUNTS.map(([key]) => [key, String((current.settings as Record<string, unknown> | null)?.[key] ?? "")])),
           );
@@ -105,6 +107,7 @@ export function PolicyScreen() {
             vacation_from_reserve: vacReserve,
             it_park_resident: itPark,
             tax_regime: regime,
+            total_gross_rounding: totalRound,
             ...(itAvg.trim() ? { it_park_avg_salary: itAvg.trim().replace(",", ".") } : {}),
             ...Object.fromEntries(Object.entries(accs).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()])),
           },
@@ -143,6 +146,11 @@ export function PolicyScreen() {
             <span />
             <Checkbox checked={vacReserve} onChange={(e) => setVacReserve(e.target.checked)}
               label="Concediile și compensațiile se plătesc din rezerva de concedii (Dt 538.1.1 / 538.1.2), ca în 1C" />
+            <label htmlFor="p-tround">Brutul din „suma totală” (brut + CNAS)</label>
+            <select id="p-tround" value={totalRound} onChange={(e) => setTotalRound(e.target.value)}>
+              <option value="bani">cu bani (ex. 15600 → 12580,64)</option>
+              <option value="lei">în lei întregi, în jos (ex. 15600 → 12580)</option>
+            </select>
             <label htmlFor="p-regime">Regimul fiscal (pentru calendarul termenelor)</label>
             <select id="p-regime" value={regime} onChange={(e) => setRegime(e.target.value)}>
               <option value="general">general</option>

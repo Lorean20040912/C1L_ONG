@@ -55,6 +55,8 @@ class PolicyIn(BaseModel):
             raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")
         if "vacation_from_reserve" in value and not isinstance(value["vacation_from_reserve"], bool):
             raise ValueError("vacation_from_reserve: da sau nu (plata concediilor din rezerva 538)")
+        if value.get("total_gross_rounding") not in (None, "bani", "lei"):
+            raise ValueError("total_gross_rounding: bani sau lei")
         if value.get("tax_regime") not in (None, "general", "imm4"):
             raise ValueError("tax_regime: general sau imm4")
         if "it_park_resident" in value and not isinstance(value["it_park_resident"], bool):
