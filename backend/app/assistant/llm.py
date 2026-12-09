@@ -30,6 +30,7 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
+    signature: str | None = None  # Gemini 3: `thoughtSignature`, trimis înapoi cu apelul (altfel HTTP 400)
 
 
 @dataclass
@@ -104,7 +105,10 @@ def to_gemini(system: str, messages: list[dict], tools: list[dict]) -> dict:
                 parts.append({"inline_data": {"mime_type": src["media_type"], "data": src["data"]}})
             elif t == "tool_use":
                 names[b["id"]] = b["name"]
-                parts.append({"functionCall": {"name": b["name"], "args": b.get("input") or {}}})
+                part = {"functionCall": {"name": b["name"], "args": b.get("input") or {}}}
+                if b.get("signature"):
+                    part["thoughtSignature"] = b["signature"]
+                parts.append(part)
             elif t == "tool_result":
                 raw = b.get("content")
                 try:
@@ -136,7 +140,8 @@ def from_gemini(data: dict) -> LLMReply:
                 reply.text += part["text"]
             elif "functionCall" in part:
                 fc = part["functionCall"]
-                reply.tool_calls.append(ToolCall(fc.get("id") or f"call_{i}_{fc['name']}", fc["name"], fc.get("args") or {}))
+                reply.tool_calls.append(ToolCall(fc.get("id") or f"call_{i}_{fc['name']}", fc["name"], fc.get("args") or {},
+                                                 part.get("thoughtSignature")))
     except (KeyError, AttributeError, TypeError) as exc:
         raise LLMError("Răspuns neașteptat de la Gemini.") from exc
     return reply
@@ -158,7 +163,12 @@ class GeminiClient:
             # 503 = modelul e suprasolicitat la Google: încă două încercări, apoi modelul de rezervă (lite)
             models = [self.model] * 3 + ([FALLBACK_MODEL] if self.model != FALLBACK_MODEL else [])
             for i, model in enumerate(models):
-                resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=90)
+                try:
+                    resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=60)
+                except httpx.TimeoutException:
+                    if i == len(models) - 1:
+                        raise
+                    continue
                 if resp.status_code not in (500, 503) or i == len(models) - 1:
                     break
                 time.sleep(self.retry_delay * (i + 1))

@@ -400,3 +400,18 @@ def test_azure_data_din_text_si_valuta_verificata():
                    "InvoiceTotal": {"valueCurrency": {"amount": 641.79, "currencyCode": "RUB"}}}}]}}  # fmt: skip
     f = docint_to_fields(res)
     assert f["doc_date"] == "2026-12-05" and f["currency"] == "MDL" and f["series"] == "EBN"
+
+
+def test_azure_idno_13_cifre_si_tva_pe_randuri():
+    from app.ai.providers import docint_to_fields
+
+    res = {"analyzeResult": {"content": "Furnizor: UP SERVICII SRL IDNO: 1017600044889 Cod TVA: 1234567\nCumparator IDNO: 1003600012345", "documents": [{
+        "fields": {"VendorName": {"valueString": "UP SERVICII SRL"}, "VendorTaxId": {"valueString": "1234567"},
+                   "CustomerTaxId": {"valueString": "1003600012345"}, "InvoiceId": {"valueString": "1"},
+                   "Items": {"valueArray": [{"valueObject": {
+                       "Description": {"valueString": "Curatenie"}, "Quantity": {"valueNumber": 1},
+                       "UnitPrice": {"valueCurrency": {"amount": 450.68}}, "Tax": {"valueCurrency": {"amount": 90.14}},
+                       "Amount": {"valueCurrency": {"amount": 540.82}}}}]}}}]}}  # fmt: skip
+    f = docint_to_fields(res)
+    assert f["supplier_idno"] == "1017600044889"
+    assert f["lines"][0]["amount"] == 450.68 and f["lines"][0]["vat_rate"] == 20.0

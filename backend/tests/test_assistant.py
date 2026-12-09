@@ -169,3 +169,16 @@ def test_gemini_503_reincearca_si_trece_pe_modelul_de_rezerva():
     c = GeminiClient("k", "gemini-3.5-flash", http=httpx.Client(transport=httpx.MockTransport(handler)), retry_delay=0)
     assert c.complete("s", [{"role": "user", "content": "x"}], []).text == "ok"
     assert len(seen) == 4 and "lite" in seen[-1]
+
+
+def test_gemini_semnatura_gandirii_se_trimite_inapoi_cu_apelul():
+    from app.assistant.llm import from_gemini, to_gemini
+
+    r = from_gemini({"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "list_accounts", "args": {"query": "521"}, "id": "c1"}, "thoughtSignature": "SIG"}]}}]})  # fmt: skip
+    call = r.tool_calls[0]
+    assert call.signature == "SIG"
+    body = to_gemini("s", [{"role": "user", "content": "x"},
+                           {"role": "assistant", "content": [{"type": "tool_use", "id": call.id, "name": call.name,
+                                                              "input": call.input, "signature": call.signature}]}], [])  # fmt: skip
+    assert body["contents"][1]["parts"][0]["thoughtSignature"] == "SIG"

@@ -246,26 +246,35 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
     if not docs:
         return {}
     f = docs[0].get("fields") or {}
+    content = (result.get("analyzeResult") or {}).get("content") or ""
     idno = re.sub(r"\D", "", _text(f.get("VendorTaxId")) or "")
+    if len(idno) != 13:  # modelul ia uneori codul TVA (7 cifre): IDNO-ul moldovenesc are 13 cifre
+        buyer = re.sub(r"\D", "", _text(f.get("CustomerTaxId")) or "")
+        found = [x for x in re.findall(r"(?:IDNO|IDNP|[Cc]od(?:ul)?\s+fiscal|c/f)\D{0,15}(\d{13})", content) if x != buyer]
+        idno = found[0] if found else (idno if len(idno) == 13 else "")
     invoice_id = _text(f.get("InvoiceId")) or ""
     series, number = (m.group(1), m.group(2)) if (m := re.fullmatch(r"([A-Za-zĂÂÎȘȚăâîșț]+)[\s\-/]*(\d+)", invoice_id)) else (None, invoice_id)
     if not series and number:  # facturile din Moldova: „Seria EAA nr. 1234567” — seria e separată de număr în text
         content = (result.get("analyzeResult") or {}).get("content") or ""
         if m := re.search(r"[Ss]eria\s+([A-ZĂÂÎȘȚ]{1,5})\s*(?:nr\.?|№)?\s*" + re.escape(number), content):
             series = m.group(1)
-    content = (result.get("analyzeResult") or {}).get("content") or ""
     date_value = (f.get("InvoiceDate") or {}).get("valueDate") or _date_from_text(content)
     lines = []
     for item in ((f.get("Items") or {}).get("valueArray")) or []:
         o = item.get("valueObject") or {}
-        lines.append({
-            "description": _text(o.get("Description")),
-            "quantity": (o.get("Quantity") or {}).get("valueNumber"),
-            "unit": _text(o.get("Unit")),
-            "unit_price": _amount(o.get("UnitPrice")),
-            "vat_rate": _rate(_text(o.get("TaxRate"))),
-            "amount": _amount(o.get("Amount")),
-        })  # fmt: skip
+        amount, tax = _amount(o.get("Amount")), _amount(o.get("Tax"))
+        qty, price = (o.get("Quantity") or {}).get("valueNumber"), _amount(o.get("UnitPrice"))
+        rate = _rate(_text(o.get("TaxRate")))
+        if amount is not None and tax:
+            # suma din coloana „Total” include TVA: suma fără TVA = total − TVA, cota = TVA / bază
+            if qty and price and abs(qty * price + tax - amount) < 0.05:
+                amount = round(amount - tax, 2)
+            if rate is None and amount:
+                rate = _nearest_rate(tax / amount * 100)
+        elif rate is None and amount and qty and price and qty * price:
+            rate = _nearest_rate((amount / (qty * price) - 1) * 100) or None
+        lines.append({"description": _text(o.get("Description")), "quantity": qty, "unit": _text(o.get("Unit")),
+                      "unit_price": price, "vat_rate": rate, "amount": amount})  # fmt: skip
     breakdown = []
     for item in ((f.get("TaxDetails") or {}).get("valueArray")) or []:
         o = item.get("valueObject") or {}
@@ -310,6 +319,12 @@ def _checked_currency(code: str | None, content: str, idno: str) -> str | None:
     if "MDL" in up or re.search(r"\bLEI\b", up) or len(idno) == 13 or code:
         return "MDL"
     return None
+
+
+def _nearest_rate(pct: float) -> float | None:
+    """Cota TVA din Moldova cea mai apropiată (0 / 8 / 12 / 20%), dacă diferența e sub un punct."""
+    best = min((0, 8, 12, 20), key=lambda r: abs(r - pct))
+    return float(best) if abs(best - pct) < 1 else None
 
 
 def _rate(text: str | None) -> float | None:
