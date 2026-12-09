@@ -103,6 +103,8 @@ class PreviewLine(BaseModel):
     activity_type: str | None
     rule_id: uuid.UUID
     source_ref: str
+    debit_analytics: list[str] = []  # subconto Dt / Kt, ca în 1C
+    credit_analytics: list[str] = []
 
 
 class EntryLineOut(BaseModel):
@@ -118,6 +120,9 @@ class EntryLineOut(BaseModel):
     budget_line_id: uuid.UUID | None
     activity_kind_id: uuid.UUID | None = None
     description: str | None
+    quantity: Decimal | None = None
+    debit_analytics: list[str] = []  # subconto Dt / Kt, ca în 1C
+    credit_analytics: list[str] = []
 
     model_config = {"from_attributes": True}
 
@@ -136,10 +141,33 @@ def http_error(exc: PostingError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
+SUBCONTO_LABELS = {
+    "counterparty": "Contrapartidă", "contract": "Contract", "person": "Persoană", "item": "Material",
+    "fixed_asset": "Mijloc fix", "bank_account": "Cont bancar", "grant": "Grant", "budget_line": "Linie bugetară",
+    "financing_source": "Sursă de finanțare",
+}  # fmt: skip
+
+
+def analytics_labels(db: Session, items: list[tuple[object, str, str, uuid.UUID]]) -> dict[tuple[object, str], list[str]]:
+    """(cheia rândului, D|K, tip subconto, id) → {(cheie, D|K): ["Contrapartidă: X", …]} cu denumirile din cataloage."""
+    from app.l7.builders import resolve_names
+
+    by_kind: dict[str, set[uuid.UUID]] = {}
+    for _, _, kind, ref in items:
+        by_kind.setdefault(kind, set()).add(ref)
+    names = {kind: resolve_names(db, kind, ids) for kind, ids in by_kind.items()}
+    out: dict[tuple[object, str], list[str]] = {}
+    for key, side, kind, ref in items:
+        out.setdefault((key, side), []).append(f"{SUBCONTO_LABELS.get(kind, kind)}: {names[kind].get(ref, '')}")
+    return out
+
+
 def preview_out(db: Session, generated: list[GeneratedLine]) -> list[PreviewLine]:
     """Rândurile generate, cu codurile conturilor și sursa regulii (pentru ecranul Dt/Kt)."""
     ids = {g.line.debit_account_id for g in generated} | {g.line.credit_account_id for g in generated}
     code = dict(db.execute(select(Account.id, Account.code).where(Account.id.in_(ids))).all())
+    labels = analytics_labels(db, [(i, a.side, getattr(a.subconto_type, "value", a.subconto_type), a.ref_id)
+                                   for i, g in enumerate(generated) for a in (g.line.analytics or [])])  # fmt: skip
     return [
         PreviewLine(
             entry_date=g.line.entry_date,
@@ -151,8 +179,10 @@ def preview_out(db: Session, generated: list[GeneratedLine]) -> list[PreviewLine
             activity_type=g.line.activity_type,
             rule_id=g.rule.id,
             source_ref=g.rule.source_ref,
+            debit_analytics=labels.get((i, "D"), []),
+            credit_analytics=labels.get((i, "K"), []),
         )
-        for g in generated
+        for i, g in enumerate(generated)
     ]
 
 
@@ -292,15 +322,24 @@ def unpost(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
 @router.get("/documents/{document_id}/entries", response_model=list[EntryLineOut])
 def entries(
     document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
-) -> list[EntryLine]:
-    """Dt/Kt al documentului."""
-    return list(
-        db.scalars(
-            select(EntryLine)
-            .where(EntryLine.organization_id == ctx.organization_id, EntryLine.document_id == document_id)
-            .order_by(EntryLine.line_no)
-        )
-    )
+) -> list[EntryLineOut]:
+    """Dt/Kt al documentului, cu subconto pe fiecare parte (ca în 1C)."""
+    from app.posting.models import EntryLineAnalytics
+
+    lines = list(db.scalars(
+        select(EntryLine).where(EntryLine.organization_id == ctx.organization_id, EntryLine.document_id == document_id)
+        .order_by(EntryLine.line_no)
+    ))  # fmt: skip
+    if not lines:
+        return []
+    rows = db.scalars(select(EntryLineAnalytics).where(EntryLineAnalytics.entry_line_id.in_([ln.id for ln in lines]))).all()
+    labels = analytics_labels(db, [(a.entry_line_id, a.side, getattr(a.subconto_type, "value", a.subconto_type), a.ref_id) for a in rows])
+    out = []
+    for ln in lines:
+        o = EntryLineOut.model_validate(ln)
+        o.debit_analytics, o.credit_analytics = labels.get((ln.id, "D"), []), labels.get((ln.id, "K"), [])
+        out.append(o)
+    return out
 
 
 @router.post("/periods/{year}/{month}/close", response_model=PeriodOut)

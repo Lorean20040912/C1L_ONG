@@ -263,3 +263,21 @@ def test_api_inchiderea_perioadei(client, db, setup):
     r = client.post(f"/organizations/{org.id}/documents/{doc.id}/post", json=body, headers=h)
     assert r.status_code == 422
     assert "închisă" in r.json()["detail"]
+
+
+def test_dt_kt_arata_subconto_ca_in_1c(client, db, setup):
+    from app.catalogs.models import Counterparty
+    from app.core.enums import SubcontoType
+    from app.posting.engine import AnalyticsInput
+
+    user, org, acc = setup
+    cp = Counterparty(organization_id=org.id, name="Furnizor Subconto", idno="1002600000052")
+    db.add(cp)
+    db.flush()
+    doc = new_doc(db, org)
+    ln = LineInput(debit_account_id=acc["211"].id, credit_account_id=acc["521"].id, amount=Decimal(15),
+                   analytics=[AnalyticsInput("K", SubcontoType.counterparty, cp.id)])  # fmt: skip
+    post_document(db, organization_id=org.id, document_id=doc.id, lines=[ln], user_id=user.id)
+    db.flush()
+    e = client.get(f"/organizations/{org.id}/documents/{doc.id}/entries", headers=auth_headers(user)).json()[0]
+    assert e["credit_analytics"] == ["Contrapartidă: Furnizor Subconto 1002600000052"] and e["debit_analytics"] == []

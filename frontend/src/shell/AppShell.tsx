@@ -16,6 +16,7 @@ import { RightsScreen } from "../screens/l8/RightsScreen";
 import { ServiceScreen } from "../screens/l8/ServiceScreen";
 import { AssistantScreen } from "../screens/AssistantScreen";
 import { AssistantDock } from "../screens/saldo/AssistantDock";
+import { handleHotkey, isTyping } from "./hotkeys";
 import { ItParkScreen } from "../screens/saldo/ItParkScreen";
 import { ReviewScreen } from "../screens/saldo/ReviewScreen";
 import { SalaryCalculator } from "../screens/payroll/SalaryCalculator";
@@ -190,15 +191,24 @@ export function AppShell() {
     if (patch.id && patch.id !== id) setActive((a) => (a === id ? patch.id! : a));
   }, []);
 
-  // Esc închide fila curentă, Ctrl+Tab trece la următoarea (docs/08 §3)
+  // tastele ca în 1C (docs/08 §3). Ctrl+Tab e luat de browser: și Alt+PageDown / Alt+PageUp schimbă fila.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeTab(active);
-      if (e.ctrlKey && e.key === "Tab") {
+      if (e.defaultPrevented) return;
+      const i = tabs.findIndex((t) => t.id === active);
+      if ((e.ctrlKey && e.key === "Tab") || (e.altKey && (e.key === "PageDown" || e.key === "PageUp"))) {
         e.preventDefault();
-        const i = tabs.findIndex((t) => t.id === active);
-        setActive(tabs[(i + 1) % tabs.length].id);
+        const step = e.shiftKey || e.key === "PageUp" ? tabs.length - 1 : 1;
+        setActive(tabs[(i + step) % tabs.length].id);
+        return;
       }
+      if (e.key === "Escape") {
+        // în câmp: doar iese din câmp (nu se pierde formularul); altfel închide fila
+        if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
+        else closeTab(active);
+        return;
+      }
+      handleHotkey(e, document.querySelector<HTMLElement>(`[data-tab="${CSS.escape(active)}"]`));
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -312,7 +322,7 @@ export function AppShell() {
           {error && <div className="error">{error}</div>}
           {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare */}
           {tabs.map((t) => (
-            <div key={t.key ?? t.id} hidden={t.id !== active}>
+            <div key={t.key ?? t.id} hidden={t.id !== active} data-tab={t.id}>
               <Screen tab={t} org={org} />
             </div>
           ))}

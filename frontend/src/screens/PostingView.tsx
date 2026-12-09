@@ -13,6 +13,12 @@ interface Row {
   amount: string;
   grant: string;
   source?: string;
+  dAn: string[];
+  kAn: string[];
+  text?: string | null;
+  currency?: string | null;
+  currencyAmount?: string | null;
+  quantity?: string | null;
 }
 
 /** Dt/Kt al documentului: înregistrările reale sau, dacă nu e înregistrat, previzualizarea după reguli. */
@@ -38,6 +44,12 @@ export function PostingView({ route, documentId, title }: { route: string; docum
             credit: code.get(e.credit_account_id) ?? "?",
             amount: e.amount,
             grant: e.budget_line_id ? budgetLineLabel(catalogs.grants, e.budget_line_id) : grantLabel(catalogs.grants, e.grant_id),
+            dAn: e.debit_analytics ?? [],
+            kAn: e.credit_analytics ?? [],
+            text: e.description,
+            currency: e.currency,
+            currencyAmount: e.currency_amount,
+            quantity: e.quantity,
           })),
         );
         setIsPreview(false);
@@ -56,6 +68,8 @@ export function PostingView({ route, documentId, title }: { route: string; docum
             amount: p.amount,
             grant: p.budget_line_id ? budgetLineLabel(catalogs.grants, p.budget_line_id) : grantLabel(catalogs.grants, p.grant_id),
             source: p.source_ref,
+            dAn: p.debit_analytics ?? [],
+            kAn: p.credit_analytics ?? [],
           })),
         );
         setIsPreview(true);
@@ -85,25 +99,35 @@ export function PostingView({ route, documentId, title }: { route: string; docum
       {error && <div className="error">{error}</div>}
       {rows && rows.length > 0 && (
         <>
-          <table className="grid">
+          <table className="grid dtkt">
             <thead>
               <tr>
                 <th>Data</th>
                 <th>Dt</th>
+                <th>Subconto Dt</th>
                 <th>Kt</th>
+                <th>Subconto Kt</th>
                 <th className="num">Suma</th>
                 <th>Grant / linie</th>
+                <th>Conținut</th>
                 {isPreview && <th>Sursa regulii</th>}
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <tr key={i}>
+                <tr key={i} style={{ verticalAlign: "top" }}>
                   <td>{day(r.date)}</td>
-                  <td>{r.debit}</td>
-                  <td>{r.credit}</td>
-                  <td className="num">{money(r.amount)}</td>
+                  <td><b>{r.debit}</b></td>
+                  <td>{r.dAn.map((a) => <div key={a}>{a}</div>)}</td>
+                  <td><b>{r.credit}</b></td>
+                  <td>{r.kAn.map((a) => <div key={a}>{a}</div>)}</td>
+                  <td className="num">
+                    {money(r.amount)}
+                    {r.currency && r.currencyAmount && <div className="muted">{money(r.currencyAmount)} {r.currency}</div>}
+                    {r.quantity && <div className="muted">cant. {r.quantity}</div>}
+                  </td>
                   <td>{r.grant}</td>
+                  <td>{r.text}</td>
                   {isPreview && <td className="muted">{r.source}</td>}
                 </tr>
               ))}

@@ -172,6 +172,8 @@ export interface PreviewLine {
   budget_line_id: string | null;
   activity_type: string | null;
   source_ref: string;
+  debit_analytics?: string[];
+  credit_analytics?: string[];
 }
 
 export interface EntryLine {
@@ -186,6 +188,9 @@ export interface EntryLine {
   grant_id: string | null;
   budget_line_id: string | null;
   description: string | null;
+  quantity?: string | null;
+  debit_analytics?: string[];
+  credit_analytics?: string[];
 }
 
 // ───────────── buget, închiderea lunii, mijloace fixe ─────────────
