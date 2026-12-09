@@ -109,6 +109,29 @@ class AnthropicReader:
 
 # ───────────────────────── Azure OpenAI ─────────────────────────
 
+
+def azure_error(resp: httpx.Response) -> str:
+    """Codul și mesajul de eroare din corpul răspunsului Azure (ex. „DeploymentNotFound”), scurtat."""
+    try:
+        err = resp.json().get("error") or {}
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(err, dict):
+        return ""
+    inner = err.get("innererror") or {}
+    parts = [err.get("code"), inner.get("code") if isinstance(inner, dict) else None, err.get("message"),
+             inner.get("message") if isinstance(inner, dict) else None]  # fmt: skip
+    seen: list[str] = []
+    for p in parts:
+        if p and str(p) not in seen:
+            seen.append(str(p))
+    return " — ".join(seen)[:400]
+
+
+def _refused(service: str, exc: httpx.HTTPStatusError, hint: str) -> AIError:
+    detail = azure_error(exc.response)
+    return AIError(f"{service} a refuzat cererea (HTTP {exc.response.status_code})" + (f": {detail}." if detail else ".") + f" {hint}")
+
 _NUM = {"type": ["number", "null"]}
 _STR = {"type": ["string", "null"]}
 AZURE_SCHEMA = {
@@ -204,7 +227,7 @@ class AzureOpenAIReader:
             text = resp.json()["choices"][0]["message"]["content"]
             data = json.loads(text)
         except httpx.HTTPStatusError as exc:
-            raise AIError(f"Azure OpenAI a refuzat cererea (HTTP {exc.response.status_code}). Verificați endpoint-ul, cheia și numele implementării.") from exc
+            raise _refused("Azure OpenAI", exc, "Verificați endpoint-ul, cheia și numele implementării.") from exc
         except httpx.HTTPError as exc:
             raise AIError("Azure OpenAI nu a răspuns. Încercați din nou.") from exc
         except (KeyError, IndexError, TypeError, ValueError) as exc:
@@ -363,10 +386,12 @@ class AzureDocIntReader:
                 if status_ == "succeeded":
                     return docint_to_fields(data)
                 if status_ in ("failed", "canceled"):
-                    raise AIError("Document Intelligence nu a putut citi documentul.")
+                    err = data.get("error") or {}
+                    why = " — ".join(str(x) for x in (err.get("code"), err.get("message")) if x)[:300] if isinstance(err, dict) else ""
+                    raise AIError("Document Intelligence nu a putut citi documentul" + (f": {why}." if why else "."))
                 time.sleep(self.poll_seconds)
         except httpx.HTTPStatusError as exc:
-            raise AIError(f"Document Intelligence a refuzat cererea (HTTP {exc.response.status_code}). Verificați endpoint-ul și cheia.") from exc
+            raise _refused("Document Intelligence", exc, "Verificați endpoint-ul și cheia.") from exc
         except httpx.HTTPError as exc:
             raise AIError("Document Intelligence nu a răspuns. Încercați din nou.") from exc
         except (ValueError, KeyError, TypeError) as exc:

@@ -157,9 +157,9 @@ def _answer(db: Session, ctx: OrgContext, conv: AiConversation, body: MessageIn,
                 text = reply.text
                 break
             blocks: list[dict] = ([{"type": "text", "text": reply.text}] if reply.text else []) + [
-                {"type": "tool_use", "id": c.id, "name": c.name, "input": c.input,
-                 **({"signature": c.signature} if getattr(c, "signature", None) else {})} for c in reply.tool_calls
-            ]
+                {"type": "tool_use", "id": c.id, "name": c.name, "input": c.input} | ({"signature": c.signature} if c.signature else {})
+                for c in reply.tool_calls
+            ]  # fmt: skip
             results = []
             for call in reply.tool_calls:
                 output = run_tool(db, ctx, call.name, call.input)

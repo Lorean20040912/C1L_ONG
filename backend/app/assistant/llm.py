@@ -30,7 +30,8 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
-    signature: str | None = None  # Gemini 3: `thoughtSignature`, trimis înapoi cu apelul (altfel HTTP 400)
+    # Gemini 3: semnătura gândirii din `functionCall`; trebuie trimisă înapoi în istoric, altfel HTTP 400
+    signature: str | None = None
 
 
 @dataclass
@@ -128,6 +129,19 @@ def to_gemini(system: str, messages: list[dict], tools: list[dict]) -> dict:
     return body
 
 
+def google_error(resp: httpx.Response) -> str:
+    """Motivul dat de Google în corpul răspunsului (ex. „API key not valid”), scurtat; gol dacă nu există."""
+    try:
+        err = resp.json().get("error") or {}
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(err, dict):
+        return ""
+    reason = next((d.get("reason") for d in err.get("details") or [] if isinstance(d, dict) and d.get("reason")), None)
+    text = " — ".join(str(x) for x in (err.get("status"), reason, err.get("message")) if x)
+    return text[:400]
+
+
 def from_gemini(data: dict) -> LLMReply:
     reply = LLMReply()
     try:
@@ -141,7 +155,7 @@ def from_gemini(data: dict) -> LLMReply:
             elif "functionCall" in part:
                 fc = part["functionCall"]
                 reply.tool_calls.append(ToolCall(fc.get("id") or f"call_{i}_{fc['name']}", fc["name"], fc.get("args") or {},
-                                                 part.get("thoughtSignature")))
+                                                 part.get("thoughtSignature") or part.get("thought_signature")))
     except (KeyError, AttributeError, TypeError) as exc:
         raise LLMError("Răspuns neașteptat de la Gemini.") from exc
     return reply
@@ -158,6 +172,7 @@ class GeminiClient:
 
     def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMReply:
         body = to_gemini(system, messages, tools)
+        model = self.model
         try:
             post = self.http.post if self.http else httpx.post
             # 503 = modelul e suprasolicitat la Google: încă două încercări, apoi modelul de rezervă (lite)
@@ -179,7 +194,12 @@ class GeminiClient:
             resp.raise_for_status()
             data = resp.json()
         except httpx.HTTPStatusError as exc:
-            raise LLMError(f"Gemini a refuzat cererea (HTTP {exc.response.status_code}). Verificați cheia și modelul.") from exc
+            detail = google_error(exc.response)
+            hint = "Verificați cheia și modelul." if exc.response.status_code in (400, 401, 403, 404) else "Încercați din nou."
+            raise LLMError(
+                f"Gemini a refuzat cererea (HTTP {exc.response.status_code}, model {model})"
+                + (f": {detail}." if detail else ".") + f" {hint}"
+            ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise LLMError("Serviciul AI nu a răspuns. Încercați din nou.") from exc
         return from_gemini(data)
