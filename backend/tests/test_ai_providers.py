@@ -197,3 +197,12 @@ def test_alegere_automata_azure_cand_lipseste_cheia_anthropic(monkeypatch):
     s = Settings(_env_file=None, ai_provider="anthropic", anthropic_api_key=None, azure_docint_endpoint="https://x.cognitiveservices.azure.com/", azure_docint_key="k")
     monkeypatch.setattr(providers, "get_settings", lambda: s)
     assert providers.get_invoice_reader().__class__.__name__ == "AzureDocIntReader"
+
+
+def test_azure_arata_codul_si_mesajul_erorii():
+    body = {"error": {"code": "DeploymentNotFound", "message": "The API deployment for this resource does not exist."}}
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404, json=body)))
+    reader = AzureOpenAIReader("https://x.openai.azure.com", "k", "gpt-4o", "2024-10-21", http)
+    with pytest.raises(AIError) as e:
+        reader.read(b"\x89PNG", "image/png")
+    assert "HTTP 404" in str(e.value) and "DeploymentNotFound" in str(e.value) and "does not exist" in str(e.value)
