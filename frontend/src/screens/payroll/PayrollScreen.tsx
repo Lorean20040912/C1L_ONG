@@ -8,12 +8,15 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
+import type { OrganizationBrief } from "../../api/types";
+import { printPayslips, printStatement, type Payslips, type Statement } from "./payrollPrints";
 
 /** „Calcul salariu”: pasul din închiderea lunii, statul de plată și plata cumulată a impozitelor (docs/09 §3). */
-export function PayrollScreen() {
+export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; org?: OrganizationBrief } = {}) {
   const { orgId, role, openTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
-  const [period, setPeriod] = useState(monthPeriod());
+  const [period, setPeriod] = useState(initialPeriod ?? monthPeriod());
+  const [tsStatus, setTsStatus] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PayrollPeriod | null>(null);
   const [close, setClose] = useState<MonthClose | null>(null);
   const [preview, setPreview] = useState<StepPreview | null>(null);
@@ -31,6 +34,10 @@ export function PayrollScreen() {
     api<PayrollPeriod>(`${base}/payroll/${year}/${month}`).then(setSheet, () => setSheet(null));
     api<MonthClose>(`${base}/month-close/${year}/${month}`).then(setClose, () => setClose(null));
     api<GroupedPayment[]>(`${base}/payroll/${year}/${month}/grouped-payments`).then(setGrouped, () => setGrouped([]));
+    api<{ exists: boolean; status: string }>(`${base}/timesheets/${year}/${month}`).then(
+      (t) => setTsStatus(t.exists ? t.status : null),
+      () => setTsStatus(null),
+    );
   }, [base, year, month]);
   useEffect(load, [load]);
 
@@ -70,6 +77,12 @@ export function PayrollScreen() {
   const dtkt = (documentId: string, title: string, route = "payment-orders") =>
     openTab({ id: `dtkt:${documentId}`, title: `Dt/Kt: ${title}`, kind: "dtkt", params: { route, documentId } });
   const stepDoc = status?.document_id;
+  const mm = `${String(month).padStart(2, "0")}.${year}`;
+  const openTimesheet = () => openTab({ id: `timesheet:${period}`, title: `Pontaj ${mm}`, kind: "timesheet", params: { period } });
+  const openSheets = (kind: "bank" | "cash") =>
+    openTab({ id: `l5-sheets-${kind}`, title: kind === "bank" ? "Borderouri bancă" : "Borderouri casierie", kind: kind === "bank" ? "l5-sheets-bank" : "l5-sheets-cash" });
+  const printSlips = () => run(async () => printPayslips(await api<Payslips>(`${base}/print/payslips/${year}/${month}`)));
+  const printStat = () => run(async () => printStatement(await api<Statement>(`${base}/l5/reports/statement/${year}/${month}`), org?.name ?? "", org?.idno ?? ""));
 
   return (
     <>
@@ -98,6 +111,35 @@ export function PayrollScreen() {
             Dt/Kt
           </button>
         )}
+      </div>
+      <div className="flow">
+        <button className={`flowstep ${tsStatus === "validated" ? "done" : ""}`} onClick={openTimesheet} title="Pontajul lunii: zilele și orele lucrate">
+          1. Pontaj {tsStatus === "validated" ? "✓ validat" : tsStatus ? "(salvat, nevalidat)" : "(nu e întocmit)"}
+        </button>
+        <span className="flowarrow">→</span>
+        <span className={`flowstep ${calculated ? "done" : "cur"}`}>2. Calcul salariu {calculated ? "✓" : ""}</span>
+        <span className="flowarrow">→</span>
+        <span className="flowstep">
+          3. Creare pe baza:{" "}
+          <button className="b" disabled={!calculated} onClick={() => openSheets("bank")}>
+            Borderou bancă
+          </button>{" "}
+          <button className="b" disabled={!calculated} onClick={() => openSheets("cash")}>
+            Borderou casierie
+          </button>{" "}
+          <a href="#plata-impozite">plata impozitelor ↓</a>
+        </span>
+        <span className="sp" />
+        <span className="muted">Tipar:</span>
+        <button className="b" disabled={!calculated || busy} onClick={printSlips}>
+          Fluturași
+        </button>
+        <button className="b" disabled={!calculated || busy} onClick={printStat}>
+          Stat de plată
+        </button>
+        <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
+          Fișa personală
+        </button>
       </div>
       <TimesheetPanel orgId={orgId} year={year} month={month} editable={editable && !sheet?.is_closed} />
       <div className="hint">
@@ -223,7 +265,7 @@ export function PayrollScreen() {
 
       {sheet?.calculated && (
         <section>
-          <h2>Plata cumulată a impozitelor și contribuțiilor</h2>
+          <h2 id="plata-impozite">Plata cumulată a impozitelor și contribuțiilor</h2>
           <table className="grid">
             <thead>
               <tr>

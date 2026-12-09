@@ -65,6 +65,8 @@ export type TabKind =
   | "review"
   | "salary-calculator"
   | "tax-settlements"
+  | "timesheet"
+  | "personal-card"
   | "it-park"
   | "asset-invoice"
   | "commissioning"
@@ -289,6 +291,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "De verificat": "review",
   "Calculator salarii": "salary-calculator",
   "Decontări cu bugetul pe salarii": "tax-settlements",
+  "Pontaj (tabel de pontaj)": "timesheet",
+  "Fișa personală (Anexa 8)": "personal-card",
   "IT Park": "it-park",
   "Mijloace fixe (din factură)": "asset-invoice",
   "Punere în funcțiune": "commissioning",

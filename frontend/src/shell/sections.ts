@@ -88,11 +88,11 @@ export const SECTIONS: Section[] = [
     title: "Salarii și personal",
     groups: {
       Documente: [
-        "Angajare", "Cadre: angajare, transfer, concediere", "Calcul salariu", "Foaie de boală, concediu, ajutor material",
+        "Angajare", "Cadre: angajare, transfer, concediere", "Pontaj (tabel de pontaj)", "Calcul salariu", "Foaie de boală, concediu, ajutor material",
         "Foi executive (popriri)", "Tichete de masă", "Rezerva de concedii", "Borderouri casierie", "Borderouri bancă", "Plată către persoană fizică", "Contracte civile", "Cereri de scutire", "Calculator salarii",
       ],
       Rapoarte: [
-        "Stat de plată", "Stat de plată detaliat", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",
+        "Stat de plată", "Stat de plată detaliat", "Fișa personală (Anexa 8)", "Fișa de salariu", "Contribuții CNAS / CNAM pe angajați", "Salarii pe proiecte și linii",
         "Salarii neachitate", "Decontări cu bugetul pe salarii", "Concedii rămase", "Angajați și concediați", "Registrul indemnizațiilor medicale", "Acorduri date personale", "M1 — raport trimestrial salariu", "M3 — raport statistic salariu", "Controlul utilizării scutirilor", "Analiza calculelor și reținerilor", "Analiza cheltuielilor pentru retribuirea muncii", "IPC21",
       ],
       Cataloage: ["Persoane fizice", "Tipuri de calcul", "Parametrii de contabilizare a salariului", "Proiect salarial și conturi personale"],

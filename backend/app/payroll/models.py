@@ -182,3 +182,23 @@ class IndividualPayment(Base):
     cost_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cost_items.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
+
+
+class Timesheet(Base):
+    """Pontajul lunii (tabelul de evidență a timpului de lucru, ca „Табель” din 1C).
+
+    `rows` = [{contract_id, hours_per_day, cells: [{"c": "Я", "h": 8}, ...]}] câte o celulă pe zi a lunii.
+    La validare zilele lucrate (Я, К) trec în `payroll_inputs.worked_days`, de unde le ia calculul salariului.
+    """
+
+    __tablename__ = "timesheets"
+    __table_args__ = (UniqueConstraint("organization_id", "year", "month", name="uq_timesheets_org_month"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    doc_number: Mapped[str | None] = mapped_column(String)
+    doc_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String, default="draft", server_default=text("'draft'"))  # draft / validated
+    rows: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))

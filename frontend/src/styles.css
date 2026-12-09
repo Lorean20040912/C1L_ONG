@@ -921,3 +921,22 @@ code {
 .ctxmenu button:hover,.ctxmenu button:focus{background:#fbeea0;outline:none}
 .ctxmenu kbd{color:#777;font:inherit;font-size:11px}
 .ctxsep{height:1px;background:#e2dcc4;margin:3px 0}
+
+/* fluxul salariilor: pontaj → calcul → plată (ca „Creează pe baza” din 1C) */
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px;padding:6px 8px;background:#fbf8ea;border:1px solid #e6dfbf}
+.flowstep{padding:3px 8px;border:1px solid #d8d0a8;background:#fff;font:inherit;color:inherit}
+button.flowstep{cursor:pointer}
+.flowstep.done{background:#e8f4e0;border-color:#a9cf95}
+.flowstep.cur{border-color:#e0b400;background:#fff6c9}
+.flowarrow{color:#999}
+/* pontaj */
+table.timesheet td,table.timesheet th{padding:2px 3px;font-size:12px;text-align:center}
+table.timesheet th.rest,table.timesheet td.rest{background:#fdf0dc}
+table.timesheet td.tscell{min-width:34px;cursor:cell;white-space:nowrap}
+table.timesheet td.tscell:focus{outline:2px solid #e0b400;outline-offset:-2px}
+table.timesheet td.absent{background:#fde3e3}
+table.timesheet td.nowrap,.nowrap{white-space:nowrap;text-align:left}
+table.timesheet td.tscell input{width:44px;padding:1px;font-size:12px}
+.small{font-size:11px}
+table.timesheet tbody.tsperson{border-bottom:2px solid #d8d0a8}
+table.timesheet td.tscell{min-width:46px}

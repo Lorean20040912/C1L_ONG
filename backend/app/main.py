@@ -51,6 +51,8 @@ from app.individual_payments.router import router as individual_payments_router
 from app.month_close.router import router as month_close_router
 from app.onec_import.router import router as onec_import_router
 from app.payroll.router import router as payroll_router
+from app.payroll.timesheet import router as timesheet_router
+from app.payroll.printforms import router as printforms_router
 from app.posting.admin_router import router as accounting_admin_router
 from app.posting.router import router as posting_router
 from app.regulated.router import router as regulated_router
@@ -113,6 +115,8 @@ app.include_router(accounting_admin_router)
 app.include_router(members_router)
 app.include_router(reports_router)
 app.include_router(payroll_router)
+app.include_router(timesheet_router)
+app.include_router(printforms_router)
 app.include_router(individual_payments_router)
 app.include_router(account_reports_router)
 app.include_router(regulated_router)
