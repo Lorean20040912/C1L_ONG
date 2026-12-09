@@ -56,3 +56,31 @@ def test_limita_gratuita():
         raise AssertionError
     except Exception as exc:  # noqa: BLE001
         assert "Limita gratuită" in str(exc)
+
+
+def test_semnatura_gandirii_se_trimite_inapoi():
+    """Gemini 3 cere `thoughtSignature` pe `functionCall` în istoric; fără ea, al doilea pas întoarce HTTP 400."""
+    r = from_gemini({"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "list_accounts", "args": {"query": "242"}}, "thoughtSignature": "SIG123"}]}}]})
+    call = r.tool_calls[0]
+    assert call.signature == "SIG123"
+    msgs = [
+        {"role": "user", "content": "Soldul 242?"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": call.id, "name": call.name, "input": call.input,
+                                           "signature": call.signature}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call.id, "content": "{}"}]},
+    ]
+    part = to_gemini("", msgs, [])["contents"][1]["parts"][0]
+    assert part["thoughtSignature"] == "SIG123" and part["functionCall"]["name"] == "list_accounts"
+
+
+def test_eroarea_400_arata_motivul_google():
+    body = {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid. Please pass a valid API key.",
+                      "details": [{"reason": "API_KEY_INVALID"}]}}
+    client = GeminiClient("k", "m", httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(400, json=body))))
+    try:
+        client.complete("", [{"role": "user", "content": "x"}], [])
+        raise AssertionError
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        assert "HTTP 400" in msg and "API_KEY_INVALID" in msg and "API key not valid" in msg and "model m" in msg
