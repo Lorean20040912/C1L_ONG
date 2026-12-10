@@ -3,6 +3,7 @@ import { api, apiDownload } from "../../api/client";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
+import { printHrOrder, type HrPrint } from "../payroll/hrPrints";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 
 interface Person { id: string; full_name: string }
@@ -142,10 +143,11 @@ export function HrOrders() {
         </div>
       )}
       <table>
-        <thead><tr><th>Data</th><th>Ordin</th><th>Nr.</th><th>Angajat</th><th>Funcția</th><th>Salariu</th><th>Compensație concediu</th></tr></thead>
+        <thead><tr><th>Data</th><th>Ordin</th><th>Nr.</th><th>Angajat</th><th>Funcția</th><th>Salariu</th><th>Compensație concediu</th><th /></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.id}><td>{day(r.order_date)}</td><td>{KIND[r.kind]}{r.cumul_kind ? ` (${r.cumul_kind})` : ""}</td><td>{r.number}</td><td>{nm(r.person_id)}</td>
-            <td>{r.position}</td><td>{r.gross_amount ? money(r.gross_amount) : ""}</td><td>{r.leave_compensation ? money(r.leave_compensation) : ""}</td></tr>
+            <td>{r.position}</td><td>{r.gross_amount ? money(r.gross_amount) : ""}</td><td>{r.leave_compensation ? money(r.leave_compensation) : ""}</td>
+            <td><button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/order/${r.id}`)))}>Tipar ({r.kind === "hire" ? "T-1" : r.kind === "transfer" ? "T-5" : "T-8"})</button></td></tr>
         ))}</tbody>
       </table>
       <NetToGross base={base} contracts={contracts} nm={nm} />
@@ -235,7 +237,8 @@ export function Absences() {
         <tbody>{rows.map((r) => (
           <tr key={r.id}><td>{KIND[r.kind] ?? r.kind}</td><td>{cn(r.contract_id)}</td><td>{day(r.start_date)} – {day(r.end_date)}</td><td>{r.calendar_days}</td>
             <td>{r.avg_daily ?? ""}</td><td>{money(r.amount)}</td><td>{money(r.employer_amount)}</td><td>{money(r.cnas_amount)}</td>
-            <td>{can(role, POSTING_ROLES) && <button type="button" onClick={() => del(r.id)}>Șterge</button>}</td></tr>
+            <td>{(r.kind === "vacation" || r.kind === "unpaid") && <button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/leave/${r.id}`)))}>Ordin (T-6)</button>}{" "}
+              {can(role, POSTING_ROLES) && <button type="button" onClick={() => del(r.id)}>Șterge</button>}</td></tr>
         ))}</tbody>
       </table>
     </>

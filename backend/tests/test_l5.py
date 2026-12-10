@@ -603,3 +603,24 @@ def test_suma_totala_la_contract_civil_si_rotunjire_in_lei(db, ong):
     assert calc_of(db, c).gross == D("12580.64")
     _policy(db, org, total_gross_rounding="lei")
     assert calc_of(db, c).gross == D("12580.00")
+
+
+def test_ordine_de_personal_t1_t5_t6_t8(client, db, ong):
+    user, org, *_ = ong
+    p = person(db, org, "Lungu Vera", "2001111111118")
+    h = auth_headers(user)
+    base, pr = f"/organizations/{org.id}/l5", f"/organizations/{org.id}/print/hr"
+    hire = client.post(f"{base}/hr-orders", json={"kind": "hire", "order_date": "2025-03-10", "person_id": str(p.id), "number": "12", "gross_amount": "8500.50", "position": "Contabil"}, headers=h).json()
+    t1 = client.get(f"{pr}/order/{hire['id']}", headers=h).json()
+    assert t1["form"] == "T-1" and t1["number"] == "12" and t1["salary"] == {"amount": "8500.50", "lei": "8500", "bani": "50"} and t1["position"] == "Contabil"
+    assert client.get(f"{pr}/contract/{hire['new_contract_id']}", headers=h).json()["number"] == "12"  # numărul ordinului de cadre
+    tr = client.post(f"{base}/hr-orders", json={"kind": "transfer", "order_date": "2026-02-01", "person_id": str(p.id), "contract_id": hire["new_contract_id"], "position": "Contabil-șef", "gross_amount": "9000"}, headers=h).json()
+    t5 = client.get(f"{pr}/order/{tr['id']}", headers=h).json()
+    assert t5["form"] == "T-5" and t5["old"]["position"] == "Contabil" and t5["new"]["position"] == "Contabil-șef" and t5["salary"]["lei"] == "9000"
+    ab = client.post(f"{base}/absences", json={"kind": "vacation", "contract_id": tr["new_contract_id"], "start_date": "2026-07-06", "end_date": "2026-07-19"}, headers=h).json()
+    t6 = client.get(f"{pr}/leave/{ab['id']}", headers=h).json()
+    assert t6["form"] == "T-6" and t6["main"]["days"] == 14 and t6["work_from"] == "2026-03-10" and t6["work_to"] == "2027-03-09"
+    ds = client.post(f"{base}/hr-orders", json={"kind": "dismissal", "order_date": "2026-11-30", "person_id": str(p.id), "contract_id": tr["new_contract_id"], "unused_leave_days": "7", "reason": "art. 85 CM RM"}, headers=h).json()
+    t8 = client.get(f"{pr}/order/{ds['id']}", headers=h).json()
+    assert t8["form"] == "T-8" and t8["unused_leave_days"] == "7" and t8["reason"] == "art. 85 CM RM" and t8["dismissal_date"] == "2026-11-30"
+    assert client.get(f"{pr}/order/{uuid.uuid4()}", headers=h).status_code == 404

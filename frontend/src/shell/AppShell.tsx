@@ -410,7 +410,7 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "persons":
       return <PersonsScreen />;
     case "contracts":
-      return <ContractsScreen org={org} />;
+      return <ContractsScreen />;
     case "payroll":
       return <PayrollScreen initialPeriod={p.period} org={org} />;
     case "individual-payments":

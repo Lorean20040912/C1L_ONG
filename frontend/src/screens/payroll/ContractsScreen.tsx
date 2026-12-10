@@ -7,8 +7,7 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
-import type { OrganizationBrief } from "../../api/types";
-import { printContract } from "./payrollPrints";
+import { printHrOrder, type HrPrint } from "./hrPrints";
 
 interface Form {
   person_id: string;
@@ -52,7 +51,7 @@ const EMPTY: Form = {
 };
 
 /** Contractele (CIM / civil) cu repartizarea pe granturi și cererile de scutire (ToR F3.1–F3.3). */
-export function ContractsScreen({ org }: { org?: OrganizationBrief } = {}) {
+export function ContractsScreen() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [rows, setRows] = useState<Contract[] | null>(null);
@@ -138,31 +137,7 @@ export function ContractsScreen({ org }: { org?: OrganizationBrief } = {}) {
       return "Contractul a fost salvat.";
     });
 
-  const print = () => {
-    const c = rows?.find((x) => x.id === editId);
-    if (!c) return;
-    const parent = rows?.find((x) => x.id === c.parent_contract_id);
-    const sch = schedules.find((g) => g.id === c.schedule_id);
-    printContract(
-      {
-        kind: c.parent_contract_id ? "addendum" : "order",
-        number: c.number,
-        date: c.start_date,
-        person: c.person_name,
-        position: c.position ?? null,
-        start: c.start_date,
-        end: c.end_date,
-        gross: c.gross_amount,
-        rate: String(c.work_rate ?? 1),
-        schedule: sch ? `${sch.name} (${sch.week.filter((d) => Number(d.hours)).map((d) => `${d.day} ${Number(d.hours)}`).join(", ")}; ${Number(sch.week_total)} ore/săpt.)` : `5 zile × ${8 * Number(c.work_rate ?? 1)} ore pe zi`,
-        parent: parent ? `nr. ${parent.number ?? ""} din ${day(parent.start_date)}` : null,
-        funding: c.funding.map((f) => ({ grant: grantCode(f.grant_id), share: f.share_percent })),
-        exemptionsHere: !!c.exemption_carrier,
-      },
-      org?.name ?? "",
-      org?.idno ?? "",
-    );
-  };
+  const print = () => editId && run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/contract/${editId}`)));
 
   return (
     <>
@@ -216,8 +191,8 @@ export function ContractsScreen({ org }: { org?: OrganizationBrief } = {}) {
           <h2>
             {editId ? "Modificarea contractului" : "Contract nou"}{" "}
             {editId && form.type === "cim" && (
-              <button className="b" onClick={print} title="Ordinul de angajare sau acordul adițional, de semnat">
-                Tipar: {form.parent_contract_id ? "acord adițional" : "ordin de angajare"}
+              <button className="b" onClick={print} title="Formularul ordinului de angajare, ca în 1C">
+                Tipar: ordin de angajare (T-1)
               </button>
             )}
           </h2>
