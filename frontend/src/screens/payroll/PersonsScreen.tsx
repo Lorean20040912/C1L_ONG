@@ -6,7 +6,7 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
-const EMPTY = { full_name: "", idnp: "", birth_date: "", cpas: "" };
+const EMPTY = { full_name: "", idnp: "", birth_date: "", cpas: "", tab_number: "" };
 
 /** Catalogul „Persoane fizice”: angajați, prestatori, locatori (IDNP criptat în BD). */
 export function PersonsScreen() {
@@ -30,7 +30,7 @@ export function PersonsScreen() {
     // IDNP-ul complet se cere doar pentru formularul de editare
     run(async () => {
       const full = await api<Person>(`${base}/${p.id}`);
-      setForm({ full_name: full.full_name, idnp: full.idnp ?? "", birth_date: full.birth_date ?? "", cpas: full.cpas ?? "" });
+      setForm({ full_name: full.full_name, idnp: full.idnp ?? "", birth_date: full.birth_date ?? "", cpas: full.cpas ?? "", tab_number: full.tab_number ?? "" });
     });
   };
 
@@ -41,6 +41,7 @@ export function PersonsScreen() {
         idnp: form.idnp.trim(),
         birth_date: form.birth_date || null,
         cpas: form.cpas.trim() || null,
+        tab_number: form.tab_number.trim() || null,
       };
       await api(editId ? `${base}/${editId}` : base, { method: editId ? "PUT" : "POST", body });
       edit(null);
@@ -64,6 +65,7 @@ export function PersonsScreen() {
       <table className="grid">
         <thead>
           <tr>
+            <th>Nr. tabelar</th>
             <th>Numele, prenumele</th>
             <th>IDNP</th>
             <th>CPAS</th>
@@ -74,6 +76,7 @@ export function PersonsScreen() {
         <tbody>
           {rows?.map((p) => (
             <tr key={p.id} onDoubleClick={() => editable && edit(p)}>
+              <td>{p.tab_number}</td>
               <td>{p.full_name}</td>
               <td>{p.idnp_masked}</td>
               <td>{p.cpas}</td>
@@ -107,6 +110,8 @@ export function PersonsScreen() {
             <input id="p-name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} placeholder="Popescu Ion" />
             <label htmlFor="p-idnp">IDNP</label>
             <input id="p-idnp" value={form.idnp} maxLength={13} onChange={(e) => setForm({ ...form, idnp: e.target.value.replace(/\D/g, "") })} />
+            <label htmlFor="p-tab">Numărul tabelar</label>
+            <input id="p-tab" value={form.tab_number} onChange={(e) => setForm({ ...form, tab_number: e.target.value })} placeholder="se pune singur (următorul liber)" />
             <label htmlFor="p-cpas">CPAS</label>
             <input id="p-cpas" value={form.cpas} onChange={(e) => setForm({ ...form, cpas: e.target.value })} />
             <label htmlFor="p-birth">Data nașterii</label>

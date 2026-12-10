@@ -26,7 +26,7 @@ from app.posting.engine import AnalyticsInput, LineInput, PostingError, post_doc
 
 CENT = Decimal("0.01")
 PARAM_SCOPES = ("income_type", "person", "department", "organization")  # prioritatea 1C: tip → angajat → subdiviziune → organizație
-ABSENCE_KINDS = ("sick", "vacation", "unpaid", "material_aid", "compensation", "absenteeism", "idle")
+ABSENCE_KINDS = ("sick", "vacation", "unpaid", "material_aid", "bonus", "compensation", "absenteeism", "idle")
 IDLE_PERCENT = Decimal(50)  # Codul muncii art. 80: staționarea nu din vina salariatului — cel puțin 50% din salariul de bază
 SICK_EMPLOYER_DAYS = 3  # primele 3 zile calendaristice de boală le plătește angajatorul, restul CNAS
 
@@ -225,7 +225,7 @@ def create_absence(
     note: str | None = None, percent: Decimal | None = None,
 ) -> Absence:
     if kind not in ABSENCE_KINDS:
-        raise PostingError("Tipul: boală, concediu, fără plată, ajutor material, compensație, absență nemotivată sau staționare")
+        raise PostingError("Tipul: boală, concediu, fără plată, ajutor material, premiu, compensație, absență nemotivată sau staționare")
     if end < start:
         raise PostingError("Data de sfârșit este înainte de început")
     contract = _contract(db, org, contract_id)
@@ -234,7 +234,7 @@ def create_absence(
     if start < contract.start_date or (contract.end_date and start > contract.end_date):
         raise PostingError("Perioada este în afara contractului")
     _check_months_open(db, org, start, end)
-    if kind != "material_aid" and kind != "compensation":
+    if kind not in ("material_aid", "bonus", "compensation"):
         overlap = db.scalar(
             select(Absence.id).where(
                 Absence.contract_id == contract_id, Absence.kind.in_(("sick", "vacation", "unpaid", "absenteeism", "idle")),
@@ -248,9 +248,9 @@ def create_absence(
                  calendar_days=cal_days, note=note, created_by=user_id)
     months: list[AbsenceMonth] = []
     details: dict = {}
-    if kind == "material_aid":
+    if kind in ("material_aid", "bonus"):
         if amount is None or amount <= 0:
-            raise PostingError("Indicați suma ajutorului material")
+            raise PostingError("Indicați suma " + ("ajutorului material" if kind == "material_aid" else "premiului"))
         ab.amount = ab.employer_amount = money(amount)
         months.append(AbsenceMonth(contract_id=contract_id, year=start.year, month=start.month, working_days=0, extra_gross=ab.amount))
     elif kind == "idle":

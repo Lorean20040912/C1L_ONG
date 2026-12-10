@@ -3,7 +3,7 @@ import { api, apiDownload } from "../../api/client";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
-import { printAverageNote, printHrOrder, type AverageNote, type HrPrint } from "../payroll/hrPrints";
+import { printAverageNote, printBonusOrder, printHrOrder, printMaterialAid, type AverageNote, type BonusOrder, type HrPrint, type MaterialAidOrder } from "../payroll/hrPrints";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 
 interface Person { id: string; full_name: string }
@@ -190,14 +190,15 @@ export function Absences() {
   const base = `/organizations/${orgId}`;
   const { contracts } = usePeople(base);
   const [rows, setRows] = useState<{ id: string; kind: string; contract_id: string; start_date: string; end_date: string; calendar_days: number; avg_daily: string | null; amount: string; employer_amount: string; cnas_amount: string }[]>([]);
-  const [f, setF] = useState({ kind: "vacation", contract_id: "", start_date: today(), end_date: today(), amount: "", contribution_years: "", percent: "50" });
+  const [f, setF] = useState({ kind: "vacation", contract_id: "", start_date: today(), end_date: today(), amount: "", contribution_years: "", percent: "50", number: "", note: "" });
   const [preview, setPreview] = useState<string | null>(null);
   const { busy, error, info, run } = useAction();
   const load = useCallback(async () => setRows(await api(`${base}/l5/absences`)), [base]);
   useEffect(() => { load().catch(() => undefined); }, [load]);
-  const KIND: Record<string, string> = { vacation: "Concediu", sick: "Foaie de boală", material_aid: "Ajutor material", unpaid: "Concediu fără plată", absenteeism: "Absență nemotivată", idle: "Staționare (inactivitate)" };
-  const body = () => ({ kind: f.kind, contract_id: f.contract_id, start_date: f.start_date, end_date: f.kind === "material_aid" ? f.start_date : f.end_date, amount: f.amount || null, contribution_years: f.contribution_years || null, percent: f.kind === "idle" ? f.percent || null : null });
+  const KIND: Record<string, string> = { vacation: "Concediu", sick: "Foaie de boală", material_aid: "Ajutor material", bonus: "Premiu", unpaid: "Concediu fără plată", absenteeism: "Absență nemotivată", idle: "Staționare (inactivitate)" };
+  const body = () => ({ kind: f.kind, contract_id: f.contract_id, start_date: f.start_date, end_date: oneDay ? f.start_date : f.end_date, amount: f.amount || null, number: f.number || null, note: f.note || null, contribution_years: f.contribution_years || null, percent: f.kind === "idle" ? f.percent || null : null });
   const cn = (id: string) => contracts.find((c) => c.id === id)?.person_name ?? id.slice(0, 8);
+  const oneDay = f.kind === "material_aid" || f.kind === "bonus";
   const calc = () => run(async () => {
     const r = await api<{ avg_daily: string | null; amount: string; employer_amount: string; cnas_amount: string }>(`${base}/l5/absences/preview`, { method: "POST", body: body() });
     setPreview(`Media zilnică: ${r.avg_daily ?? "—"}; total ${money(r.amount)} (angajator ${money(r.employer_amount)}, CNAS ${money(r.cnas_amount)})`);
@@ -218,12 +219,16 @@ export function Absences() {
           <select id="ab-c" value={f.contract_id} onChange={(e) => setF({ ...f, contract_id: e.target.value })}>
             <option value="">— alegeți —</option>{contracts.map((c) => <option key={c.id} value={c.id}>{c.person_name} — {c.number}</option>)}
           </select>
-          <label htmlFor="ab-s">{f.kind === "material_aid" ? "Data plății" : "De la"}</label>
+          <label htmlFor="ab-n">Nr. ordinului</label>
+          <input id="ab-n" value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} placeholder={f.kind === "bonus" ? "același nr. și dată = un ordin pentru mai mulți" : ""} />
+          <label htmlFor="ab-s">{oneDay ? "Data" : "De la"}</label>
           <input id="ab-s" type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} />
-          {f.kind !== "material_aid" && (<><label htmlFor="ab-e">Până la</label>
+          {!oneDay && (<><label htmlFor="ab-e">Până la</label>
             <input id="ab-e" type="date" value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} /></>)}
-          {f.kind === "material_aid" && (<><label htmlFor="ab-a">Suma</label>
+          {oneDay && (<><label htmlFor="ab-a">Suma</label>
             <input id="ab-a" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></>)}
+          <label htmlFor="ab-note">{f.kind === "bonus" ? "Motivul stimulării" : "Temei"}</label>
+          <input id="ab-note" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder={f.kind === "material_aid" ? "cererea angajatului nr..., din..." : ""} />
           {f.kind === "sick" && (<><label htmlFor="ab-y">Stagiu de cotizare (ani)</label>
             <input id="ab-y" value={f.contribution_years} onChange={(e) => setF({ ...f, contribution_years: e.target.value })} /></>)}
           {f.kind === "idle" && (<><label htmlFor="ab-p">% din salariul tarifar (min. 50)</label>
@@ -238,6 +243,8 @@ export function Absences() {
           <tr key={r.id}><td>{KIND[r.kind] ?? r.kind}</td><td>{cn(r.contract_id)}</td><td>{day(r.start_date)} – {day(r.end_date)}</td><td>{r.calendar_days}</td>
             <td>{r.avg_daily ?? ""}</td><td>{money(r.amount)}</td><td>{money(r.employer_amount)}</td><td>{money(r.cnas_amount)}</td>
             <td>{(r.kind === "vacation" || r.kind === "unpaid") && <button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/leave/${r.id}`)))}>Ordin (T-6)</button>}{" "}
+              {r.kind === "material_aid" && <button type="button" onClick={() => run(async () => printMaterialAid(await api<MaterialAidOrder>(`${base}/print/hr/material-aid/${r.id}`)))}>Ordin</button>}
+              {r.kind === "bonus" && <button type="button" onClick={() => run(async () => printBonusOrder(await api<BonusOrder>(`${base}/print/hr/bonus/${r.id}`)))}>Ordin (T-11a)</button>}
               {(r.kind === "vacation" || r.kind === "sick") && <button type="button" onClick={() => run(async () => printAverageNote(await api<AverageNote>(`${base}/print/hr/average/${r.id}`)))}>Calculul mediei</button>}{" "}
               {can(role, POSTING_ROLES) && <button type="button" onClick={() => del(r.id)}>Șterge</button>}</td></tr>
         ))}</tbody>

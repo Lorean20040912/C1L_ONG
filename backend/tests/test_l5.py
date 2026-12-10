@@ -633,3 +633,31 @@ def test_calculul_salariului_mediu_tipar(client, db, ong):
     db.commit()
     r = client.get(f"/organizations/{org.id}/print/hr/average/{ab.id}", headers=auth_headers(user)).json()
     assert r["days"] == 5 and r["avg_daily"] == "333.33" and r["amount"] == "1666.65" and r["source"] == "contract" and r["months"] == []
+
+
+def test_premiu_ajutor_material_ordine_si_numar_tabelar(client, db, ong):
+    user, org, *_ = ong
+    h = auth_headers(user)
+    base, pr = f"/organizations/{org.id}", f"/organizations/{org.id}/print/hr"
+    a = client.post(f"{base}/persons", json={"full_name": "Arama Dan", "idnp": "2002222222227"}, headers=h).json()
+    b = client.post(f"{base}/persons", json={"full_name": "Botnari Eva", "idnp": "2003333333336", "tab_number": "00077"}, headers=h).json()
+    c3 = client.post(f"{base}/persons", json={"full_name": "Ciobanu Ion", "idnp": "2004444444445"}, headers=h).json()
+    assert a["tab_number"] == "00001" and b["tab_number"] == "00077" and c3["tab_number"] == "00078"
+    dup = client.post(f"{base}/persons", json={"full_name": "X Y", "idnp": "2005555555554", "tab_number": "00077"}, headers=h)
+    assert dup.status_code == 422 and "Botnari" in dup.text
+    cids = []
+    for p in (a, b):
+        r = client.post(f"{base}/l5/hr-orders", json={"kind": "hire", "order_date": "2026-01-05", "person_id": p["id"], "gross_amount": "8000", "position": "Expert"}, headers=h)
+        cids.append(r.json()["new_contract_id"])
+    t1 = client.get(f"{pr}/contract/{cids[1]}", headers=h).json()
+    assert t1["tab_number"] == "00077"
+    ids = [client.post(f"{base}/l5/absences", json={"kind": "bonus", "contract_id": cid, "start_date": "2026-11-20", "end_date": "2026-11-20", "number": "5-p",
+                                                    "amount": amt, "note": "rezultate bune în proiect"}, headers=h).json()["id"]
+           for cid, amt in zip(cids, ("1000", "1500.50"))]
+    t11 = client.get(f"{pr}/bonus/{ids[0]}", headers=h).json()
+    assert t11["form"] == "T-11a" and [r["person"] for r in t11["rows"]] == ["Arama Dan", "Botnari Eva"] and t11["total"] == "2500.50"
+    assert t11["rows"][1]["tab_number"] == "00077" and t11["motive"] == "rezultate bune în proiect"
+    am = client.post(f"{base}/l5/absences", json={"kind": "material_aid", "contract_id": cids[0], "start_date": "2026-11-25", "end_date": "2026-11-25", "amount": "1500.50", "note": "cerere nr. 3"}, headers=h).json()
+    r = client.get(f"{pr}/material-aid/{am['id']}", headers=h).json()
+    assert r["amount_words"] == "o mie cinci sute de lei 50 bani" and r["reason"] == "cerere nr. 3" and r["tab_number"] == "00001"
+    assert client.get(f"{pr}/bonus/{am['id']}", headers=h).status_code == 404

@@ -10,6 +10,7 @@ export interface Person {
   idnp_masked: string;
   birth_date: string | null;
   cpas: string | null;
+  tab_number?: string | null;
 }
 
 export interface Funding {

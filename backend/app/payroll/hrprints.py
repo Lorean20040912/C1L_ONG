@@ -47,6 +47,10 @@ def _contract(db: Session, ctx: OrgContext, cid: uuid.UUID | None) -> Contract |
     return c
 
 
+def _tab(db: Session, person_id) -> str:
+    return db.get(Person, person_id).tab_number or ""
+
+
 def _dept(db: Session, did) -> str:
     d = db.get(Department, did) if did else None
     return d.name if d else ""
@@ -80,7 +84,7 @@ def _hire(db: Session, ctx: OrgContext, c: Contract, number: str | None, doc_dat
         job["parent_number"] = f"nr. {parent.number or ''} din {parent.start_date:%d.%m.%Y}" if parent else None
     return {
         **_org(db, ctx), "form": "T-1", "number": number or c.number or "", "doc_date": (doc_date or c.start_date).isoformat(),
-        "person": db.get(Person, c.person_id).full_name, "tab_number": "", "start_date": c.start_date.isoformat(), **job,
+        "person": db.get(Person, c.person_id).full_name, "tab_number": _tab(db, c.person_id), "start_date": c.start_date.isoformat(), **job,
         "conditions": ", ".join(x for x in conditions if x), "allowance": "", "probation_months": "",
     }  # fmt: skip
 
@@ -103,7 +107,7 @@ def hr_order(order_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db
         c = _contract(db, ctx, o.new_contract_id or o.contract_id)
         return _hire(db, ctx, c, o.number, o.order_date)
     old = _contract(db, ctx, o.contract_id)
-    base = {**_org(db, ctx), "number": o.number or "", "doc_date": o.order_date.isoformat(), "person": person, "tab_number": "", "reason": o.reason or ""}
+    base = {**_org(db, ctx), "number": o.number or "", "doc_date": o.order_date.isoformat(), "person": person, "tab_number": _tab(db, o.person_id), "reason": o.reason or ""}
     if o.kind == "transfer":
         new = _contract(db, ctx, o.new_contract_id) or old
         before = _job(db, old)
@@ -145,7 +149,7 @@ def leave_order(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context
     leave = {"label": LEAVE_KINDS[a.kind], "days": days, "from": a.start_date.isoformat(), "to": a.end_date.isoformat()}
     return {
         **_org(db, ctx), "form": "T-6", "number": a.number or "", "doc_date": a.start_date.isoformat(), "person": db.get(Person, c.person_id).full_name,
-        "tab_number": "", **_job(db, c), "work_from": first.isoformat(), "work_to": (nxt - timedelta(days=1)).isoformat(),
+        "tab_number": _tab(db, c.person_id), **_job(db, c), "work_from": first.isoformat(), "work_to": (nxt - timedelta(days=1)).isoformat(),
         "main": leave if main else None, "extra": None if main else leave, "total": leave, "reason": a.note or "",
     }  # fmt: skip
 
@@ -184,4 +188,43 @@ def average_note(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
         "base_days": f"{Decimal(a.base_days or 0):g}", "avg_daily": f"{Decimal(a.avg_daily or 0):.2f}", "percent": f"{Decimal(a.percent or 100):g}",
         "amount": f"{Decimal(a.amount):.2f}", "employer_amount": f"{Decimal(a.employer_amount):.2f}", "cnas_amount": f"{Decimal(a.cnas_amount):.2f}",
         "contract_gross": f"{Decimal(c.gross_amount):.2f}",
+    }  # fmt: skip
+
+
+@router.get("/material-aid/{absence_id}")
+def material_aid_order(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """„Ordinul privind plata ajutorului material” (1C: ПриказОВыплатеМатериальнойПомощи)."""
+    from app.cashfin.words import amount_words
+
+    a = db.scalar(select(Absence).where(Absence.id == absence_id, Absence.organization_id == ctx.organization_id, Absence.kind == "material_aid"))
+    if a is None:
+        raise HTTPException(404, "Documentul nu a fost găsit")
+    c = _contract(db, ctx, a.contract_id)
+    job = _job(db, c)
+    return {
+        **_org(db, ctx), "form": "AM", "number": a.number or "", "doc_date": a.start_date.isoformat(), "person": db.get(Person, c.person_id).full_name,
+        "tab_number": _tab(db, c.person_id), "department": job["department"], "position": job["position"],
+        "amount": f"{Decimal(a.amount):.2f}", "amount_words": amount_words(Decimal(a.amount)), "reason": a.note or "",
+    }  # fmt: skip
+
+
+@router.get("/bonus/{absence_id}")
+def bonus_order(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """„Ordinul privind stimulentele angajaților” (T-11a): toate premiile cu același număr și aceeași dată intră în același ordin."""
+    a = db.scalar(select(Absence).where(Absence.id == absence_id, Absence.organization_id == ctx.organization_id, Absence.kind == "bonus"))
+    if a is None:
+        raise HTTPException(404, "Documentul nu a fost găsit")
+    q = select(Absence).where(Absence.organization_id == ctx.organization_id, Absence.kind == "bonus", Absence.start_date == a.start_date)
+    same = list(db.scalars(q.where(Absence.number == a.number) if a.number else q.where(Absence.id == a.id)))
+    rows = []
+    for b in same:
+        c = _contract(db, ctx, b.contract_id)
+        job = _job(db, c)
+        rows.append({"person": db.get(Person, c.person_id).full_name, "tab_number": _tab(db, c.person_id), "department": job["department"],
+                     "position": job["position"], "amount": f"{Decimal(b.amount):.2f}"})  # fmt: skip
+    rows.sort(key=lambda r: r["person"])
+    reasons = sorted({b.note for b in same if b.note})
+    return {
+        **_org(db, ctx), "form": "T-11a", "number": a.number or "", "doc_date": a.start_date.isoformat(), "motive": "; ".join(reasons),
+        "kind_label": "premiu", "rows": rows, "total": f"{sum((Decimal(r['amount']) for r in rows), Decimal(0)):.2f}", "reason": "",
     }  # fmt: skip

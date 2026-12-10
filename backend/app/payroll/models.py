@@ -27,6 +27,9 @@ class Person(Base):
     idnp_enc: Mapped[str] = mapped_column(String)
     birth_date: Mapped[date | None] = mapped_column(Date)
     cpas: Mapped[str | None] = mapped_column(String)
+    tab_number: Mapped[str | None] = mapped_column(String)  # numărul tabelar (ca în 1C), unic în organizație
+
+    __table_args__ = (Index("uq_persons_org_tab_number", "organization_id", "tab_number", unique=True),)
 
 
 class WorkSchedule(Base):

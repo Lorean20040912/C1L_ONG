@@ -60,6 +60,7 @@ class PersonIn(BaseModel):
     idnp: str
     birth_date: date | None = None
     cpas: str | None = None
+    tab_number: str | None = Field(default=None, max_length=20)  # gol = următorul număr liber
 
     @field_validator("idnp")
     @classmethod
@@ -77,6 +78,7 @@ class PersonOut(BaseModel):
     idnp_masked: str
     birth_date: date | None
     cpas: str | None
+    tab_number: str | None = None
 
 
 def _person_out(p: Person, full: bool = False) -> PersonOut:
@@ -88,7 +90,23 @@ def _person_out(p: Person, full: bool = False) -> PersonOut:
         idnp_masked=crypto.mask(idnp),
         birth_date=p.birth_date,
         cpas=p.cpas,
+        tab_number=p.tab_number,
     )
+
+
+def next_tab_number(db: Session, org: uuid.UUID) -> str:
+    """Următorul număr tabelar: cel mai mare număr din cifre + 1, cu zerouri în față (00001, 00002...)."""
+    nums = [int(x) for x in db.scalars(select(Person.tab_number).where(Person.organization_id == org)) if x and x.isdigit()]
+    return f"{max(nums or [0]) + 1:05d}"
+
+
+def _tab_number(db: Session, ctx: OrgContext, value: str | None, except_id: uuid.UUID | None = None) -> str:
+    v = (value or "").strip() or next_tab_number(db, ctx.organization_id)
+    other = db.scalar(select(Person).where(Person.organization_id == ctx.organization_id, Person.tab_number == v, Person.id != except_id) if except_id
+                      else select(Person).where(Person.organization_id == ctx.organization_id, Person.tab_number == v))  # fmt: skip
+    if other is not None:
+        raise _unprocessable(f"Numărul tabelar {v} îl are deja {other.full_name}")
+    return v
 
 
 def _get_person(db: Session, ctx: OrgContext, person_id: uuid.UUID) -> Person:
@@ -130,6 +148,7 @@ def create_person(body: PersonIn, ctx: OrgContext = Depends(get_org_context), db
         idnp_enc=crypto.encrypt(body.idnp),
         birth_date=body.birth_date,
         cpas=body.cpas,
+        tab_number=_tab_number(db, ctx, body.tab_number),
     )
     db.add(person)
     db.flush()
@@ -158,6 +177,7 @@ def update_person(
     person.idnp_enc = crypto.encrypt(body.idnp)
     person.birth_date = body.birth_date
     person.cpas = body.cpas
+    person.tab_number = _tab_number(db, ctx, body.tab_number or person.tab_number, person.id)
     write_audit(
         db,
         action="update",

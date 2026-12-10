@@ -298,7 +298,7 @@ def consents_expiring(db: Session, org: uuid.UUID, start, end) -> dict:
     return {"rows": rows, "totals": {}}
 
 
-KIND_LABEL = {"vacation": "Concediu de odihnă", "idle": "Staționare", "sick": "Indemnizație boală (angajator)", "material_aid": "Ajutor material",
+KIND_LABEL = {"vacation": "Concediu de odihnă", "idle": "Staționare", "sick": "Indemnizație boală (angajator)", "material_aid": "Ajutor material", "bonus": "Premiu",
               "compensation": "Compensație concediu nefolosit", "absenteeism": "Absență nemotivată", "unpaid": "Concediu neplătit"}
 CLAIM_LABEL = {"personal": "personală", "major_personal": "personală majorată", "spouse": "soț/soție", "dependents": "persoane întreținute",
                "disabled_dependents": "întreținuți cu dizabilități"}

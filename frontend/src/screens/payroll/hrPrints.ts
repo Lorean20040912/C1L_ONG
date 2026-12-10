@@ -225,3 +225,55 @@ ${formula}${result}
 <p style="margin-top:30px">Contabil /______________/ ${esc(d.chief_accountant)}</p>`,
   );
 }
+
+interface OrgHead {
+  org_name: string;
+  idno: string;
+  director_name: string;
+  director_position: string;
+  number: string;
+  doc_date: string;
+}
+export type MaterialAidOrder = OrgHead & { person: string; tab_number: string; department: string; position: string; amount: string; amount_words: string; reason: string };
+export type BonusOrder = OrgHead & {
+  motive: string;
+  kind_label: string;
+  rows: { person: string; tab_number: string; department: string; position: string; amount: string }[];
+  total: string;
+  reason: string;
+};
+
+const lei = (v: string) => Number(v).toLocaleString("ro-MD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** „Ordinul privind plata ajutorului material” (1C: ПриказОВыплатеМатериальнойПомощи, varianta română). */
+export function printMaterialAid(d: MaterialAidOrder) {
+  const who = [d.department, d.position].filter(Boolean).join(" / ");
+  printDoc(
+    `Ordin ajutor material ${d.person}`,
+    `${CSS}<div class="hr"><p style="text-align:center;font-weight:bold">${esc(d.org_name)}<br><span style="font-weight:normal">Cod fiscal ${esc(d.idno)}</span></p>
+<h2 style="margin-top:20px">ORDINUL</h2><p class="sub">Nr ${esc(d.number)} ${long(d.doc_date)}<br><b>privind plata ajutorului material</b></p>
+<p style="margin-top:18px;line-height:1.7">De a achita ajutorul material de singură dată <b>${esc(d.person)}</b>${d.tab_number ? ` (nr. tabelar ${esc(d.tab_number)})` : ""}${who ? ` (${esc(who)})` : ""} în suma de <b>${lei(d.amount)}</b> lei (${esc(d.amount_words)}).</p>
+<p>Bază: ${esc(d.reason) || "______________________________"}</p>
+${footer({ ...d, person: d.person, tab_number: d.tab_number })}</div>`,
+  );
+}
+
+/** „Ordinul privind stimulentele angajaților” (T-11a): toți angajații premiați prin același ordin. */
+export function printBonusOrder(d: BonusOrder) {
+  const rows = d.rows
+    .map((r) => `<tr><td>${esc(r.person)}</td><td class="c">${esc(r.tab_number)}</td><td>${esc(r.department)}</td><td>${esc(r.position)}</td><td class="n">${lei(r.amount)}</td><td></td></tr>`)
+    .join("");
+  printDoc(
+    `Ordin privind stimulentele ${d.number}`,
+    `${CSS}<style>.hr .t11 td,.hr .t11 th{border:1px solid #000;padding:3px 5px;font-size:10px}.hr .t11{width:100%}.hr .t11 th{font-weight:normal}.hr .t11 .n{text-align:right}.hr .t11 .c{text-align:center}</style>
+<div class="hr">${header(d as unknown as Head, "ORDINUL", "privind stimulentele angajaților")}
+${field(d.motive, "motiv de stimulare")}
+${field(d.kind_label, "tip de recompensă (recunoștință, cadou valoros, primă etc. - specificați)")}
+<table class="t11"><thead><tr><th>Numele, prenumele, patronimicul</th><th>Numărul tabelar</th><th>Subdiviziune structurală</th><th>Funcția (specialitatea, profesia)</th><th>Suma, lei</th><th>Angajatul a făcut cunoștința cu ordinul (dispoziția).<br>Semnătura personală a angajatului.</th></tr>
+<tr>${[1, 2, 3, 4, 5, 6].map((i) => `<th class="c">${i}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>
+<tfoot><tr><td colspan="4"><b>Total</b></td><td class="n"><b>${lei(d.total)}</b></td><td></td></tr></tfoot></table>
+<div class="row"><div class="lbl"><b>Motiv:</b></div><div style="flex:1">${field(d.reason, "")}</div></div>
+<div class="hsign"><div class="lbl">Conducătorul organizaţiei</div>${field(d.director_position, "funcţia")}${field("", "semnătura personală")}${field(d.director_name, "descifrarea semnăturii")}</div></div>`,
+    true,
+  );
+}

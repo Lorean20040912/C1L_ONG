@@ -69,7 +69,7 @@ def build(db: Session, org: uuid.UUID, year: int, quarter: int) -> dict:
     own_ids = {c.id for c in own}
     worked_days = sum(int(((e.calc_details or {}).get("working_days") or {}).get("worked") or 0) for e in entries if e.contract_id in own_ids)
     unworked_days = sum(d for k, cid, d, _ in ab if k in ("vacation", "idle") and cid in own_ids)
-    unworked = sum((Decimal(x) for k, _, _, x in ab if k in ("vacation", "idle")), Z)
+    unworked = sum((Decimal(x) for k, _, _, x in ab if k in ("vacation", "idle", "bonus")), Z)  # rândul 71: premii și timp nelucrat
     excluded = sum((Decimal(x) for k, _, _, x in ab if k in ("material_aid", "sick")), Z)
     fund = sum((Decimal(e.gross) for e in entries), Z) - excluded
     fund_ext = sum((Decimal(e.gross) for e in entries if e.contract_id in ext_ids), Z)
