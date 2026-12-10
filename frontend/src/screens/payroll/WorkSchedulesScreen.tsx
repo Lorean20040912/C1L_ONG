@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
 import { monthPeriod, type WorkSchedule } from "../../api/payroll";
 import type { OrganizationBrief } from "../../api/types";
 import { Checkbox } from "../../components/Checkbox";
@@ -207,6 +207,9 @@ export function WorkSchedulesScreen({ org }: { org: OrganizationBrief | undefine
                 <input id="ws-period" className="b" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} />
                 <button className="b" disabled={!cal} onClick={() => cal && printSchedule(cal, org?.name ?? "")}>
                   Tipar
+                </button>
+                <button className="b" disabled={!cal} title="Graficul lunii în Word (.docx)" onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/schedule/${editId}/${year}/${month}`, "grafic-de-lucru.docx"))}>
+                  Word
                 </button>
               </>
             )}

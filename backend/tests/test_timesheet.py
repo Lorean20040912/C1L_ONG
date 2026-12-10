@@ -102,6 +102,20 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
         doc = Document(io.BytesIO(w.content))
         text = " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
         assert needle in text and "Cojocaru Ina" in text and "8.571,43" in text
+    def words(url):
+        w = client.get(f"{base(org)}/print/docx/{url}", headers=h)
+        assert w.status_code == 200, w.text
+        doc = Document(io.BytesIO(w.content))
+        return " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
+
+    for url in (f"personal-card/2026?person_id={p['id']}", "personal-card/2026"):
+        text = words(url)
+        assert "FIȘA PERSONALĂ" in text and "Cojocaru Ina" in text and "8.571,43" in text and "Scutire personală" in text
+    text = words(f"timesheet-summary/{ts['id']}")
+    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in text and "Cojocaru Ina" in text and "43.20" in text and "Cm — 3" in text
+    text = words(f"schedule/{sch.json()['id']}/2026/11")
+    assert "GRAFICUL DE LUCRU „0,6 normă”" in text and "4.80" in text
+    assert client.get(f"{base(org)}/print/docx/personal-card/2025", headers=h).status_code == 404
     # revocarea validării: calculul revine la toate zilele graficului
     client.post(f"{mc}/revert", headers=h)
     assert client.post(f"{base(org)}/timesheets/{ts['id']}/unvalidate", headers=h).json()["status"] == "draft"

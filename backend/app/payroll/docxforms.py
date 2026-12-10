@@ -10,15 +10,17 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import OrgContext, get_org_context
 from app.core.db import get_db
 from app.l5 import borderou
-from app.payroll import timesheet
-from app.payroll.hrdocx import MONTHS, _cell_text, _line, _new, _no_borders, _para, _run, _widths, dd, lei
+from app.payroll import hrprints, printforms, schedule, timesheet
+from app.payroll.hrdocx import MONTHS, _cell_text, _line, _new, _no_borders, _para, _run, _widths, dd, lei, long
+from app.payroll.models import Person
 from app.workspaces.models import Organization
 
 router = APIRouter(prefix="/organizations/{organization_id}/print/docx", tags=["formulare tipărite"])
@@ -306,3 +308,279 @@ def statement_docx(year: int, month: int, ctx: OrgContext = Depends(get_org_cont
     _para(doc, space_after=14)
     _line(doc, ["Conducătorul", ("", ""), "", "Contabil-șef", ("", ""), "", "Casier / a plătit", ("", "")], [2.6, 4.5, 0.8, 2.6, 4.5, 0.8, 3, 4.5])
     return _send(doc, f"stat-de-plata-{month:02d}-{year}")
+
+
+# ───────────── fișa personală (Anexa nr. 8) ─────────────
+
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
+
+
+def _card_page(doc, c: dict):
+    p = _para(doc, "Anexa nr. 8 la Regulamentul cu privire la reținerea impozitului pe venit din salariu și din alte plăți efectuate de "
+              "către patron în folosul angajatului, precum și din plățile achitate în folosul persoanelor fizice care nu practică "
+              "activitate de întreprinzător", 6, False, WD_ALIGN_PARAGRAPH.RIGHT, 6)
+    p.paragraph_format.left_indent = Cm(14)
+    _para(doc, "FIȘA PERSONALĂ", 12, True, WD_ALIGN_PARAGRAPH.CENTER, 0)
+    _para(doc, f"de evidență a veniturilor sub formă de salariu și alte plăți, efectuate de către patron în folosul angajatului, pe anul "
+               f"{c['year']}, precum și a impozitului pe venit reținut din aceste plăți", 8, False, WD_ALIGN_PARAGRAPH.CENTER, 2)
+    _para(doc, "în lei", 7, False, WD_ALIGN_PARAGRAPH.RIGHT, 2)
+
+    def kv(title: str, rows: list[tuple[str, str]]):
+        _para(doc, title, 8, True, space_after=1)
+        t = doc.add_table(rows=len(rows), cols=2)
+        t.style = "Table Grid"
+        _widths(t, [11, 14.7])
+        for i, (k, v) in enumerate(rows):
+            _cell_text(t.rows[i].cells[0], k, 7)
+            _cell_text(t.rows[i].cells[1], v, 7, True)
+
+    e = c["employee"]
+    kv("1. Date generale privind patronul", [("1.1. Denumirea patronului", c["employer"]["name"]), ("1.2. Codul fiscal al patronului", c["employer"]["idno"] or ""),
+                                              ("1.3. Denumirea patronului reorganizat", ""), ("1.4. Codul fiscal al patronului reorganizat", "")])  # fmt: skip
+    kv("2. Date generale privind angajatul", [("2.1. Numele și prenumele", e["name"]), ("2.2. Codul fiscal", e["idnp"] or ""), ("2.3. Domiciliul permanent", ""),
+                                               ("2.4. Codul fiscal al soțului (soției)", ""), ("2.5. Data angajării la serviciu", dd(e["hired"])),
+                                               ("2.6. Data concedierii din serviciu", dd(e["dismissed"])), ("2.7. Data restabilirii la serviciu", "")])  # fmt: skip
+    _para(doc, "3. Suma restanței la plățile salariale pentru anul precedent: ____________", 8, True, space_after=1)
+    _para(doc, "4. Informația privind suma scutirilor care se acordă conform legislației pentru anul curent", 8, True, space_after=1)
+    claims = [[dd(x["date"]), x["kind"] + (f" ({x['dependents']} pers.)" if x["dependents"] else "")] for x in c["claims"]] or [["—", ""]]
+    t = doc.add_table(rows=1 + len(claims), cols=2)
+    t.style = "Table Grid"
+    _widths(t, [8, 17.7])
+    for i, r in enumerate([["Data prezentării Cererii privind acordarea scutirii", "Scutirea"], *claims]):
+        for j, v in enumerate(r):
+            _cell_text(t.rows[i].cells[j], v, 7, i == 0, WD_ALIGN_PARAGRAPH.CENTER if i == 0 or j == 0 else WD_ALIGN_PARAGRAPH.LEFT)
+    _para(doc, "5. Suma scutirilor aferentă fiecărei luni a anului curent", 8, True, space_after=1)
+    t = doc.add_table(rows=2, cols=13)
+    t.style = "Table Grid"
+    _widths(t, [4.1] + [1.8] * 12)
+    _cell_text(t.rows[0].cells[0], "Lunile anului fiscal", 7, True)
+    _cell_text(t.rows[1].cells[0], "Suma lunară a scutirilor", 7)
+    for j in range(12):
+        _cell_text(t.rows[0].cells[j + 1], ROMAN[j], 7, True, WD_ALIGN_PARAGRAPH.CENTER)
+        v = c["monthly_exemptions"][j]
+        _cell_text(t.rows[1].cells[j + 1], lei(v) if v and Decimal(v) else "", 6, False, WD_ALIGN_PARAGRAPH.RIGHT)
+    _para(doc, f"6. Suma totală a scutirilor pentru anul curent: {lei(c['total_exemptions'])}", 8, True, space_after=1)
+    _para(doc, "7. Suma restanței la plățile salariale la finele anului curent: ____________", 8, True, space_after=1)
+    head = ["Data efectuării plății în folosul angajatului", "Suma venitului îndreptat spre achitare — curentă",
+            "Suma venitului — cumulativ de la începutul perioadei fiscale", "Numărul de luni", "Suma scutirilor",
+            "Suma venitului cumulativ de la care se determină primele de asigurare obligatorie de asistență medicală",
+            "Prime de asigurare obligatorie de asistență medicală", "Venitul impozabil", "Impozitul calculat din venitul impozabil",
+            "Impozitul pe venit aferent reținerii / restituirii (+/−)"]  # fmt: skip
+    rows = c["rows"]
+    t = doc.add_table(rows=2 + len(rows) + (1 if rows else 0), cols=10)
+    t.style = "Table Grid"
+    _widths(t, [2.2, 2.6, 2.8, 1.5, 2.3, 3.6, 2.8, 2.6, 2.7, 2.6])
+    _tight(t)
+    R, C = WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.CENTER
+    for j, v in enumerate(head):
+        _cell_text(t.rows[0].cells[j], v, 6, True, C)
+        _cell_text(t.rows[1].cells[j], f"7.{j + 1}", 6, True, C)
+    for i, r in enumerate(rows, 2):
+        vals = [dd(r["date"]), lei(r["income"]), lei(r["income_cum"]), str(r["months"]), lei(r["exemptions"]) if Decimal(r["exemptions"]) else "",
+                lei(r["cnam_base_cum"]), lei(r["cnam_cum"]), lei(r["taxable_cum"]), lei(r["tax_cum"]), lei(r["tax"])]  # fmt: skip
+        for j, v in enumerate(vals):
+            _cell_text(t.rows[i].cells[j], v, 7, False, C if j in (0, 3) else R)
+    if rows:
+        last = rows[-1]
+        vals = ["Total", lei(last["income_cum"]), "", "", lei(c["total_exemptions"]), "", lei(last["cnam_cum"]), lei(last["taxable_cum"]),
+                lei(last["tax_cum"]), lei(last["tax_cum"])]  # fmt: skip
+        for j, v in enumerate(vals):
+            _cell_text(t.rows[-1].cells[j], v, 7, True, WD_ALIGN_PARAGRAPH.LEFT if j == 0 else R)
+    _para(doc, space_after=10)
+    _line(doc, ["Contabil-șef", ("", "(semnătura)"), "", "Data întocmirii", ("", "")], [3, 6, 2, 3, 5])
+
+
+@router.get("/personal-card/{year}")
+def personal_card_docx(year: int, person_id: uuid.UUID | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Fișa personală (Anexa nr. 8) în Word: a unui angajat sau a tuturor cu salariu calculat în an."""
+    if person_id:
+        cards = [printforms.personal_card(person_id, year, ctx=ctx, db=db)]
+    else:
+        ids = db.scalars(select(Person.id).where(Person.organization_id == ctx.organization_id).order_by(Person.full_name))
+        cards = [c for c in (printforms.personal_card(i, year, ctx=ctx, db=db) for i in ids) if c["rows"]]
+        if not cards:
+            raise HTTPException(404, f"Nu sunt salarii calculate pe {year}.")
+    doc = _new(landscape=True)
+    s = doc.sections[0]
+    s.left_margin = s.right_margin = Cm(1)
+    s.top_margin = s.bottom_margin = Cm(1)
+    for i, c in enumerate(cards):
+        if i:
+            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        _card_page(doc, c)
+    name = cards[0]["employee"]["name"] if person_id else "toti"
+    return _send(doc, f"fisa-personala-{name}-{year}")
+
+
+# ───────────── tabelul de pontaj sumar ─────────────
+
+
+@router.get("/timesheet-summary/{timesheet_id}")
+def timesheet_summary_docx(timesheet_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Tabelul de evidență a timpului de lucru (toți angajații pe o foaie, luna în două rânduri), ca tiparul sumar."""
+    ts = timesheet.get_timesheet(timesheet_id, False, ctx=ctx, db=db)
+    org = db.get(Organization, ctx.organization_id)
+    doc = _new(landscape=True)
+    s = doc.sections[0]
+    s.left_margin = s.right_margin = Cm(1)
+    s.top_margin = s.bottom_margin = Cm(1)
+    days = ts["days"]
+    half = (len(days) + 1) // 2
+    parts = [days[:half], days[half:]]
+    hd = doc.add_table(rows=1, cols=2)
+    _no_borders(hd)
+    _widths(hd, [15, 12.7])
+    left = f"{org.name}\nCod fiscal {org.idno or ''}"
+    if ts.get("grant_code"):
+        left += f"\nProiectul: {ts['grant_code']} {ts.get('grant_title') or ''}"
+    _cell_text(hd.rows[0].cells[0], left, 9, True)
+    _cell_text(hd.rows[0].cells[1], f"Nr. {ts.get('doc_number') or ''} din {dd(ts['doc_date'])}", 9, False, WD_ALIGN_PARAGRAPH.RIGHT)
+    _para(doc, "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU", 12, True, WD_ALIGN_PARAGRAPH.CENTER, 0)
+    per = f"pentru luna {MONTHS[ts['month'] - 1]} {ts['year']}" if ts["period_kind"] == "month" else f"pentru perioada {dd(ts['period_from'])} – {dd(ts['period_to'])}"
+    _para(doc, per, 9, False, WD_ALIGN_PARAGRAPH.CENTER, 6)
+    widths = [0.8, 4.6, 2.4] + [0.95] * half + [1.3, 1.4, 2.3]
+    rows = ts["rows"]
+    t = doc.add_table(rows=2 + 2 * len(rows), cols=len(widths))
+    t.style = "Table Grid"
+    _widths(t, widths)
+    _tight(t, 0.03)
+    C = WD_ALIGN_PARAGRAPH.CENTER
+    nd = 3 + half
+    for k in (0, 1, 2, nd, nd + 1, nd + 2):
+        t.cell(0, k).merge(t.cell(1, k))
+    for k, v in zip((0, 1, 2, nd, nd + 1, nd + 2), ("Nr.", "Numele, prenumele, funcția", "Proiectul / implicarea", "Zile lucrate", "Ore lucrate", "Alte zile (cod — zile)")):
+        _cell_text(t.cell(0, k), v, 7, True, C)
+    for i, part in enumerate(parts):
+        for j, d in enumerate(part):
+            c = t.cell(i, 3 + j)
+            _cell_text(c, f"{d['day']}\n{d['weekday']}", 6, True, C)
+            if d["rest"]:
+                _shade(c, "D9D9D9")
+    for n, r in enumerate(rows):
+        a = 2 + 2 * n
+        for k in (0, 1, 2, nd, nd + 1, nd + 2):
+            t.cell(a, k).merge(t.cell(a + 1, k))
+        share = Decimal(str(r["share"]))
+        proj = (r.get("grant_code") or "—") + (f" ({share:g}%)" if share != 100 else "")
+        _cell_text(t.cell(a, 0), str(n + 1), 7, False, C)
+        _cell_text(t.cell(a, 1), r["person_name"] + (f"\n{r['position']}" if r.get("position") else ""), 7)
+        _cell_text(t.cell(a, 2), proj, 6)
+        _cell_text(t.cell(a, nd), str(r["totals"]["worked_days"]), 7, False, C)
+        _cell_text(t.cell(a, nd + 1), _h(r["totals"]["worked_hours"]), 7, False, C)
+        _cell_text(t.cell(a, nd + 2), "\n".join(f"{k} — {v}" for k, v in r["totals"]["by_code"].items()), 6)
+        for i, part in enumerate(parts):
+            for j, d in enumerate(part):
+                x = r["cells"][d["day"] - 1]
+                c = t.cell(a + i, 3 + j)
+                _cell_text(c, _h(x["h"]) if x.get("h") else (x.get("c") or ""), 6, False, C)
+                if d["rest"]:
+                    _shade(c, "D9D9D9")
+    p = _para(doc, space_after=10)
+    _run(p, "Orele lucrate se indică în cifre; " + "; ".join(f"{c['code']} — {c['label']}" for c in ts["codes"]) + ".", 6)
+    approver = (ts.get("approver_name") or "") + (f", {ts['approver_position']}" if ts.get("approver_position") else "")
+    _line(doc, ["Persoana responsabilă de pontaj", ("", ""), "", f"Aprobat: {approver}", ("", ""), "", "Contabil-șef", ("", "")], [4.4, 3.6, 0.6, 6, 3.6, 0.6, 2.4, 3.6])
+    return _send(doc, f"tabel-pontaj-{ts['month']:02d}-{ts['year']}-nr-{ts.get('doc_number') or ''}")
+
+
+# ───────────── calculul salariului mediu ─────────────
+
+
+@router.get("/average/{absence_id}")
+def average_docx(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """„Calculul salariului mediu” la concediu de odihnă / foaie de boală, ca tiparul din Absențe."""
+    d = hrprints.average_note(absence_id, ctx=ctx, db=db)
+    sick = d["kind"] == "sick"
+    doc = _new()
+    _line(doc, ["*Întreprinderea:", (d["org_name"], "")], [3.5, 13.9])
+    _line(doc, ["*Codul fiscal:", (d["idno"] or "", "")], [3.5, 13.9])
+    _para(doc, "Calcularea indemnizației pentru incapacitate temporară de muncă" if sick else "Calcularea concediului de odihnă", 12, True, WD_ALIGN_PARAGRAPH.CENTER, 2)
+    p = _para(doc, "", 9, False, WD_ALIGN_PARAGRAPH.CENTER, 8)
+    _run(p, "colaborator ")
+    _run(p, d["person"], bold=True)
+    p.add_run().add_break()
+    _run(p, f"de la {long(d['doc_date'])}" + (f", nr. {d['number']}" if d["number"] else ""))
+    p.add_run().add_break()
+    _run(p, f"Perioada: {long(d['period_from'])} - {long(d['period_to'])}")
+    ms = d["months"]
+    tot = {"worked": sum(Decimal(m["worked"]) for m in ms), "norm": sum(Decimal(m["norm"]) for m in ms), "cal": sum(m["calendar"] for m in ms),
+           "hol": sum(m["holidays"] for m in ms), "gross": sum(Decimal(m["gross"]) for m in ms)}  # fmt: skip
+    rows = [[f"{MONTHS[m['month'] - 1]} {m['year']}", m["worked"], m["norm"], str(m["calendar"]), str(m["holidays"]), lei(m["gross"])] for m in ms]
+    if not rows:
+        rows = [["fără venituri calculate în ultimele 12 luni", "", "", "", "", ""]]
+    all_rows = [["Perioada", "Zile lucrate", "Zile conform grafic", "Zile calendaristice", "Zilele de sărbătoare", "Salariu calculat"], *rows,
+                ["Total", f"{tot['worked']:g}", f"{tot['norm']:g}", str(tot["cal"]), str(tot["hol"]), lei(str(tot["gross"]))]]  # fmt: skip
+    t = doc.add_table(rows=len(all_rows), cols=6)
+    t.style = "Table Grid"
+    _widths(t, [4.4, 2.4, 2.6, 2.6, 2.6, 2.8])
+    for i, r in enumerate(all_rows):
+        for j, v in enumerate(r):
+            head, last = i == 0, i == len(all_rows) - 1
+            _cell_text(t.rows[i].cells[j], v, 8, head or last, WD_ALIGN_PARAGRAPH.CENTER if head else (WD_ALIGN_PARAGRAPH.LEFT if j == 0 else WD_ALIGN_PARAGRAPH.RIGHT))
+    _para(doc, space_after=4)
+
+    def formula(text: str, value: str):
+        p = _para(doc, "", 9, space_after=4)
+        _run(p, text)
+        _run(p, value, bold=True)
+
+    if d["source"] == "contract":
+        formula(f"Fără venituri calculate în ultimele 12 luni: salariul din contract {lei(d['contract_gross'])} / {d['base_days']} zile calendaristice (fără sărbători) = ", lei(d["avg_daily"]))
+    else:
+        per_work = tot["gross"] / tot["worked"] if tot["worked"] else Decimal(0)
+        formula(f"Salariul mediu p/u o zi de lucru: (Salariu calculat) / (zile lucrate) = {lei(str(tot['gross']))} / {tot['worked']:g} = ", lei(str(per_work)))
+        formula(f"Salariu mediu p/u o zi calendaristică: (Salariu mediu p/u o zi de lucru) × (zile conform grafic) / (zile calendaristice − zile de sărbătoare) = "
+                f"{lei(str(per_work))} × {tot['norm']:g} / ({tot['cal']} − {tot['hol']}) = ", lei(d["avg_daily"]))  # fmt: skip
+    if sick:
+        daily = Decimal(d["avg_daily"]) * Decimal(d["percent"]) / 100
+        formula(f"Procentul indemnizației (după stagiul de cotizare): {d['percent']}%; indemnizația zilnică = {lei(d['avg_daily'])} × {d['percent']}% = ", lei(str(daily)))
+        formula(f"Durata: {d['days']} zile calendaristice. Suma calculată: ", f"{lei(d['amount'])} lei")
+        formula(f"din care angajatorul {lei(d['employer_amount'])}, CNAS {lei(d['cnas_amount'])}.", "")
+    else:
+        formula("Numărul zilelor de sărbătoare în perioada de concediu: ", str(d["holidays_in"]))
+        formula("Durata concediului: ", f"{d['paid_days']} zile")
+        formula(f"Suma calculată = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = {lei(d['avg_daily'])} × {d['paid_days']} = ", f"{lei(d['amount'])} lei")
+    _para(doc, space_after=14)
+    _line(doc, ["Contabil", ("", "(semnătura)"), (d.get("chief_accountant") or "", "(numele, prenumele)")], [2.4, 5, 6])
+    return _send(doc, f"calculul-mediei-{d['person']}-{d['period_from']}")
+
+
+# ───────────── graficul de lucru ─────────────
+
+
+@router.get("/schedule/{schedule_id}/{year}/{month}")
+def schedule_docx(schedule_id: uuid.UUID, year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Graficul de lucru al lunii (orele fiecărei zile), ca tiparul din Grafice de lucru."""
+    sm = schedule.schedule_month(schedule_id, year, month, ctx=ctx, db=db)
+    org = db.get(Organization, ctx.organization_id)
+    WD = ["Lu", "Ma", "Mi", "Jo", "Vi", "Sâ", "Du"]
+    doc = _new(landscape=True)
+    s = doc.sections[0]
+    s.left_margin = s.right_margin = Cm(1)
+    _para(doc, org.name, 10, True, space_after=8)
+    _para(doc, f"GRAFICUL DE LUCRU „{sm['name']}”", 12, True, WD_ALIGN_PARAGRAPH.CENTER, 0)
+    _para(doc, f"{MONTHS[month - 1]} {year} · {_h(sm['week_total'])} ore pe săptămână", 9, False, WD_ALIGN_PARAGRAPH.CENTER, 8)
+    days = sm["days"]
+    n = len(days)
+    widths = [1.3] + [min(0.75, 23.2 / n)] * n + [1.2, 1.4]
+    t = doc.add_table(rows=2, cols=len(widths))
+    t.style = "Table Grid"
+    _widths(t, widths)
+    _tight(t, 0.02)
+    C = WD_ALIGN_PARAGRAPH.CENTER
+    _cell_text(t.rows[0].cells[0], "Ziua", 7, True)
+    _cell_text(t.rows[1].cells[0], "Ore", 7, True)
+    for j, d in enumerate(days, 1):
+        rest = d["weekday"] >= 5 or d["holiday"]
+        h = Decimal(d["hours"])
+        _cell_text(t.rows[0].cells[j], f"{d['day']}\n{WD[d['weekday']]}", 6, True, C)
+        _cell_text(t.rows[1].cells[j], _h(h) if h else ("Sn" if d["holiday"] else ""), 6, False, C)
+        if rest:
+            _shade(t.rows[0].cells[j], "D9D9D9")
+            _shade(t.rows[1].cells[j], "D9D9D9")
+    _cell_text(t.rows[0].cells[-2], "Zile", 7, True, C)
+    _cell_text(t.rows[0].cells[-1], "Ore", 7, True, C)
+    _cell_text(t.rows[1].cells[-2], str(sm["work_days"]), 7, True, C)
+    _cell_text(t.rows[1].cells[-1], _h(sm["work_hours"]), 7, True, C)
+    _para(doc, space_after=20)
+    _line(doc, ["Conducătorul", ("", ""), "", "Am luat cunoștință (angajatul)", ("", "")], [3, 6, 2, 5.5, 6])
+    return _send(doc, f"grafic-de-lucru-{sm['name']}-{month:02d}-{year}")

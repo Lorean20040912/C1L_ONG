@@ -326,10 +326,18 @@ export function TimesheetScreen({ org, initialPeriod }: { org: OrganizationBrief
             <button
               className="b"
               disabled={!ts.id || dirty}
+              title={ts.id && !dirty ? "Tabelul de pontaj sumar în Word (.docx)" : "Salvați pontajul înainte de descărcarea în Word"}
+              onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/timesheet-summary/${ts.id}`, "tabel-pontaj.docx"))}
+            >
+              Word (sumar)
+            </button>
+            <button
+              className="b"
+              disabled={!ts.id || dirty}
               title={ts.id && !dirty ? "Time sheet pe angajat în Word (.docx)" : "Salvați pontajul înainte de descărcarea în Word"}
               onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/timesheet/${ts.id}`, "time-sheet.docx"))}
             >
-              Word
+              Word (pe angajat)
             </button>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", alignItems: "center", margin: "6px 0" }}>

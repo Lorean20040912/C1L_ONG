@@ -635,6 +635,15 @@ def test_calculul_salariului_mediu_tipar(client, db, ong):
     db.commit()
     r = client.get(f"/organizations/{org.id}/print/hr/average/{ab.id}", headers=auth_headers(user)).json()
     assert r["days"] == 5 and r["avg_daily"] == "333.33" and r["amount"] == "1666.65" and r["source"] == "contract" and r["months"] == []
+    import io
+
+    from docx import Document
+
+    w = client.get(f"/organizations/{org.id}/print/docx/average/{ab.id}", headers=auth_headers(user))
+    assert w.status_code == 200, w.text
+    doc = Document(io.BytesIO(w.content))
+    text = " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
+    assert "Calcularea concediului de odihnă" in text and "1.666,65 lei" in text and "333,33" in text
 
 
 def test_premiu_ajutor_material_ordine_si_numar_tabelar(client, db, ong):

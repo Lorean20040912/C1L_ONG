@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
 import type { Person } from "../../api/payroll";
 import { useAction } from "../../lib/useAction";
 import { useShell } from "../../shell/tabs";
@@ -54,6 +54,9 @@ export function PersonalCardScreen() {
         </button>
         <button className="b primary" disabled={busy} onClick={print}>
           Tipărește
+        </button>
+        <button className="b" disabled={busy} title="Fișa personală în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/personal-card/${year}${personId ? `?person_id=${personId}` : ""}`, "fisa-personala.docx"))}>
+          Word
         </button>
       </div>
       <Messages error={error} info={info} />
