@@ -288,3 +288,13 @@ def test_srl_fara_granturi_salariul_pe_activitatea_proprie(api, db):
     codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.organization_id == org.id))}
     got = sorted((codes[e.debit_account_id], codes[e.credit_account_id], str(e.amount)) for e in db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)))
     assert got == [("531", "533", "720.00"), ("531", "534", "576.60"), ("713", "531", "8000.00"), ("713", "533", "1920.00")], got
+    # plata cumulată la SRL: rândurile fără grant (activitatea proprie)
+    bank = api[5]
+    gp = client.post(f"{base(org)}/payroll/2026/11/grouped-payments", headers=h,
+                     json={"tax_kind": "cnas", "bank_account_id": str(bank.id), "doc_number": "77", "doc_date": "2026-12-03"})  # fmt: skip
+    assert gp.status_code == 201, gp.text
+    assert gp.json()["amount"] == "1920.00" and gp.json()["lines"][0]["grant_id"] is None
+    doc_id = gp.json()["document_id"]
+    preview = client.post(f"{base(org)}/payment-orders/{doc_id}/preview", headers=h).json()
+    assert [(x["debit_account"], x["credit_account"], x["amount"]) for x in preview] == [("533", "242", "1920.00")], preview
+    assert client.post(f"{base(org)}/payment-orders/{doc_id}/post", headers=h).status_code == 200

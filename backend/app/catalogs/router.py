@@ -11,6 +11,7 @@ from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.bank.models import BankAccount
 from app.catalogs.models import Account, Counterparty
+from app.core import iban as ib
 from app.core.db import get_db
 from app.core.enums import AccountKind
 from app.grants.models import BudgetLine, BudgetVersion, Grant
@@ -173,7 +174,7 @@ def list_grants(ctx: OrgContext = Depends(get_org_context), db: Session = Depend
 
 
 class BankAccountIn(BaseModel):
-    iban: str = Field(min_length=10, max_length=34)
+    iban: str = Field(min_length=10, max_length=40)
     bank_name: str | None = None
     bank_code: str | None = None
     currency: str = Field(default="MDL", min_length=3, max_length=3)
@@ -201,6 +202,15 @@ def _bank_out(b: BankAccount) -> BankAccountOut:
     )
 
 
+BANK_ACCOUNT_CODES = ("242", "243", "244")  # 241 e Casa — nu cont bancar
+
+
+@router.get("/iban/{iban}")
+def iban_info(iban: str, ctx: OrgContext = Depends(get_org_context)) -> dict:
+    """Verifică IBAN-ul și spune banca (din codul de la pozițiile 5–6 pentru Moldova)."""
+    return ib.as_dict(iban)
+
+
 @router.get("/bank-accounts", response_model=list[BankAccountOut])
 def list_bank_accounts(
     ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
@@ -216,13 +226,28 @@ def create_bank_account(
     body: BankAccountIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
 ) -> BankAccountOut:
     ctx.require(ADMIN_ROLES)
-    if (
-        db.scalar(
-            select(Account.id).where(Account.id == body.account_id, Account.organization_id == ctx.organization_id)
-        )
-        is None
-    ):
+    if err := ib.error(body.iban):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, err)
+    info = ib.info(body.iban)
+    currency = body.currency.upper()
+    account = db.scalar(
+        select(Account).where(Account.id == body.account_id, Account.organization_id == ctx.organization_id)
+    )
+    if account is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contul contabil nu aparține organizației")
+    if not account.code.startswith(BANK_ACCOUNT_CODES):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Contul bancar se leagă de 242 (MDL), 243 (valută) sau 244 (conturi speciale); 241 este Casa",
+        )
+    if account.is_group:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Contul {account.code} are subconturi — alegeți subcontul")
+    if currency == "MDL" and account.code.startswith("243"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contul în MDL se leagă de 242, nu de 243 (valută)")
+    if currency != "MDL" and account.code.startswith("242"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Contul în {currency} se leagă de 243, nu de 242 (MDL)")
+    if any(b.iban == info.iban for b in db.scalars(select(BankAccount).where(BankAccount.organization_id == ctx.organization_id))):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Acest IBAN este deja adăugat")
     if (
         body.grant_id
         and db.scalar(select(Grant.id).where(Grant.id == body.grant_id, Grant.organization_id == ctx.organization_id))
@@ -231,9 +256,9 @@ def create_bank_account(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Grantul nu aparține organizației")
     bank = BankAccount(
         organization_id=ctx.organization_id,
-        bank_name=body.bank_name,
-        bank_code=body.bank_code,
-        currency=body.currency.upper(),
+        bank_name=body.bank_name or info.bank_name,
+        bank_code=body.bank_code or info.bic,
+        currency=currency,
         account_id=body.account_id,
         grant_id=body.grant_id,
     )

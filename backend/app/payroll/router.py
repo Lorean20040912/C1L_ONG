@@ -698,6 +698,8 @@ class GroupedPaymentIn(BaseModel):
     beneficiary_name: str | None = None
     beneficiary_iban: str | None = None
     beneficiary_idno: str | None = None
+    counterparty_id: uuid.UUID | None = Field(default=None, description="beneficiarul (de ex. Ministerul Finanțelor)")
+    counterparty_bank_account_id: uuid.UUID | None = None
     is_urgent: bool = False
 
 
@@ -716,6 +718,8 @@ class GroupedPaymentOut(BaseModel):
     amount: Decimal | None
     purpose: str | None
     is_posted: bool | None
+    beneficiary_name: str | None = None
+    beneficiary_iban: str | None = None
     lines: list[GroupedLineOut]
 
 
@@ -733,6 +737,8 @@ def _grouped_out(db: Session, doc, order) -> GroupedPaymentOut:
         amount=doc.total_amount,
         purpose=order.purpose,
         is_posted=doc.is_posted,
+        beneficiary_name=order.beneficiary_name,
+        beneficiary_iban=order.beneficiary_iban,
         lines=[
             GroupedLineOut(
                 person_id=ln.person_id, person_name=names.get(ln.person_id), grant_id=ln.grant_id, amount=ln.amount

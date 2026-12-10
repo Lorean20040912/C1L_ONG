@@ -14,9 +14,13 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
 from app.bank.models import BankAccount
+from app.catalogs.models import Counterparty
+from app.core import iban as ib
 from app.core.enums import DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.grants.models import Grant
+from app.l2.banks import BeneficiaryError
+from app.l2.banks import choose as choose_account
 from app.payroll.calc import PayrollPlan
 from app.payroll.models import Contract, PayrollEntry, PayrollPeriod, Person
 from app.posting.engine import PostingError
@@ -178,6 +182,8 @@ class GroupedPaymentInput:
     beneficiary_name: str | None = None
     beneficiary_iban: str | None = None
     beneficiary_idno: str | None = None
+    counterparty_id: uuid.UUID | None = None
+    counterparty_bank_account_id: uuid.UUID | None = None
     is_urgent: bool = False
 
 
@@ -197,6 +203,19 @@ def create_grouped_payment(
         grant = db.scalar(select(Grant).where(Grant.id == data.grant_id, Grant.organization_id == organization_id))
         if grant is None:
             raise PostingError("Grantul nu aparține organizației")
+
+    counterparty, account, iban = None, None, ib.normalize(data.beneficiary_iban) or None
+    if data.counterparty_id:
+        counterparty = db.get(Counterparty, data.counterparty_id)
+        if counterparty is None or counterparty.organization_id != organization_id:
+            raise PostingError("Beneficiarul nu aparține organizației")
+        try:
+            account, iban = choose_account(db, counterparty, data.counterparty_bank_account_id, data.beneficiary_iban,
+                                           data.tax_kind, "MDL")  # fmt: skip
+        except BeneficiaryError as e:
+            raise PostingError(str(e)) from None
+    elif iban and (err := ib.error(iban)):
+        raise PostingError(f"IBAN-ul beneficiarului: {err}")
 
     # blocarea perioadei: două cereri simultane nu pot include aceleași sume în două ordine
     get_period(db, organization_id, data.year, data.month, lock=True)
@@ -223,7 +242,7 @@ def create_grouped_payment(
     names: dict[uuid.UUID, str] = {}
     for row in rows:
         for part in (row.entry.calc_details or {}).get("funding", []):
-            grant_id = uuid.UUID(part["grant_id"])
+            grant_id = uuid.UUID(part["grant_id"]) if part.get("grant_id") else None  # None = activitatea proprie
             amount = Decimal(part[component])
             if amount <= 0 or (grant and grant_id != grant.id) or (row.entry.id, grant_id) in paid:
                 continue
@@ -249,6 +268,7 @@ def create_grouped_payment(
         total_amount=total,
         currency="MDL",
         uploaded_by=user_id,
+        counterparty_id=counterparty.id if counterparty else None,
     )
     db.add(doc)
     db.flush()
@@ -257,9 +277,10 @@ def create_grouped_payment(
         direction=PaymentDirection.outgoing,
         purpose=purpose,
         bank_account_id=bank.id,
-        beneficiary_name=data.beneficiary_name,
-        beneficiary_iban=data.beneficiary_iban,
-        beneficiary_idno=data.beneficiary_idno,
+        beneficiary_name=data.beneficiary_name or (counterparty.name if counterparty else None),
+        beneficiary_iban=iban,
+        beneficiary_idno=data.beneficiary_idno or (counterparty.idno if counterparty else None),
+        counterparty_bank_account_id=account.id if account else None,
         is_urgent=data.is_urgent,
         kind="grouped_tax",
         tax_kind=data.tax_kind,

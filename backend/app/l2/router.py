@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.catalogs.models import Account, Counterparty
+from app.core import iban as ib
 from app.core.db import get_db
 from app.core.enums import DocumentType
 from app.documents.models import Document, Invoice, InvoiceLine
@@ -129,12 +130,23 @@ class QuickIn(BaseModel):
 
 
 class BankIn(BaseModel):
-    iban: str = Field(min_length=15, max_length=34)
+    iban: str = Field(min_length=15, max_length=40)
     bank_name: str | None = None
     bank_code: str | None = None
     currency: str = Field(default="MDL", min_length=3, max_length=3)
     is_main: bool = False
     is_active: bool = True
+    purpose: str | None = Field(default=None, max_length=200, description="de ex. „Impozit pe venit — IFS Centru”")
+    tax_kind: str | None = Field(default=None, pattern=r"^(income_tax|cnas|cnam|net_salary)$")
+
+    def clean(self) -> dict:
+        """IBAN verificat; banca se completează din IBAN dacă nu e scrisă."""
+        if err := ib.error(self.iban):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, err)
+        info = ib.info(self.iban)
+        return {**self.model_dump(), "iban": info.iban, "currency": self.currency.upper(),
+                "bank_name": self.bank_name or info.bank_name, "bank_code": self.bank_code or info.bic,
+                "purpose": (self.purpose or "").strip() or None}  # fmt: skip
 
 
 class BankOut(BankIn):
@@ -237,15 +249,18 @@ def quick_create(body: QuickIn, ctx: OrgContext = Depends(get_org_context), db: 
 def add_bank(cp_id: uuid.UUID, body: BankIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     ctx.require(POSTING_ROLES)
     cp = _cp(db, ctx, cp_id)
-    iban = body.iban.replace(" ", "").upper()
+    data = body.clean()
+    iban = data["iban"]
     if db.scalar(select(CounterpartyBankAccount.id).where(CounterpartyBankAccount.counterparty_id == cp.id,
                                                           CounterpartyBankAccount.iban == iban)):  # fmt: skip
         raise HTTPException(status.HTTP_409_CONFLICT, "IBAN-ul există deja la această contrapartidă")
+    others = list(db.scalars(select(CounterpartyBankAccount).where(CounterpartyBankAccount.counterparty_id == cp.id)))
     if body.is_main:
-        for b in db.scalars(select(CounterpartyBankAccount).where(CounterpartyBankAccount.counterparty_id == cp.id)):
+        for b in others:
             b.is_main = False
+    data["is_main"] = body.is_main or not others  # primul cont devine principal
     row = CounterpartyBankAccount(organization_id=ctx.organization_id, counterparty_id=cp.id,
-                                  **{**body.model_dump(), "iban": iban})  # fmt: skip
+                                  **data)  # fmt: skip
     db.add(row)
     db.flush()
     _audit(db, ctx, "create", "counterparty_bank_accounts", row.id, iban=iban)
@@ -268,11 +283,16 @@ def edit_bank(cp_id: uuid.UUID, bank_id: uuid.UUID, body: BankIn, ctx: OrgContex
               db: Session = Depends(get_db)):  # fmt: skip
     ctx.require(POSTING_ROLES)
     b = _bank(db, ctx, cp_id, bank_id)
+    data = body.clean()
+    if db.scalar(select(CounterpartyBankAccount.id).where(CounterpartyBankAccount.counterparty_id == cp_id,
+                                                          CounterpartyBankAccount.iban == data["iban"],
+                                                          CounterpartyBankAccount.id != b.id)):  # fmt: skip
+        raise HTTPException(status.HTTP_409_CONFLICT, "IBAN-ul există deja la această contrapartidă")
     if body.is_main:
         for o in db.scalars(select(CounterpartyBankAccount).where(CounterpartyBankAccount.counterparty_id == cp_id)):
             o.is_main = False
-    for k, v in body.model_dump().items():
-        setattr(b, k, v.replace(" ", "").upper() if k == "iban" else v)
+    for k, v in data.items():
+        setattr(b, k, v)
     _audit(db, ctx, "update", "counterparty_bank_accounts", b.id)
     db.commit()
     return b

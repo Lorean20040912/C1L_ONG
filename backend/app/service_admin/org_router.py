@@ -14,6 +14,7 @@ from app.auth.deps import ADMIN_ROLES, USER_ADMIN_ROLES, OrgContext, get_org_con
 from app.auth.models import OrganizationMember
 from app.catalogs.models import Account, Counterparty
 from app.core.db import get_db
+from app.core.iban import MD_BANKS
 from app.core.enums import EntityType
 from app.documents.models import Document
 from app.grants.models import Grant
@@ -564,7 +565,7 @@ CATALOGS = {  # directoare cu tabel propriu: (model, etichetă)
 SIMPLE_DIRECTORIES = {
     "units": ("Unități de măsură", [("buc", "bucată"), ("kg", "kilogram"), ("l", "litru"), ("m", "metru"), ("m2", "metru pătrat"), ("m3", "metru cub"), ("ora", "oră"), ("set", "set")]),
     "positions": ("Funcții", [("director", "Director"), ("contabil-sef", "Contabil-șef"), ("contabil", "Contabil")]),
-    "banks": ("Bănci", [("AGRNMD2X", "BC „Agroindbank” SA"), ("MOLDMD2X", "BC „Moldova-Agroindbank” SA"), ("MAIBMD2X", "BC „MAIB” SA"), ("VICBMD2X", "BC „Victoriabank” SA")]),
+    "banks": ("Bănci", [(bic, name) for name, bic in MD_BANKS.values()]),
     "contract_kinds": ("Tipuri de contracte", [("furnizare", "Furnizare"), ("prestari", "Prestări servicii"), ("grant", "Acord de grant")]),
 }
 

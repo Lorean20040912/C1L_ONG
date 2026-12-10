@@ -24,6 +24,8 @@ class CounterpartyBankAccount(Base):
     currency: Mapped[str] = mapped_column(String(3), server_default=text("'MDL'"))
     is_main: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    purpose: Mapped[str | None] = mapped_column(String)  # destinația: „Impozit pe venit — Trezoreria Centru”
+    tax_kind: Mapped[str | None] = mapped_column(String)  # income_tax / cnas / cnam / net_salary — alegere automată
 
 
 class CounterpartyAgreement(Base):

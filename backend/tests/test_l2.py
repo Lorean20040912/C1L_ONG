@@ -82,11 +82,11 @@ def test_creare_rapida_si_fisa(api, firm):
 def test_conturi_bancare_un_singur_principal(api, firm):
     cid = firm["sup"].id
     url = f"{api.base}/counterparties/{cid}/bank-accounts"
-    a = api.c.post(url, json={"iban": "md24 ag00 0000 0225 1000 0001", "bank_name": "BC Agro", "is_main": True}, headers=api.h)
-    assert a.status_code == 201 and a.json()["iban"] == "MD24AG000000022510000001"
-    b = api.c.post(url, json={"iban": "MD00MA000000000000000002", "currency": "EUR", "is_main": True}, headers=api.h)
+    a = api.c.post(url, json={"iban": "md61 ag00 0000 0225 1000 0001", "bank_name": "BC Agro", "is_main": True}, headers=api.h)
+    assert a.status_code == 201 and a.json()["iban"] == "MD61AG000000022510000001"
+    b = api.c.post(url, json={"iban": "MD18VI000000000000000002", "currency": "EUR", "is_main": True}, headers=api.h)
     assert b.status_code == 201
-    assert api.c.post(url, json={"iban": "MD00MA000000000000000002"}, headers=api.h).status_code == 409
+    assert api.c.post(url, json={"iban": "MD18VI000000000000000002"}, headers=api.h).status_code == 409
     card = api.c.get(f"{api.base}/counterparties/{cid}", headers=api.h).json()
     assert [x["is_main"] for x in card["bank_accounts"]] == [True, False] and card["bank_accounts"][0]["currency"] == "EUR"
     assert api.c.delete(f"{url}/{b.json()['id']}", headers=api.h).status_code == 204

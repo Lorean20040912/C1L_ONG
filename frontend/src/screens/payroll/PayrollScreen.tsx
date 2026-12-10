@@ -10,6 +10,7 @@ import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
 import type { OrganizationBrief } from "../../api/types";
 import { DocActions } from "../../components/DocActions";
+import { type CpBankAccount, cpAccountLabel, prettyIban } from "../../lib/iban";
 import { printBorderou, printPayslips, printStatement, type Borderou, type Payslips, type Statement } from "./payrollPrints";
 
 /** „Calcul salariu”: pasul din închiderea lunii, statul de plată și plata cumulată a impozitelor (docs/09 §3). */
@@ -23,6 +24,10 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
   const [preview, setPreview] = useState<StepPreview | null>(null);
   const [grouped, setGrouped] = useState<GroupedPayment[]>([]);
   const [gp, setGp] = useState({ tax_kind: "income_tax", grant_id: "", bank_account_id: "", doc_number: "", doc_date: today(), purpose_limit: "210" });
+  // beneficiarul impozitelor: Ministerul Finanțelor — Trezoreria; IBAN-ul diferă pe impozit și trezorerie
+  const [gpCp, setGpCp] = useState("");
+  const [gpAccounts, setGpAccounts] = useState<CpBankAccount[]>([]);
+  const [gpAccountId, setGpAccountId] = useState("");
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
 
@@ -57,12 +62,36 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
       return what === "run" ? "Salariul a fost calculat și înregistrat." : "Calculul a fost anulat.";
     });
 
+  useEffect(() => {
+    if (gpCp || !catalogs.counterparties.length) return;
+    const mf = catalogs.counterparties.find((c) => /ministerul finan|trezor/i.test(c.name));
+    if (mf) setGpCp(mf.id);
+  }, [catalogs.counterparties, gpCp]);
+  useEffect(() => {
+    if (!gpCp) return setGpAccounts([]);
+    api<{ bank_accounts: CpBankAccount[] }>(`/organizations/${orgId}/l2/counterparties/${gpCp}`)
+      .then((c) => setGpAccounts(c.bank_accounts.filter((b) => b.is_active !== false && b.currency === "MDL")))
+      .catch(() => setGpAccounts([]));
+  }, [orgId, gpCp]);
+  // IBAN-ul potrivit obligației (impozit pe venit, CNAS, CNAM), altfel cel principal
+  useEffect(() => {
+    const pick = gpAccounts.find((b) => b.tax_kind === gp.tax_kind) ?? gpAccounts.find((b) => b.is_main && !b.tax_kind) ?? (gpAccounts.length === 1 ? gpAccounts[0] : undefined);
+    setGpAccountId(pick?.id ?? "");
+  }, [gpAccounts, gp.tax_kind]);
+
   const createGrouped = () =>
     run(async () => {
       if (!gp.bank_account_id) throw new Error("Alegeți contul bancar");
+      if (gpCp && !gpAccountId) throw new Error("Alegeți IBAN-ul beneficiarului (sau adăugați-l în fișa contrapartidei)");
       await api(`${base}/payroll/${year}/${month}/grouped-payments`, {
         method: "POST",
-        body: { ...gp, grant_id: gp.grant_id || null, purpose_limit: Number(gp.purpose_limit) },
+        body: {
+          ...gp,
+          grant_id: gp.grant_id || null,
+          purpose_limit: Number(gp.purpose_limit),
+          counterparty_id: gpCp || null,
+          counterparty_bank_account_id: gpAccountId || null,
+        },
       });
       setGp({ ...gp, doc_number: "" });
       load();
@@ -293,6 +322,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                 <th>Tipul</th>
                 <th className="num">Suma</th>
                 <th>Destinația</th>
+                <th>IBAN beneficiar</th>
                 <th>Stare</th>
                 <th />
               </tr>
@@ -305,6 +335,9 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                   <td>{TAX_KIND_LABELS[g.tax_kind ?? ""] ?? g.tax_kind}</td>
                   <td className="num">{money(g.amount)}</td>
                   <td className="muted">{g.purpose}</td>
+                  <td style={{ fontFamily: "monospace", whiteSpace: "nowrap" }} title={g.beneficiary_name ?? ""}>
+                    {g.beneficiary_iban ? prettyIban(g.beneficiary_iban) : <span className="bad">lipsește</span>}
+                  </td>
                   <td>{g.is_posted ? "înregistrat" : "ciornă"}</td>
                   <td>
                     <button className="b" onClick={() => dtkt(g.document_id, `plata ${g.doc_number ?? ""}`)}>
@@ -327,7 +360,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
               ))}
               {grouped.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="muted">
+                  <td colSpan={8} className="muted">
                     Nu sunt plăți cumulate pe această lună.
                   </td>
                 </tr>
@@ -365,6 +398,24 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                       </option>
                     ))}
                 </select>
+                <label htmlFor="gp-cp">Beneficiarul</label>
+                <select id="gp-cp" value={gpCp} onChange={(e) => setGpCp(e.target.value)}>
+                  <option value="">— alegeți —</option>
+                  {catalogs.counterparties.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="gp-iban">IBAN-ul beneficiarului</label>
+                <select id="gp-iban" value={gpAccountId} onChange={(e) => setGpAccountId(e.target.value)} disabled={!gpCp}>
+                  <option value="">{gpCp && gpAccounts.length === 0 ? "— beneficiarul nu are IBAN-uri —" : "— alegeți —"}</option>
+                  {gpAccounts.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {cpAccountLabel(b)}
+                    </option>
+                  ))}
+                </select>
                 <label htmlFor="gp-no">Nr. ordinului</label>
                 <input id="gp-no" value={gp.doc_number} onChange={(e) => setGp({ ...gp, doc_number: e.target.value })} />
                 <label htmlFor="gp-date">Data</label>
@@ -376,7 +427,8 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                 </select>
               </div>
               <div className="hint">
-                Un singur ordin (un comision) cu rândurile pe persoane; dacă lista nu încape, destinația păstrează doar numele de familie, iar dacă nici
+                IBAN-ul se alege singur după obligație, dacă în fișa beneficiarului (Contrapartide — fișa completă) contul are „Pentru plata” completat
+                (impozit pe venit, CNAS, CNAM). Un singur ordin (un comision) cu rândurile pe persoane; dacă lista nu încape, destinația păstrează doar numele de familie, iar dacă nici
                 așa nu încape — împărțiți plata pe proiecte.
               </div>
               <div className="bar">

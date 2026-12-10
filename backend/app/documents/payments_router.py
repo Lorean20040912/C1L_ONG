@@ -19,6 +19,7 @@ from app.treasury.settlements import sync_order_settlement
 from app.documents.models import Document, Invoice, PaymentOrder, PaymentOrderLine
 from app.documents.posting import post_payment, preview_payment
 from app.grants.models import Grant
+from app.l2.banks import BeneficiaryError, choose
 from app.posting.engine import PostingError, unpost_document
 from app.posting.router import EntryLineOut, PreviewLine, http_error, preview_out
 from app.storage.service import reconcile_document
@@ -41,6 +42,8 @@ class PaymentIn(BaseModel):
     purpose: str | None = Field(default=None, max_length=210)
     bank_account_id: uuid.UUID
     counterparty_id: uuid.UUID | None = None
+    counterparty_bank_account_id: uuid.UUID | None = Field(default=None, description="contul beneficiarului")
+    beneficiary_iban: str | None = Field(default=None, max_length=40, description="IBAN nou — se salvează la beneficiar")
     invoice_document_id: uuid.UUID | None = Field(default=None, description="factura achitată (id-ul documentului)")
     is_urgent: bool = False
     lines: list[PaymentLineIn] = []
@@ -60,6 +63,8 @@ class PaymentOut(BaseModel):
     counterparty_id: uuid.UUID | None
     beneficiary_name: str | None
     beneficiary_idno: str | None
+    beneficiary_iban: str | None = None
+    counterparty_bank_account_id: uuid.UUID | None = None
     invoice_document_id: uuid.UUID | None
     bank_status: str | None
     kind: str | None = None
@@ -86,6 +91,8 @@ def _out(db: Session, doc: Document, order: PaymentOrder) -> PaymentOut:
         counterparty_id=doc.counterparty_id,
         beneficiary_name=order.beneficiary_name,
         beneficiary_idno=order.beneficiary_idno,
+        beneficiary_iban=order.beneficiary_iban,
+        counterparty_bank_account_id=order.counterparty_bank_account_id,
         invoice_document_id=invoice_doc,
         bank_status=order.bank_status,
         kind=order.kind,
@@ -151,7 +158,17 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, order: PaymentOrder, bod
     # instantaneu: ce s-a trimis la bancă rămâne așa chiar dacă se schimbă contrapartida
     order.beneficiary_name = counterparty.name if counterparty else None
     order.beneficiary_idno = counterparty.idno if counterparty else None
-    order.beneficiary_iban = counterparty.iban_enc if counterparty else None
+    account, iban = None, None
+    if counterparty:
+        try:
+            account, iban = choose(db, counterparty, body.counterparty_bank_account_id, body.beneficiary_iban,
+                                   order.tax_kind, currency)  # fmt: skip
+        except BeneficiaryError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    elif body.counterparty_bank_account_id or body.beneficiary_iban:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți mai întâi beneficiarul")
+    order.counterparty_bank_account_id = account.id if account else None
+    order.beneficiary_iban = iban
     order.lines = [PaymentOrderLine(grant_id=ln.grant_id, amount=ln.amount) for ln in body.lines]
 
 

@@ -156,6 +156,8 @@ export interface PaymentOrder {
   counterparty_id: string | null;
   beneficiary_name: string | null;
   beneficiary_idno: string | null;
+  beneficiary_iban?: string | null;
+  counterparty_bank_account_id?: string | null;
   invoice_document_id: string | null;
   bank_status: string | null;
   is_posted: boolean | null;

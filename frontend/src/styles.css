@@ -962,3 +962,6 @@ table.timesheet td.err { background: #fdd; color: #a00; }
 .doc-actions .b {
   padding: 3px 8px;
 }
+.iban-field { display: flex; flex-direction: column; gap: 2px; }
+.iban-field .iban-status { font-size: 12px; }
+.iban-field .iban-status.ok { color: var(--green); }

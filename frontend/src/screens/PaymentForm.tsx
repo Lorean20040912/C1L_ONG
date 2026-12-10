@@ -5,7 +5,9 @@ import { useCatalogs } from "../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../lib/events";
 import { day, money, parseAmount, today } from "../lib/format";
 import { useDocumentActivityKind } from "../api/activityKinds";
+import { IbanField } from "../components/IbanField";
 import { OriginalButton } from "../components/OriginalButton";
+import { type CpBankAccount, cpAccountLabel, ibanInfo, prettyIban } from "../lib/iban";
 import { POSTING_ROLES, can, useShell } from "../shell/tabs";
 import { ActivityKindSelect } from "./ActivityKindSelect";
 import { CounterpartyField } from "./CounterpartyField";
@@ -23,6 +25,12 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
   const [rate, setRate] = useState("");
   const [counterpartyId, setCounterpartyId] = useState("");
   const [extraCounterparties, setExtraCounterparties] = useState<Counterparty[]>([]);
+  const [cpAccounts, setCpAccounts] = useState<CpBankAccount[]>([]);
+  const [cpLoadedFor, setCpLoadedFor] = useState("");
+  const [cpAccountId, setCpAccountId] = useState(""); // "new" — IBAN nou scris aici
+  const [newIban, setNewIban] = useState("");
+  const [savedIban, setSavedIban] = useState<string | null>(null);
+  const [accountsTick, setAccountsTick] = useState(0);
   const [invoiceDocId, setInvoiceDocId] = useState(invoiceId ?? "");
   const [purpose, setPurpose] = useState("");
   const [grantId, setGrantId] = useState("");
@@ -45,6 +53,10 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     setAmount(money(p.amount));
     setRate(p.exchange_rate ? String(Number(p.exchange_rate)) : "");
     setCounterpartyId(p.counterparty_id ?? "");
+    setCpAccountId(p.counterparty_bank_account_id ?? "");
+    setSavedIban(p.beneficiary_iban ?? null);
+    setNewIban(p.counterparty_bank_account_id ? "" : (p.beneficiary_iban ?? ""));
+    setAccountsTick((t) => t + 1);
     setInvoiceDocId(p.invoice_document_id ?? "");
     setPurpose(p.purpose ?? "");
     setGrantId(p.lines[0]?.grant_id ?? "");
@@ -85,6 +97,36 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     }
   }, [catalogs.bankAccounts, bankAccountId, initialId]);
 
+  // conturile beneficiarului: Ministerul Finanțelor are câte un IBAN pe fiecare impozit și trezorerie
+  useEffect(() => {
+    if (!counterpartyId) return setCpAccounts([]);
+    let alive = true;
+    const done = (list: CpBankAccount[]) => {
+      if (!alive) return;
+      setCpAccounts(list);
+      setCpLoadedFor(counterpartyId);
+    };
+    api<{ bank_accounts: CpBankAccount[] }>(`/organizations/${orgId}/l2/counterparties/${counterpartyId}`)
+      .then((c) => done(c.bank_accounts.filter((b) => b.is_active !== false)))
+      .catch(() => done([]));
+    return () => {
+      alive = false;
+    };
+  }, [orgId, counterpartyId, accountsTick]);
+
+  const currency = catalogs.bankAccounts.find((b) => b.id === bankAccountId)?.currency ?? "MDL";
+  // contul ales rămâne; altfel — cel principal în valuta plății sau singurul; fără conturi — „IBAN nou”
+  useEffect(() => {
+    if (!counterpartyId || cpLoadedFor !== counterpartyId) return;
+    setCpAccountId((cur) => {
+      if (cur === "new" || cpAccounts.some((b) => b.id === cur)) return cur;
+      const same = cpAccounts.filter((b) => b.currency === currency);
+      const list = same.length ? same : cpAccounts;
+      const pick = list.find((b) => b.is_main) ?? (list.length === 1 ? list[0] : undefined);
+      return pick ? pick.id : cpAccounts.length === 0 ? "new" : "";
+    });
+  }, [cpAccounts, cpLoadedFor, currency, counterpartyId]);
+
   useEffect(() => {
     updateTab(currentTab, { dirty });
   }, [dirty, currentTab, updateTab]);
@@ -102,6 +144,8 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     if (!docNumber.trim()) throw new Error("Completați numărul ordinului");
     if (!bankAccountId) throw new Error("Alegeți contul bancar");
     if (!value || Number(value) <= 0) throw new Error("Suma trebuie să fie pozitivă");
+    const typed = cpAccountId === "new" && newIban.trim() ? ibanInfo(newIban) : null;
+    if (typed?.error) throw new Error(`IBAN-ul beneficiarului: ${typed.error}`);
     return {
       direction,
       doc_number: docNumber.trim(),
@@ -112,6 +156,8 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
       purpose: purpose.trim() || null,
       bank_account_id: bankAccountId,
       counterparty_id: counterpartyId || null,
+      counterparty_bank_account_id: counterpartyId && cpAccountId && cpAccountId !== "new" ? cpAccountId : null,
+      beneficiary_iban: counterpartyId && typed ? typed.iban : null,
       invoice_document_id: direction === "outgoing" && invoiceDocId ? invoiceDocId : null,
       lines: direction === "incoming" && grantId ? [{ grant_id: grantId, amount: value }] : [],
       version,
@@ -283,13 +329,38 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
           value={counterpartyId}
           options={[...catalogs.counterparties, ...extraCounterparties]}
           disabled={ro}
-          onChange={(id) => (touch(), setCounterpartyId(id))}
+          onChange={(id) => (touch(), setCounterpartyId(id), setCpAccountId(""))}
           onCreated={(cp) => {
             setExtraCounterparties((x) => [...x, cp]);
             touch();
             setCounterpartyId(cp.id);
+            setCpAccountId("");
           }}
         />
+        {counterpartyId && (
+          <>
+            <label htmlFor={`${tabId}-cpacc`}>{direction === "outgoing" ? "Contul beneficiarului" : "Contul plătitorului"}</label>
+            <span className="iban-field">
+              <select id={`${tabId}-cpacc`} value={cpAccountId} disabled={ro} onChange={(e) => (touch(), setCpAccountId(e.target.value))}>
+                {cpAccounts.length > 1 && !cpAccountId && <option value="">— alegeți IBAN-ul —</option>}
+                {cpAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {cpAccountLabel(b)}
+                  </option>
+                ))}
+                <option value="new">+ IBAN nou…</option>
+              </select>
+              {cpAccountId === "new" && !ro && (
+                <IbanField id={`${tabId}-newiban`} value={newIban} onChange={(v) => (touch(), setNewIban(v))} />
+              )}
+              {cpAccountId === "new" && <small className="muted">Se salvează la beneficiar și data viitoare apare în listă.</small>}
+              {ro && savedIban && !cpAccounts.some((b) => b.id === cpAccountId) && <small>IBAN: {prettyIban(savedIban)}</small>}
+              {direction === "outgoing" && cpAccountId === "new" && !newIban.trim() && (
+                <small className="bad">Fără IBAN ordinul nu se poate trimite la bancă</small>
+              )}
+            </span>
+          </>
+        )}
         {direction === "outgoing" ? (
           <>
             <label htmlFor={`${tabId}-inv`}>Factura achitată</label>

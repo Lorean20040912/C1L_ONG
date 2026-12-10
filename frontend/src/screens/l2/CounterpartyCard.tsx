@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { refreshCatalogs, useCatalogs } from "../../catalog/useCatalogs";
 import { Checkbox } from "../../components/Checkbox";
+import { IbanField } from "../../components/IbanField";
+import { type CpBankAccount, TAX_KIND_LABELS, ibanInfo, prettyIban } from "../../lib/iban";
 import { day } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
@@ -21,7 +23,7 @@ interface Card {
   is_resident: boolean | null;
   group_name: string | null;
   notes: string | null;
-  bank_accounts: { id: string; iban: string; bank_name: string | null; currency: string; is_main: boolean }[];
+  bank_accounts: CpBankAccount[];
   agreements: { id: string; number: string; agreement_date: string | null; currency: string; conventional_units: boolean; kind: string; is_default: boolean }[];
 }
 const FIELDS: [keyof Card, string][] = [["name", "Denumirea"], ["idno", "IDNO"], ["vat_code", "Cod TVA"], ["address", "Adresa"], ["director", "Director"], ["accountant", "Contabil-șef"], ["phone", "Telefon"], ["email", "E-mail"], ["group_name", "Grupa"], ["notes", "Observații"]];
@@ -38,6 +40,9 @@ export function CounterpartyCard() {
   const [quick, setQuick] = useState("");
   const [iban, setIban] = useState("");
   const [bankName, setBankName] = useState("");
+  const [bankPurpose, setBankPurpose] = useState("");
+  const [bankTax, setBankTax] = useState("");
+  const [bankCur, setBankCur] = useState("MDL");
   const [agNo, setAgNo] = useState("");
   const [agCur, setAgCur] = useState("MDL");
   const [agUc, setAgUc] = useState(false);
@@ -70,9 +75,26 @@ export function CounterpartyCard() {
     });
   const addBank = () =>
     run(async () => {
-      await api(`${base}/counterparties/${id}/bank-accounts`, { method: "POST", body: { iban, bank_name: bankName || null, is_main: !(card?.bank_accounts.length) } });
+      const ib = ibanInfo(iban);
+      if (ib.error) throw new Error(ib.error);
+      await api(`${base}/counterparties/${id}/bank-accounts`, {
+        method: "POST",
+        body: { iban: ib.iban, bank_name: bankName || null, currency: bankCur, purpose: bankPurpose || null, tax_kind: bankTax || null },
+      });
       setIban("");
       setBankName("");
+      setBankPurpose("");
+      setBankTax("");
+      load();
+      return "Contul a fost adăugat.";
+    });
+  const bankAction = (b: CpBankAccount, action: "main" | "delete") =>
+    run(async () => {
+      const url = `${base}/counterparties/${id}/bank-accounts/${b.id}`;
+      if (action === "delete") {
+        if (!confirm(`Ștergeți contul ${prettyIban(b.iban)}?`)) return;
+        await api(url, { method: "DELETE" });
+      } else await api(url, { method: "PUT", body: { ...b, is_main: true } });
       load();
     });
   const addAgreement = () =>
@@ -124,17 +146,52 @@ export function CounterpartyCard() {
           <section>
             <h2>Conturi bancare</h2>
             <table className="grid">
-              <thead><tr><th>IBAN</th><th>Banca</th><th>Valuta</th><th>Principal</th></tr></thead>
-              <tbody>{card.bank_accounts.map((b) => <tr key={b.id}><td>{b.iban}</td><td>{b.bank_name}</td><td>{b.currency}</td><td>{b.is_main ? "da" : ""}</td></tr>)}</tbody>
+              <thead><tr><th>IBAN</th><th>Banca</th><th>Destinația</th><th>Pentru plata</th><th>Valuta</th><th>Principal</th>{editable && <th></th>}</tr></thead>
+              <tbody>
+                {card.bank_accounts.map((b) => (
+                  <tr key={b.id}>
+                    <td style={{ fontFamily: "monospace" }}>{prettyIban(b.iban)}</td>
+                    <td>{b.bank_name}</td>
+                    <td>{b.purpose}</td>
+                    <td>{b.tax_kind ? TAX_KIND_LABELS[b.tax_kind] : ""}</td>
+                    <td>{b.currency}</td>
+                    <td>{b.is_main ? "da" : ""}</td>
+                    {editable && (
+                      <td>
+                        {!b.is_main && <button className="b" onClick={() => bankAction(b, "main")} disabled={busy}>Principal</button>}{" "}
+                        <button className="b" onClick={() => bankAction(b, "delete")} disabled={busy}>Șterge</button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+                {card.bank_accounts.length === 0 && <tr><td colSpan={7} className="muted">Nu sunt conturi — adăugați IBAN-ul mai jos.</td></tr>}
+              </tbody>
             </table>
             {editable && (
-              <div className="form">
-                <label htmlFor="cc-iban">IBAN</label>
-                <input id="cc-iban" value={iban} onChange={(e) => setIban(e.target.value)} />
-                <label htmlFor="cc-bank">Banca</label>
-                <input id="cc-bank" value={bankName} onChange={(e) => setBankName(e.target.value)} />
-                <button className="b" onClick={addBank} disabled={busy || iban.trim().length < 15}>Adaugă cont</button>
-              </div>
+              <>
+                <div className="form">
+                  <label htmlFor="cc-iban">IBAN</label>
+                  <IbanField id="cc-iban" value={iban} onChange={setIban} />
+                  <label htmlFor="cc-bank">Banca</label>
+                  <input id="cc-bank" value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder={ibanInfo(iban).bankName ?? "se completează din IBAN"} />
+                  <label htmlFor="cc-purpose">Destinația</label>
+                  <input id="cc-purpose" value={bankPurpose} onChange={(e) => setBankPurpose(e.target.value)} placeholder="de ex. Impozit pe venit — Trezoreria Centru" />
+                  <label htmlFor="cc-tax">Pentru plata</label>
+                  <select id="cc-tax" value={bankTax} onChange={(e) => setBankTax(e.target.value)}>
+                    <option value="">— oricare —</option>
+                    {Object.entries(TAX_KIND_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                  <label htmlFor="cc-cur">Valuta</label>
+                  <select id="cc-cur" value={bankCur} onChange={(e) => setBankCur(e.target.value)}>
+                    {["MDL", "EUR", "USD", "RON"].map((c) => <option key={c}>{c}</option>)}
+                  </select>
+                  <button className="b" onClick={addBank} disabled={busy || !!ibanInfo(iban).error}>Adaugă cont</button>
+                </div>
+                <div className="hint">
+                  Un beneficiar poate avea mai multe IBAN-uri (Ministerul Finanțelor — câte unul pe impozit și trezorerie). „Pentru plata” alege
+                  singur IBAN-ul în plata cumulată a impozitelor; în ordinul de plată contul se alege din listă.
+                </div>
+              </>
             )}
           </section>
           <section>

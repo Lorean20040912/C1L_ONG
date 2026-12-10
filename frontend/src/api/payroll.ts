@@ -133,6 +133,8 @@ export interface GroupedPayment {
   amount: string | null;
   purpose: string | null;
   is_posted: boolean | null;
+  beneficiary_name?: string | null;
+  beneficiary_iban?: string | null;
   lines: { person_id: string | null; person_name: string | null; grant_id: string | null; amount: string }[];
 }
 

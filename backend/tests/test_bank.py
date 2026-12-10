@@ -264,10 +264,10 @@ def test_profiluri_banci_si_iban_criptat(client, db, ong):
     assert bad.status_code == 422
 
     created = client.post(f"{base}/bank-accounts", headers=h, json={
-        "iban": "md24 ag00 0225 1000 1310 4170", "currency": "EUR", "account_id": str(acc["243"].id)})  # fmt: skip
-    assert created.status_code == 201 and created.json()["iban"] == "MD24AG000225100013104170"
+        "iban": "md67 ag00 0225 1000 1310 4170", "currency": "EUR", "account_id": str(acc["243"].id)})  # fmt: skip
+    assert created.status_code == 201 and created.json()["iban"] == "MD67AG000225100013104170"
     stored = db.get(BankAccount, created.json()["id"])
-    assert is_encrypted(stored.iban_enc) and "MD24" not in stored.iban_enc
+    assert is_encrypted(stored.iban_enc) and "MD67" not in stored.iban_enc
 
 
 def test_curs_manual_si_ultimul_curs_anterior(client, db, ong):

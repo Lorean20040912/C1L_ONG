@@ -107,6 +107,9 @@ class PaymentOrder(Base):
     invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoices.id"))
     bank_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bank_accounts.id"))
     beneficiary_iban: Mapped[str | None] = mapped_column(String)
+    counterparty_bank_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("counterparty_bank_accounts.id", ondelete="SET NULL")
+    )
     beneficiary_name: Mapped[str | None] = mapped_column(String)
     beneficiary_idno: Mapped[str | None] = mapped_column(String)
     is_urgent: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
