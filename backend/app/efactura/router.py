@@ -1,0 +1,309 @@
+"""e-Factura: import XML → factură primită, export XML al facturii, statutul mesajelor."""
+
+import io
+import uuid
+import zipfile
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
+from app.core.db import get_db
+from app.efactura.models import EfacturaMessage
+from app.efactura.l2_export import export_l2_sale, is_l2_sale, l2_sale_problems
+from app.efactura.service import (
+    STATUSES,
+    TRANSITIONS,
+    EfacturaError,
+    export_invoice,
+    export_sales_invoice,
+    import_invoice,
+    sales_invoice_problems,
+)
+from app.workspaces.models import Organization
+
+router = APIRouter(prefix="/organizations/{organization_id}/efactura", tags=["e-Factura"])
+
+
+class MessageOut(BaseModel):
+    id: uuid.UUID
+    direction: str
+    efactura_id: str
+    status: str | None
+    document_id: uuid.UUID | None
+    synced_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class ImportIn(BaseModel):
+    xml: str = Field(min_length=1, max_length=5_000_000)
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+def _message(db: Session, ctx: OrgContext, message_id: uuid.UUID) -> EfacturaMessage:
+    msg = db.scalar(
+        select(EfacturaMessage).where(EfacturaMessage.id == message_id,
+                                      EfacturaMessage.organization_id == ctx.organization_id)  # fmt: skip
+    )
+    if msg is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Mesajul nu a fost găsit")
+    return msg
+
+
+def _fail(db: Session, exc: EfacturaError) -> HTTPException:
+    db.rollback()
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+
+
+@router.get("/messages", response_model=list[MessageOut])
+def list_messages(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[EfacturaMessage]:
+    return list(
+        db.scalars(
+            select(EfacturaMessage)
+            .where(EfacturaMessage.organization_id == ctx.organization_id)
+            .order_by(EfacturaMessage.synced_at.desc().nulls_last(), EfacturaMessage.efactura_id)
+            .limit(500)
+        )
+    )
+
+
+@router.post("/import", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
+def import_xml(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EfacturaMessage:
+    ctx.require(POSTING_ROLES)
+    try:
+        _, msg = import_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, text=body.xml)
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msg
+
+
+@router.post("/invoices/{document_id}/export", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
+def export_xml(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EfacturaMessage:
+    ctx.require(POSTING_ROLES)
+    org = db.get(Organization, ctx.organization_id)
+    assert org is not None
+    try:
+        msg = export_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id,
+                             supplier_name=org.name, supplier_idno=org.idno)  # fmt: skip
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msg
+
+
+@router.get("/messages/{message_id}/xml")
+def message_xml(message_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    msg = _message(db, ctx, message_id)
+    return Response(msg.payload_xml or "", media_type="application/xml")
+
+
+@router.put("/messages/{message_id}/status", response_model=MessageOut)
+def set_status(message_id: uuid.UUID, body: StatusIn, ctx: OrgContext = Depends(get_org_context),
+               db: Session = Depends(get_db)) -> EfacturaMessage:  # fmt: skip
+    """Statutul trimiterii (sent → signed → accepted / rejected), până la adaptorul SFS automat."""
+    ctx.require(POSTING_ROLES)
+    msg = _message(db, ctx, message_id)
+    if msg.direction != "sent":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Statutul se schimbă doar pentru mesajele trimise")
+    if body.status not in STATUSES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Statut necunoscut; valori: {', '.join(STATUSES)}")
+    current = msg.status or "draft"
+    if body.status not in TRANSITIONS.get(current, set()):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Din „{current}” nu se poate trece la „{body.status}”")
+    msg.status, msg.synced_at = body.status, datetime.now()
+    db.commit()
+    return msg
+
+
+# ───────── facturi emise (vânzări): XML către SFS ─────────
+
+
+class BatchIn(BaseModel):
+    document_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+def _export_sales(db: Session, ctx: OrgContext, document_id: uuid.UUID) -> list[EfacturaMessage]:
+    """Factura emisă (un mesaj) sau documentul L2 de vânzare (un mesaj pe client)."""
+    if is_l2_sale(db, ctx.organization_id, document_id):
+        return export_l2_sale(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id)
+    org = db.get(Organization, ctx.organization_id)
+    assert org is not None
+    return [export_sales_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, document_id=document_id,
+                                 supplier_name=org.name, supplier_idno=org.idno, supplier_vat=org.vat_code)]  # fmt: skip
+
+
+@router.get("/sales/{document_id}/check")
+def check_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    problems = (l2_sale_problems if is_l2_sale(db, ctx.organization_id, document_id) else sales_invoice_problems)(
+        db, ctx.organization_id, document_id)  # fmt: skip
+    return {"ok": not problems, "problems": problems}
+
+
+@router.post("/sales/{document_id}/export", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
+def export_sales(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EfacturaMessage:
+    """XML e-Factura pentru o factură emisă / notă de stornare (se poate regenera cât timp e „draft”).
+    La prestările multi-contrapartidă vezi `/sales/{id}/export-all` (un XML pe client); aici se întoarce primul."""
+    ctx.require(POSTING_ROLES)
+    try:
+        msgs = _export_sales(db, ctx, document_id)
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msgs[0]
+
+
+@router.post("/sales/{document_id}/export-all", response_model=list[MessageOut], status_code=status.HTTP_201_CREATED)
+def export_sales_all(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[EfacturaMessage]:
+    """Toate mesajele documentului (un XML pe client la prestări către mai multe contrapartide)."""
+    ctx.require(POSTING_ROLES)
+    try:
+        msgs = _export_sales(db, ctx, document_id)
+    except EfacturaError as exc:
+        raise _fail(db, exc) from None
+    db.commit()
+    return msgs
+
+
+@router.post("/sales/export-batch")
+def export_sales_batch(body: BatchIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """ZIP cu XML-urile facturilor emise alese; dacă una nu e gata, nu se exportă nimic (se întoarce lista de probleme)."""
+    ctx.require(POSTING_ROLES)
+    msgs: list[EfacturaMessage] = []
+    errors: dict[str, str] = {}
+    for did in body.document_ids:
+        try:
+            msgs.extend(_export_sales(db, ctx, did))
+        except EfacturaError as exc:
+            errors[str(did)] = str(exc)
+    if errors:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(f"{k}: {v}" for k, v in errors.items()))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for m in msgs:
+            z.writestr(f"{m.efactura_id}.xml", m.payload_xml or "")
+    db.commit()
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="e-factura.zip"'})  # fmt: skip
+
+
+@router.get("/outbox")
+def outbox(status_filter: str | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Registrul e-Facturilor emise (trimise) cu numărul, clientul și statutul."""
+    from app.catalogs.models import Counterparty
+    from app.documents.models import Document
+
+    q = (select(EfacturaMessage, Document, Counterparty)
+         .join(Document, Document.id == EfacturaMessage.document_id)
+         .outerjoin(Counterparty, Counterparty.id == func.coalesce(EfacturaMessage.counterparty_id, Document.counterparty_id))
+         .where(EfacturaMessage.organization_id == ctx.organization_id, EfacturaMessage.direction == "sent"))  # fmt: skip
+    if status_filter:
+        q = q.where(EfacturaMessage.status == status_filter)
+    rows = db.execute(q.order_by(Document.doc_date.desc()).limit(500)).all()
+    return [{"id": m.id, "efactura_id": m.efactura_id, "status": m.status, "document_id": m.document_id,
+             "doc_number": d.doc_number, "doc_date": d.doc_date, "total": d.total_amount,
+             "counterparty": c.name if c else None, "synced_at": m.synced_at} for m, d, c in rows]  # fmt: skip
+
+
+# ───────────── API SIA e-Factura (utilizatorul API, preluarea zilnică) ─────────────
+
+
+class ApiSettingsIn(BaseModel):
+    username: str = Field(min_length=1, max_length=200)
+    password: str | None = Field(default=None, max_length=500)  # gol = rămâne parola salvată
+    url: str = Field(default="https://api-test.fisc.md/Service.svc", pattern=r"^https://[^\s]+$")
+    auto_sync: bool = True
+
+
+class ApiSettingsOut(BaseModel):
+    configured: bool
+    username: str | None = None
+    url: str | None = None
+    auto_sync: bool | None = None
+    last_sync_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    synced_until: str | None = None
+
+
+class SyncIn(BaseModel):
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+def _api_out(s) -> ApiSettingsOut:
+    if s is None:
+        return ApiSettingsOut(configured=False)
+    return ApiSettingsOut(configured=True, username=s.username, url=s.url, auto_sync=s.auto_sync,
+                          last_sync_at=s.last_sync_at, last_status=s.last_status, last_error=s.last_error,
+                          synced_until=s.synced_until.isoformat() if s.synced_until else None)  # fmt: skip
+
+
+@router.get("/api-settings", response_model=ApiSettingsOut)
+def get_api_settings(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    from app.efactura.models import EfacturaApiSettings
+
+    return _api_out(db.get(EfacturaApiSettings, ctx.organization_id))
+
+
+@router.put("/api-settings", response_model=ApiSettingsOut)
+def put_api_settings(body: ApiSettingsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    from app.audit.service import write_audit
+    from app.auth.deps import ADMIN_ROLES
+    from app.core.crypto import encrypt
+    from app.efactura.models import EfacturaApiSettings
+
+    ctx.require(ADMIN_ROLES)
+    s = db.get(EfacturaApiSettings, ctx.organization_id)
+    if s is None:
+        if not body.password:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Introduceți parola utilizatorului API")
+        s = EfacturaApiSettings(organization_id=ctx.organization_id, username=body.username,
+                                password_enc=encrypt(body.password), url=body.url, auto_sync=body.auto_sync)  # fmt: skip
+        db.add(s)
+    else:
+        s.username, s.url, s.auto_sync = body.username, body.url, body.auto_sync
+        if body.password:
+            s.password_enc = encrypt(body.password)
+    db.flush()
+    write_audit(db, action="update", entity="efactura_api_settings", entity_id=ctx.organization_id,
+                organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"username": body.username, "url": body.url, "auto_sync": body.auto_sync})  # fmt: skip
+    db.commit()
+    return _api_out(s)
+
+
+@router.post("/api-sync")
+def api_sync(body: SyncIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Preia acum facturile primite (implicit de la ultima preluare); conturile — după regula furnizorului."""
+    from datetime import date as _date
+
+    from app.efactura.api import EfacturaApiError
+    from app.efactura.models import EfacturaApiSettings
+    from app.efactura.sync import client_for, run_for, sync_received
+
+    ctx.require(POSTING_ROLES)
+    s = db.get(EfacturaApiSettings, ctx.organization_id)
+    if s is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Configurați întâi utilizatorul API e-Factura")
+    try:
+        if body.date_from:
+            res = sync_received(db, ctx.organization_id, client_for(s), _date.fromisoformat(body.date_from),
+                                _date.fromisoformat(body.date_to) if body.date_to else _date.today(), ctx.user.id)  # fmt: skip
+        else:
+            res = run_for(db, s)
+    except EfacturaApiError as exc:
+        db.commit()  # starea erorii rămâne vizibilă
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Datele trebuie să fie AAAA-LL-ZZ") from None
+    db.commit()
+    return {"found": res.found, "imported": res.imported, "skipped": res.skipped, "errors": res.errors}
