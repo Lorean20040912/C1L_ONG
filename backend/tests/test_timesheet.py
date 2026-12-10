@@ -96,6 +96,12 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     doc = Document(io.BytesIO(w.content))
     text = [p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells]
     assert any(x.startswith("BORDEROU DE CALCUL nr.") for x in text) and "TOTAL:" in text and "Cojocaru Ina" in " ".join(text)
+    for path, needle in (("payslips", "Net de plată"), ("statement", "Semnătura")):
+        w = client.get(f"{base(org)}/print/docx/{path}/2026/11", headers=h)
+        assert w.status_code == 200, w.text
+        doc = Document(io.BytesIO(w.content))
+        text = " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
+        assert needle in text and "Cojocaru Ina" in text and "8.571,43" in text
     # revocarea validării: calculul revine la toate zilele graficului
     client.post(f"{mc}/revert", headers=h)
     assert client.post(f"{base(org)}/timesheets/{ts['id']}/unvalidate", headers=h).json()["status"] == "draft"

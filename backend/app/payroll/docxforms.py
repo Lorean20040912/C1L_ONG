@@ -209,3 +209,100 @@ def borderou_docx(year: int, month: int, nr: int | None = None, ctx: OrgContext 
     _line(doc, ["Director executiv", ("", ""), "", "L.Ș."], [4, 6, 1, 2])
     return _send(doc, f"borderou-calcul-{month:02d}-{year}")
 
+
+
+# ───────────── fluturașii și statul de plată ─────────────
+
+
+def _kv_table(doc, rows: list[tuple[str, str, bool]], widths=(13.4, 4)):
+    t = doc.add_table(rows=len(rows), cols=2)
+    t.style = "Table Grid"
+    _widths(t, list(widths))
+    for i, (label, value, bold) in enumerate(rows):
+        _cell_text(t.rows[i].cells[0], label, 8, bold)
+        _cell_text(t.rows[i].cells[1], value, 8, bold, WD_ALIGN_PARAGRAPH.RIGHT)
+    return t
+
+
+@router.get("/payslips/{year}/{month}")
+def payslips_docx(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Fluturașii lunii (câte unul pe angajat, cu linie de tăiere între ei), ca formularul tipărit."""
+    from app.payroll.printforms import payslips
+
+    d = payslips(year, month, ctx=ctx, db=db)
+    doc = _new()
+    for i, p in enumerate(d["people"]):
+        if i:
+            _para(doc, "✂ " + "- " * 60, 6, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=6)
+        _line(doc, [f"*{d['employer']['name']}", f"FLUTURAȘ (calculul salariului) — {MONTHS[month - 1]} {year}"], [8.7, 8.7])
+        _line(doc, [f"Angajat: {p['person_name']}", ""], [12, 5.4])
+        t = doc.add_table(rows=1 + len(p["lines"]), cols=6)
+        t.style = "Table Grid"
+        _widths(t, [3, 5.2, 3.8, 1.2, 1.2, 3])
+        for j, v in enumerate(("Calculat", "Contract / funcția", "Perioada", "Zile", "Ore", "Suma")):
+            _cell_text(t.rows[0].cells[j], v, 8, True, WD_ALIGN_PARAGRAPH.CENTER)
+        for k, ln in enumerate(p["lines"], 1):
+            c = t.rows[k].cells
+            period = " – ".join(dd(x) for x in ln["period"].split(" – "))
+            hours = str(ln.get("worked_hours") or "").replace(".", ",")
+            vals = [f"Salariu ({ln['income_code']})", ln["contract"] + (f" — {ln['position']}" if ln.get("position") else ""), period,
+                    str(ln.get("worked_days") or ""), hours, lei(ln["gross"])]  # fmt: skip
+            for j, v in enumerate(vals):
+                _cell_text(c[j], v, 8, False, WD_ALIGN_PARAGRAPH.RIGHT if j == 5 else (WD_ALIGN_PARAGRAPH.CENTER if j in (3, 4) else WD_ALIGN_PARAGRAPH.LEFT))
+        rows = []
+        for ln in p["lines"]:
+            if Decimal(ln.get("sick_benefit") or 0):
+                rows.append(("Indemnizație de boală", lei(ln["sick_benefit"]), False))
+        withheld = Decimal(p["cnam"]) + Decimal(p["income_tax"])
+        rows += [
+            ("Total calculat", lei(p["gross"]), True),
+            ("Reținut:", "", True),
+            ("Prima de asigurare medicală (CNAM)", lei(p["cnam"]), False),
+            (f"Impozit pe venit (scutiri acordate: {lei(p['exemptions'])})", lei(p["income_tax"]), False),
+            ("Total reținut", lei(str(withheld)), True),
+            ("Net de plată", lei(p["net"]), True),
+            ("Plătit", lei(p["paid"]), False),
+            ("Datoria la sfârșitul lunii", lei(p["to_pay"]), True),
+        ]
+        _kv_table(doc, rows)
+        _para(doc, f"Contribuția CNAS a angajatorului (nu se reține din salariu): {lei(p['cnas_employer'])}", 7, space_after=8)
+    if not d["people"]:
+        _para(doc, "Nu sunt salarii calculate în luna aleasă.")
+    return _send(doc, f"fluturasi-{month:02d}-{year}")
+
+
+@router.get("/statement/{year}/{month}")
+def statement_docx(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Statul de plată (borderoul de calcul detaliat) al lunii, cu coloana pentru semnătură."""
+    from app.l5 import reports
+
+    s = reports.statement(db, ctx.organization_id, year, month)
+    org = db.get(Organization, ctx.organization_id)
+    doc = _new(landscape=True)
+    _para(doc, org.name, 10, True, space_after=0)
+    _para(doc, f"IDNO {org.idno or ''}", 9, space_after=8)
+    _para(doc, "STAT DE PLATĂ (BORDEROU DE CALCUL) A SALARIULUI", 12, True, WD_ALIGN_PARAGRAPH.CENTER, 0)
+    _para(doc, f"pentru luna {MONTHS[month - 1]} {year}", 9, False, WD_ALIGN_PARAGRAPH.CENTER, 8)
+    cols = [("gross", "Calculat (brut)"), ("cnam", "CNAM reținut"), ("income_tax", "Impozit pe venit"), ("net", "Net de plată"),
+            ("paid", "Plătit"), ("balance", "Datorie"), ("cnas_employer", "CNAS angajator")]  # fmt: skip
+    widths = [0.9, 4.5, 2.8] + [2.1] * len(cols) + [2.2]
+    t = doc.add_table(rows=2 + len(s["rows"]), cols=len(widths))
+    t.style = "Table Grid"
+    _widths(t, widths)
+    for j, v in enumerate(["Nr.", "Numele, prenumele", "Subdiviziunea", *[x[1] for x in cols], "Semnătura"]):
+        _cell_text(t.rows[0].cells[j], v, 8, True, WD_ALIGN_PARAGRAPH.CENTER)
+    R = WD_ALIGN_PARAGRAPH.RIGHT
+    for i, r in enumerate(s["rows"], 1):
+        c = t.rows[i].cells
+        _cell_text(c[0], str(i), 8, False, WD_ALIGN_PARAGRAPH.CENTER)
+        _cell_text(c[1], r["person_name"], 8)
+        _cell_text(c[2], r.get("department") or "", 8)
+        for j, (k, _) in enumerate(cols, 3):
+            _cell_text(c[j], lei(str(r[k])), 8, False, R)
+    c = t.rows[-1].cells
+    _cell_text(c[1], "Total", 8, True)
+    for j, (k, _) in enumerate(cols, 3):
+        _cell_text(c[j], lei(str(s["totals"][k])), 8, True, R)
+    _para(doc, space_after=14)
+    _line(doc, ["Conducătorul", ("", ""), "", "Contabil-șef", ("", ""), "", "Casier / a plătit", ("", "")], [2.6, 4.5, 0.8, 2.6, 4.5, 0.8, 3, 4.5])
+    return _send(doc, f"stat-de-plata-{month:02d}-{year}")

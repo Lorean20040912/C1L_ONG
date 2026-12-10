@@ -135,6 +135,9 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         <button className="b" disabled={!calculated || busy} onClick={printSlips}>
           Fluturași
         </button>
+        <button className="b" disabled={!calculated || busy} title="Fluturașii în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/payslips/${year}/${month}`, "fluturasi.docx"))}>
+          Word
+        </button>
         <button className="b" disabled={!calculated || busy} onClick={printBd} title="Borderoul de calcul: salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net">
           Borderou de calcul
         </button>
@@ -143,6 +146,9 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         </button>
         <button className="b" disabled={!calculated || busy} onClick={printStat}>
           Stat de plată
+        </button>
+        <button className="b" disabled={!calculated || busy} title="Statul de plată în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/statement/${year}/${month}`, "stat-de-plata.docx"))}>
+          Word
         </button>
         <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
           Fișa personală
