@@ -71,6 +71,10 @@ def to_xlsx(d: dict) -> bytes:
         c.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
     for col, v in (("D", Decimal("0.24")), ("F", Decimal("0.09")), ("G", Decimal("0.12"))):
         ws[f"{col}9"] = float(v); ws[f"{col}9"].number_format = "0%"; ws[f"{col}9"].border = box  # noqa: E702
+        ws[f"{col}9"].alignment = Alignment(horizontal="center")
+    for col in "ABCEH":  # antetul pe două rânduri, ca în formular
+        ws[f"{col}9"].border = box
+        ws.merge_cells(f"{col}8:{col}9")
     r0 = 10
     for i, x in enumerate(d["rows"]):
         r = r0 + i
@@ -78,20 +82,30 @@ def to_xlsx(d: dict) -> bytes:
         for j, v in enumerate(vals):
             c = ws.cell(row=r, column=j + 1, value=v)
             c.border = box
+            if j == 0:
+                c.alignment = Alignment(horizontal="center")
+            if j == 1:
+                c.font = Font(italic=True)
             if j >= 2:
                 c.number_format = "#,##0.00"
     rt = r0 + len(d["rows"])
     ws.cell(row=rt, column=2, value="TOTAL:").font = b
+    ws.cell(row=rt, column=1).border = ws.cell(row=rt, column=2).border = box
     for j, col in enumerate("CDEFGH"):
         c = ws.cell(row=rt, column=3 + j, value=f"=SUM({col}{r0}:{col}{rt - 1})" if d["rows"] else 0)
         c.font, c.border, c.number_format = b, box, "#,##0.00"
     ws.cell(row=rt + 2, column=2, value="Contabil-șef")
-    ws.cell(row=rt + 4, column=2, value="Director executiv"); ws.cell(row=rt + 4, column=4, value="L.Ș.")  # noqa: E702
+    ws.cell(row=rt + 4, column=2, value="Director executiv"); ws.cell(row=rt + 4, column=5, value="L.Ș.")  # noqa: E702
+    for r in (rt + 2, rt + 4):
+        ws.cell(row=r, column=3).border = ws.cell(row=r, column=4).border = Border(bottom=thin)
     for col, w in zip("ABCDEFGH", (5, 34, 15, 20, 15, 22, 16, 16)):
         ws.column_dimensions[col].width = w
     ws.row_dimensions[8].height = 62
     ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = "8:9"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

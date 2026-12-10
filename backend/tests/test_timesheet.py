@@ -102,6 +102,17 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
         doc = Document(io.BytesIO(w.content))
         text = " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
         assert needle in text and "Cojocaru Ina" in text and "8.571,43" in text
+    import openpyxl
+
+    w = client.get(f"{base(org)}/print/xlsx/statement/2026/11", headers=h)
+    assert w.status_code == 200 and w.headers["content-type"].endswith("spreadsheetml.sheet"), w.text
+    ws = openpyxl.load_workbook(io.BytesIO(w.content)).active
+    assert ws["A4"].value.startswith("STAT DE PLATĂ") and ws["B8"].value == "Cojocaru Ina" and ws["D8"].value == 8571.43
+    assert ws["B9"].value == "Total" and ws["D9"].value == "=SUM(D8:D8)"
+    w = client.get(f"{base(org)}/print/xlsx/borderou-calcul/2026/11?nr=7", headers=h)
+    ws = openpyxl.load_workbook(io.BytesIO(w.content)).active
+    assert ws["A5"].value.startswith("BORDEROU DE CALCUL nr.7") and ws["B10"].value == "Cojocaru Ina" and ws["B11"].value == "TOTAL:"
+
     def words(url):
         w = client.get(f"{base(org)}/print/docx/{url}", headers=h)
         assert w.status_code == 200, w.text
