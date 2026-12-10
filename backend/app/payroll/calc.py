@@ -254,8 +254,10 @@ def _gross_cim(db: Session, contract: Contract, year: int, month: int) -> Decima
             PayrollInput.contract_id == contract.id, PayrollInput.year == year, PayrollInput.month == month
         )
     )
-    month_days = working_days(start, end)
-    worked = working_days(period_start, period_end)
+    from app.payroll.schedule import schedule_days
+
+    month_days = schedule_days(db, _full_period(contract), start, end)
+    worked = schedule_days(db, contract, period_start, period_end)
     from app.l5.payhooks import month_adjust, monthly_base
 
     adjust = month_adjust(db, contract.id, year, month)
@@ -272,7 +274,8 @@ def _gross_cim(db: Session, contract: Contract, year: int, month: int) -> Decima
 
 
 def ytd_before(
-    db: Session, contract: Contract, year: int, month: int, tax_rate: TaxRate, details: dict | None = None
+    db: Session, contract: Contract, year: int, month: int, tax_rate: TaxRate, details: dict | None = None,
+    no_exemptions: bool = False,
 ) -> YtdState:
     """Starea cumulată pe lunile 1..month-1 la locurile de muncă de bază ale persoanei.
 
@@ -320,7 +323,7 @@ def ytd_before(
                     continue
                 gross += g
                 cnam += _percent(g, rate_in_force(db, "CNAM_EMPLOYEE", ContractType.cim, end))
-            if _active(c.start_date, c.end_date, start, end):
+            if not no_exemptions and _active(c.start_date, c.end_date, start, end):
                 amounts = _claim_amounts(db, c, start, end, None)
                 personal, spouse, dependents = (
                     max(personal, amounts["personal"]), spouse + amounts["spouse"], dependents + amounts["dependents"]
@@ -394,23 +397,33 @@ def internal_cumul_tax(
                 )
         return gross, cnam, personal, spouse, dependents
 
-    only_main = YtdState()
-    combined = YtdState()
-    prev_diff = Decimal(0)
-    diff = Decimal(0)
-    taxable_diff = Decimal(0)
-    prev_taxable_diff = Decimal(0)
+    # straturile impozitului cumulat: locul de bază, apoi cumulurile interne (cel care poartă scutirile — ultimul).
+    # Impozitul unui contract = impozitul cumulat cu stratul lui − impozitul cumulat fără el; totalul persoanei
+    # nu se schimbă, doar se împarte între contracte (și deci între proiectele care le finanțează).
+    carrier = next((c for c in internals if c.exemption_carrier), None)
+    layers: list[list[Contract]] = [mains] + [[c] for c in internals if c is not carrier] + ([[carrier]] if carrier else [])
+    k = next(i for i, layer in enumerate(layers) if any(c.id == contract.id for c in layer))
+    states = [YtdState() for _ in layers]
+    steps: list = [None] * len(layers)
+    prev_diff = diff = taxable_diff = prev_taxable_diff = Decimal(0)
     for m in range(1, month + 1):
         start, end = month_bounds(year, m)
         ceiling = _ceiling(db, end)
-        gm, cm, pm, sm, dm = figures(mains, m, start, end)
-        gi, ci, _p, _s, _d = figures(internals, m, start, end)
+        figs = [figures(layer, m, start, end) for layer in layers]
+        _g, _c, pm, sm, dm = figs[0]
+        g = c_ = Decimal(0)
+        for i, (gi, ci, *_x) in enumerate(figs):
+            g, c_ = g + gi, c_ + ci
+            with_ex = carrier is None or i == len(layers) - 1
+            steps[i] = ytd_step(
+                states[i], gross=g, cnam=c_, personal=pm if with_ex else Decimal(0), spouse=sm if with_ex else Decimal(0),
+                dependents=dm if with_ex else Decimal(0), tax_rate=tax_rate, ceiling=ceiling, allow_refund=True,
+            )  # fmt: skip
+            states[i] = steps[i].state
         prev_diff, prev_taxable_diff = diff, taxable_diff
-        step_main = ytd_step(only_main, gross=gm, cnam=cm, personal=pm, spouse=sm, dependents=dm, tax_rate=tax_rate, ceiling=ceiling, allow_refund=True)  # fmt: skip
-        step_all = ytd_step(combined, gross=gm + gi, cnam=cm + ci, personal=pm, spouse=sm, dependents=dm, tax_rate=tax_rate, ceiling=ceiling, allow_refund=True)  # fmt: skip
-        only_main, combined = step_main.state, step_all.state
-        diff = step_all.cumulated_tax - step_main.cumulated_tax
-        taxable_diff = step_all.taxable - step_main.taxable
+        diff = steps[k].cumulated_tax - steps[k - 1].cumulated_tax
+        taxable_diff = steps[k].taxable - steps[k - 1].taxable
+    step_all, step_main = steps[k], steps[k - 1]
     due = diff - prev_diff
     if due < 0 and not allow_refund:
         due = Decimal(0)
@@ -578,8 +591,11 @@ def calculate_contract(
     if adjust.extra_gross:
         details["absence_extra_gross"] = str(adjust.extra_gross)
     if ctype == ContractType.cim:
-        month_days = working_days(start, end)
-        worked = working_days(period_start, period_end)
+        from app.payroll.schedule import schedule_days
+
+        # zilele graficului de lucru (fără grafic: zilele lucrătoare luni–vineri, fără sărbători)
+        month_days = schedule_days(db, _full_period(contract), start, end)
+        worked = schedule_days(db, contract, period_start, period_end)
         if entry_input is None or entry_input.worked_days is None:
             worked = max(0, worked - adjust.working_days_off)  # concediu / boală / fără plată: zile scoase din pontaj
             if adjust.working_days_off:
@@ -605,8 +621,12 @@ def calculate_contract(
     personal = spouse = dependents = Decimal(0)
     income_rate = rate("INCOME_TAX")
     if exemption_allowed(contract):
+        carrier = exemption_carrier_of(db, contract.person_id, start, end)
         monthly = _claim_amounts(db, contract, start, end, details)
-        state = ytd_before(db, contract, year, month, income_rate)
+        if carrier is not None:  # scutirile se aplică la acordul de cumul intern ales
+            monthly = {k: Decimal(0) for k in monthly}
+            details["exemptions_moved_to"] = carrier.number or str(carrier.id)
+        state = ytd_before(db, contract, year, month, income_rate, no_exemptions=carrier is not None)
         step = ytd_step(
             state,
             gross=gross, cnam=cnam, personal=monthly["personal"], spouse=monthly["spouse"],
@@ -910,6 +930,31 @@ def ensure_budget_line(db: Session, organization_id: uuid.UUID, grant_id: uuid.U
     ) is None:
         raise PostingError("Linia de buget nu aparține grantului")
     return grant
+
+
+def exemption_carrier_of(db: Session, person_id: uuid.UUID, start: date, end: date) -> Contract | None:
+    """CIM-ul de cumul intern care poartă scutirile persoanei în perioadă (dacă s-a ales unul)."""
+    for c in db.scalars(
+        select(Contract).where(
+            Contract.person_id == person_id, Contract.type == ContractType.cim, Contract.cumul_kind == CUMUL_INTERN,
+            Contract.exemption_carrier.is_(True),
+        )
+    ):
+        if _active(c.start_date, c.end_date, start, end):
+            return c
+    return None
+
+
+class _FullPeriod:
+    """Contractul fără limitele de dată, pentru zilele graficului pe toată luna (numitorul proporției)."""
+
+    def __init__(self, contract: Contract):
+        self.schedule_id, self.work_rate = contract.schedule_id, contract.work_rate
+        self.start_date, self.end_date = date(1900, 1, 1), None
+
+
+def _full_period(contract: Contract):
+    return _FullPeriod(contract)
 
 
 def exemption_allowed(contract: Contract) -> bool:

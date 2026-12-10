@@ -940,3 +940,6 @@ table.timesheet td.tscell input{width:44px;padding:1px;font-size:12px}
 .small{font-size:11px}
 table.timesheet tbody.tsperson{border-bottom:2px solid #d8d0a8}
 table.timesheet td.tscell{min-width:46px}
+table.timesheet .out { background: #eee; color: #aaa; }
+table.timesheet tr.tstotal td { background: #f3f6fb; font-size: 11px; }
+table.timesheet td.err { background: #fdd; color: #a00; }

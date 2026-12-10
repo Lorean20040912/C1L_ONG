@@ -1,57 +1,130 @@
-"""Pontajul ca în 1C (Табель): completare din calendar, validare → zile lucrate în calcul; formularele tipărite."""
+"""Pontajul ca în 1C și modelul FMT: grafice de lucru, rânduri pe proiecte, jumătăți de lună, validare → calcul;
+acordul adițional de cumul intern cu scutirile mutate; formularele tipărite."""
+
+import copy
+from decimal import Decimal
 
 from tests.test_payroll import ong  # noqa: F401
 from tests.test_payroll_api import api, base, contract_body, new_person  # noqa: F401
 
 
-def test_pontaj_completat_validat_si_calculat(api):  # noqa: F811
+def _new(client, h, org, **q):
+    qs = "&".join(f"{k}={v}" for k, v in {"year": 2026, "month": 11, **q}.items())
+    r = client.get(f"{base(org)}/timesheets/new?{qs}", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _body(t):
+    t = copy.deepcopy(t)
+    keys = ("year", "month", "period_kind", "period_from", "period_to", "grant_id", "doc_number", "doc_date", "approver_name", "approver_position", "comment")
+    return {**{k: t[k] for k in keys}, "rows": [{k: r[k] for k in ("contract_id", "grant_id", "budget_line_id", "description", "share", "cells")} for r in t["rows"]]}
+
+
+def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
+    client, h, org, grants, lines, _ = api
+    # graficul: 24 de ore pe săptămână, distribuite singur pe 5 zile → 4,8 ore pe zi
+    sch = client.post(f"{base(org)}/work-schedules", json={"name": "0,6 normă", "mode": "weekly", "week_hours": "24", "days_per_week": 5}, headers=h)
+    assert sch.status_code == 201, sch.text
+    assert sch.json()["week"][0]["hours"] == "4.80" and sch.json()["week"][5]["hours"] == "0.00"
+    month = client.get(f"{base(org)}/work-schedules/{sch.json()['id']}/month/2026/11", headers=h).json()
+    assert month["work_days"] == 21 and month["work_hours"] == "100.80"
+    p = new_person(client, h, org, "Cojocaru Ina")
+    body = contract_body(p["id"], grants, lines, position="Director de proiect", schedule_id=sch.json()["id"])
+    body["funding"] = [
+        {"grant_id": str(grants["sor"].id), "budget_line_id": str(lines["sal"].id), "share_percent": "50", "valid_from": "2026-01-01"},
+        {"grant_id": str(grants["own"].id), "budget_line_id": None, "share_percent": "50", "valid_from": "2026-01-01"},
+    ]
+    c = client.post(f"{base(org)}/contracts", json=body, headers=h)
+    assert c.status_code == 201, c.text
+    c = c.json()
+    assert c["schedule_id"] == sch.json()["id"] and c["position"] == "Director de proiect"
+    t = _new(client, h, org)
+    assert len(t["rows"]) == 2  # câte un rând pe proiect
+    r0 = t["rows"][0]
+    assert r0["description"].startswith("Proiect 1 - ") and "Director de proiect / nivel de implicare 30%" in r0["description"]
+    assert r0["norm_hours"] == "168" and r0["norm_days"] == 21  # normă întreagă: 21 zile × 8 ore
+    assert r0["cells"][0] == {"c": "", "h": None} and r0["cells"][1] == {"c": "", "h": "2.4"}  # 1 nov = duminică; 4,8 × 50%
+    assert r0["totals"]["worked_hours"] == "50.4" and r0["totals"]["worked_days"] == 21
+    # proiectul din antet: doar rândurile acelui proiect
+    only = _new(client, h, org, grant_id=str(grants["sor"].id))
+    assert len(only["rows"]) == 1 and only["rows"][0]["grant_id"] == str(grants["sor"].id)
+    # prima jumătate a lunii: zilele 16–30 rămân goale
+    half = _new(client, h, org, period_kind="first_half")
+    assert half["period_to"] == "2026-11-15" and all(x == {"c": "", "h": None} for x in half["rows"][0]["cells"][15:])
+    # concediu medical 3–5 noiembrie pe ambele rânduri
+    b = _body(t)
+    for row in b["rows"]:
+        for i in (2, 3, 4):
+            row["cells"][i] = {"c": "Cm", "h": None}
+    bad = _body(t)
+    bad["rows"][0]["cells"][5] = {"c": "XX", "h": None}
+    assert client.post(f"{base(org)}/timesheets", json=bad, headers=h).status_code == 422
+    too_many = _body(t)
+    too_many["rows"][0]["cells"][5] = {"c": "", "h": "20"}
+    too_many["rows"][1]["cells"][5] = {"c": "", "h": "10"}
+    assert "peste 24" in client.post(f"{base(org)}/timesheets", json=too_many, headers=h).text
+    saved = client.post(f"{base(org)}/timesheets", json=b, headers=h)
+    assert saved.status_code == 201, saved.text
+    ts = saved.json()
+    assert ts["doc_number"] == "1" and ts["rows"][0]["totals"]["worked_days"] == 18
+    assert ts["rows"][0]["totals"]["by_code"] == {"Cm": 3}
+    v = client.post(f"{base(org)}/timesheets/{ts['id']}/validate", headers=h)
+    assert v.status_code == 200 and v.json()["status"] == "validated"
+    assert client.put(f"{base(org)}/timesheets/{ts['id']}", json=b, headers=h).status_code == 409
+    assert client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()[0]["worked_days"] == 18
+    listed = client.get(f"{base(org)}/timesheets?year=2026&month=11", headers=h).json()
+    assert listed[0]["status"] == "validated" and listed[0]["hours"] == "86.4"
+    mc = f"{base(org)}/month-close/2026/11/steps/payroll"
+    assert client.post(f"{mc}/preview", headers=h).json()["total"] == "8571.43"  # 10 000 × 18 / 21
+    assert client.post(f"{mc}/run", headers=h).status_code == 200
+    slips = client.get(f"{base(org)}/print/payslips/2026/11", headers=h).json()
+    assert slips["people"][0]["lines"][0]["worked_days"] == 18 and slips["people"][0]["lines"][0]["worked_hours"] == "86.4"
+    card = client.get(f"{base(org)}/print/personal-card/{p['id']}/2026", headers=h).json()
+    assert card["rows"][-1]["income"] == "8571.43" and card["claims"][0]["kind"] == "Scutire personală"
+    # revocarea validării: calculul revine la toate zilele graficului
+    client.post(f"{mc}/revert", headers=h)
+    assert client.post(f"{base(org)}/timesheets/{ts['id']}/unvalidate", headers=h).json()["status"] == "draft"
+    assert client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()[0]["worked_days"] is None
+    assert client.get(f"{base(org)}/timesheets/{ts['id']}?fresh=true", headers=h).json()["rows"][0]["totals"]["worked_days"] == 21
+    assert client.delete(f"{base(org)}/timesheets/{ts['id']}", headers=h).status_code == 204
+
+
+def test_grafic_cu_3_zile_plateste_intreg(api):  # noqa: F811
+    client, h, org, grants, lines, _ = api
+    sch = client.post(f"{base(org)}/work-schedules", json={"name": "L-Mi-V", "mode": "manual", "day_hours": ["8", "0", "8", "0", "8", "0", "0"]}, headers=h).json()
+    assert sch["week_total"] == "24.00"
+    p = new_person(client, h, org)
+    client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines, schedule_id=sch["id"]), headers=h)
+    inputs = client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()
+    assert inputs[0]["working_days"] == 13  # luni, miercuri, vineri din noiembrie 2026
+    assert client.post(f"{base(org)}/month-close/2026/11/steps/payroll/preview", headers=h).json()["total"] == "10000.00"
+
+
+def test_acord_aditional_cumul_intern_cu_scutirea_mutata(api):  # noqa: F811
     client, h, org, grants, lines, _ = api
     p = new_person(client, h, org)
-    c = client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).json()
-    url = f"{base(org)}/timesheets/2026/11"
-    g = client.get(url, headers=h)
-    assert g.status_code == 200, g.text
-    g = g.json()
-    assert g["exists"] is False and len(g["days"]) == 30
-    row = g["rows"][0]
-    assert row["contract_id"] == c["id"] and row["totals"]["worked_days"] == 21  # noiembrie 2026: 21 zile lucrătoare
-    assert row["cells"][0]["c"] == "В" and row["cells"][1] == {"c": "Я", "h": "8"}  # 1 nov = duminică
-    # 4,8 ore pe zi (0,6 normă) și 3 zile de boală
-    cells = [dict(x) for x in row["cells"]]
-    for i in (2, 3, 4):
-        cells[i] = {"c": "Б", "h": None}
-    for x in cells:
-        if x["c"] == "Я":
-            x["h"] = "4.8"
-    body = {"doc_number": "1", "doc_date": "2026-11-30", "rows": [{"contract_id": c["id"], "hours_per_day": "4.8", "cells": cells}]}
-    bad = {**body, "rows": [{**body["rows"][0], "cells": cells[:29]}]}
-    assert client.put(url, json=bad, headers=h).status_code == 422
-    wrong = [dict(x) for x in cells]
-    wrong[5] = {"c": "XX", "h": None}
-    assert client.put(url, json={**body, "rows": [{**body["rows"][0], "cells": wrong}]}, headers=h).status_code == 422
-    saved = client.put(url, json=body, headers=h).json()
-    assert saved["rows"][0]["totals"]["worked_days"] == 18 and saved["rows"][0]["totals"]["worked_hours"] == "86.4"
-    v = client.post(f"{url}/validate", headers=h)
-    assert v.status_code == 200 and v.json()["status"] == "validated"
-    assert client.put(url, json=body, headers=h).status_code == 409  # validat: întâi se revocă
-    inputs = client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()
-    assert inputs[0]["worked_days"] == 18
-    # calculul salariului pe baza pontajului: 10 000 × 18 / 21
+    main = client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines, gross_amount="5000"), headers=h).json()
+    extra = contract_body(p["id"], grants, lines, number="AA-1", is_main_job=False, cumul_kind="intern", gross_amount="3000",
+                          parent_contract_id=main["id"], exemptions=[])  # fmt: skip
     mc = f"{base(org)}/month-close/2026/11/steps/payroll"
-    assert client.post(f"{mc}/preview", headers=h).json()["total"] == "8571.43"
+    r = client.post(f"{base(org)}/contracts", json=extra, headers=h)
+    assert r.status_code == 201, r.text
+    add = r.json()
+    assert add["parent_contract_id"] == main["id"]
     assert client.post(f"{mc}/run", headers=h).status_code == 200
-    # fluturașii și fișa personală
-    ps = client.get(f"{base(org)}/print/payslips/2026/11", headers=h).json()
-    person = ps["people"][0]
-    assert person["gross"] == "8571.43" and person["lines"][0]["worked_days"] == 18 and person["lines"][0]["worked_hours"] == "86.4"
-    card = client.get(f"{base(org)}/print/personal-card/{p['id']}/2026", headers=h).json()
-    assert card["employee"]["idnp"] == "2001234567890" and card["employee"]["hired"] == "2026-01-01"
-    assert card["rows"][-1]["month"] == 11 and card["rows"][-1]["income"] == "8571.43"
-    assert card["claims"][0]["kind"] == "Scutire personală"
-    # „Completează” refac grila din calendar, păstrând orele pe zi
-    assert client.post(f"{url}/unvalidate", headers=h).json()["status"] == "draft"
-    fresh = client.get(f"{url}?fresh=true", headers=h).json()["rows"][0]
-    assert fresh["totals"]["worked_days"] == 21 and fresh["cells"][1]["h"] == "4.8"
+    before = {e["contract_id"]: Decimal(e["income_tax"]) for e in client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"]}
+    client.post(f"{mc}/revert", headers=h)
+    # scutirea se mută pe acordul adițional: totalul impozitului nu se schimbă, doar împărțirea pe contracte
+    r = client.put(f"{base(org)}/contracts/{add['id']}", json={**extra, "exemption_carrier": True}, headers=h)
+    assert r.status_code == 200 and r.json()["exemption_carrier"] is True, r.text
+    assert client.post(f"{mc}/run", headers=h).status_code == 200
+    after = {e["contract_id"]: Decimal(e["income_tax"]) for e in client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"]}
+    assert sum(after.values()) == sum(before.values())
+    assert after[main["id"]] > before[main["id"]] and after[add["id"]] < before[add["id"]]
+    # scutirea nu se mută pe contractul de bază sau pe cumul extern
+    wrong = client.put(f"{base(org)}/contracts/{main['id']}", json={**contract_body(p["id"], grants, lines, gross_amount="5000"), "exemption_carrier": True}, headers=h)
+    assert wrong.status_code == 422
 
 
 def test_pontaj_izolat_pe_organizatie(api, db):  # noqa: F811
@@ -60,4 +133,5 @@ def test_pontaj_izolat_pe_organizatie(api, db):  # noqa: F811
     client, h, org, *_ = api
     intrus = make_user(db, "intrus-ts@exemplu.md")
     make_org(db, intrus, "AO Intrus TS")
-    assert client.get(f"{base(org)}/timesheets/2026/11", headers=auth_headers(intrus)).status_code == 404
+    assert client.get(f"{base(org)}/timesheets/new?year=2026&month=11", headers=auth_headers(intrus)).status_code == 404
+    assert client.get(f"{base(org)}/work-schedules", headers=auth_headers(intrus)).status_code == 404

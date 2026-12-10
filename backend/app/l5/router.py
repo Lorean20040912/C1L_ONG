@@ -519,9 +519,13 @@ def r_statement(year: int, month: int, ctx: OrgContext = Depends(get_org_context
 @router.get("/reports/borderou-calcul/{year}/{month}.{fmt}")
 def r_borderou(year: int, month: int, fmt: str, nr: int | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     """Borderou de calcul în formă tipărită: Excel (`xlsx`) sau PDF."""
-    if fmt not in ("xlsx", "pdf"):
+    if fmt not in ("xlsx", "pdf", "json"):
         raise HTTPException(status_code=404, detail="Format necunoscut")
     d = borderou.build(db, ctx.organization_id, year, month, nr)
+    if fmt == "json":  # pentru tiparul din pagină
+        conv = lambda v: str(v) if isinstance(v, Decimal) else v  # noqa: E731
+        return {**{k: conv(v) for k, v in d.items() if k not in ("rows", "totals")},
+                "rows": [{k: conv(v) for k, v in r.items()} for r in d["rows"]], "totals": {k: conv(v) for k, v in d["totals"].items()}}
     if fmt == "xlsx":
         data, mt = borderou.to_xlsx(d), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     else:

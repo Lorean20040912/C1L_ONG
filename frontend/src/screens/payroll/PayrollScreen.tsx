@@ -9,7 +9,7 @@ import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
 import type { OrganizationBrief } from "../../api/types";
-import { printPayslips, printStatement, type Payslips, type Statement } from "./payrollPrints";
+import { printBorderou, printPayslips, printStatement, type Borderou, type Payslips, type Statement } from "./payrollPrints";
 
 /** „Calcul salariu”: pasul din închiderea lunii, statul de plată și plata cumulată a impozitelor (docs/09 §3). */
 export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; org?: OrganizationBrief } = {}) {
@@ -34,8 +34,8 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
     api<PayrollPeriod>(`${base}/payroll/${year}/${month}`).then(setSheet, () => setSheet(null));
     api<MonthClose>(`${base}/month-close/${year}/${month}`).then(setClose, () => setClose(null));
     api<GroupedPayment[]>(`${base}/payroll/${year}/${month}/grouped-payments`).then(setGrouped, () => setGrouped([]));
-    api<{ exists: boolean; status: string }>(`${base}/timesheets/${year}/${month}`).then(
-      (t) => setTsStatus(t.exists ? t.status : null),
+    api<{ status: string }[]>(`${base}/timesheets?year=${year}&month=${month}`).then(
+      (l) => setTsStatus(l.length === 0 ? null : l.some((t) => t.status === "validated") ? "validated" : "draft"),
       () => setTsStatus(null),
     );
   }, [base, year, month]);
@@ -82,6 +82,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
   const openSheets = (kind: "bank" | "cash") =>
     openTab({ id: `l5-sheets-${kind}`, title: kind === "bank" ? "Borderouri bancă" : "Borderouri casierie", kind: kind === "bank" ? "l5-sheets-bank" : "l5-sheets-cash" });
   const printSlips = () => run(async () => printPayslips(await api<Payslips>(`${base}/print/payslips/${year}/${month}`)));
+  const printBd = () => run(async () => printBorderou(await api<Borderou>(`${base}/l5/reports/borderou-calcul/${year}/${month}.json`)));
   const printStat = () => run(async () => printStatement(await api<Statement>(`${base}/l5/reports/statement/${year}/${month}`), org?.name ?? "", org?.idno ?? ""));
 
   return (
@@ -133,6 +134,9 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         <span className="muted">Tipar:</span>
         <button className="b" disabled={!calculated || busy} onClick={printSlips}>
           Fluturași
+        </button>
+        <button className="b" disabled={!calculated || busy} onClick={printBd} title="Borderoul de calcul: salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net">
+          Borderou de calcul
         </button>
         <button className="b" disabled={!calculated || busy} onClick={printStat}>
           Stat de plată

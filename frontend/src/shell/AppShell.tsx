@@ -24,6 +24,7 @@ import { SalaryCalculator } from "../screens/payroll/SalaryCalculator";
 import { TaxSettlements } from "../screens/payroll/TaxSettlements";
 import { TimesheetScreen } from "../screens/payroll/TimesheetScreen";
 import { PersonalCardScreen } from "../screens/payroll/PersonalCardScreen";
+import { WorkSchedulesScreen } from "../screens/payroll/WorkSchedulesScreen";
 import { SimpleJournal } from "../screens/SimpleJournal";
 import { AccountsScreen } from "../screens/admin/AccountsScreen";
 import { BankImportScreen } from "../screens/bank/BankImportScreen";
@@ -409,7 +410,7 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "persons":
       return <PersonsScreen />;
     case "contracts":
-      return <ContractsScreen />;
+      return <ContractsScreen org={org} />;
     case "payroll":
       return <PayrollScreen initialPeriod={p.period} org={org} />;
     case "individual-payments":
@@ -470,6 +471,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <TimesheetScreen org={org} initialPeriod={p.period} />;
     case "personal-card":
       return <PersonalCardScreen />;
+    case "work-schedules":
+      return <WorkSchedulesScreen org={org} />;
     case "salary-calculator":
       return <SalaryCalculator />;
     case "review":

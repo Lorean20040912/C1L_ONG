@@ -52,8 +52,26 @@ export interface Contract {
   end_date: string | null;
   gross_amount: string;
   amount_basis?: string;
+  position?: string | null;
+  work_rate?: string;
+  schedule_id?: string | null;
+  parent_contract_id?: string | null;
+  exemption_carrier?: boolean;
   funding: Funding[];
   exemptions: Exemption[];
+}
+
+export interface WorkSchedule {
+  id: string;
+  name: string;
+  mode: "weekly" | "manual";
+  week_hours: string;
+  days_per_week: number;
+  day_hours: string[];
+  consider_holidays: boolean;
+  is_active: boolean;
+  week: { day: string; hours: string }[];
+  week_total: string;
 }
 
 export interface PayrollEntry {

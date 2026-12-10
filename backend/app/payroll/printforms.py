@@ -16,7 +16,7 @@ from app.core.db import get_db
 from app.core.enums import ContractType
 from app.l5.models import PaySheet, PaySheetLine
 from app.month_close.depreciation import month_bounds
-from app.payroll.models import Contract, ExemptionClaim, PayrollEntry, PayrollInput, PayrollPeriod, Person, Timesheet
+from app.payroll.models import Contract, ExemptionClaim, PayrollEntry, PayrollInput, PayrollPeriod, Person
 from app.payroll.service import period_entries
 from app.workspaces.models import Organization
 
@@ -135,12 +135,9 @@ def payslips(year: int, month: int, ctx: OrgContext = Depends(get_org_context), 
         i.contract_id: i
         for i in db.scalars(select(PayrollInput).where(PayrollInput.year == year, PayrollInput.month == month))
     }
-    ts = db.scalar(select(Timesheet).where(Timesheet.organization_id == org, Timesheet.year == year, Timesheet.month == month))
-    hours = {}
-    if ts:
-        from app.payroll.timesheet import _totals
+    from app.payroll.timesheet import month_hours
 
-        hours = {r["contract_id"]: _totals(r["cells"]) for r in ts.rows}
+    hours = month_hours(db, org, year, month)
     paid = _paid_dates(db, org, year)
     people: dict[uuid.UUID, dict] = {}
     for r in period_entries(db, org, year, month):

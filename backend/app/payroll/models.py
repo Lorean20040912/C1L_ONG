@@ -10,7 +10,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, Numeric, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,6 +27,23 @@ class Person(Base):
     idnp_enc: Mapped[str] = mapped_column(String)
     birth_date: Mapped[date | None] = mapped_column(Date)
     cpas: Mapped[str | None] = mapped_column(String)
+
+
+class WorkSchedule(Base):
+    """Graficul de lucru: „weekly” — norma săptămânală se împarte singură pe primele N zile ale săptămânii;
+    „manual” — orele fiecărei zile a săptămânii (luni..duminică). Sărbătorile legale sunt zile libere dacă se ține cont de ele."""
+
+    __tablename__ = "work_schedules"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    name: Mapped[str] = mapped_column(String)
+    mode: Mapped[str] = mapped_column(String, default="weekly", server_default=text("'weekly'"))
+    week_hours: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(40), server_default=text("40"))
+    days_per_week: Mapped[int] = mapped_column(Integer, default=5, server_default=text("5"))
+    day_hours: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    consider_holidays: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
 class Contract(Base):
@@ -54,6 +71,14 @@ class Contract(Base):
     salary_currency: Mapped[str | None] = mapped_column(String(3))
     salary_currency_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     position: Mapped[str | None] = mapped_column(String)
+    # norma de lucru (1 = normă întreagă, 0,6 = 4,8 ore pe zi): ore pe zi în pontaj = 8 × normă × cota proiectului
+    work_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), server_default=text("1"), default=Decimal(1))
+    # graficul de lucru (ca „Графики работы сотрудников” din 1C); gol = luni–vineri, 8 × normă ore pe zi
+    schedule_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("work_schedules.id"))
+    # acord adițional la un CIM (de ex. cumul intern pe alt proiect)
+    parent_contract_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contracts.id"))
+    # la cumul intern: scutirile persoanei micșorează impozitul acestui contract (nu al celui de bază)
+    exemption_carrier: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
 
     person: Mapped[Person] = relationship()
@@ -192,7 +217,7 @@ class Timesheet(Base):
     """
 
     __tablename__ = "timesheets"
-    __table_args__ = (UniqueConstraint("organization_id", "year", "month", name="uq_timesheets_org_month"),)
+    __table_args__ = (Index("ix_timesheets_org_month", "organization_id", "year", "month"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
@@ -201,4 +226,11 @@ class Timesheet(Base):
     doc_number: Mapped[str | None] = mapped_column(String)
     doc_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String, default="draft", server_default=text("'draft'"))  # draft / validated
+    period_kind: Mapped[str] = mapped_column(String, default="month", server_default=text("'month'"))  # month / first_half / second_half / custom
+    period_from: Mapped[date] = mapped_column(Date)
+    period_to: Mapped[date] = mapped_column(Date)
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))  # proiectul (subdiviziunea din 1C)
+    approver_name: Mapped[str | None] = mapped_column(String)
+    approver_position: Mapped[str | None] = mapped_column(String)
+    comment: Mapped[str | None] = mapped_column(String)
     rows: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))

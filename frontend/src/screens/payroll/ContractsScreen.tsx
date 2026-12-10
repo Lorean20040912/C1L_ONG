@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { CUMUL_LABELS, EXEMPTION_LABELS, type Contract, type CumulKind, type ContractType, type Exemption, type Funding, type Person } from "../../api/payroll";
+import { CUMUL_LABELS, EXEMPTION_LABELS, type WorkSchedule, type Contract, type CumulKind, type ContractType, type Exemption, type Funding, type Person } from "../../api/payroll";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
+import type { OrganizationBrief } from "../../api/types";
+import { printContract } from "./payrollPrints";
 
 interface Form {
   person_id: string;
@@ -19,6 +21,11 @@ interface Form {
   gross: string;
   basis: string;
   special_function_code: string;
+  position: string;
+  schedule_id: string;
+  work_rate: string;
+  parent_contract_id: string;
+  exemption_carrier: boolean;
   funding: Funding[];
   exemptions: Exemption[];
 }
@@ -35,16 +42,22 @@ const EMPTY: Form = {
   gross: "",
   basis: "gross",
   special_function_code: "",
+  position: "",
+  schedule_id: "",
+  work_rate: "1",
+  parent_contract_id: "",
+  exemption_carrier: false,
   funding: [],
   exemptions: [],
 };
 
 /** Contractele (CIM / civil) cu repartizarea pe granturi și cererile de scutire (ToR F3.1–F3.3). */
-export function ContractsScreen() {
+export function ContractsScreen({ org }: { org?: OrganizationBrief } = {}) {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [rows, setRows] = useState<Contract[] | null>(null);
   const [persons, setPersons] = useState<Person[]>([]);
+  const [schedules, setSchedules] = useState<WorkSchedule[]>([]);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
   const { busy, error, info, run } = useAction();
@@ -54,6 +67,7 @@ export function ContractsScreen() {
   const load = useCallback(() => {
     api<Contract[]>(`${base}/contracts`).then(setRows, () => setRows([]));
     api<Person[]>(`${base}/persons`).then(setPersons, () => setPersons([]));
+    api<WorkSchedule[]>(`${base}/work-schedules`).then(setSchedules, () => setSchedules([]));
   }, [base]);
   useEffect(load, [load]);
 
@@ -72,6 +86,11 @@ export function ContractsScreen() {
             gross: c.gross_amount,
             basis: c.amount_basis ?? "gross",
             special_function_code: c.special_function_code ?? "",
+            position: c.position ?? "",
+            schedule_id: c.schedule_id ?? "",
+            work_rate: String(c.work_rate ?? "1"),
+            parent_contract_id: c.parent_contract_id ?? "",
+            exemption_carrier: c.exemption_carrier ?? false,
             funding: c.funding,
             exemptions: c.exemptions,
           }
@@ -105,6 +124,11 @@ export function ContractsScreen() {
         gross_amount: gross,
         amount_basis: form.basis,
         special_function_code: form.special_function_code.trim() || null,
+        position: form.position.trim() || null,
+        schedule_id: form.type === "cim" ? form.schedule_id || null : null,
+        work_rate: Number(form.work_rate.replace(",", ".")) || 1,
+        parent_contract_id: form.type === "cim" && form.cumul_kind === "intern" ? form.parent_contract_id || null : null,
+        exemption_carrier: form.type === "cim" && form.cumul_kind === "intern" && form.exemption_carrier,
         funding: form.funding.map((f) => ({ ...f, budget_line_id: f.budget_line_id || null, valid_to: f.valid_to || null })),
         exemptions: exemptionsAllowed ? form.exemptions.map((e) => ({ ...e, valid_to: e.valid_to || null })) : [],
       };
@@ -113,6 +137,32 @@ export function ContractsScreen() {
       load();
       return "Contractul a fost salvat.";
     });
+
+  const print = () => {
+    const c = rows?.find((x) => x.id === editId);
+    if (!c) return;
+    const parent = rows?.find((x) => x.id === c.parent_contract_id);
+    const sch = schedules.find((g) => g.id === c.schedule_id);
+    printContract(
+      {
+        kind: c.parent_contract_id ? "addendum" : "order",
+        number: c.number,
+        date: c.start_date,
+        person: c.person_name,
+        position: c.position ?? null,
+        start: c.start_date,
+        end: c.end_date,
+        gross: c.gross_amount,
+        rate: String(c.work_rate ?? 1),
+        schedule: sch ? `${sch.name} (${sch.week.filter((d) => Number(d.hours)).map((d) => `${d.day} ${Number(d.hours)}`).join(", ")}; ${Number(sch.week_total)} ore/săpt.)` : `5 zile × ${8 * Number(c.work_rate ?? 1)} ore pe zi`,
+        parent: parent ? `nr. ${parent.number ?? ""} din ${day(parent.start_date)}` : null,
+        funding: c.funding.map((f) => ({ grant: grantCode(f.grant_id), share: f.share_percent })),
+        exemptionsHere: !!c.exemption_carrier,
+      },
+      org?.name ?? "",
+      org?.idno ?? "",
+    );
+  };
 
   return (
     <>
@@ -163,7 +213,14 @@ export function ContractsScreen() {
 
       {editable && (
         <section>
-          <h2>{editId ? "Modificarea contractului" : "Contract nou"}</h2>
+          <h2>
+            {editId ? "Modificarea contractului" : "Contract nou"}{" "}
+            {editId && form.type === "cim" && (
+              <button className="b" onClick={print} title="Ordinul de angajare sau acordul adițional, de semnat">
+                Tipar: {form.parent_contract_id ? "acord adițional" : "ordin de angajare"}
+              </button>
+            )}
+          </h2>
           <div className="form">
             <label htmlFor="c-person">Angajatul / prestatorul</label>
             <select id="c-person" value={form.person_id} onChange={(e) => setForm({ ...form, person_id: e.target.value })}>
@@ -186,6 +243,8 @@ export function ContractsScreen() {
             <label htmlFor="c-end">Data încetării (până la)</label>
             <input id="c-end" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} title="Gol = pe durată nedeterminată" />
             <p className="muted full">Lăsați „până la” gol pentru contract pe durată nedeterminată.</p>
+            <label htmlFor="c-pos">Funcția</label>
+            <input id="c-pos" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} placeholder="ex. Director de proiect" />
             <label htmlFor="c-gross">{form.type === "cim" ? "Salariul lunar" : "Onorariul lunar"}</label>
             <input id="c-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} placeholder="10 000,00" />
             <label htmlFor="c-basis">Suma de mai sus este</label>
@@ -214,9 +273,52 @@ export function ContractsScreen() {
                     <input id="c-ext" value={form.external_employer} onChange={(e) => setForm({ ...form, external_employer: e.target.value })} placeholder="Denumire / IDNO" />
                   </>
                 )}
+                {form.cumul_kind === "intern" && (
+                  <>
+                    <label htmlFor="c-parent">Acord adițional la contractul</label>
+                    <select id="c-parent" value={form.parent_contract_id} onChange={(e) => setForm({ ...form, parent_contract_id: e.target.value })}>
+                      <option value="">— contract separat —</option>
+                      {(rows ?? [])
+                        .filter((c) => c.type === "cim" && c.person_id === form.person_id && c.id !== editId && !c.parent_contract_id)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            CIM {c.number ?? ""} din {day(c.start_date)}
+                          </option>
+                        ))}
+                    </select>
+                    <span />
+                    <Checkbox
+                      checked={form.exemption_carrier}
+                      onChange={(e) => setForm({ ...form, exemption_carrier: e.target.checked })}
+                      label="Scutirile (personală, întreținuți) se aplică la acest contract, nu la cel de bază"
+                    />
+                  </>
+                )}
+                <label htmlFor="c-sched">Graficul de lucru</label>
+                <select id="c-sched" value={form.schedule_id} onChange={(e) => setForm({ ...form, schedule_id: e.target.value })}>
+                  <option value="">— 5 zile × 8 ore × norma de mai jos —</option>
+                  {schedules
+                    .filter((g) => g.is_active || g.id === form.schedule_id)
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({String(Number(g.week_total ?? g.week_hours)).replace(".", ",")} ore/săpt.)
+                      </option>
+                    ))}
+                </select>
+                {!form.schedule_id && (
+                  <>
+                    <label htmlFor="c-rate">Norma (fracțiune)</label>
+                    <input id="c-rate" value={form.work_rate} onChange={(e) => setForm({ ...form, work_rate: e.target.value })} placeholder="1 = normă întreagă; 0,5 = jumătate" />
+                  </>
+                )}
+                <p className="muted full">
+                  Graficul dă zilele și orele pe zi pentru pontaj și calculul salariului (catalogul „Grafice de lucru”: ore pe săptămână repartizate automat sau ore pe fiecare
+                  zi).{" "}
+                  {form.cumul_kind === "intern" && form.exemption_carrier && "Scutirile se scot din calculul contractului de bază și se aplică aici."}
+                </p>
                 <p className="muted full">
                   {form.cumul_kind === "baza" && "Locul de bază: scutirile (personală, întreținuți) se aplică aici, o singură dată."}
-                  {form.cumul_kind === "intern" && "Cumul la același angajator: veniturile se adună în baza cumulativă, fără scutiri la acest contract."}
+                  {form.cumul_kind === "intern" && (form.exemption_carrier ? "Cumul intern: veniturile se adună în baza cumulativă; scutirile se aplică la acest contract." : "Cumul la același angajator: veniturile se adună în baza cumulativă, fără scutiri la acest contract.")}
                   {form.cumul_kind === "extern" && "Cumul extern (alt angajator e cel de bază): fără scutiri la noi, impozit 12% pe baza proprie."}
                 </p>
               </>

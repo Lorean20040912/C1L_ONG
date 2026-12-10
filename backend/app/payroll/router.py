@@ -22,6 +22,7 @@ from app.payroll import ipc21, irm19
 from app.payroll.calc import (
     CUMUL_BAZA,
     CUMUL_EXTERN,
+    CUMUL_INTERN,
     CUMUL_KINDS,
     active_contracts,
     cumul_kind_of,
@@ -224,6 +225,11 @@ class ContractIn(BaseModel):
     end_date: date | None = None
     gross_amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
     amount_basis: str = Field(default="gross", pattern="^(gross|total)$")  # total = brut + CNAS angajator
+    position: str | None = Field(default=None, max_length=200)
+    work_rate: Decimal = Field(default=Decimal(1), gt=0, le=Decimal("1.5"), max_digits=5, decimal_places=4)
+    schedule_id: uuid.UUID | None = None
+    parent_contract_id: uuid.UUID | None = None  # acord adițional la acest CIM
+    exemption_carrier: bool = False  # cumul intern: scutirile se aplică aici, nu la contractul de bază
     funding: list[FundingIn] = []
     exemptions: list[ExemptionIn] = []
 
@@ -243,6 +249,11 @@ class ContractOut(BaseModel):
     end_date: date | None
     gross_amount: Decimal
     amount_basis: str = "gross"
+    position: str | None = None
+    work_rate: Decimal = Decimal(1)
+    schedule_id: uuid.UUID | None = None
+    parent_contract_id: uuid.UUID | None = None
+    exemption_carrier: bool = False
     funding: list[FundingIn]
     exemptions: list[ExemptionIn]
 
@@ -263,6 +274,11 @@ def _contract_out(c: Contract) -> ContractOut:
         end_date=c.end_date,
         gross_amount=c.gross_amount,
         amount_basis=c.amount_basis or "gross",
+        position=c.position,
+        work_rate=c.work_rate if c.work_rate is not None else Decimal(1),
+        schedule_id=c.schedule_id,
+        parent_contract_id=c.parent_contract_id,
+        exemption_carrier=bool(c.exemption_carrier),
         funding=[
             FundingIn(
                 grant_id=f.grant_id,
@@ -386,6 +402,25 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
         ).all()
         if any(_overlap(o.start_date, o.end_date, body.start_date, body.end_date) for o in others):
             raise _unprocessable("Persoana are deja un CIM de bază în aceeași perioadă (scutirea se acordă o singură dată)")
+    if body.schedule_id is not None:
+        from app.payroll.models import WorkSchedule
+
+        if db.scalar(select(WorkSchedule.id).where(WorkSchedule.id == body.schedule_id, WorkSchedule.organization_id == ctx.organization_id)) is None:
+            raise _unprocessable("Graficul de lucru nu aparține organizației")
+    if body.parent_contract_id is not None:
+        parent = db.scalar(_contracts_query(ctx).where(Contract.id == body.parent_contract_id))
+        if parent is None or parent.type != ContractType.cim or parent.person_id != body.person_id or parent.id == contract_id:
+            raise _unprocessable("Acordul adițional se face la un CIM al aceleiași persoane")
+    if body.exemption_carrier:
+        if kind != CUMUL_INTERN:
+            raise _unprocessable("Scutirile se pot muta doar pe un contract de cumul intern (la același angajator)")
+        carriers = db.scalars(
+            _contracts_query(ctx).where(
+                Contract.person_id == body.person_id, Contract.exemption_carrier.is_(True), Contract.id != (contract_id or uuid.uuid4())
+            )
+        ).all()
+        if any(_overlap(o.start_date, o.end_date, body.start_date, body.end_date) for o in carriers):
+            raise _unprocessable("Alt contract al persoanei poartă deja scutirile în aceeași perioadă")
     # scutirile: doar la CIM, doar la locul de bază (CF art. 33–35)
     if body.exemptions and kind != CUMUL_BAZA:
         raise _unprocessable("Scutirile se acordă doar la contractul individual de muncă de bază")
@@ -419,6 +454,11 @@ def _apply_contract(contract: Contract, body: ContractIn) -> None:
     contract.end_date = body.end_date
     contract.gross_amount = body.gross_amount
     contract.amount_basis = body.amount_basis
+    contract.position = (body.position or "").strip() or None
+    contract.work_rate = body.work_rate
+    contract.schedule_id = body.schedule_id
+    contract.parent_contract_id = body.parent_contract_id
+    contract.exemption_carrier = body.exemption_carrier and contract.cumul_kind == CUMUL_INTERN
     contract.funding = [ContractFunding(**f.model_dump()) for f in body.funding]
     contract.exemptions = [ExemptionClaim(person_id=body.person_id, **e.model_dump()) for e in body.exemptions]
 
@@ -758,8 +798,12 @@ class PayrollInputOut(BaseModel):
     sick_benefit: Decimal
 
 
-def _available_days(contract: Contract, start: date, end: date) -> int:
-    return working_days(max(start, contract.start_date), min(end, contract.end_date) if contract.end_date else end)
+def _available_days(contract: Contract, start: date, end: date, db: Session | None = None) -> int:
+    """Zilele graficului de lucru al contractului în perioada lui din lună."""
+    from app.payroll.schedule import schedule_days
+    from sqlalchemy.orm import object_session
+
+    return schedule_days(db or object_session(contract), contract, max(start, contract.start_date), min(end, contract.end_date) if contract.end_date else end)
 
 
 @router.get("/payroll-inputs/{year}/{month}", response_model=list[PayrollInputOut])
