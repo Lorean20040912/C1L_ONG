@@ -17,11 +17,13 @@ from decimal import Decimal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.bank.export_check import check_orders, is_resident
 from app.bank.exporters import ExportError, ExportOrder, clean_doc_number, export_orders
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, PaymentBatch
 from app.bank.parsers import ParseError, StatementRow, parse_amount, parse_statement
 from app.bank.rates import RateError, fresh_rate
 from app.catalogs.models import Counterparty
+from app.core import iban as ib
 from app.core.crypto_bank import normalize_iban
 from app.core.enums import DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
@@ -374,14 +376,18 @@ def create_batches(
     *,
     organization_id: uuid.UUID,
     document_ids: list[uuid.UUID],
-    format_id: uuid.UUID,
+    format_id: uuid.UUID | None,
     force: bool,
     user_id: uuid.UUID | None,
 ) -> list[PaymentBatch]:
-    """Ordinele selectate → câte un lot (fișier) pe cont plătitor; ordinele se marchează „exportat”."""
+    """Ordinele selectate → câte un lot (fișier) pe cont plătitor; ordinele se marchează „exportat”.
+
+    Fără `format_id` formatul se alege după banca fiecărui cont plătitor (MAIB, OTP, FinComBank, BS-Client).
+    Înainte de export toate ordinele se verifică; dacă vreunul are greșeli, nu se creează nimic.
+    """
     if not document_ids:
         raise BankError("Alegeți ordinele de plată")
-    fmt = format_for(db, organization_id, format_id, EXPORT)
+    fmt = format_for(db, organization_id, format_id, EXPORT) if format_id else None
     org = db.get(Organization, organization_id)
     rows = db.execute(
         select(Document, PaymentOrder)
@@ -392,26 +398,26 @@ def create_batches(
     ).all()
     if len(rows) != len(set(document_ids)):
         raise BankError("Unele ordine nu aparțin organizației")
-    groups: dict[uuid.UUID, list] = defaultdict(list)
-    for doc, order in rows:
-        label = f"Ordinul nr. {doc.doc_number}"
-        if order.direction != PaymentDirection.outgoing:
-            raise BankError(f"{label} nu este o plată (încasările nu se exportă)")
-        if order.bank_account_id is None:
-            raise BankError(f"{label} nu are cont bancar plătitor")
-        if not order.beneficiary_iban:
-            raise BankError(f"{label} nu are IBAN-ul beneficiarului")
-        if order.bank_status in ("exported", "executed") and not force:
-            raise BankError(f"{label} a fost deja exportat; confirmați exportul repetat")
-        groups[order.bank_account_id].append((doc, order))
+    checks = check_orders(db, organization_id, rows, fmt, force)
+    problems = [f"Ordinul nr. {c.doc_number}: {e}" for c in checks for e in c.errors]
+    if problems:
+        more = f" (și încă {len(problems) - 8})" if len(problems) > 8 else ""
+        raise BankError("; ".join(problems[:8]) + more)
+    groups: dict[tuple, list] = defaultdict(list)
+    for (doc, order), c in zip(rows, checks, strict=True):
+        groups[(order.bank_account_id, c.format_id)].append((doc, order))
 
     stamp = datetime.now()
     batches = []
-    for bank_id, items in groups.items():
+    for (bank_id, fmt_id), items in groups.items():
         bank = db.get(BankAccount, bank_id)
+        chosen = db.get(BankFormat, fmt_id)
         iban = bank.iban
-        orders = [
-            ExportOrder(
+        payer = ib.info(iban)
+        orders = []
+        for doc, order in items:
+            ben = ib.info(order.beneficiary_iban)
+            orders.append(ExportOrder(
                 date=doc.doc_date,
                 doc_number=doc.doc_number or "",
                 amount=doc.total_amount or Decimal(0),
@@ -420,26 +426,29 @@ def create_batches(
                 payer_iban=iban,
                 payer_idno=org.idno,
                 payer_name=org.name,
-                beneficiary_iban=normalize_iban(order.beneficiary_iban),
-                beneficiary_name=order.beneficiary_name or "",
-                beneficiary_idno=order.beneficiary_idno or "",
+                beneficiary_iban=ben.iban,
+                beneficiary_name=(order.beneficiary_name or "").strip(),
+                beneficiary_idno=(order.beneficiary_idno or "").strip(),
                 is_urgent=bool(order.is_urgent),
-                bank_code=bank.bank_code or "",
-                transaction_code="101" if order.kind == "grouped_tax" else "001",
-            )
-            for doc, order in items
-        ]
+                bank_code=ben.bic or "",
+                transaction_code="101" if ben.is_treasury or order.kind == "grouped_tax" else "001",
+                payer_bic=payer.bic or bank.bank_code or "",
+                beneficiary_bic=ben.bic or "",
+                payer_bank=bank.bank_name or payer.bank_name or "",
+                beneficiary_bank=ben.bank_name or "",
+                resident=is_resident(db, doc, order),
+            ))  # fmt: skip
         try:
-            content = export_orders(orders, fmt.layout, fmt.encoding)
+            content = export_orders(orders, chosen.layout, chosen.encoding)
         except (ExportError, KeyError, ValueError) as exc:
-            raise BankError(f"Exportul în formatul {fmt.bank_name} a eșuat: {exc}") from None
-        bank_label = (bank.bank_name or fmt.bank_name).replace("/", "-")
+            raise BankError(f"Exportul în formatul {chosen.bank_name} a eșuat: {exc}") from None
+        bank_label = (bank.bank_name or chosen.bank_name).replace("/", "-")
         batch = PaymentBatch(
             organization_id=organization_id,
-            bank_format_id=fmt.id,
+            bank_format_id=chosen.id,
             bank_account_id=bank.id,
             folder_path=f"Bancă/Export/{bank_label}/{stamp:%Y-%m-%d_%H%M}/",
-            file_id=f"plati_{iban}.{FILE_EXTENSIONS.get(fmt.file_type, 'txt')}",
+            file_id=f"plati_{iban}.{FILE_EXTENSIONS.get(chosen.file_type, 'txt')}",
             orders_count=len(orders),
             total_amount=sum((o.amount for o in orders), Decimal(0)),
             created_by=user_id,

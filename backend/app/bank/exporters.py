@@ -14,7 +14,9 @@ Exportatori: `dbf` (dBase III, scris aici — dbfread doar citește), `xml_rowda
 `client_bank_exchange` (BS-Client: Victoriabank, Moldindconbank...), `fixed_width` (TXT).
 Valorile (`value`): `date`, `doc_number`, `payer_iban`, `payer_idno`, `payer_name`, `beneficiary_iban`,
 `beneficiary_name`, `beneficiary_idno`, `amount`, `currency`, `purpose`, `urgent` (U/N), `residency` (R/N),
-`transaction_code`, `bank_code`, sau `const:<text>`.
+`transaction_code` (101 — plată la buget / trezorerie, 001 — obișnuită), `payer_bic`, `beneficiary_bic`
+(din IBAN), `bank_code` (= BIC-ul băncii beneficiarului, ca în 1C: câmpurile `BIC` la MAIB și `BIC_B` la FinComBank),
+`payer_bank`, `beneficiary_bank`, sau `const:<text>`.
 
 Regulile din 1C (docs/09): numărul documentului doar cu cifre; din destinație se scot `%` și
 rândurile noi; destinația se taie la lungimea câmpului (OTP 210; MAIB DE1 + DE2).
@@ -44,6 +46,11 @@ class ExportOrder:
     is_urgent: bool = False
     bank_code: str = ""
     transaction_code: str = "001"
+    payer_bic: str = ""
+    beneficiary_bic: str = ""
+    payer_bank: str = ""
+    beneficiary_bank: str = ""
+    resident: bool = True
 
 
 class ExportError(Exception):
@@ -77,7 +84,7 @@ def _value(order: ExportOrder | None, spec: dict, total: Decimal | None = None):
     if source == "urgent":
         return "U" if order.is_urgent else "N"
     if source == "residency":
-        return "R"
+        return "R" if order.resident else "N"
     if source == "amount":
         return order.amount
     value = getattr(order, source, "") or ""
@@ -172,11 +179,15 @@ def _client_bank(orders: list[ExportOrder], layout: dict, encoding: str, total: 
             f"DOCUMENTDATE={o.date:{d}}",
             f"PAYERACCOUNT={o.payer_iban}",
             f"PAYERFCODE={o.payer_idno}",
+            f"PAYERBANKBIC={o.payer_bic}",
             f"PAYER={o.payer_name}",
+            f"PAYERBANK={o.payer_bank}",
             f"RECEIVER={o.beneficiary_name}",
             f"RECEIVERFCODE={o.beneficiary_idno}",
             f"RECEIVERACCOUNT={o.beneficiary_iban}",
-            "RESIDENCE=R",
+            f"RECEIVERBANKBIC={o.beneficiary_bic}",
+            f"RECEIVERBANK={o.beneficiary_bank}",
+            f"RESIDENCE={'R' if o.resident else 'N'}",
             f"AMOUNT={o.amount:.2f}",
             f"GROUND={clean_purpose(o.purpose)[: layout.get('purpose_length', 210)]}",
             f"TRANSACTIONCODE={o.transaction_code}",

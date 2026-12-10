@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.bank.models import BANK_FILE_TYPES, BankFormat, BankImport, BankTransaction, ExchangeRate, PaymentBatch
+from app.bank.export_check import check_orders
 from app.bank.rates import RateError, download_bnm, rate_on, save_rate
 from app.bank.service import (
     EXPORT,
@@ -21,6 +22,7 @@ from app.bank.service import (
     BankError,
     PostItem,
     create_batches,
+    format_for,
     BatchFile,
     import_batch,
     import_statement,
@@ -406,8 +408,18 @@ def unpost_import(
 
 class BatchIn(BaseModel):
     document_ids: list[uuid.UUID] = Field(min_length=1)
-    format_id: uuid.UUID
+    format_id: uuid.UUID | None = Field(default=None, description="gol = formatul băncii fiecărui cont plătitor")
     force: bool = Field(default=False, description="exportă din nou ordinele exportate deja")
+
+
+class CheckOut(BaseModel):
+    document_id: uuid.UUID
+    doc_number: str | None
+    bank_account_id: uuid.UUID | None
+    format_id: uuid.UUID | None
+    format_name: str | None
+    errors: list[str]
+    warnings: list[str]
 
 
 class BatchOut(BaseModel):
@@ -426,6 +438,22 @@ def _batch_out(b: PaymentBatch) -> BatchOut:
         id=b.id, bank_format_id=b.bank_format_id, bank_account_id=b.bank_account_id, created_at=b.created_at,
         folder_path=b.folder_path, file_name=b.file_id, orders_count=b.orders_count, total_amount=b.total_amount,
     )  # fmt: skip
+
+
+@router.post("/payment-batches/check", response_model=list[CheckOut])
+def check_batch(body: BatchIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Verificarea ordinelor înainte de export: greșelile (opresc exportul) și avertismentele, pe fiecare ordin."""
+    try:
+        fmt = format_for(db, ctx.organization_id, body.format_id, EXPORT) if body.format_id else None
+    except BankError as exc:
+        raise _error(exc) from None
+    rows = db.execute(
+        select(Document, PaymentOrder)
+        .join(PaymentOrder, PaymentOrder.document_id == Document.id)
+        .where(Document.organization_id == ctx.organization_id, Document.id.in_(set(body.document_ids)))
+        .order_by(Document.doc_date, Document.doc_number)
+    ).all()
+    return [CheckOut(**vars(c)) for c in check_orders(db, ctx.organization_id, rows, fmt, body.force)]
 
 
 @router.post("/payment-batches", response_model=list[BatchOut], status_code=status.HTTP_201_CREATED)

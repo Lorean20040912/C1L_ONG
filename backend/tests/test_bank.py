@@ -23,7 +23,7 @@ from tests.conftest import auth_headers, make_accounts, make_org, make_user
 
 OUR = "MD24AG000225100013104168"
 EUR_IBAN = "MD51AG000225100013104169"
-SUPPLIER_IBAN = "MD11ML000000002251234567"
+SUPPLIER_IBAN = "MD14ML000000002251234567"
 DONOR_IBAN = "MD77VI000000002250000001"
 CHART = ("234.4", "242", "243", "521", "537", "616", "622", "716", "722")
 
@@ -457,3 +457,56 @@ def test_migrarea_cripteaza_ibanurile_vechi(db):
     db.add(legacy)
     db.flush()
     assert legacy.iban == "MD00VECHI000000000000001"
+
+
+def test_verificarea_si_formatul_dupa_banca(client, db, ong):
+    """Înainte de export: toate greșelile pe fiecare ordin; formatul se alege după banca contului (AG → MAIB);
+    plata la trezorerie are codul 101 și BIC-ul TREZMD2X; FinComBank primește BIC-urile ambelor bănci."""
+    import xml.etree.ElementTree as ET
+
+    user, org, acc, grant, supplier, donor, bank = ong
+    h = auth_headers(user)
+    base = f"/organizations/{org.id}"
+    ok = make_order(db, org, bank, supplier, "21", "100", iban="MD10TRPAAA142310D00442AA")
+    bad = make_order(db, org, bank, supplier, "fara", "50", iban="MD15ML000000002251234567")
+    db.get(PaymentOrder, db.scalar(select(PaymentOrder.id).where(PaymentOrder.document_id == bad.id))).beneficiary_idno = None
+    supplier.idno = None  # nici în fișă
+    db.commit()
+    checks = client.post(f"{base}/payment-batches/check", headers=h, json={"document_ids": [str(ok.id), str(bad.id)]}).json()
+    by = {c["doc_number"]: c for c in checks}
+    assert by["21"]["errors"] == [] and by["21"]["format_name"] == "MAIB"
+    assert any("trecut" in w for w in by["21"]["warnings"])
+    errs = " | ".join(by["fara"]["errors"])
+    assert "control" in errs and "codul fiscal" in errs and "cifre" in errs, errs
+    res = client.post(f"{base}/payment-batches", headers=h, json={"document_ids": [str(ok.id), str(bad.id)]})
+    assert res.status_code == 422 and "Ordinul nr. fara" in res.json()["detail"]
+    assert db.scalar(select(PaymentOrder.bank_status).where(PaymentOrder.document_id == ok.id)) in (None, "draft")
+
+    res = client.post(f"{base}/payment-batches", headers=h, json={"document_ids": [str(ok.id)]})
+    assert res.status_code == 201, res.text
+    rows = read_dbf(client.get(f"{base}/payment-batches/{res.json()[0]['id']}/file", headers=h).content)
+    assert rows[1]["CCOR"] == "MD10TRPAAA142310D00442AA" and rows[1]["BIC"] == "TREZMD2X"
+
+    fin = fmt(db, "FinComBank", "export_payments")
+    res = client.post(f"{base}/payment-batches", headers=h, json={"document_ids": [str(ok.id)], "format_id": str(fin.id), "force": True})
+    row = ET.fromstring(client.get(f"{base}/payment-batches/{res.json()[0]['id']}/file", headers=h).content)[0].attrib
+    assert row["TRANSACTIONCODE"] == "101" and row["BIC_A"] == "AGRNMD2X" and row["BIC_B"] == "TREZMD2X"
+    assert row["CORRRESIDENCY"] == "R" and row["DOCUMENTNO"] == "21"
+
+
+def test_idno_completat_ulterior_in_fisa(client, db, ong):
+    user, org, acc, grant, supplier, donor, bank = ong
+    h = auth_headers(user)
+    d = make_order(db, org, bank, supplier, "31", "10")
+    order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == d.id))
+    order.beneficiary_idno = None
+    supplier.idno = None
+    db.commit()
+    body = {"document_ids": [str(d.id)]}
+    assert client.post(f"/organizations/{org.id}/payment-batches/check", headers=h, json=body).json()[0]["errors"]
+    supplier.idno = "1003600000001"
+    db.commit()
+    assert client.post(f"/organizations/{org.id}/payment-batches/check", headers=h, json=body).json()[0]["errors"] == []
+    assert client.post(f"/organizations/{org.id}/payment-batches", headers=h, json=body).status_code == 201
+    db.expire_all()
+    assert db.scalar(select(PaymentOrder.beneficiary_idno).where(PaymentOrder.document_id == d.id)) == "1003600000001"

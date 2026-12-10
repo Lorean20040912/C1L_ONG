@@ -8,7 +8,7 @@ import { useDocumentActivityKind } from "../api/activityKinds";
 import { IbanField } from "../components/IbanField";
 import { OriginalButton } from "../components/OriginalButton";
 import { type CpBankAccount, cpAccountLabel, ibanInfo, prettyIban } from "../lib/iban";
-import { POSTING_ROLES, can, useShell } from "../shell/tabs";
+import { POSTING_ROLES, can, tabForLink, useShell } from "../shell/tabs";
 import { ActivityKindSelect } from "./ActivityKindSelect";
 import { CounterpartyField } from "./CounterpartyField";
 
@@ -282,6 +282,11 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
         <button className="b" onClick={onDtKt} disabled={busy}>
           Dt/Kt
         </button>
+        {documentId && direction === "outgoing" && (
+          <button className="b" disabled={busy} onClick={() => openTab(tabForLink("Export ordine de plată"))} title="Fișierul pentru Internet Banking">
+            Exportă în bancă
+          </button>
+        )}
         <OriginalButton orgId={orgId} documentId={documentId} canAttach={can(role, POSTING_ROLES)} />
       </div>
       {error && (
