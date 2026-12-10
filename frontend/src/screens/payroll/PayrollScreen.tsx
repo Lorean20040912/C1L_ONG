@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
 import { TAX_KIND_LABELS, monthPeriod, type GroupedPayment, type PayrollPeriod } from "../../api/payroll";
 import type { MonthClose, StepPreview } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -137,6 +137,9 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         </button>
         <button className="b" disabled={!calculated || busy} onClick={printBd} title="Borderoul de calcul: salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net">
           Borderou de calcul
+        </button>
+        <button className="b" disabled={!calculated || busy} title="Borderoul de calcul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/borderou-calcul/${year}/${month}`, "borderou-calcul.docx"))}>
+          Word
         </button>
         <button className="b" disabled={!calculated || busy} onClick={printStat}>
           Stat de plată

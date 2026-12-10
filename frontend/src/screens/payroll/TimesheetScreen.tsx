@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
 import { monthPeriod } from "../../api/payroll";
 import type { OrganizationBrief } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -322,6 +322,14 @@ export function TimesheetScreen({ org, initialPeriod }: { org: OrganizationBrief
             </button>
             <button className="b" onClick={() => printTimesheet(ts, org?.name ?? "", org?.idno ?? "")}>
               Tipar: Tabel de pontaj sumar
+            </button>
+            <button
+              className="b"
+              disabled={!ts.id || dirty}
+              title={ts.id && !dirty ? "Time sheet pe angajat în Word (.docx)" : "Salvați pontajul înainte de descărcarea în Word"}
+              onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/timesheet/${ts.id}`, "time-sheet.docx"))}
+            >
+              Word
             </button>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", alignItems: "center", margin: "6px 0" }}>

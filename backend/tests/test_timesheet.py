@@ -82,6 +82,20 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     assert slips["people"][0]["lines"][0]["worked_days"] == 18 and slips["people"][0]["lines"][0]["worked_hours"] == "86.4"
     card = client.get(f"{base(org)}/print/personal-card/{p['id']}/2026", headers=h).json()
     assert card["rows"][-1]["income"] == "8571.43" and card["claims"][0]["kind"] == "Scutire personală"
+    # Word: time sheet-ul (o pagină pe angajat) și borderoul de calcul
+    import io
+
+    from docx import Document
+
+    w = client.get(f"{base(org)}/print/docx/timesheet/{ts['id']}", headers=h)
+    assert w.status_code == 200 and w.headers["content-type"].startswith("application/vnd.openxmlformats"), w.text
+    doc = Document(io.BytesIO(w.content))
+    cells = [c.text for t in doc.tables for row in t.rows for c in row.cells]
+    assert "Cojocaru Ina" in cells and "Total per zi" in cells and "Cm" in cells and "86.40" in cells and "TIME SHEET" in cells
+    w = client.get(f"{base(org)}/print/docx/borderou-calcul/2026/11", headers=h)
+    doc = Document(io.BytesIO(w.content))
+    text = [p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells]
+    assert any(x.startswith("BORDEROU DE CALCUL nr.") for x in text) and "TOTAL:" in text and "Cojocaru Ina" in " ".join(text)
     # revocarea validării: calculul revine la toate zilele graficului
     client.post(f"{mc}/revert", headers=h)
     assert client.post(f"{base(org)}/timesheets/{ts['id']}/unvalidate", headers=h).json()["status"] == "draft"
