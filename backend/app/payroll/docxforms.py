@@ -2,7 +2,6 @@
 date și aceeași așezare ca formularele tipărite, ca să se poată modifica înainte de semnare."""
 
 import io
-import re
 import uuid
 from decimal import Decimal
 
@@ -17,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import OrgContext, get_org_context
 from app.core.db import get_db
+from app.core.xlsx import slug as xlsx_slug
 from app.l5 import borderou
 from app.payroll import hrprints, printforms, schedule, timesheet
 from app.payroll.hrdocx import MONTHS, _cell_text, _line, _new, _no_borders, _para, _run, _widths, dd, lei, long
@@ -61,7 +61,7 @@ def _h(v) -> str:
 def _send(doc, name: str) -> Response:
     buf = io.BytesIO()
     doc.save(buf)
-    slug = re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-")
+    slug = xlsx_slug(name)
     return Response(buf.getvalue(), media_type=DOCX, headers={"Content-Disposition": f'attachment; filename="{slug}.docx"'})
 
 

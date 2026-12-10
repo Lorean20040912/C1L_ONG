@@ -480,6 +480,7 @@ export function SalaryReports({ report }: { report: "statement" | "contributions
           <label htmlFor="sr-y">Anul</label><input id="sr-y" type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
           <label htmlFor="sr-m">Luna</label><input id="sr-m" type="number" min={1} max={12} value={month} onChange={(e) => setMonth(Number(e.target.value))} /></>)}
         <button type="button" disabled={busy} onClick={load}>Generează</button>
+        <button type="button" disabled={busy} title="Raportul în Excel (.xlsx), cu totaluri prin formule" onClick={() => run(() => downloadFile(`${base}/l5/reports/${report}/${year}/${month}.xlsx`, `${report}-${year}-${month}.xlsx`))}>Excel</button>
         {report === "statement" && (<>
           <button type="button" disabled={busy} onClick={() => run(() => apiDownload(`${base}/l5/reports/borderou-calcul/${year}/${month}.xlsx`, `borderou-calcul-${year}-${month}.xlsx`))}>Borderou de calcul — Excel</button>
           <button type="button" disabled={busy} onClick={() => run(() => apiDownload(`${base}/l5/reports/borderou-calcul/${year}/${month}.pdf`, `borderou-calcul-${year}-${month}.pdf`))}>Borderou de calcul — PDF</button></>)}

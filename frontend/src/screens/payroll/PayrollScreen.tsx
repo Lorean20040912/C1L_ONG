@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, downloadFile } from "../../api/client";
+import { api } from "../../api/client";
 import { TAX_KIND_LABELS, monthPeriod, type GroupedPayment, type PayrollPeriod } from "../../api/payroll";
 import type { MonthClose, StepPreview } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -9,6 +9,7 @@ import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
 import type { OrganizationBrief } from "../../api/types";
+import { DocActions } from "../../components/DocActions";
 import { printBorderou, printPayslips, printStatement, type Borderou, type Payslips, type Statement } from "./payrollPrints";
 
 /** „Calcul salariu”: pasul din închiderea lunii, statul de plată și plata cumulată a impozitelor (docs/09 §3). */
@@ -43,6 +44,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
 
   const status = close?.steps.find((s) => s.step === "payroll");
   const calculated = status?.status === "done";
+  const NOT_CALC = "Mai întâi calculați salariul lunii";
 
   const action = (what: "preview" | "run" | "revert") =>
     run(async () => {
@@ -131,31 +133,29 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
           <a href="#plata-impozite">plata impozitelor ↓</a>
         </span>
         <span className="sp" />
-        <span className="muted">Tipar:</span>
-        <button className="b" disabled={!calculated || busy} onClick={printSlips}>
-          Fluturași
-        </button>
-        <button className="b" disabled={!calculated || busy} title="Fluturașii în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/payslips/${year}/${month}`, "fluturasi.docx"))}>
-          Word
-        </button>
-        <button className="b" disabled={!calculated || busy} onClick={printBd} title="Borderoul de calcul: salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net">
-          Borderou de calcul
-        </button>
-        <button className="b" disabled={!calculated || busy} title="Borderoul de calcul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/borderou-calcul/${year}/${month}`, "borderou-calcul.docx"))}>
-          Word
-        </button>
-        <button className="b" disabled={!calculated || busy} title="Borderoul de calcul în Excel (.xlsx)" onClick={() => run(() => downloadFile(`${base}/print/xlsx/borderou-calcul/${year}/${month}`, "borderou-calcul.xlsx"))}>
-          Excel
-        </button>
-        <button className="b" disabled={!calculated || busy} onClick={printStat}>
-          Stat de plată
-        </button>
-        <button className="b" disabled={!calculated || busy} title="Statul de plată în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/statement/${year}/${month}`, "stat-de-plata.docx"))}>
-          Word
-        </button>
-        <button className="b" disabled={!calculated || busy} title="Statul de plată în Excel (.xlsx)" onClick={() => run(() => downloadFile(`${base}/print/xlsx/statement/${year}/${month}`, "stat-de-plata.xlsx"))}>
-          Excel
-        </button>
+        <span className="muted">Documentele lunii:</span>
+        <DocActions label="Fluturași" run={run} disabled={!calculated || busy} disabledHint={NOT_CALC} onPrint={printSlips} word={`${base}/print/docx/payslips/${year}/${month}`} file={`fluturasi-${year}-${month}`} />
+        <DocActions
+          label="Borderou de calcul"
+          hint="Salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printBd}
+          word={`${base}/print/docx/borderou-calcul/${year}/${month}`}
+          excel={`${base}/print/xlsx/borderou-calcul/${year}/${month}`}
+          file={`borderou-calcul-${year}-${month}`}
+        />
+        <DocActions
+          label="Stat de plată"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printStat}
+          word={`${base}/print/docx/statement/${year}/${month}`}
+          excel={`${base}/print/xlsx/statement/${year}/${month}`}
+          file={`stat-de-plata-${year}-${month}`}
+        />
         <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
           Fișa personală
         </button>

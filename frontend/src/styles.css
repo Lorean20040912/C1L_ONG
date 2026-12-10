@@ -943,3 +943,22 @@ table.timesheet td.tscell{min-width:46px}
 table.timesheet .out { background: #eee; color: #aaa; }
 table.timesheet tr.tstotal td { background: #f3f6fb; font-size: 11px; }
 table.timesheet td.err { background: #fdd; color: #a00; }
+
+/* ───── document cu formele lui: „Stat de plată: Tipar · Word · Excel” ───── */
+.doc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fafafa;
+}
+.doc-actions .doc-label {
+  margin-right: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.doc-actions .b {
+  padding: 3px 8px;
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, downloadFile } from "../../api/client";
+import { api } from "../../api/client";
+import { DocActions } from "../../components/DocActions";
 import type { Person } from "../../api/payroll";
 import { useAction } from "../../lib/useAction";
 import { useShell } from "../../shell/tabs";
@@ -52,12 +53,15 @@ export function PersonalCardScreen() {
         <button className="b" disabled={busy || !personId} onClick={show}>
           Arată
         </button>
-        <button className="b primary" disabled={busy} onClick={print}>
-          Tipărește
-        </button>
-        <button className="b" disabled={busy} title="Fișa personală în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/docx/personal-card/${year}${personId ? `?person_id=${personId}` : ""}`, "fisa-personala.docx"))}>
-          Word
-        </button>
+        <DocActions
+          label={personId ? "Fișa angajatului" : "Fișele tuturor"}
+          run={run}
+          disabled={busy}
+          onPrint={print}
+          word={`${base}/print/docx/personal-card/${year}${personId ? `?person_id=${personId}` : ""}`}
+          excel={`${base}/print/xlsx/personal-card/${year}${personId ? `?person_id=${personId}` : ""}`}
+          file={`fisa-personala-${year}`}
+        />
       </div>
       <Messages error={error} info={info} />
       {card && (

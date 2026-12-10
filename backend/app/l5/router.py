@@ -511,6 +511,20 @@ def sheet_file(sheet_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), 
 # ───────────── rapoarte ─────────────
 
 
+@router.get("/reports/{report}/{year}/{month}.xlsx")
+def r_xlsx(report: str, year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Raportul de salarii în Excel (aceleași coloane ca pe ecran, totaluri cu formule)."""
+    from app.core import xlsx
+    from app.l5 import reports_xlsx
+
+    if not 1 <= month <= 12:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Luna trebuie să fie între 1 și 12")
+    if report == "borderou-calcul":
+        return r_borderou(year, month, "xlsx", None, ctx, db)
+    wb = _run(db, lambda: reports_xlsx.build(db, ctx.organization_id, report, year, month))
+    return xlsx.send(wb, f"{reports_xlsx.TITLES[report]} {month:02d}-{year}" if report != "unpaid" else reports_xlsx.TITLES[report])
+
+
 @router.get("/reports/statement/{year}/{month}")
 def r_statement(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return _run(db, lambda: reports.statement(db, ctx.organization_id, year, month))

@@ -770,8 +770,8 @@ def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> N
     if uncovered:
         day, total = uncovered[0]
         calc.error = (
-            f"finanțarea contractului acoperă {total}% la {day:%d.%m.%Y} — completați repartizarea pe granturi "
-            "până la 100% în fiecare zi"
+            f"finanțarea contractului acoperă {total}% la {day:%d.%m.%Y} — completați în contract „Finanțarea” "
+            "(proiectul sau sursele proprii) până la 100% în fiecare zi"
         )
         return
     period_days = (last - first).days + 1

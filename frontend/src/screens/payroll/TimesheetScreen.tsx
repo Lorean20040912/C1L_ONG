@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, downloadFile } from "../../api/client";
+import { api } from "../../api/client";
 import { monthPeriod } from "../../api/payroll";
 import type { OrganizationBrief } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
+import { DocActions } from "../../components/DocActions";
 import { byPerson, dayTotals, printTimesheet, printTimesheetFmt, type Timesheet, type TsCell, type TsRow } from "./payrollPrints";
 
 interface TsListItem {
@@ -317,28 +318,24 @@ export function TimesheetScreen({ org, initialPeriod }: { org: OrganizationBrief
               </button>
             )}
             <span className="sp" />
-            <button className="b" onClick={() => printTimesheetFmt(ts, org?.name ?? "", org?.idno ?? "")} title="Câte o pagină pe angajat, cu descrierea implicării pe proiecte">
-              Tipar: Time sheet pe angajat
-            </button>
-            <button className="b" onClick={() => printTimesheet(ts, org?.name ?? "", org?.idno ?? "")}>
-              Tipar: Tabel de pontaj sumar
-            </button>
-            <button
-              className="b"
-              disabled={!ts.id || dirty}
-              title={ts.id && !dirty ? "Tabelul de pontaj sumar în Word (.docx)" : "Salvați pontajul înainte de descărcarea în Word"}
-              onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/timesheet-summary/${ts.id}`, "tabel-pontaj.docx"))}
-            >
-              Word (sumar)
-            </button>
-            <button
-              className="b"
-              disabled={!ts.id || dirty}
-              title={ts.id && !dirty ? "Time sheet pe angajat în Word (.docx)" : "Salvați pontajul înainte de descărcarea în Word"}
-              onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/timesheet/${ts.id}`, "time-sheet.docx"))}
-            >
-              Word (pe angajat)
-            </button>
+            <DocActions
+              label="Time sheet pe angajat"
+              hint="Câte o pagină pe angajat, cu descrierea implicării pe proiecte"
+              run={run}
+              onPrint={() => printTimesheetFmt(ts, org?.name ?? "", org?.idno ?? "")}
+              word={ts.id && !dirty ? `/organizations/${orgId}/print/docx/timesheet/${ts.id}` : undefined}
+              excel={ts.id && !dirty ? `/organizations/${orgId}/print/xlsx/timesheet/${ts.id}` : undefined}
+              file={`time-sheet-${ts.year}-${ts.month}`}
+            />
+            <DocActions
+              label="Tabel de pontaj sumar"
+              run={run}
+              onPrint={() => printTimesheet(ts, org?.name ?? "", org?.idno ?? "")}
+              word={ts.id && !dirty ? `/organizations/${orgId}/print/docx/timesheet-summary/${ts.id}` : undefined}
+              excel={ts.id && !dirty ? `/organizations/${orgId}/print/xlsx/timesheet-summary/${ts.id}` : undefined}
+              file={`tabel-pontaj-${ts.year}-${ts.month}`}
+            />
+            {(!ts.id || dirty) && <span className="muted small">Word și Excel — după salvare</span>}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", alignItems: "center", margin: "6px 0" }}>
             <label>

@@ -2,6 +2,7 @@
 acordul adițional de cumul intern cu scutirile mutate; formularele tipărite."""
 
 import copy
+import re
 from decimal import Decimal
 
 from tests.test_payroll import ong  # noqa: F401
@@ -112,6 +113,35 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     w = client.get(f"{base(org)}/print/xlsx/borderou-calcul/2026/11?nr=7", headers=h)
     ws = openpyxl.load_workbook(io.BytesIO(w.content)).active
     assert ws["A5"].value.startswith("BORDEROU DE CALCUL nr.7") and ws["B10"].value == "Cojocaru Ina" and ws["B11"].value == "TOTAL:"
+
+    def book(url):
+        w = client.get(f"{base(org)}/print/xlsx/{url}", headers=h)
+        assert w.status_code == 200, w.text
+        assert re.fullmatch(r'attachment; filename="[A-Za-z0-9.-]+\.xlsx"', w.headers["content-disposition"])
+        return openpyxl.load_workbook(io.BytesIO(w.content))
+
+    ws = book(f"timesheet-summary/{ts['id']}").active
+    vals = [c for row in ws.iter_rows(values_only=True) for c in row]
+    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in vals and "Cojocaru Ina" in vals and "Cm" in vals and 2.4 in vals
+    assert any(isinstance(v, str) and v.startswith("=SUM(") for v in vals)
+    wb = book(f"timesheet/{ts['id']}")
+    assert wb.sheetnames == ["Cojocaru Ina"]
+    vals = [c for row in wb.active.iter_rows(values_only=True) for c in row]
+    assert "TIME SHEET" in vals and "Total per zi" in vals and 168.0 in vals
+    wb = book("personal-card/2026")
+    vals = [c for row in wb.active.iter_rows(values_only=True) for c in row]
+    assert wb.sheetnames == ["Cojocaru Ina"] and 8571.43 in vals and "7.10 Impozitul reținut (+/−)" in vals
+    assert client.get(f"{base(org)}/print/xlsx/personal-card/2025", headers=h).status_code == 404
+    # rapoartele de salarii în Excel; la analiza calculelor și „Șahmatka”
+    for rep in ("statement", "contributions", "cost-by-project", "leave-balance", "hired-dismissed", "sick-register", "exemptions", "accruals", "labor-cost", "unpaid", "borderou-calcul"):
+        w = client.get(f"{base(org)}/l5/reports/{rep}/2026/11.xlsx", headers=h)
+        assert w.status_code == 200 and w.content[:2] == b"PK", (rep, w.text)
+    wb = openpyxl.load_workbook(io.BytesIO(client.get(f"{base(org)}/l5/reports/accruals/2026/11.xlsx", headers=h).content))
+    assert wb.sheetnames == ["Calcule și rețineri", "Șahmatka"]
+    vals = [c for row in wb["Șahmatka"].iter_rows(values_only=True) for c in row]
+    assert "Cojocaru Ina" in vals and "Impozit pe venit" in vals and "Total calculat" in vals
+    assert client.get(f"{base(org)}/l5/reports/nimic/2026/11.xlsx", headers=h).status_code == 404
+    assert client.get(f"{base(org)}/l5/reports/statement/2026/11", headers=h).status_code == 200  # ruta JSON rămâne
 
     def words(url):
         w = client.get(f"{base(org)}/print/docx/{url}", headers=h)

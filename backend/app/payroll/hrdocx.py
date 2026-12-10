@@ -2,7 +2,6 @@
 (T-1, T-5, T-6, T-8, ajutor material, T-11a), așezate cu tabele, ca să se poată modifica înainte de semnare."""
 
 import io
-import re
 import uuid
 
 from docx import Document
@@ -18,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import OrgContext, get_org_context
 from app.core.db import get_db
+from app.core.xlsx import slug as xlsx_slug
 from app.payroll import hrprints
 
 router = APIRouter(prefix="/organizations/{organization_id}/print/hr-docx", tags=["formulare tipărite"])
@@ -327,7 +327,7 @@ def hr_docx(kind: str, item_id: uuid.UUID, ctx: OrgContext = Depends(get_org_con
     if kind not in FORMS:
         raise HTTPException(404, "Formular necunoscut")
     data = FORMS[kind][0](item_id, ctx=ctx, db=db)
-    slug = re.sub(r"[^A-Za-z0-9-]+", "-", f"{NAMES[data['form']]}-{data.get('number') or ''}").strip("-")
+    slug = xlsx_slug(f"{NAMES[data['form']]}-{data.get('number') or ''}")
     return Response(
         build(data),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

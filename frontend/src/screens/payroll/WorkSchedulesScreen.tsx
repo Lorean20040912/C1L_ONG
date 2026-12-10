@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, downloadFile } from "../../api/client";
+import { api } from "../../api/client";
 import { monthPeriod, type WorkSchedule } from "../../api/payroll";
 import type { OrganizationBrief } from "../../api/types";
 import { Checkbox } from "../../components/Checkbox";
+import { DocActions } from "../../components/DocActions";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
@@ -205,12 +206,14 @@ export function WorkSchedulesScreen({ org }: { org: OrganizationBrief | undefine
                   Calendarul pe luna
                 </label>
                 <input id="ws-period" className="b" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} />
-                <button className="b" disabled={!cal} onClick={() => cal && printSchedule(cal, org?.name ?? "")}>
-                  Tipar
-                </button>
-                <button className="b" disabled={!cal} title="Graficul lunii în Word (.docx)" onClick={() => run(() => downloadFile(`/organizations/${orgId}/print/docx/schedule/${editId}/${year}/${month}`, "grafic-de-lucru.docx"))}>
-                  Word
-                </button>
+                <DocActions
+                  label="Graficul lunii"
+                  run={run}
+                  disabled={!cal}
+                  onPrint={() => cal && printSchedule(cal, org?.name ?? "")}
+                  word={`/organizations/${orgId}/print/docx/schedule/${editId}/${year}/${month}`}
+                  file={`grafic-de-lucru-${year}-${month}`}
+                />
               </>
             )}
           </div>
