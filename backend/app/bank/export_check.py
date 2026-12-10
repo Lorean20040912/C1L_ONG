@@ -113,6 +113,9 @@ def check_orders(
                 err(f"nu se știe formatul băncii {bank.bank_name or bank.iban} — alegeți formatul")
             else:
                 c.format_id, c.format_name = chosen.id, chosen.bank_name
+                expected = FORMAT_BY_BIC.get(bank_bic(bank) or "")
+                if fmt and expected and chosen.bank_name != expected:
+                    warn(f"contul e la {bank.bank_name or expected}, iar formatul ales e {chosen.bank_name} — banca poate refuza fișierul")
                 if (limit := purpose_limit(chosen)) and len(clean_purpose(order.purpose)) > limit:
                     warn(f"destinația are {len(clean_purpose(order.purpose))} caractere — se taie la {limit}")
             if (doc.currency or bank.currency) != "MDL":

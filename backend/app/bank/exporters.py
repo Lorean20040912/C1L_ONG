@@ -88,7 +88,10 @@ def _value(order: ExportOrder | None, spec: dict, total: Decimal | None = None):
     if source == "amount":
         return order.amount
     value = getattr(order, source, "") or ""
-    return f"{spec['prefix']}{value}" if value and spec.get("prefix") else value
+    prefix = spec.get("prefix") or ""
+    if prefix == "(R) " and not order.resident:  # MAIB: (R) rezident / (N) nerezident
+        prefix = "(N) "
+    return f"{prefix}{value}" if value and prefix else value
 
 
 def _fmt(value, spec: dict) -> str:

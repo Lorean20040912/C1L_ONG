@@ -492,6 +492,17 @@ def test_verificarea_si_formatul_dupa_banca(client, db, ong):
     row = ET.fromstring(client.get(f"{base}/payment-batches/{res.json()[0]['id']}/file", headers=h).content)[0].attrib
     assert row["TRANSACTIONCODE"] == "101" and row["BIC_A"] == "AGRNMD2X" and row["BIC_B"] == "TREZMD2X"
     assert row["CORRRESIDENCY"] == "R" and row["DOCUMENTNO"] == "21"
+    # salariile pe card (plată cumulată net_salary) — plată obișnuită 001, nu la buget
+    sal = make_order(db, org, bank, supplier, "22", "500")
+    so = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == sal.id))
+    so.kind, so.tax_kind, so.beneficiary_idno = "grouped_tax", "net_salary", "1003600000001"
+    db.commit()
+    res = client.post(f"{base}/payment-batches", headers=h, json={"document_ids": [str(sal.id)], "format_id": str(fin.id)})
+    row = ET.fromstring(client.get(f"{base}/payment-batches/{res.json()[0]['id']}/file", headers=h).content)[0].attrib
+    assert row["TRANSACTIONCODE"] == "001" and row["BIC_B"] == "MOLDMD2X"
+    # formatul altei bănci decât a contului — avertisment
+    chk = client.post(f"{base}/payment-batches/check", headers=h, json={"document_ids": [str(ok.id)], "format_id": str(fin.id), "force": True}).json()
+    assert any("formatul ales" in w for w in chk[0]["warnings"])
 
 
 def test_idno_completat_ulterior_in_fisa(client, db, ong):

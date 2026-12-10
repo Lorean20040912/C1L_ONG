@@ -431,7 +431,8 @@ def create_batches(
                 beneficiary_idno=(order.beneficiary_idno or "").strip(),
                 is_urgent=bool(order.is_urgent),
                 bank_code=ben.bic or "",
-                transaction_code="101" if ben.is_treasury or order.kind == "grouped_tax" else "001",
+                # 101 — plată la buget (trezorerie, impozite din salariu); salariile pe card — plată obișnuită
+                transaction_code="101" if ben.is_treasury or (order.kind == "grouped_tax" and order.tax_kind != "net_salary") else "001",
                 payer_bic=payer.bic or bank.bank_code or "",
                 beneficiary_bic=ben.bic or "",
                 payer_bank=bank.bank_name or payer.bank_name or "",
