@@ -115,6 +115,21 @@ def _get(db: Session, ctx: OrgContext, document_id: uuid.UUID, lock: bool = Fals
     return row[0], row[1]
 
 
+def _beneficiary(db: Session, order: PaymentOrder, counterparty: Counterparty | None, body: PaymentIn, currency: str) -> None:
+    """Contul beneficiarului: cel ales, un IBAN nou (se salvează la beneficiar) sau cel potrivit plății."""
+    account, iban = None, None
+    if counterparty:
+        try:
+            account, iban = choose(db, counterparty, body.counterparty_bank_account_id, body.beneficiary_iban,
+                                   order.tax_kind, currency)  # fmt: skip
+        except BeneficiaryError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    elif body.counterparty_bank_account_id or body.beneficiary_iban:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți mai întâi beneficiarul")
+    order.counterparty_bank_account_id = account.id if account else None
+    order.beneficiary_iban = iban
+
+
 def _apply(db: Session, ctx: OrgContext, doc: Document, order: PaymentOrder, body: PaymentIn) -> None:
     org = ctx.organization_id
     bank = db.get(BankAccount, body.bank_account_id)
@@ -158,17 +173,7 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, order: PaymentOrder, bod
     # instantaneu: ce s-a trimis la bancă rămâne așa chiar dacă se schimbă contrapartida
     order.beneficiary_name = counterparty.name if counterparty else None
     order.beneficiary_idno = counterparty.idno if counterparty else None
-    account, iban = None, None
-    if counterparty:
-        try:
-            account, iban = choose(db, counterparty, body.counterparty_bank_account_id, body.beneficiary_iban,
-                                   order.tax_kind, currency)  # fmt: skip
-        except BeneficiaryError as e:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    elif body.counterparty_bank_account_id or body.beneficiary_iban:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți mai întâi beneficiarul")
-    order.counterparty_bank_account_id = account.id if account else None
-    order.beneficiary_iban = iban
+    _beneficiary(db, order, counterparty, body, currency)
     order.lines = [PaymentOrderLine(grant_id=ln.grant_id, amount=ln.amount) for ln in body.lines]
 
 
@@ -234,9 +239,16 @@ def update_payment(
             status.HTTP_409_CONFLICT, "Ordinul este înregistrat; anulați înregistrarea ca să-l modificați"
         )
     if order.kind == "grouped_tax":
-        # rândurile pe persoane vin din calculul salariului; se refac prin ștergere și creare din nou
-        raise HTTPException(status.HTTP_409_CONFLICT, "Plata cumulată se modifică din „Calculul salariului”")
-    _apply(db, ctx, doc, order, body)
+        # rândurile pe persoane vin din calculul salariului; aici se schimbă doar beneficiarul și IBAN-ul lui
+        counterparty = db.get(Counterparty, body.counterparty_id) if body.counterparty_id else None
+        if body.counterparty_id and (counterparty is None or counterparty.organization_id != ctx.organization_id):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contrapartida nu aparține organizației")
+        doc.counterparty_id = counterparty.id if counterparty else None
+        if counterparty:
+            order.beneficiary_name, order.beneficiary_idno = counterparty.name, counterparty.idno
+        _beneficiary(db, order, counterparty, body, doc.currency or "MDL")
+    else:
+        _apply(db, ctx, doc, order, body)
     doc.version = (doc.version or 1) + 1
     db.flush()
     sync_order_settlement(db, ctx.organization_id, doc, order, ctx.user.id)

@@ -96,3 +96,32 @@ def test_plata_cumulata_ia_iban_ul_dupa_impozit(api):  # noqa: F811
     assert r.json()["beneficiary_iban"] == TREZ_IV
     po = client.get(f"{base(org)}/payment-orders/{r.json()['document_id']}", headers=h).json()
     assert po["counterparty_id"] == cp and po["counterparty_bank_account_id"] == iv
+    # CNAM: beneficiarul nu are IBAN pentru CNAM — nu se ia IBAN-ul altui impozit
+    r = client.post(url, json={**gp, "tax_kind": "cnam", "doc_number": "12"}, headers=h)
+    assert r.status_code == 201 and r.json()["beneficiary_iban"] is None
+
+
+def test_plata_cumulata_creata_fara_beneficiar_primeste_iban(api):  # noqa: F811
+    """Ordinul cumulat creat fără IBAN (ca în ecranul utilizatorului): beneficiarul și IBAN-ul se pun în ordin;
+    suma și rândurile pe persoane rămân din calculul salariului."""
+    client, h, org, grants, lines, bank = api
+    p = new_person(client, h, org)
+    client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h)
+    client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h)
+    r = client.post(f"{base(org)}/payroll/2026/11/grouped-payments", headers=h,
+                    json={"tax_kind": "income_tax", "bank_account_id": str(bank.id), "doc_date": "2026-12-03", "doc_number": "202"})  # fmt: skip
+    doc_id = r.json()["document_id"]
+    po = client.get(f"{base(org)}/payment-orders/{doc_id}", headers=h).json()
+    assert po["beneficiary_iban"] is None
+    cp, _iv, cas = mf(client, h, org)
+    put = {**po, "counterparty_id": cp, "amount": "1", "purpose": "alt text", "bank_account_id": str(bank.id)}
+    r = client.put(f"{base(org)}/payment-orders/{doc_id}", json=put, headers=h)
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["beneficiary_iban"] == TREZ_IV and got["beneficiary_name"].startswith("Ministerul")
+    assert got["amount"] == po["amount"] and got["purpose"] == po["purpose"]  # restul nu se schimbă
+    r = client.put(f"{base(org)}/payment-orders/{doc_id}", json={**put, "version": got["version"], "counterparty_bank_account_id": cas}, headers=h)
+    assert r.json()["beneficiary_iban"] == TREZ_CAS
+    assert client.post(f"{base(org)}/payment-orders/{doc_id}/post", headers=h).status_code == 200
+    r = client.put(f"{base(org)}/payment-orders/{doc_id}", json={**put, "version": r.json()["version"]}, headers=h)
+    assert r.status_code == 409  # înregistrat

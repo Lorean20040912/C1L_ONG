@@ -55,8 +55,9 @@ def choose(
     if iban and ib.normalize(iban):
         acc = new_account(db, cp, iban, currency or "MDL")
         return acc, acc.iban
-    rows = list(db.scalars(select(CounterpartyBankAccount).where(CounterpartyBankAccount.counterparty_id == cp.id,
-                                                                 CounterpartyBankAccount.is_active.is_(True))))  # fmt: skip
+    rows = list(db.scalars(select(CounterpartyBankAccount)
+                           .where(CounterpartyBankAccount.counterparty_id == cp.id, CounterpartyBankAccount.is_active.is_(True))
+                           .order_by(CounterpartyBankAccount.is_main.desc(), CounterpartyBankAccount.iban)))  # fmt: skip
     if currency:
         same = [r for r in rows if (r.currency or "MDL").upper() == currency.upper()]
         rows = same or rows
@@ -64,7 +65,10 @@ def choose(
         exact = [r for r in rows if r.tax_kind == tax_kind]
         if exact:
             return exact[0], exact[0].iban
-        rows = [r for r in rows if not r.tax_kind] or rows
+        # contul altui impozit nu se ia niciodată: banii ar ajunge în altă trezorerie
+        rows = [r for r in rows if not r.tax_kind]
+        if not rows:
+            return None, None
     pick = next((r for r in rows if r.is_main), None) or (rows[0] if len(rows) == 1 else None)
     if pick:
         return pick, pick.iban

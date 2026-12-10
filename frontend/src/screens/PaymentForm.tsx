@@ -37,6 +37,8 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [version, setVersion] = useState<number | null>(null);
   const [posted, setPosted] = useState(false);
+  const [grouped, setGrouped] = useState(false); // plata cumulată a impozitelor: se schimbă doar beneficiarul
+  const [taxKind, setTaxKind] = useState<string | null>(null);
   const [dirty, setDirty] = useState(Boolean(invoiceId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +64,8 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     setGrantId(p.lines[0]?.grant_id ?? "");
     setVersion(p.version);
     setPosted(Boolean(p.is_posted));
+    setGrouped(p.kind === "grouped_tax");
+    setTaxKind(p.tax_kind ?? null);
     setDirty(false);
   }, []);
 
@@ -121,11 +125,17 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     setCpAccountId((cur) => {
       if (cur === "new" || cpAccounts.some((b) => b.id === cur)) return cur;
       const same = cpAccounts.filter((b) => b.currency === currency);
-      const list = same.length ? same : cpAccounts;
+      let list = same.length ? same : cpAccounts;
+      if (taxKind) {
+        // impozitul are IBAN-ul lui; contul altui impozit nu se ia niciodată
+        const exact = list.find((b) => b.tax_kind === taxKind);
+        if (exact) return exact.id;
+        list = list.filter((b) => !b.tax_kind);
+      }
       const pick = list.find((b) => b.is_main) ?? (list.length === 1 ? list[0] : undefined);
       return pick ? pick.id : cpAccounts.length === 0 ? "new" : "";
     });
-  }, [cpAccounts, cpLoadedFor, currency, counterpartyId]);
+  }, [cpAccounts, cpLoadedFor, currency, counterpartyId, taxKind]);
 
   useEffect(() => {
     updateTab(currentTab, { dirty });
@@ -219,6 +229,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
     });
 
   const ro = posted || busy;
+  const roMain = ro || grouped;
   const supplierInvoices = invoices.filter((i) => !counterpartyId || i.counterparty_id === counterpartyId);
 
   return (
@@ -279,11 +290,14 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
         </div>
       )}
       {info && <div className="hint">{info}</div>}
+      {grouped && !posted && (
+        <div className="hint">Plata cumulată din „Calcul salariu”: suma și destinația vin din calculul salariului; aici se alege beneficiarul și IBAN-ul lui.</div>
+      )}
       {catalogs.bankAccounts.length === 0 && <div className="hint">Organizația nu are conturi bancare; adăugați unul în Administrare.</div>}
 
       <div className="form">
         <label htmlFor={`${tabId}-dir`}>Tipul</label>
-        <select id={`${tabId}-dir`} value={direction} disabled={ro} onChange={(e) => (touch(), setDirection(e.target.value as PaymentDirection))}>
+        <select id={`${tabId}-dir`} value={direction} disabled={roMain} onChange={(e) => (touch(), setDirection(e.target.value as PaymentDirection))}>
           <option value="outgoing">Plată (ieșire din cont)</option>
           <option value="incoming">Încasare pe cont</option>
         </select>
@@ -292,16 +306,16 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
           id={`${tabId}-act`}
           kinds={activity.kinds}
           value={activity.kindId}
-          disabled={ro}
+          disabled={roMain}
           onChange={(v) => (touch(), activity.setKindId(v))}
         />
         <label htmlFor={`${tabId}-nr`}>Număr</label>
-        <input id={`${tabId}-nr`} value={docNumber} disabled={ro} onChange={(e) => (touch(), setDocNumber(e.target.value))} />
+        <input id={`${tabId}-nr`} value={docNumber} disabled={roMain} onChange={(e) => (touch(), setDocNumber(e.target.value))} />
 
         <label htmlFor={`${tabId}-date`}>Data</label>
-        <input id={`${tabId}-date`} type="date" value={docDate} disabled={ro} onChange={(e) => (touch(), setDocDate(e.target.value))} />
+        <input id={`${tabId}-date`} type="date" value={docDate} disabled={roMain} onChange={(e) => (touch(), setDocDate(e.target.value))} />
         <label htmlFor={`${tabId}-bank`}>Cont bancar</label>
-        <select id={`${tabId}-bank`} value={bankAccountId} disabled={ro} onChange={(e) => (touch(), setBankAccountId(e.target.value))}>
+        <select id={`${tabId}-bank`} value={bankAccountId} disabled={roMain} onChange={(e) => (touch(), setBankAccountId(e.target.value))}>
           <option value="">— alegeți —</option>
           {catalogs.bankAccounts.map((b) => (
             <option key={b.id} value={b.id}>
@@ -316,12 +330,12 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
           id={`${tabId}-sum`}
           className="num"
           value={amount}
-          disabled={ro}
+          disabled={roMain}
           onChange={(e) => (touch(), setAmount(e.target.value))}
           onBlur={() => parseAmount(amount) && setAmount(money(parseAmount(amount)))}
         />
         <label htmlFor={`${tabId}-rate`}>Curs BNM</label>
-        <input id={`${tabId}-rate`} className="num" value={rate} disabled={ro || !foreign} placeholder={foreign ? "obligatoriu" : "—"} onChange={(e) => (touch(), setRate(e.target.value))} />
+        <input id={`${tabId}-rate`} className="num" value={rate} disabled={roMain || !foreign} placeholder={foreign ? "obligatoriu" : "—"} onChange={(e) => (touch(), setRate(e.target.value))} />
 
         <label htmlFor={`${tabId}-cp`}>{direction === "outgoing" ? "Beneficiar" : "Plătitor"}</label>
         <CounterpartyField
@@ -342,7 +356,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
             <label htmlFor={`${tabId}-cpacc`}>{direction === "outgoing" ? "Contul beneficiarului" : "Contul plătitorului"}</label>
             <span className="iban-field">
               <select id={`${tabId}-cpacc`} value={cpAccountId} disabled={ro} onChange={(e) => (touch(), setCpAccountId(e.target.value))}>
-                {cpAccounts.length > 1 && !cpAccountId && <option value="">— alegeți IBAN-ul —</option>}
+                {cpAccounts.length > 0 && !cpAccountId && <option value="">— alegeți IBAN-ul —</option>}
                 {cpAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {cpAccountLabel(b)}
@@ -364,7 +378,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
         {direction === "outgoing" ? (
           <>
             <label htmlFor={`${tabId}-inv`}>Factura achitată</label>
-            <select id={`${tabId}-inv`} value={invoiceDocId} disabled={ro} onChange={(e) => (touch(), setInvoiceDocId(e.target.value))}>
+            <select id={`${tabId}-inv`} value={invoiceDocId} disabled={roMain} onChange={(e) => (touch(), setInvoiceDocId(e.target.value))}>
               <option value="">—</option>
               {supplierInvoices.map((i) => (
                 <option key={i.document_id} value={i.document_id}>
@@ -376,7 +390,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
         ) : (
           <>
             <label htmlFor={`${tabId}-grant`}>Grant (tranșă)</label>
-            <select id={`${tabId}-grant`} value={grantId} disabled={ro} onChange={(e) => (touch(), setGrantId(e.target.value))}>
+            <select id={`${tabId}-grant`} value={grantId} disabled={roMain} onChange={(e) => (touch(), setGrantId(e.target.value))}>
               <option value="">—</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -393,7 +407,7 @@ export function PaymentForm({ tabId, documentId: initialId, invoiceId }: { tabId
           className="wide"
           maxLength={210}
           value={purpose}
-          disabled={ro}
+          disabled={roMain}
           onChange={(e) => (touch(), setPurpose(e.target.value))}
         />
       </div>
