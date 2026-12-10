@@ -449,7 +449,7 @@ def _ceiling(db: Session, on_date: date) -> Decimal | None:
 
 @dataclass
 class FundingPart:
-    grant: Grant
+    grant: Grant | None  # None = activitatea proprie a unei organizații care nu e ONG (fără granturi)
     budget_line_id: uuid.UUID | None
     share: Decimal
     amounts: dict[str, Decimal] = field(default_factory=dict)
@@ -761,6 +761,11 @@ def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> N
         if _nko_whole_month(db, calc, last):
             _record_funding(calc)
             return
+        if not _is_ngo(db, calc.person.organization_id):
+            # SRL, SA, ÎI...: salariul e cheltuiala activității proprii, fără proiect
+            calc.parts = [FundingPart(None, None, HUNDRED, {name: getattr(calc, name) for name in AMOUNTS})]
+            _record_funding(calc)
+            return
     day, uncovered = first, []
     while day <= last:
         total = sum((f.share_percent for f in rows if _active(f.valid_from, f.valid_to, day, day)), Decimal(0))
@@ -795,11 +800,18 @@ def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> N
     _record_funding(calc)
 
 
+def _is_ngo(db: Session, organization_id: uuid.UUID) -> bool:
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, organization_id)
+    return org is None or str(getattr(org.entity_type, "value", org.entity_type)).startswith("ngo")
+
+
 def _record_funding(calc: ContractCalc) -> None:
     calc.details["funding"] = [
         {
-            "grant_id": str(p.grant.id),
-            "grant_code": p.grant.code,
+            "grant_id": str(p.grant.id) if p.grant else None,
+            "grant_code": p.grant.code if p.grant else None,
             "budget_line_id": str(p.budget_line_id) if p.budget_line_id else None,
             "share": str(p.share),
             **{k: str(v) for k, v in p.amounts.items()},
@@ -814,12 +826,12 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
     label = f"{calc.income_code} {month:02d}.{year} — {calc.person.full_name}"
     ops: list[OperationInput] = []
     for part in calc.parts:
-        funding = funding_of(part.grant)
+        funding = funding_of(part.grant) if part.grant else "commercial"
         a = part.amounts
 
         line_id = part.budget_line_id
         if line_id is None and calc.param_budget_line_id is not None:
-            line_id = calc.param_budget_line_id if calc.param_line_grant_id == part.grant.id else None
+            line_id = calc.param_budget_line_id if part.grant and calc.param_line_grant_id == part.grant.id else None
 
         def op(operation: str, amount: Decimal, analytics: list, what: str, part=part, funding=funding, line_id=line_id):
             expense = operation in ("salary_expense", "employer_contribution")
@@ -827,7 +839,7 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
                 operation=operation,
                 amount=amount,
                 attributes={"funding": funding, "income_code": calc.income_code},
-                grant_id=part.grant.id,
+                grant_id=part.grant.id if part.grant else None,
                 budget_line_id=line_id,
                 cost_item_id=calc.cost_item_id if expense else None,
                 debit_account_id=calc.expense_account_id if expense else None,

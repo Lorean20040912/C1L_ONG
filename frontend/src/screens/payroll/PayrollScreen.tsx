@@ -259,7 +259,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                   <td className="num">{money(e.income_tax)}</td>
                   <td className="num">{money(e.net)}</td>
                   <td className="num">{money(e.cnas_employer)}</td>
-                  <td className="muted">{e.calc_details?.funding?.map((f) => `${f.grant_code} ${Number(f.share)}%`).join(", ")}</td>
+                  <td className="muted">{e.calc_details?.funding?.map((f) => f.grant_code ? `${f.grant_code} ${Number(f.share)}%` : "activitatea proprie").join(", ")}</td>
                 </tr>
               ))}
             </tbody>

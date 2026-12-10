@@ -94,7 +94,7 @@ export interface PayrollEntry {
   income_tax: string | null;
   net: string | null;
   calc_details: {
-    funding?: { grant_code: string; share: string; gross: string }[];
+    funding?: { grant_code: string | null; share: string; gross: string }[];
     exemption_warnings?: string[];
     cumulative?: CumulativeTax;
     cumul_kind?: CumulKind | null;

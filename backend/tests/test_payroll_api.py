@@ -257,3 +257,34 @@ def test_salariu_de_la_net_la_brut_ca_in_1c(api):
     d = r.json()
     assert d["net"] == "8305.00" and abs(float(d["gross"]) - 10000) < 0.2 and "Formula 1C" in d["formula"]
     assert client.get(f"{base(org)}/contracts/{c['id']}/net-to-gross", params={"year": 2026, "month": 13, "net": "1"}, headers=h).status_code == 422
+
+
+def test_srl_fara_granturi_salariul_pe_activitatea_proprie(api, db):
+    """SRL (nu ONG): contractul fără finanțare se calculează pe activitatea proprie — Dt 713 Kt 531 / 533;
+    la ONG același contract cere completarea finanțării."""
+    from sqlalchemy import select
+
+    from app.catalogs.models import Account
+    from app.core.enums import EntityType
+    from app.posting.models import EntryLine
+    from app.workspaces.models import Organization
+    from tests.conftest import make_accounts
+
+    client, h, org, grants, lines, _ = api
+    p = new_person(client, h, org)
+    body = contract_body(p["id"], grants, lines, start_date="2026-11-01", gross_amount="8000")
+    body["funding"] = []
+    assert client.post(f"{base(org)}/contracts", json=body, headers=h).status_code == 201
+    run = f"{base(org)}/month-close/2026/11/steps/payroll/run"
+    r = client.post(run, headers=h)
+    assert r.status_code == 422 and "Finanțarea" in r.text  # ONG: finanțarea e obligatorie
+    db.get(Organization, org.id).entity_type = EntityType.srl
+    make_accounts(db, org, "713")
+    db.commit()
+    r = client.post(run, headers=h)
+    assert r.status_code == 200, r.text
+    step = [s for s in r.json()["steps"] if s["step"] == "payroll"][0]
+    assert step["status"] == "done" and step["total"] == "8000.00"
+    codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.organization_id == org.id))}
+    got = sorted((codes[e.debit_account_id], codes[e.credit_account_id], str(e.amount)) for e in db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)))
+    assert got == [("531", "533", "720.00"), ("531", "534", "576.60"), ("713", "531", "8000.00"), ("713", "533", "1920.00")], got

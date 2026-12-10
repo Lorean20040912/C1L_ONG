@@ -132,13 +132,13 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     vals = [c for row in wb.active.iter_rows(values_only=True) for c in row]
     assert wb.sheetnames == ["Cojocaru Ina"] and 8571.43 in vals and "7.10 Impozitul reținut (+/−)" in vals
     assert client.get(f"{base(org)}/print/xlsx/personal-card/2025", headers=h).status_code == 404
-    # rapoartele de salarii în Excel; la analiza calculelor și „Șahmatka”
+    # rapoartele de salarii în Excel; la analiza calculelor și „Tabel în formă de șah”
     for rep in ("statement", "contributions", "cost-by-project", "leave-balance", "hired-dismissed", "sick-register", "exemptions", "accruals", "labor-cost", "unpaid", "borderou-calcul"):
         w = client.get(f"{base(org)}/l5/reports/{rep}/2026/11.xlsx", headers=h)
         assert w.status_code == 200 and w.content[:2] == b"PK", (rep, w.text)
     wb = openpyxl.load_workbook(io.BytesIO(client.get(f"{base(org)}/l5/reports/accruals/2026/11.xlsx", headers=h).content))
-    assert wb.sheetnames == ["Calcule și rețineri", "Șahmatka"]
-    vals = [c for row in wb["Șahmatka"].iter_rows(values_only=True) for c in row]
+    assert wb.sheetnames == ["Calcule și rețineri", "Tabel în formă de șah"]
+    vals = [c for row in wb["Tabel în formă de șah"].iter_rows(values_only=True) for c in row]
     assert "Cojocaru Ina" in vals and "Impozit pe venit" in vals and "Total calculat" in vals
     assert client.get(f"{base(org)}/l5/reports/nimic/2026/11.xlsx", headers=h).status_code == 404
     assert client.get(f"{base(org)}/l5/reports/statement/2026/11", headers=h).status_code == 200  # ruta JSON rămâne

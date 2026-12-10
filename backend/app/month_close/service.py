@@ -199,7 +199,7 @@ def _payroll(db: Session, organization_id: uuid.UUID, year: int, month: int) -> 
     plan = payroll_calc.plan(db, organization_id, year, month)
     result = StepResult(errors=list(plan.errors), lines=list(plan.lines))
     for c in plan.calcs:
-        grants = ", ".join(f"{p.grant.code} {p.share}%" for p in c.parts) or "fără finanțare"
+        grants = ", ".join(f"{p.grant.code} {p.share}%" if p.grant else "activitatea proprie" for p in c.parts) or "fără finanțare"
         result.rows.append(
             StepRow(
                 label=f"{c.person.full_name} — {c.income_code} ({c.contract.number or c.contract.type.value})",

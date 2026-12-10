@@ -1,5 +1,5 @@
 """Rapoartele de salarii în Excel: aceleași coloane ca pe ecran, totaluri cu formule; la „Analiza calculelor și
-reținerilor” și foaia „Șahmatka” (1C „Шахматная ведомость”): angajații pe rânduri, tipurile de calcul pe coloane."""
+reținerilor” și foaia „Tabel în formă de șah” (1C „Шахматная ведомость”, șahmatka): angajații pe rânduri, tipurile de calcul pe coloane."""
 
 import uuid
 
@@ -99,8 +99,8 @@ def build(db: Session, org_id: uuid.UUID, report: str, year: int, month: int) ->
 
 
 def _chess(wb: Workbook, org, rows: list[dict], sub: str):
-    """Șahmatka: un rând pe angajat, o coloană pe tipul de calcul (în ordinea grupelor), totaluri pe grupă și pe coloană."""
-    ws = wb.create_sheet("Șahmatka")
+    """Tabel în formă de șah: un rând pe angajat, o coloană pe tipul de calcul (în ordinea grupelor), totaluri pe grupă și pe coloană."""
+    ws = wb.create_sheet("Tabel în formă de șah")
     groups = ("Calculat", "Reținut", "Plătit")
     kinds = [(g, k) for g in groups for k in dict.fromkeys(r["kind"] for r in rows if r["group"] == g)]
     people = list(dict.fromkeys(r["person_name"] for r in rows))
@@ -115,7 +115,7 @@ def _chess(wb: Workbook, org, rows: list[dict], sub: str):
         if ks:
             spans.append((g, len(head), len(head) + len(ks)))
             head += ks + [f"Total {g.lower()}"]
-    hr = xlsx.header(ws, org.name, org.idno, "ȘAHMATKA (CALCULE ȘI REȚINERI PE ANGAJAȚI)", sub, len(head))
+    hr = xlsx.header(ws, org.name, org.idno, "TABEL ÎN FORMĂ DE ȘAH (ȘAHMATKA): CALCULE ȘI REȚINERI PE ANGAJAȚI", sub, len(head))
     body = []
     for p in people:
         line = [p]
