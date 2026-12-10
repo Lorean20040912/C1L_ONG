@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
 import { CUMUL_LABELS, EXEMPTION_LABELS, type WorkSchedule, type Contract, type CumulKind, type ContractType, type Exemption, type Funding, type Person } from "../../api/payroll";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
@@ -193,6 +193,11 @@ export function ContractsScreen() {
             {editId && form.type === "cim" && (
               <button className="b" onClick={print} title="Formularul ordinului de angajare, ca în 1C">
                 Tipar: ordin de angajare (T-1)
+              </button>
+            )}{" "}
+            {editId && form.type === "cim" && (
+              <button className="b" onClick={() => run(() => downloadFile(`${base}/print/hr-docx/contract/${editId}`, "ordin-angajare.docx"))} title="Ordinul de angajare în Word (.docx)">
+                Word
               </button>
             )}
           </h2>

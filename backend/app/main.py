@@ -54,6 +54,7 @@ from app.payroll.router import router as payroll_router
 from app.payroll.timesheet import router as timesheet_router
 from app.payroll.printforms import router as printforms_router
 from app.payroll.hrprints import router as hrprints_router
+from app.payroll.hrdocx import router as hrdocx_router
 from app.payroll.schedule import router as schedule_router
 from app.posting.admin_router import router as accounting_admin_router
 from app.posting.router import router as posting_router
@@ -120,6 +121,7 @@ app.include_router(payroll_router)
 app.include_router(timesheet_router)
 app.include_router(printforms_router)
 app.include_router(hrprints_router)
+app.include_router(hrdocx_router)
 app.include_router(schedule_router)
 app.include_router(individual_payments_router)
 app.include_router(account_reports_router)

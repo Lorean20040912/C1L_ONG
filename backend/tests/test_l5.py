@@ -624,6 +624,8 @@ def test_ordine_de_personal_t1_t5_t6_t8(client, db, ong):
     t8 = client.get(f"{pr}/order/{ds['id']}", headers=h).json()
     assert t8["form"] == "T-8" and t8["unused_leave_days"] == "7" and t8["reason"] == "art. 85 CM RM" and t8["dismissal_date"] == "2026-11-30"
     assert client.get(f"{pr}/order/{uuid.uuid4()}", headers=h).status_code == 404
+    for kind, item in (("order", hire["id"]), ("order", tr["id"]), ("order", ds["id"]), ("leave", ab["id"])):
+        assert client.get(f"/organizations/{org.id}/print/hr-docx/{kind}/{item}", headers=h).content[:2] == b"PK"
 
 
 def test_calculul_salariului_mediu_tipar(client, db, ong):
@@ -661,3 +663,17 @@ def test_premiu_ajutor_material_ordine_si_numar_tabelar(client, db, ong):
     r = client.get(f"{pr}/material-aid/{am['id']}", headers=h).json()
     assert r["amount_words"] == "o mie cinci sute de lei 50 bani" and r["reason"] == "cerere nr. 3" and r["tab_number"] == "00001"
     assert client.get(f"{pr}/bonus/{am['id']}", headers=h).status_code == 404
+    import io
+
+    from docx import Document
+
+    wd = f"/organizations/{org.id}/print/hr-docx"
+    for kind, item, title in (("bonus", ids[0], "privind stimulentele angajaților"), ("material-aid", am["id"], "privind plata ajutorului material"),
+                              ("contract", cids[0], "privind angajarea salariatului la muncă")):
+        r = client.get(f"{wd}/{kind}/{item}", headers=h)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats"), r.text
+        doc = Document(io.BytesIO(r.content))
+        text = "\n".join(p.text for p in doc.paragraphs) + "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+        assert title in text and "Arama Dan" in text
+    assert "00077" in "".join(c.text for t in Document(io.BytesIO(client.get(f"{wd}/bonus/{ids[0]}", headers=h).content)).tables for row in t.rows for c in row.cells)
+    assert client.get(f"{wd}/nimic/{ids[0]}", headers=h).status_code == 404

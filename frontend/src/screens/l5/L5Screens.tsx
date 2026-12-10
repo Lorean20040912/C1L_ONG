@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, apiDownload } from "../../api/client";
+import { api, apiDownload, downloadFile } from "../../api/client";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
@@ -147,7 +147,7 @@ export function HrOrders() {
         <tbody>{rows.map((r) => (
           <tr key={r.id}><td>{day(r.order_date)}</td><td>{KIND[r.kind]}{r.cumul_kind ? ` (${r.cumul_kind})` : ""}</td><td>{r.number}</td><td>{nm(r.person_id)}</td>
             <td>{r.position}</td><td>{r.gross_amount ? money(r.gross_amount) : ""}</td><td>{r.leave_compensation ? money(r.leave_compensation) : ""}</td>
-            <td><button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/order/${r.id}`)))}>Tipar ({r.kind === "hire" ? "T-1" : r.kind === "transfer" ? "T-5" : "T-8"})</button></td></tr>
+            <td><button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/order/${r.id}`)))}>Tipar ({r.kind === "hire" ? "T-1" : r.kind === "transfer" ? "T-5" : "T-8"})</button> <button type="button" title="Descarcă ordinul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/hr-docx/order/${r.id}`, "ordin.docx"))}>Word</button></td></tr>
         ))}</tbody>
       </table>
       <NetToGross base={base} contracts={contracts} nm={nm} />
@@ -243,8 +243,9 @@ export function Absences() {
           <tr key={r.id}><td>{KIND[r.kind] ?? r.kind}</td><td>{cn(r.contract_id)}</td><td>{day(r.start_date)} – {day(r.end_date)}</td><td>{r.calendar_days}</td>
             <td>{r.avg_daily ?? ""}</td><td>{money(r.amount)}</td><td>{money(r.employer_amount)}</td><td>{money(r.cnas_amount)}</td>
             <td>{(r.kind === "vacation" || r.kind === "unpaid") && <button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/leave/${r.id}`)))}>Ordin (T-6)</button>}{" "}
-              {r.kind === "material_aid" && <button type="button" onClick={() => run(async () => printMaterialAid(await api<MaterialAidOrder>(`${base}/print/hr/material-aid/${r.id}`)))}>Ordin</button>}
-              {r.kind === "bonus" && <button type="button" onClick={() => run(async () => printBonusOrder(await api<BonusOrder>(`${base}/print/hr/bonus/${r.id}`)))}>Ordin (T-11a)</button>}
+              {(r.kind === "vacation" || r.kind === "unpaid") && <button type="button" title="Descarcă ordinul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/hr-docx/leave/${r.id}`, "ordin.docx"))}>Word</button>}{" "}
+              {r.kind === "material_aid" && <button type="button" onClick={() => run(async () => printMaterialAid(await api<MaterialAidOrder>(`${base}/print/hr/material-aid/${r.id}`)))}>Ordin</button>}{r.kind === "material_aid" && <> <button type="button" title="Descarcă ordinul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/hr-docx/material-aid/${r.id}`, "ordin.docx"))}>Word</button></>}
+              {r.kind === "bonus" && <button type="button" onClick={() => run(async () => printBonusOrder(await api<BonusOrder>(`${base}/print/hr/bonus/${r.id}`)))}>Ordin (T-11a)</button>}{r.kind === "bonus" && <> <button type="button" title="Descarcă ordinul în Word (.docx)" onClick={() => run(() => downloadFile(`${base}/print/hr-docx/bonus/${r.id}`, "ordin.docx"))}>Word</button></>}
               {(r.kind === "vacation" || r.kind === "sick") && <button type="button" onClick={() => run(async () => printAverageNote(await api<AverageNote>(`${base}/print/hr/average/${r.id}`)))}>Calculul mediei</button>}{" "}
               {can(role, POSTING_ROLES) && <button type="button" onClick={() => del(r.id)}>Șterge</button>}</td></tr>
         ))}</tbody>
