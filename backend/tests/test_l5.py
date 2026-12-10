@@ -624,3 +624,12 @@ def test_ordine_de_personal_t1_t5_t6_t8(client, db, ong):
     t8 = client.get(f"{pr}/order/{ds['id']}", headers=h).json()
     assert t8["form"] == "T-8" and t8["unused_leave_days"] == "7" and t8["reason"] == "art. 85 CM RM" and t8["dismissal_date"] == "2026-11-30"
     assert client.get(f"{pr}/order/{uuid.uuid4()}", headers=h).status_code == 404
+
+
+def test_calculul_salariului_mediu_tipar(client, db, ong):
+    user, org, *_ = ong
+    org_, c, *_ = staff(db, ong)
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    db.commit()
+    r = client.get(f"/organizations/{org.id}/print/hr/average/{ab.id}", headers=auth_headers(user)).json()
+    assert r["days"] == 5 and r["avg_daily"] == "333.33" and r["amount"] == "1666.65" and r["source"] == "contract" and r["months"] == []

@@ -164,3 +164,64 @@ export function printHrOrder(d: HrPrint) {
   const body = d.form === "T-1" ? t1(d) : d.form === "T-5" ? t5(d) : d.form === "T-8" ? t8(d) : t6(d);
   printDoc(`${TITLES[d.form]} ${d.number} ${d.person}`, `${CSS}<div class="hr">${body}</div>`);
 }
+
+export interface AverageNote {
+  org_name: string;
+  idno: string;
+  kind: "vacation" | "sick";
+  number: string;
+  doc_date: string;
+  person: string;
+  period_from: string;
+  period_to: string;
+  days: number;
+  holidays_in: number;
+  paid_days: number;
+  months: { year: number; month: number; worked: string; norm: string; calendar: number; holidays: number; gross: string }[];
+  source: string;
+  base_total: string;
+  base_days: string;
+  avg_daily: string;
+  percent: string;
+  amount: string;
+  employer_amount: string;
+  cnas_amount: string;
+  contract_gross: string;
+  chief_accountant: string;
+}
+
+const n2 = (v: string | number) => Number(v).toLocaleString("ro-MD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** „Calculul salariului mediu” (1C: Расчет среднего заработка, varianta română) la concediu și foaia de boală. */
+export function printAverageNote(d: AverageNote) {
+  const sick = d.kind === "sick";
+  const tot = d.months.reduce(
+    (s, m) => ({ worked: s.worked + Number(m.worked), norm: s.norm + Number(m.norm), cal: s.cal + m.calendar, hol: s.hol + m.holidays, gross: s.gross + Number(m.gross) }),
+    { worked: 0, norm: 0, cal: 0, hol: 0, gross: 0 },
+  );
+  const rows = d.months
+    .map((m) => `<tr><td>${MONTHS[m.month - 1]} ${m.year}</td><td class="n">${m.worked}</td><td class="n">${m.norm}</td><td class="n">${m.calendar}</td><td class="n">${m.holidays}</td><td class="n">${n2(m.gross)}</td></tr>`)
+    .join("");
+  const perWork = tot.worked ? tot.gross / tot.worked : 0;
+  const formula =
+    d.source === "contract"
+      ? `<p>Fără venituri calculate în ultimele 12 luni: salariul din contract ${n2(d.contract_gross)} / ${d.base_days} zile calendaristice (fără sărbători) = <b>${n2(d.avg_daily)}</b></p>`
+      : `<p>Salariul mediu p/u o zi de lucru: (Salariu calculat) / (zile lucrate) = ${n2(tot.gross)} / ${tot.worked} = <b>${n2(perWork)}</b></p>
+<p>Salariu mediu p/u o zi calendaristică: (Salariu mediu p/u o zi de lucru) × (zile conform grafic) / (zile calendaristice − zile de sărbătoare) = ${n2(perWork)} × ${tot.norm} / (${tot.cal} − ${tot.hol}) = <b>${n2(d.avg_daily)}</b></p>`;
+  const result = sick
+    ? `<p>Procentul indemnizației (după stagiul de cotizare): <b>${d.percent}%</b>; indemnizația zilnică = ${n2(d.avg_daily)} × ${d.percent}% = <b>${n2((Number(d.avg_daily) * Number(d.percent)) / 100)}</b></p>
+<p>Durata: <b>${d.days}</b> zile calendaristice. <b>Suma calculată: ${n2(d.amount)}</b> lei, din care angajatorul ${n2(d.employer_amount)}, CNAS ${n2(d.cnas_amount)}.</p>`
+    : `<p>Numărul zilelor de sărbătoare în perioada de concediu: <b>${d.holidays_in}</b></p><p>Durata concediului: <b>${d.paid_days}</b> zile</p>
+<p><b>Suma calculată: ${n2(d.amount)}</b> lei = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = ${n2(d.avg_daily)} × ${d.paid_days}</p>`;
+  printDoc(
+    `Calculul salariului mediu ${d.person}`,
+    `<table class="plain"><tr><td style="width:22%"><b>Întreprinderea:</b></td><td>${esc(d.org_name)}</td></tr><tr><td><b>Codul fiscal:</b></td><td>${esc(d.idno)}</td></tr></table>
+<h1>${sick ? "Calcularea indemnizației pentru incapacitate temporară de muncă" : "Calcularea concediului de odihnă"}</h1>
+<p class="c">colaborator <b>${esc(d.person)}</b><br>de la ${long(d.doc_date)}${d.number ? `, nr. ${esc(d.number)}` : ""}<br>Perioada: ${long(d.period_from)} - ${long(d.period_to)}</p>
+<table><thead><tr><th>Perioada</th><th>Zile lucrate</th><th>Zile conform grafic</th><th>Zile calendaristice</th><th>Zilele de sărbătoare</th><th>Salariu calculat</th></tr></thead>
+<tbody>${rows || `<tr><td colspan="6" class="c muted">fără venituri calculate în ultimele 12 luni</td></tr>`}</tbody>
+<tfoot><tr><td><b>Total</b></td><td class="n"><b>${tot.worked}</b></td><td class="n"><b>${tot.norm}</b></td><td class="n"><b>${tot.cal}</b></td><td class="n"><b>${tot.hol}</b></td><td class="n"><b>${n2(tot.gross)}</b></td></tr></tfoot></table>
+${formula}${result}
+<p style="margin-top:30px">Contabil /______________/ ${esc(d.chief_accountant)}</p>`,
+  );
+}

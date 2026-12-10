@@ -3,7 +3,7 @@ import { api, apiDownload } from "../../api/client";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
-import { printHrOrder, type HrPrint } from "../payroll/hrPrints";
+import { printAverageNote, printHrOrder, type AverageNote, type HrPrint } from "../payroll/hrPrints";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 
 interface Person { id: string; full_name: string }
@@ -238,6 +238,7 @@ export function Absences() {
           <tr key={r.id}><td>{KIND[r.kind] ?? r.kind}</td><td>{cn(r.contract_id)}</td><td>{day(r.start_date)} – {day(r.end_date)}</td><td>{r.calendar_days}</td>
             <td>{r.avg_daily ?? ""}</td><td>{money(r.amount)}</td><td>{money(r.employer_amount)}</td><td>{money(r.cnas_amount)}</td>
             <td>{(r.kind === "vacation" || r.kind === "unpaid") && <button type="button" onClick={() => run(async () => printHrOrder(await api<HrPrint>(`${base}/print/hr/leave/${r.id}`)))}>Ordin (T-6)</button>}{" "}
+              {(r.kind === "vacation" || r.kind === "sick") && <button type="button" onClick={() => run(async () => printAverageNote(await api<AverageNote>(`${base}/print/hr/average/${r.id}`)))}>Calculul mediei</button>}{" "}
               {can(role, POSTING_ROLES) && <button type="button" onClick={() => del(r.id)}>Șterge</button>}</td></tr>
         ))}</tbody>
       </table>

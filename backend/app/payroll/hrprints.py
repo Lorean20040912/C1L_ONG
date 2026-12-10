@@ -35,7 +35,7 @@ def _org(db: Session, ctx: OrgContext) -> dict:
             .order_by(Timesheet.doc_date.desc())
             .limit(1)
         )
-    return {"org_name": o.name, "idno": o.idno, "director_name": o.director_name or "", "director_position": pos or "Director"}
+    return {"org_name": o.name, "idno": o.idno, "director_name": o.director_name or "", "director_position": pos or "Director", "chief_accountant": o.chief_accountant_name or ""}
 
 
 def _contract(db: Session, ctx: OrgContext, cid: uuid.UUID | None) -> Contract | None:
@@ -147,4 +147,41 @@ def leave_order(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context
         **_org(db, ctx), "form": "T-6", "number": a.number or "", "doc_date": a.start_date.isoformat(), "person": db.get(Person, c.person_id).full_name,
         "tab_number": "", **_job(db, c), "work_from": first.isoformat(), "work_to": (nxt - timedelta(days=1)).isoformat(),
         "main": leave if main else None, "extra": None if main else leave, "total": leave, "reason": a.note or "",
+    }  # fmt: skip
+
+
+@router.get("/average/{absence_id}")
+def average_note(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """„Calculul salariului mediu” (ca în 1C la Concediu / Foaie de boală): lunile luate în calcul, zilele și formula."""
+    import calendar as cal
+
+    from app.core.holidays import holidays
+    from app.l5 import service
+
+    a = db.scalar(select(Absence).where(Absence.id == absence_id, Absence.organization_id == ctx.organization_id))
+    if a is None or a.kind not in ("vacation", "sick"):
+        raise HTTPException(404, "Documentul nu a fost găsit")
+    c = _contract(db, ctx, a.contract_id)
+    _, rows = service._past_entries(db, ctx.organization_id, c.person_id, a.start_date)
+    months: dict = {}
+    for e, p, _ in rows:
+        m = months.setdefault((p.year, p.month), {"worked": Decimal(0), "norm": Decimal(0), "gross": Decimal(0)})
+        wd = (e.calc_details or {}).get("working_days") or {}
+        m["worked"] += Decimal(wd.get("worked") or 0)
+        m["norm"] = max(m["norm"], Decimal(wd.get("month") or 0))
+        m["gross"] += Decimal(e.gross)
+    out = []
+    for (y, mo), m in sorted(months.items()):
+        hol = sum(1 for d in holidays(y) if d.month == mo)
+        out.append({"year": y, "month": mo, "worked": f"{m['worked']:g}", "norm": f"{m['norm']:g}", "calendar": cal.monthrange(y, mo)[1],
+                    "holidays": hol, "gross": f"{m['gross']:.2f}"})  # fmt: skip
+    hol_in = sum(1 for d in {d for y in range(a.start_date.year, a.end_date.year + 1) for d in holidays(y)} if a.start_date <= d <= a.end_date)
+    days = (a.end_date - a.start_date).days + 1
+    return {
+        **_org(db, ctx), "kind": a.kind, "number": a.number or "", "doc_date": a.start_date.isoformat(), "person": db.get(Person, c.person_id).full_name,
+        "period_from": a.start_date.isoformat(), "period_to": a.end_date.isoformat(), "days": days, "holidays_in": hol_in, "paid_days": days - hol_in,
+        "months": out, "source": (a.details or {}).get("source", "history"), "base_total": f"{Decimal(a.base_total or 0):.2f}",
+        "base_days": f"{Decimal(a.base_days or 0):g}", "avg_daily": f"{Decimal(a.avg_daily or 0):.2f}", "percent": f"{Decimal(a.percent or 100):g}",
+        "amount": f"{Decimal(a.amount):.2f}", "employer_amount": f"{Decimal(a.employer_amount):.2f}", "cnas_amount": f"{Decimal(a.cnas_amount):.2f}",
+        "contract_gross": f"{Decimal(c.gross_amount):.2f}",
     }  # fmt: skip
