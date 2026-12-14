@@ -44,3 +44,16 @@ Pașii se rulează în ordine și se pot anula doar cât luna nu e închisă:
 - **Pachet pentru donator** și **Execuția bugetului** pe grant. **Sarcinile contabilului** arată termenele.
 
 Ce nu e încă acoperit: vezi `PUNCTE-DESCHISE.md`.
+
+## 6. Baza demo (ONG complet, pentru a vedea programul în lucru)
+
+```bash
+docker compose exec backend python -m app.demo_ong
+```
+
+Folosește utilizatorul din `DEMO_EMAIL` / `DEMO_PASSWORD` (sau `--email` / `--password`) și creează
+„Asociația Obștească „Comunitatea Activă”” cu octombrie – noiembrie 2026: proiect în EUR cu linii de buget,
+cotizații, angajări prin ordin (3 CIM + un contract civil), pontaj, concediu, facturi de la furnizori, mijloc fix,
+rechizite (casare), ordine de plată, avans și decont, conversie valutară, salarii cu plata impozitelor la
+trezorerie, servicii prestate, închiderea lunilor (amortizare, reevaluare, 616 = 716) și verificarea tuturor
+rapoartelor. Datele sunt fictive, dar cu IDNO / IDNP / IBAN corecte ca format. A doua rulare nu dublează datele.

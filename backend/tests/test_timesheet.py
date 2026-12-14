@@ -210,3 +210,22 @@ def test_pontaj_izolat_pe_organizatie(api, db):  # noqa: F811
     make_org(db, intrus, "AO Intrus TS")
     assert client.get(f"{base(org)}/timesheets/new?year=2026&month=11", headers=auth_headers(intrus)).status_code == 404
     assert client.get(f"{base(org)}/work-schedules", headers=auth_headers(intrus)).status_code == 404
+
+
+def test_concediul_inregistrat_apare_in_pontaj_si_nu_se_plateste_dublu(api):  # noqa: F811
+    client, h, org, grants, lines, _ = api
+    p = new_person(client, h, org)
+    c = client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h)
+    assert c.status_code == 201, c.text
+    ab = client.post(f"{base(org)}/l5/absences", json={"kind": "vacation", "contract_id": c.json()["id"], "start_date": "2026-11-16",
+                                                     "end_date": "2026-11-20", "number": "1-c"}, headers=h)
+    assert ab.status_code in (200, 201), ab.text
+    t = _new(client, h, org)
+    cells = t["rows"][0]["cells"]
+    assert [x["c"] for x in cells[15:20]] == ["C"] * 5 and all(x["h"] is None for x in cells[15:20])
+    assert t["rows"][0]["totals"]["worked_days"] == 16
+    ts = client.post(f"{base(org)}/timesheets", json=_body(t), headers=h)
+    assert ts.status_code == 201, ts.text
+    assert client.post(f"{base(org)}/timesheets/{ts.json()['id']}/validate", headers=h).status_code == 200
+    inputs = client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()
+    assert inputs[0]["worked_days"] == 16

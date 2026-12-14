@@ -24,6 +24,7 @@ from app.core.db import get_db
 from app.core.enums import ContractType
 from app.core.holidays import holidays, is_holiday
 from app.grants.models import Grant
+from app.l5.models import Absence
 from app.payroll.calc import active_contracts
 from app.payroll.models import Contract, PayrollInput, Timesheet
 from app.payroll.schedule import contract_day_hours, schedule_days
@@ -147,8 +148,26 @@ def row_totals(cells: list[dict]) -> dict:
     return {"worked_hours": _s(hours), "worked_days": sum(1 for x in cells if worked_day(x)), "by_code": by_code}
 
 
+ABSENCE_CODES = {"vacation": "C", "sick": "Cm", "unpaid": "Cn", "absenteeism": "A", "idle": "St"}  # documentele L5 → codul zilei
+
+
+def _absence_days(db: Session, c: Contract, a: date, b: date) -> dict[date, str]:
+    """Zilele contractului acoperite de concedii, foi de boală, absențe și staționare înregistrate (L5)."""
+    rows = db.scalars(select(Absence).where(
+        Absence.contract_id == c.id, Absence.kind.in_(ABSENCE_CODES), Absence.start_date <= b, Absence.end_date >= a,
+    ))  # fmt: skip
+    out: dict[date, str] = {}
+    for ab in rows:
+        d = max(a, ab.start_date)
+        while d <= min(b, ab.end_date):
+            out[d] = ABSENCE_CODES[ab.kind]
+            d += timedelta(days=1)
+    return out
+
+
 def _fill(db: Session, c: Contract, share: Decimal, year: int, month: int, a: date, b: date) -> list[dict]:
     hol = holidays(year)
+    away = _absence_days(db, c, a, b)
     out = []
     for d in range(1, month_days(year, month) + 1):
         day = date(year, month, d)
@@ -156,7 +175,9 @@ def _fill(db: Session, c: Contract, share: Decimal, year: int, month: int, a: da
             out.append({"c": "", "h": None})
             continue
         hours = _h(contract_day_hours(db, c, day) * share / 100)
-        if hours > 0:
+        if hours > 0 and day in away:
+            out.append({"c": away[day], "h": None})  # zi de concediu / boală: nu e zi lucrată, plata vine din document
+        elif hours > 0:
             out.append({"c": "", "h": _s(hours)})
         elif day in hol and day.weekday() < 5:
             out.append({"c": "Sn", "h": None})

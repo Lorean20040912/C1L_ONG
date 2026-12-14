@@ -254,6 +254,8 @@ def create_bank_account(
         is None
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Grantul nu aparține organizației")
+    if currency != "MDL" and not account.is_currency:
+        account.is_currency = True  # soldul în valută se reevaluează la închiderea lunii
     bank = BankAccount(
         organization_id=ctx.organization_id,
         bank_name=body.bank_name or info.bank_name,

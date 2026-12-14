@@ -40,6 +40,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
   const [personId, setPersonId] = useState("");
   const [accountId, setAccountId] = useState("");
   const [grantId, setGrantId] = useState("");
+  const [budgetLineId, setBudgetLineId] = useState("");
   const [purpose, setPurpose] = useState("");
   const [cfItemId, setCfItemId] = useState("");
   const [cfItems, setCfItems] = useState<{ id: string; code: string; name: string; direction: string; is_active: boolean }[]>([]);
@@ -103,6 +104,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
     setPersonId(d.person_id ?? "");
     setAccountId(d.account_id ?? "");
     setGrantId(d.grant_id ?? "");
+    setBudgetLineId(d.budget_line_id ?? "");
     setPurpose(d.purpose ?? "");
     setBasis(d.basis ?? "");
     setCfItemId(d.cash_flow_item_id ?? "");
@@ -140,6 +142,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
     const common = {
       kind, doc_number: docNumber.trim() || null, doc_date: docDate, counterparty_id: counterpartyId || null,
       person_id: personId || null, account_id: accountId || null, grant_id: grantId || null,
+      budget_line_id: grantId && kind !== "bank_transfer" ? budgetLineId || null : null,
       purpose: purpose.trim() || null, basis: basis.trim() || null, bank_account_id: bankId || null, version,
       exchange_rate: foreign && rate ? rate.replace(",", ".") : null, currency: bank?.currency ?? (cashFx ? cashCur : null),
       cash_flow_item_id: cfItemId || null, payee_name: payeeName.trim() || null, payee_id_doc: payeeIdDoc.trim() || null,
@@ -437,7 +440,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
         {wants("grant") && (
           <>
             <label htmlFor={id("grant")}>Grant{needs("grant") ? " *" : ""}</label>
-            <select id={id("grant")} className="wide" value={grantId} disabled={ro} onChange={(e) => (touch(), setGrantId(e.target.value))}>
+            <select id={id("grant")} className="wide" value={grantId} disabled={ro} onChange={(e) => (touch(), setGrantId(e.target.value), setBudgetLineId(""))}>
               <option value="">— fără grant —</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -445,6 +448,19 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
                 </option>
               ))}
             </select>
+            {grantId && kind !== "bank_transfer" && (catalogs.grants.find((g) => g.id === grantId)?.budget_lines.length ?? 0) > 0 && (
+              <>
+                <label htmlFor={id("bline")}>Linia de buget</label>
+                <select id={id("bline")} className="wide" value={budgetLineId} disabled={ro} onChange={(e) => (touch(), setBudgetLineId(e.target.value))}>
+                  <option value="">—</option>
+                  {catalogs.grants.find((g) => g.id === grantId)?.budget_lines.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.code} {l.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </>
         )}
 

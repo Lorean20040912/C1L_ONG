@@ -242,3 +242,27 @@ def test_verificare_sold_creditor_casa(api, ong, db):
     rep = checks.run_all(db, ong["org"].id, load_config(db, ong["org"].id), d(2026, 11, 1), d(2026, 11, 30))
     chk = next(c for c in rep.checks if c.code == "cash_bank_negative")
     assert chk.count == 1 and "241" in chk.items[0].message
+
+
+def test_comisionul_bancar_pe_linia_de_buget(api, ong, db):
+    from app.grants.models import BudgetLine, Grant
+    from app.posting.models import EntryLine
+
+    org, bank = ong["org"], str(ong["mdl"].id)
+    g = Grant(organization_id=org.id, code="P-1", title="Proiect", funding_type="grant", currency="MDL",
+              total_amount=Decimal(1000), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31))  # fmt: skip
+    other = Grant(organization_id=org.id, code="P-2", title="Alt proiect", funding_type="grant", currency="MDL",
+                  total_amount=Decimal(1000), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31))  # fmt: skip
+    db.add_all([g, other])
+    db.flush()
+    line = BudgetLine(grant_id=g.id, code="6.1", name="Servicii bancare", planned_amount=Decimal(100))
+    db.add(line)
+    db.flush()
+    fee = dict(kind="bank_payment", operation="bank_fee", amount="12.00", bank_account_id=bank, account_id=str(ong["acc"]["712"].id))
+    r = api.c.post(f"{api.t}/docs", json={**fee, "doc_date": "2026-11-05", "grant_id": str(other.id), "budget_line_id": str(line.id)}, headers=api.h)
+    assert r.status_code == 422 and "nu aparține grantului" in r.text
+    d = api.go(fee, budget_line_id=str(line.id))  # proiectul vine din linie
+    out = api.c.get(f"{api.t}/docs/{d}", headers=api.h).json()
+    assert out["budget_line_id"] == str(line.id) and out["grant_id"] == str(g.id)
+    rows = db.query(EntryLine).filter(EntryLine.document_id == d).all()
+    assert [(x.grant_id, x.budget_line_id) for x in rows] == [(g.id, line.id)]

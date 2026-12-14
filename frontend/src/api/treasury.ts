@@ -30,6 +30,7 @@ export interface TreasuryDoc {
   person_name: string | null;
   account_id: string | null;
   grant_id: string | null;
+  budget_line_id?: string | null;
   purpose: string | null;
   basis: string | null;
   is_posted: boolean | null;

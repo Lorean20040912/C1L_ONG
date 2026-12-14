@@ -25,6 +25,7 @@ class TreasuryDoc(Base):
     person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("persons.id"))
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
+    budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))  # cheltuiala pe linia proiectului
     exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     purpose: Mapped[str | None] = mapped_column(String)
     basis: Mapped[str | None] = mapped_column(String)

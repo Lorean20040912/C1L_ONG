@@ -252,7 +252,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
     description = td.purpose
     fx = dict(currency=currency if currency_amount is not None else None, currency_amount=currency_amount)
     if opdef.rule:
-        op = OperationInput(operation=opdef.rule[1], amount=amount, grant_id=grant_id, description=description,
+        op = OperationInput(operation=opdef.rule[1], amount=amount, grant_id=grant_id, budget_line_id=td.budget_line_id,
+                            description=description,
                             analytics=analytics, debit_account_id=debit_id, credit_account_id=credit_id, **fx)
         generated = build_lines(c.db, organization_id=c.org, document_type=opdef.rule[0], doc_date=doc.doc_date,
                                 operations=[op])
@@ -270,7 +271,7 @@ def _money_rows(c: _Ctx) -> list[Row]:
         analytics = [AnalyticsInput(side=opdef.explicit or "D", subconto_type=SubcontoType.counterparty,
                                     ref_id=doc.counterparty_id)]
     line = LineInput(debit_account_id=debit_id, credit_account_id=credit_id, amount=amount, entry_date=doc.doc_date,
-                     grant_id=grant_id, description=description, analytics=analytics, **fx)
+                     grant_id=grant_id, budget_line_id=td.budget_line_id, description=description, analytics=analytics, **fx)
     return [Row(line, "operațiune cu cont ales de contabil", "Cont ales de contabil")]
 
 
@@ -332,6 +333,8 @@ def _transfer_rows(c: _Ctx) -> list[Row]:
         else:  # pierdere: Dt cont diferențe / Kt cont sursă
             line = LineInput(debit_account_id=td.account_id, credit_account_id=src.account_id, amount=-diff,
                              entry_date=doc.doc_date, grant_id=grant_id, description="Diferență de curs")
+        if fx["currency"]:  # rândul ține valuta (suma în valută 0), ca reevaluarea să vadă soldul corect în lei
+            line.currency, line.currency_amount = fx["currency"], Decimal(0)
         rows.append(Row(line, "diferență de curs la conversie", "Diferență de curs"))
     return rows
 

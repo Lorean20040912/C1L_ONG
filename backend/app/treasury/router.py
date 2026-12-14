@@ -54,6 +54,7 @@ class DocIn(BaseModel):
     person_id: uuid.UUID | None = None
     account_id: uuid.UUID | None = None
     grant_id: uuid.UUID | None = None
+    budget_line_id: uuid.UUID | None = None
     purpose: str | None = Field(default=None, max_length=210)
     basis: str | None = Field(default=None, max_length=210)
     cash_flow_item_id: uuid.UUID | None = None
@@ -84,6 +85,7 @@ class DocOut(BaseModel):
     person_name: str | None
     account_id: uuid.UUID | None
     grant_id: uuid.UUID | None
+    budget_line_id: uuid.UUID | None = None
     purpose: str | None
     basis: str | None
     is_posted: bool | None
@@ -172,7 +174,7 @@ def _out(db: Session, doc: Document, td: TreasuryDoc) -> DocOut:
         operation_label=opdef.label if opdef else None, doc_number=doc.doc_number, doc_date=doc.doc_date,
         amount=doc.total_amount, currency=doc.currency, exchange_rate=td.exchange_rate,
         bank_account_id=td.bank_account_id, counterparty_id=doc.counterparty_id, counterparty_name=cp,
-        person_id=td.person_id, person_name=pn, account_id=td.account_id, grant_id=td.grant_id, purpose=td.purpose,
+        person_id=td.person_id, person_name=pn, account_id=td.account_id, grant_id=td.grant_id, budget_line_id=td.budget_line_id, purpose=td.purpose,
         basis=td.basis, is_posted=doc.is_posted, version=doc.version, cash_flow_item_id=td.cash_flow_item_id,
         bank_account_to_id=td.bank_account_to_id, amount_to=td.amount_to, exchange_rate_to=td.exchange_rate_to,
         payee_name=td.payee_name, payee_id_doc=td.payee_id_doc,
@@ -234,7 +236,7 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
         (CashFlowItem, {body.cash_flow_item_id}, "Articolul de mișcare"),
         (BankAccount, {body.bank_account_id}, "Contul bancar"), (Counterparty, {body.counterparty_id}, "Contrapartida"),
         (Person, {body.person_id}, "Persoana"), (Account, {body.account_id} | {ln.account_id for ln in body.lines}, "Contul"),
-        (Grant, {body.grant_id}, "Grantul"), (BudgetLine, {ln.budget_line_id for ln in body.lines}, "Linia de buget"),
+        (Grant, {body.grant_id}, "Grantul"), (BudgetLine, {body.budget_line_id} | {ln.budget_line_id for ln in body.lines}, "Linia de buget"),
         (CostItem, {ln.cost_item_id for ln in body.lines}, "Articolul de cheltuieli"),
     ):
         _owned(db, model, org, ids, label)
@@ -302,6 +304,13 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
     td.person_id = body.person_id
     td.account_id = body.account_id
     td.grant_id = body.grant_id
+    td.budget_line_id = None if kind in service.LINE_DOCS or kind == "bank_transfer" else body.budget_line_id
+    if td.budget_line_id is not None:
+        line = db.get(BudgetLine, td.budget_line_id)
+        if body.grant_id is None:
+            td.grant_id = line.grant_id  # proiectul vine din linie
+        elif line.grant_id != body.grant_id:
+            raise _bad("Linia de buget nu aparține grantului ales")
     td.exchange_rate = body.exchange_rate if currency != "MDL" else None
     td.cash_flow_item_id = body.cash_flow_item_id
     td.bank_account_to_id = body.bank_account_to_id if kind == "bank_transfer" else None
