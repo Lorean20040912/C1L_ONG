@@ -333,8 +333,9 @@ def _transfer_rows(c: _Ctx) -> list[Row]:
         else:  # pierdere: Dt cont diferențe / Kt cont sursă
             line = LineInput(debit_account_id=td.account_id, credit_account_id=src.account_id, amount=-diff,
                              entry_date=doc.doc_date, grant_id=grant_id, description="Diferență de curs")
-        if fx["currency"]:  # rândul ține valuta (suma în valută 0), ca reevaluarea să vadă soldul corect în lei
-            line.currency, line.currency_amount = fx["currency"], Decimal(0)
+        bank = dst if diff > 0 else src  # contul bancar atins de diferență
+        if bank.currency not in (None, "MDL"):  # valuta lui (suma în valută 0), ca reevaluarea să vadă soldul în lei
+            line.currency, line.currency_amount = bank.currency, Decimal(0)
         rows.append(Row(line, "diferență de curs la conversie", "Diferență de curs"))
     return rows
 

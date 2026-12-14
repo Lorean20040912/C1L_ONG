@@ -63,8 +63,10 @@ class Api:
 
 
 @pytest.fixture
-def api(client, ong):
-    return Api(client, ong)
+def api(client, ong, db):
+    a = Api(client, ong)
+    a.db = db
+    return a
 
 
 def test_suma_in_litere():
@@ -158,6 +160,22 @@ def test_transfer_si_conversie(api, ong):
                     exchange_rate="19.0000", bank_account_to_id=str(ong["mdl"].id), amount_to="19100.00",
                     account_id=str(a["537"].id)))
     assert api.entries(d) == [("242", "243", "19000.00"), ("242", "537", "100.00")]
+    # câștigul e pe 242 (MDL): rândul diferenței nu ține valută
+    from app.posting.models import EntryLine
+
+    db = api.db
+    assert [x.currency for x in db.query(EntryLine).filter(EntryLine.document_id == d).order_by(EntryLine.amount.desc())] == ["EUR", None]
+    # cumpărare de EUR cu pierdere: diferența Dt 537 / Kt 242 — tot fără valută; vânzare cu pierdere: Kt 243 în EUR
+    d = api.go(dict(kind="bank_transfer", operation="conversion", amount="1950.00", bank_account_id=str(ong["mdl"].id),
+                    bank_account_to_id=str(ong["eur"].id), amount_to="100.00", exchange_rate_to="19.0000",
+                    account_id=str(a["537"].id)))
+    assert api.entries(d) == [("243", "242", "1900.00"), ("537", "242", "50.00")]
+    assert [x.currency for x in db.query(EntryLine).filter(EntryLine.document_id == d).order_by(EntryLine.amount.desc())] == ["EUR", None]
+    d = api.go(dict(kind="bank_transfer", operation="conversion", amount="100.00", bank_account_id=str(ong["eur"].id),
+                    exchange_rate="19.0000", bank_account_to_id=str(ong["mdl"].id), amount_to="1850.00",
+                    account_id=str(a["537"].id)))
+    rows = db.query(EntryLine).filter(EntryLine.document_id == d).order_by(EntryLine.amount.desc()).all()
+    assert [(x.currency, x.currency_amount) for x in rows] == [("EUR", Decimal("100.00")), ("EUR", Decimal("0.00"))]
     same = api.c.post(f"{api.t}/docs", json=dict(kind="bank_transfer", operation="own_accounts", amount="10",
                                                   amount_to="10", doc_date="2026-11-05",
                                                   bank_account_id=str(ong["mdl"].id),
