@@ -128,7 +128,7 @@ export function ContractsScreen() {
         work_rate: Number(form.work_rate.replace(",", ".")) || 1,
         parent_contract_id: form.type === "cim" && form.cumul_kind === "intern" ? form.parent_contract_id || null : null,
         exemption_carrier: form.type === "cim" && form.cumul_kind === "intern" && form.exemption_carrier,
-        funding: form.funding.map((f) => ({ ...f, budget_line_id: f.budget_line_id || null, valid_to: f.valid_to || null })),
+        funding: form.funding.map((f) => ({ ...f, budget_line_id: f.budget_line_id || null, cnas_budget_line_id: f.cnas_budget_line_id || null, valid_to: f.valid_to || null })),
         exemptions: exemptionsAllowed ? form.exemptions.map((e) => ({ ...e, valid_to: e.valid_to || null })) : [],
       };
       await api(editId ? `${base}/contracts/${editId}` : `${base}/contracts`, { method: editId ? "PUT" : "POST", body });
@@ -309,12 +309,13 @@ export function ContractsScreen() {
           </div>
 
           <h2>Repartizarea pe granturi</h2>
-          <p className="muted">Din ce grant (și linie de buget) se plătește salariul. Cotele trebuie să dea 100%; la o singură sursă puneți 100.</p>
+          <p className="muted">Din ce grant (și linie de buget) se plătește salariul; contribuția CNAS poate merge pe altă linie. Cotele trebuie să dea 100%; la o singură sursă puneți 100.</p>
           <table className="grid edit">
             <thead>
               <tr>
                 <th>Grant</th>
                 <th>Linia de buget</th>
+                <th>Linia CNAS</th>
                 <th className="num">%</th>
                 <th>De la</th>
                 <th>Până la</th>
@@ -327,7 +328,7 @@ export function ContractsScreen() {
                 return (
                   <tr key={i}>
                     <td>
-                      <select aria-label="Grant" value={f.grant_id} onChange={(e) => setFunding(i, { grant_id: e.target.value, budget_line_id: null })}>
+                      <select aria-label="Grant" value={f.grant_id} onChange={(e) => setFunding(i, { grant_id: e.target.value, budget_line_id: null, cnas_budget_line_id: null })}>
                         <option value="">—</option>
                         {catalogs.grants.map((g) => (
                           <option key={g.id} value={g.id}>
@@ -339,6 +340,16 @@ export function ContractsScreen() {
                     <td>
                       <select aria-label="Linia de buget" value={f.budget_line_id ?? ""} onChange={(e) => setFunding(i, { budget_line_id: e.target.value || null })}>
                         <option value="">—</option>
+                        {grant?.budget_lines.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.code} {l.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select aria-label="Linia CNAS" value={f.cnas_budget_line_id ?? ""} onChange={(e) => setFunding(i, { cnas_budget_line_id: e.target.value || null })}>
+                        <option value="">{grant?.budget_lines.some((l) => l.id === grant.cnas_budget_line_id) ? "— din fișa proiectului —" : "— ca salariul —"}</option>
                         {grant?.budget_lines.map((l) => (
                           <option key={l.id} value={l.id}>
                             {l.code} {l.name}

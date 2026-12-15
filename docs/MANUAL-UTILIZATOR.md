@@ -57,3 +57,15 @@ cotizații, angajări prin ordin (3 CIM + un contract civil), pontaj, concediu, 
 rechizite (casare), ordine de plată, avans și decont, conversie valutară, salarii cu plata impozitelor la
 trezorerie, servicii prestate, închiderea lunilor (amortizare, reevaluare, 616 = 716) și verificarea tuturor
 rapoartelor. Datele sunt fictive, dar cu IDNO / IDNP / IBAN corecte ca format. A doua rulare nu dublează datele.
+
+### Contribuția CNAS pe o linie de buget separată
+
+În fișa proiectului (**Granturi**) alegeți „Linia pentru CNAS (24%)”: contribuția angajatorului din toate
+contractele proiectului se înregistrează pe acea linie (salariul rămâne pe linia lui). O excepție se pune pe
+rândul de finanțare al contractului, coloana „Linia CNAS”. Execuția bugetului și raportul „Salarii pe proiecte”
+arată CNAS pe linia aleasă.
+
+### Concediul înregistrat după validarea pontajului
+
+Calculul nu mai plătește dublu: zilele de concediu / boală / absență se scad și din pontajul validat, iar
+pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți pontajul”.

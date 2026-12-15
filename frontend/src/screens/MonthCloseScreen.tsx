@@ -191,6 +191,13 @@ export function MonthCloseScreen() {
               ))}
             </div>
           )}
+          {(stepPreview.warnings ?? []).length > 0 && (
+            <div className="hint">
+              {stepPreview.warnings!.map((w) => (
+                <div key={w}>⚠ {w}</div>
+              ))}
+            </div>
+          )}
           {stepPreview.rows.length === 0 && stepPreview.errors.length === 0 && <p className="muted">Nimic de înregistrat în această lună.</p>}
           {stepPreview.rows.length > 0 && (
             <table className="grid">

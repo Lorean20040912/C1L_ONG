@@ -37,6 +37,10 @@ class Grant(Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     accrue_funding_debt: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    # linia bugetară a contribuțiilor CNAS ale angajatorului (implicit pentru toate contractele proiectului)
+    cnas_budget_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("budget_lines.id", use_alter=True, ondelete="SET NULL")
+    )
     is_closed: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)

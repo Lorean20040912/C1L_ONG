@@ -215,6 +215,7 @@ def delete_person(person_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
 class FundingIn(BaseModel):
     grant_id: uuid.UUID
     budget_line_id: uuid.UUID | None = None
+    cnas_budget_line_id: uuid.UUID | None = None  # contribuția CNAS pe altă linie (gol = linia proiectului / a salariului)
     share_percent: Decimal = Field(gt=0, le=100, max_digits=5, decimal_places=2)
     valid_from: date
     valid_to: date | None = None
@@ -303,6 +304,7 @@ def _contract_out(c: Contract) -> ContractOut:
             FundingIn(
                 grant_id=f.grant_id,
                 budget_line_id=f.budget_line_id,
+                cnas_budget_line_id=f.cnas_budget_line_id,
                 share_percent=f.share_percent,
                 valid_from=f.valid_from,
                 valid_to=f.valid_to,
@@ -450,6 +452,7 @@ def _validate_contract(db: Session, ctx: OrgContext, body: ContractIn, contract_
     try:
         for f in body.funding:
             ensure_budget_line(db, ctx.organization_id, f.grant_id, f.budget_line_id)
+            ensure_budget_line(db, ctx.organization_id, f.grant_id, f.cnas_budget_line_id)
     except PostingError as exc:
         raise _unprocessable(str(exc)) from None
     for f in body.funding:

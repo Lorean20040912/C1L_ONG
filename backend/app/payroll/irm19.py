@@ -1,9 +1,8 @@
 """Notificarea IRM19 — angajările lunii (contractele individuale de muncă care încep în lună).
 
 Sursa: contractele CIM ale organizației cu `start_date` în luna raportată. Codul evenimentului
-îl cunoaștem din exemplul oficial doar pentru angajarea pe perioadă determinată (`05`); pentru
-contractele fără dată de sfârșit codul nu e inventat — exportul se oprește cu o eroare de
-verificare, ca să-l completeze contabilul după formularul oficial.
+(clasificatorul din anexa la Ordinul MF nr. 126 din 04.10.2017): `01` — angajare pe perioadă
+nedeterminată, `05` — angajare pe perioadă determinată (contractul are dată de sfârșit).
 Structura XML: docs/exemple-fisc/irm19.xml.
 """
 
@@ -22,7 +21,7 @@ from app.month_close.depreciation import month_bounds
 from app.payroll.models import Contract, Person
 from app.workspaces.models import Organization
 
-EVENTS = {"05": "ANGAJARE PE PERIOADĂ DETERMINATĂ"}
+EVENTS = {"01": "ANGAJARE PE PERIOADĂ NEDETERMINATĂ", "05": "ANGAJARE PE PERIOADĂ DETERMINATĂ"}
 
 
 @dataclass
@@ -59,15 +58,10 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Irm
     ).all()
     for contract, person in found:
         idnp = crypto.decrypt(person.idnp_enc)
-        code = "05" if contract.end_date else None
+        code = "05" if contract.end_date else "01"
         report.rows.append(Irm19Row(len(report.rows) + 1, person.full_name, idnp, person.cpas, code, contract.start_date))
         if not (len(idnp) == 13 and idnp.isdigit()):
             report.errors.append(f"{person.full_name}: IDNP lipsă sau incorect")
-        if code is None:
-            report.errors.append(
-                f"{person.full_name}: contract pe perioadă nedeterminată — codul evenimentului IRM19 "
-                "nu e cunoscut, se completează în e-Cabinet"
-            )
     return report
 
 

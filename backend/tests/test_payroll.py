@@ -485,8 +485,11 @@ def test_irm19_angajarea_pe_perioada_determinata(db, ong):
     assert row.find("c8").text == "05" and row.find("c8").attrib["title"].startswith("05, ANGAJARE PE PERIOADĂ")
 
 
-def test_irm19_fara_angajari_si_cod_necunoscut(db, ong):
+def test_irm19_fara_angajari_si_perioada_nedeterminata(db, ong):
     _, org, *_ = ong
     assert_same_structure(irm19.to_xml(irm19.build(db, org.id, Y, M)), "irm19.xml")
-    contract(db, person(db, org), start=date(2026, 11, 3), funding=[])  # fără dată de sfârșit: codul evenimentului nu e cunoscut
-    assert any("codul evenimentului" in e for e in irm19.build(db, org.id, Y, M).errors)
+    contract(db, person(db, org), start=date(2026, 11, 3), funding=[])  # fără dată de sfârșit: codul 01
+    report = irm19.build(db, org.id, Y, M)
+    assert not report.errors and report.rows[0].event_code == "01"
+    row = ET.fromstring(irm19.to_xml(report)).find("dinamicTable/row")
+    assert row.find("c8").text == "01" and row.find("c8").attrib["title"] == "01, ANGAJARE PE PERIOADĂ NEDETERMINATĂ"

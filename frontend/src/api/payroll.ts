@@ -16,6 +16,7 @@ export interface Person {
 export interface Funding {
   grant_id: string;
   budget_line_id: string | null;
+  cnas_budget_line_id?: string | null;
   share_percent: string;
   valid_from: string;
   valid_to: string | null;

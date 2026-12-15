@@ -453,6 +453,7 @@ class FundingPart:
     budget_line_id: uuid.UUID | None
     share: Decimal
     amounts: dict[str, Decimal] = field(default_factory=dict)
+    cnas_line_id: uuid.UUID | None = None  # linia contribuției CNAS, dacă e alta decât a salariului
 
 
 @dataclass
@@ -601,10 +602,18 @@ def calculate_contract(
             if adjust.working_days_off:
                 details["absence_days_off"] = adjust.working_days_off
         if entry_input is not None and entry_input.worked_days is not None:
+            available = max(0, worked - adjust.working_days_off)  # zilele de concediu / boală nu pot fi și lucrate
             if entry_input.worked_days > worked:  # contractul s-a scurtat după pontaj: se limitează, cu avertisment
                 details["timesheet_warning"] = (
-                    f"pontaj de {entry_input.worked_days} zile, perioada contractului are {worked}; s-au luat {worked}"
+                    f"pontaj de {entry_input.worked_days} zile, perioada contractului are {worked}; s-au luat {available}"
                 )
+                worked = available
+            elif entry_input.worked_days > available:  # absența s-a înregistrat după validarea pontajului
+                details["timesheet_warning"] = (
+                    f"pontaj de {entry_input.worked_days} zile lucrate, dar {adjust.working_days_off} zile sunt concediu / "
+                    f"boală / absență înregistrate; s-au luat {available} — refaceți pontajul"
+                )
+                worked = available
             else:
                 worked = entry_input.worked_days
             details["timesheet"] = True
@@ -737,6 +746,14 @@ def _nko_line_in_grant(db: Session, calc: "ContractCalc", on_date: date, grant_i
     return db.scalar(select(BudgetLine.id).where(BudgetLine.id == line_id, BudgetLine.grant_id == grant_id))
 
 
+def _grant_cnas_line(db: Session, grant: Grant | None) -> uuid.UUID | None:
+    """Linia CNAS din fișa proiectului, dacă e încă o linie a proiectului."""
+    line_id = getattr(grant, "cnas_budget_line_id", None) if grant is not None else None
+    if line_id is None:
+        return None
+    return db.scalar(select(BudgetLine.id).where(BudgetLine.id == line_id, BudgetLine.grant_id == grant.id))
+
+
 def _nko_whole_month(db: Session, calc: "ContractCalc", on_date: date) -> bool:
     """Contract fără finanțare: proiectul rezultă din linia bugetară a salariilor (100% pe ea)."""
     line_id = _nko_line(db, calc, on_date)
@@ -744,7 +761,7 @@ def _nko_whole_month(db: Session, calc: "ContractCalc", on_date: date) -> bool:
         return False
     line = db.get(BudgetLine, line_id)
     grant = db.get(Grant, line.grant_id)
-    calc.parts = [FundingPart(grant, line.id, HUNDRED)]
+    calc.parts = [FundingPart(grant, line.id, HUNDRED, cnas_line_id=_grant_cnas_line(db, grant))]
     for name in AMOUNTS:
         calc.parts[0].amounts[name] = getattr(calc, name)
     return True
@@ -790,6 +807,7 @@ def _split_funding(db: Session, calc: ContractCalc, start: date, end: date) -> N
             grants[f.grant_id],
             f.budget_line_id or _nko_line_in_grant(db, calc, last, f.grant_id),
             money(w / period_days),
+            cnas_line_id=f.cnas_budget_line_id or _grant_cnas_line(db, grants[f.grant_id]),
         )
         for f, w in zip(rows, weights, strict=True)
     ]
@@ -813,6 +831,7 @@ def _record_funding(calc: ContractCalc) -> None:
             "grant_id": str(p.grant.id) if p.grant else None,
             "grant_code": p.grant.code if p.grant else None,
             "budget_line_id": str(p.budget_line_id) if p.budget_line_id else None,
+            **({"cnas_budget_line_id": str(p.cnas_line_id)} if p.cnas_line_id and p.cnas_line_id != p.budget_line_id else {}),
             "share": str(p.share),
             **{k: str(v) for k, v in p.amounts.items()},
         }
@@ -833,6 +852,8 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
         if line_id is None and calc.param_budget_line_id is not None:
             line_id = calc.param_budget_line_id if part.grant and calc.param_line_grant_id == part.grant.id else None
 
+        cnas_line = part.cnas_line_id or line_id
+
         def op(operation: str, amount: Decimal, analytics: list, what: str, part=part, funding=funding, line_id=line_id):
             expense = operation in ("salary_expense", "employer_contribution")
             return OperationInput(
@@ -840,7 +861,7 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
                 amount=amount,
                 attributes={"funding": funding, "income_code": calc.income_code},
                 grant_id=part.grant.id if part.grant else None,
-                budget_line_id=line_id,
+                budget_line_id=cnas_line if operation == "employer_contribution" else line_id,
                 cost_item_id=calc.cost_item_id if expense else None,
                 debit_account_id=calc.expense_account_id if expense else None,
                 description=f"{what}: {label}",

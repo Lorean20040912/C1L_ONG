@@ -39,6 +39,7 @@ class GrantIn(BaseModel):
     end_date: date
     is_closed: bool = False
     accrue_funding_debt: bool = False  # NKO: „Calculează datorie de finanțare”
+    cnas_budget_line_id: uuid.UUID | None = None  # linia contribuțiilor CNAS ale salariilor proiectului
 
     @model_validator(mode="after")
     def dates(self) -> "GrantIn":
@@ -65,6 +66,7 @@ class GrantDetail(BaseModel):
     end_date: date
     is_closed: bool | None
     accrue_funding_debt: bool | None = None
+    cnas_budget_line_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -193,6 +195,8 @@ def create_grant(body: GrantIn, ctx: OrgContext = Depends(get_org_context), db: 
     ctx.require(POSTING_ROLES)
     _unique_code(db, ctx, body.code)
     _check_refs(db, ctx, account_id=body.account_id)
+    if body.cnas_budget_line_id is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia CNAS se alege după ce proiectul are linii de buget")
     grant = Grant(
         organization_id=ctx.organization_id, **body.model_dump(exclude={"currency"}), currency=body.currency.upper()
     )
@@ -218,6 +222,12 @@ def update_grant(
     values = body.model_dump()
     if "accrue_funding_debt" not in body.model_fields_set:  # clienții vechi nu trimit câmpul: rămâne cum era
         values["accrue_funding_debt"] = bool(grant.accrue_funding_debt)
+    if "cnas_budget_line_id" not in body.model_fields_set:
+        values["cnas_budget_line_id"] = grant.cnas_budget_line_id
+    elif body.cnas_budget_line_id is not None and db.scalar(
+        select(BudgetLine.id).where(BudgetLine.id == body.cnas_budget_line_id, BudgetLine.grant_id == grant.id)
+    ) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia CNAS nu aparține proiectului")
     if bool(values["accrue_funding_debt"]) != bool(grant.accrue_funding_debt) and _has_documents(db, grant.id):
         raise HTTPException(
             status.HTTP_409_CONFLICT,

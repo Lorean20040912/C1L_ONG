@@ -17,6 +17,7 @@ const EMPTY_GRANT = {
   start_date: "",
   end_date: "",
   is_closed: false,
+  cnas_budget_line_id: "",
 };
 
 type GrantForm = typeof EMPTY_GRANT;
@@ -88,6 +89,8 @@ export function GrantsScreen() {
 function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; editable: boolean; onSaved: (id: string) => void }) {
   const { orgId } = useShell();
   const [form, setForm] = useState<GrantForm>(EMPTY_GRANT);
+  const { catalogs } = useCatalogs(orgId);
+  const lines = catalogs.grants.find((g) => g.id === grantId)?.budget_lines ?? [];
   const { busy, error, info, run } = useAction();
   const base = `/organizations/${orgId}`;
 
@@ -103,6 +106,7 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         start_date: g.start_date,
         end_date: g.end_date,
         is_closed: Boolean(g.is_closed),
+        cnas_budget_line_id: g.cnas_budget_line_id ?? "",
       }),
     );
   }, [base, grantId]);
@@ -113,7 +117,7 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
     run(async () => {
       const total = parseAmount(form.total_amount);
       if (total === null) throw new Error("Suma totală nu e un număr");
-      const body = { ...form, total_amount: total };
+      const body = { ...form, total_amount: total, cnas_budget_line_id: grantId ? form.cnas_budget_line_id || null : null };
       const g = grantId
         ? await api<GrantDetail>(`${base}/grants/${grantId}`, { method: "PUT", body })
         : await api<GrantDetail>(`${base}/grants`, { method: "POST", body });
@@ -148,6 +152,19 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         <label htmlFor="g-end">Sfârșitul</label>
         <input id="g-end" type="date" value={form.end_date} disabled={!editable} onChange={(e) => set({ end_date: e.target.value })} />
         <Checkbox label="Închis" checked={form.is_closed} disabled={!editable} onChange={(e) => set({ is_closed: e.target.checked })} />
+        {grantId && lines.length > 0 && (
+          <>
+            <label htmlFor="g-cnas">Linia pentru CNAS (24%)</label>
+            <select id="g-cnas" className="wide" value={form.cnas_budget_line_id} disabled={!editable} onChange={(e) => set({ cnas_budget_line_id: e.target.value })}>
+              <option value="">— aceeași linie ca salariul —</option>
+              {lines.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.code} {l.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
       </div>
       <p className="footer-note">
         Sursa de finanțare decide formulele: grant → 716 + 537/616, cotizații → 717, activitate economică → 718.

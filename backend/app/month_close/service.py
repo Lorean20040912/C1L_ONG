@@ -209,6 +209,8 @@ def _payroll(db: Session, organization_id: uuid.UUID, year: int, month: int) -> 
                 note=f"CNAS {c.cnas}, CNAM {c.cnam}, impozit {c.income_tax}, net {c.net}; {grants}",
             )
         )
+        if (c.details or {}).get("timesheet_warning"):
+            result.warnings.append(f"{c.person.full_name}: {c.details['timesheet_warning']}")
     return result, plan
 
 

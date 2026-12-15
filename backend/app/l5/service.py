@@ -437,7 +437,7 @@ def create_hr_order(
                 for f in old.funding:
                     if f.valid_to is None or f.valid_to >= order_date:
                         db.add(ContractFunding(contract_id=new.id, grant_id=f.grant_id, budget_line_id=f.budget_line_id,
-                                               share_percent=f.share_percent, valid_from=max(f.valid_from, order_date), valid_to=f.valid_to))
+                                               cnas_budget_line_id=f.cnas_budget_line_id, share_percent=f.share_percent, valid_from=max(f.valid_from, order_date), valid_to=f.valid_to))
                 for e in old.exemptions:
                     if e.valid_to is None or e.valid_to >= order_date:
                         db.add(ExemptionClaim(person_id=e.person_id, contract_id=new.id, kind=e.kind, dependents_count=e.dependents_count,

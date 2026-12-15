@@ -138,6 +138,7 @@ class GrantOut(BaseModel):
     currency: str
     is_closed: bool | None
     budget_lines: list[BudgetLineOut]
+    cnas_budget_line_id: uuid.UUID | None = None
 
 
 @router.get("/grants", response_model=list[GrantOut])
@@ -165,6 +166,7 @@ def list_grants(ctx: OrgContext = Depends(get_org_context), db: Session = Depend
             currency=g.currency,
             is_closed=g.is_closed,
             budget_lines=by_grant.get(g.id, []),
+            cnas_budget_line_id=g.cnas_budget_line_id,
         )
         for g in grants
     ]

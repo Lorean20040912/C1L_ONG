@@ -292,6 +292,7 @@ class StepPreviewOut(BaseModel):
     total: Decimal
     rows: list[StepRowOut]
     errors: list[str]
+    warnings: list[str] = []
 
 
 def _check_step(step: str) -> None:
@@ -308,7 +309,8 @@ def step_preview(
         r = preview_step(db, ctx.organization_id, year, month, step)
     except PostingError as exc:
         raise http_error(exc) from None
-    return StepPreviewOut(step=step, total=r.total, rows=[StepRowOut(**vars(x)) for x in r.rows], errors=r.errors)
+    return StepPreviewOut(step=step, total=r.total, rows=[StepRowOut(**vars(x)) for x in r.rows], errors=r.errors,
+                          warnings=r.warnings)
 
 
 @router.post("/month-close/{year}/{month}/steps/{step}/run", response_model=MonthCloseOut)

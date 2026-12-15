@@ -124,11 +124,13 @@ def cost_by_project(db: Session, org: uuid.UUID, year: int, month: int) -> dict:
     acc: dict[tuple, dict] = {}
     for r in rows:
         for part in (r.entry.calc_details or {}).get("funding", []):
-            key = (part["grant_id"], part.get("budget_line_id"))
-            a = acc.setdefault(key, {"grant": grants.get(part["grant_id"], part.get("grant_code")),
-                                     "budget_line": lines.get(part.get("budget_line_id") or "", "—"), "gross": Z, "cnas": Z, "total": Z})
-            a["gross"] += Decimal(part["gross"]); a["cnas"] += Decimal(part["cnas"])  # noqa: E702
-            a["total"] = a["gross"] + a["cnas"]
+            sal_line = part.get("budget_line_id")
+            for line_id, what in ((sal_line, "gross"), (part.get("cnas_budget_line_id") or sal_line, "cnas")):
+                key = (part["grant_id"], line_id)
+                a = acc.setdefault(key, {"grant": grants.get(part["grant_id"], part.get("grant_code")),
+                                         "budget_line": lines.get(line_id or "", "—"), "gross": Z, "cnas": Z, "total": Z})
+                a[what] += Decimal(part[what])
+                a["total"] = a["gross"] + a["cnas"]
     out = [{k: str(v) if isinstance(v, Decimal) else v for k, v in a.items()} for a in sorted(acc.values(), key=lambda x: (x["grant"] or "", x["budget_line"]))]
     return {"year": year, "month": month, "rows": out, "totals": {k: str(sum((Decimal(x[k]) for x in out), Z)) for k in ("gross", "cnas", "total")}}
 

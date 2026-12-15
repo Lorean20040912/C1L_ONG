@@ -32,4 +32,9 @@ def test_baza_demo_ong_cap_coada(client, db):
     assert (
         munteanu["calc_details"]["working_days"]["worked"] == 16
     )  # 5 zile de concediu scoase din pontaj
+    exe = {r["code"]: Decimal(r["spent"]) for r in demo.get(f"/budget-execution?grant_id={demo.ids['grant']}&date_from=2026-10-01&date_to=2026-12-31")}
+    assert exe["1.2"] > 0 and exe["6.1"] == Decimal("177.00")  # CNAS pe linia ei; comisioanele pe 6.1
+    for m in (10, 11):  # angajările: CIM pe perioadă nedeterminată → codul 01
+        r = client.get(f"{demo.o}/reports/irm19/2026/{m}/xml", headers=demo.h)
+        assert r.status_code == 200 and b"<c8 title=\"01, ANGAJARE PE PERIOAD" in r.content
     assert not [(p, c) for p, c, _ in demo.reports()]

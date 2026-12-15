@@ -229,3 +229,18 @@ def test_concediul_inregistrat_apare_in_pontaj_si_nu_se_plateste_dublu(api):  # 
     assert client.post(f"{base(org)}/timesheets/{ts.json()['id']}/validate", headers=h).status_code == 200
     inputs = client.get(f"{base(org)}/payroll-inputs/2026/11", headers=h).json()
     assert inputs[0]["worked_days"] == 16
+
+
+def test_concediu_dupa_pontajul_validat_nu_se_plateste_dublu(api):  # noqa: F811
+    client, h, org, grants, lines, _ = api
+    p = new_person(client, h, org)
+    c = client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).json()
+    ts = client.post(f"{base(org)}/timesheets", json=_body(_new(client, h, org)), headers=h).json()
+    assert client.post(f"{base(org)}/timesheets/{ts['id']}/validate", headers=h).status_code == 200
+    ab = client.post(f"{base(org)}/l5/absences", json={"kind": "vacation", "contract_id": c["id"], "start_date": "2026-11-16",
+                                                     "end_date": "2026-11-20", "number": "2-c"}, headers=h)
+    assert ab.status_code in (200, 201), ab.text
+    pv = client.post(f"{base(org)}/month-close/2026/11/steps/payroll/preview", headers=h).json()
+    assert any("refaceți pontajul" in w for w in pv["warnings"])
+    vacation = Decimal(ab.json()["amount"])
+    assert Decimal(pv["total"]) == (Decimal(10000) * 16 / 21).quantize(Decimal("0.01")) + vacation

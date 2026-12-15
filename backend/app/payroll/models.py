@@ -124,6 +124,9 @@ class ContractFunding(Base):
     contract_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contracts.id", ondelete="CASCADE"))
     grant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("grants.id"))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
+    cnas_budget_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("budget_lines.id", ondelete="SET NULL")
+    )  # CNAS angajator pe altă linie
     share_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     valid_from: Mapped[date] = mapped_column(Date)
     valid_to: Mapped[date | None] = mapped_column(Date)

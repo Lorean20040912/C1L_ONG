@@ -268,7 +268,7 @@ class Demo:
                                     "start_date": "2026-01-01", "end_date": "2026-12-31"})  # fmt: skip
         self.ids["grant"], self.ids["own"] = g["id"], own["id"]
         lines = {}
-        for code, name, amount in [("1.1", "Salarii personal proiect și contribuții CNAS 24%", "310000"),
+        for code, name, amount in [("1.1", "Salarii personal proiect", "250000"), ("1.2", "Contribuții sociale CNAS (24%)", "60000"),
                                    ("2.1", "Chiria oficiului", "108000"), ("2.2", "Comunicații și internet", "9000"),
                                    ("3.1", "Instruiri și ateliere", "60000"), ("4.1", "Echipament (laptopuri)", "45000"),
                                    ("4.2", "Rechizite de birou", "8000"), ("5.1", "Deplasări în țară", "15000"),
@@ -277,6 +277,8 @@ class Demo:
                 f"/grants/{g['id']}/budget-lines",
                 {"code": code, "name": name, "planned_amount": amount},
             )["id"]
+        # contribuția CNAS a angajatorului pe linia ei (1.2), pentru toate contractele proiectului
+        self.put(f"/grants/{g['id']}", {**{k: v for k, v in g.items() if k != "id"}, "cnas_budget_line_id": lines["1.2"]})
         for code, name, amount in [("A1", "Salarii administrative", "60000"), ("A2", "Cheltuieli administrative", "30000"),
                                    ("A3", "Servicii bancare", "1000")]:  # fmt: skip
             lines[code] = self.post(
@@ -285,7 +287,7 @@ class Demo:
             )["id"]
         self.ids["lines"] = lines
         self.log(
-            "✓ proiectul PRO-2026-01 (30 000 EUR, 8 linii de buget) și sursele proprii COT-2026"
+            "✓ proiectul PRO-2026-01 (30 000 EUR, 9 linii de buget, CNAS pe 1.2) și sursele proprii COT-2026"
         )
 
     # ───────── 3. contrapartide ─────────
@@ -370,7 +372,8 @@ class Demo:
         c = self.post("/contracts", {
             "person_id": p["id"], "type": "civil", "is_main_job": False, "number": "CC-01/2026", "start_date": start,
             "end_date": "2026-11-30", "gross_amount": gross, "position": position,
-            "funding": [{"grant_id": self.ids["grant"], "budget_line_id": self.ids["lines"]["3.1"], "share_percent": "100", "valid_from": start}],
+            "funding": [{"grant_id": self.ids["grant"], "budget_line_id": self.ids["lines"]["3.1"],
+                         "cnas_budget_line_id": self.ids["lines"]["3.1"], "share_percent": "100", "valid_from": start}],
         })  # fmt: skip
         self.ids["persons"][name], self.ids["contracts"][name] = p["id"], c["id"]
         self.ids["schedule"] = sch["id"]

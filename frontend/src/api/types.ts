@@ -80,6 +80,7 @@ export interface Grant {
   currency?: string;
   is_closed?: boolean | null;
   budget_lines: BudgetLine[];
+  cnas_budget_line_id?: string | null;
 }
 
 export interface BankAccount {
@@ -236,6 +237,7 @@ export interface StepPreview {
   total: string;
   rows: { label: string; amount: string; debit_account: string | null; credit_account: string | null; note: string | null }[];
   errors: string[];
+  warnings?: string[];
 }
 
 export interface MonthClose {
@@ -305,6 +307,7 @@ export interface GrantDetail {
   start_date: string;
   end_date: string;
   is_closed: boolean | null;
+  cnas_budget_line_id?: string | null;
 }
 
 export interface BudgetLineDetail {

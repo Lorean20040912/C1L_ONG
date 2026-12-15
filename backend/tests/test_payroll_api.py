@@ -298,3 +298,41 @@ def test_srl_fara_granturi_salariul_pe_activitatea_proprie(api, db):
     preview = client.post(f"{base(org)}/payment-orders/{doc_id}/preview", headers=h).json()
     assert [(x["debit_account"], x["credit_account"], x["amount"]) for x in preview] == [("533", "242", "1920.00")], preview
     assert client.post(f"{base(org)}/payment-orders/{doc_id}/post", headers=h).status_code == 200
+
+
+def test_cnas_pe_linie_de_buget_separata(api, db):
+    from app.posting.models import EntryLine
+
+    client, h, org, grants, lines, _ = api
+    sor = grants["sor"]
+    g = client.get(f"{base(org)}/grants/{sor.id}", headers=h).json()
+    body = {k: v for k, v in g.items() if k not in ("id", "cnas_budget_line_id")}
+    assert client.put(f"{base(org)}/grants/{sor.id}", json={**body, "cnas_budget_line_id": str(lines["own"].id)}, headers=h).status_code == 422
+    r = client.put(f"{base(org)}/grants/{sor.id}", json={**body, "cnas_budget_line_id": str(lines["chirie"].id)}, headers=h)
+    assert r.status_code == 200 and r.json()["cnas_budget_line_id"] == str(lines["chirie"].id)
+    # PUT fără câmp (client vechi): linia rămâne
+    assert client.put(f"{base(org)}/grants/{sor.id}", json=body, headers=h).json()["cnas_budget_line_id"] == str(lines["chirie"].id)
+    p1, p2 = new_person(client, h, org), new_person(client, h, org, "Rusu Ana", "2009876543210")
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p1["id"], grants, lines), headers=h).status_code == 201
+    other = contract_body(p2["id"], grants, lines, number="CIM-2")
+    other["funding"][0]["cnas_budget_line_id"] = str(lines["sal"].id)  # excepția pe contract: CNAS rămâne pe linia salariului
+    c2 = client.post(f"{base(org)}/contracts", json=other, headers=h)
+    assert c2.status_code == 201 and c2.json()["funding"][0]["cnas_budget_line_id"] == str(lines["sal"].id)
+    bad = contract_body(p2["id"], grants, lines, number="CIM-3", start_date="2027-01-01")
+    bad["funding"][0]["cnas_budget_line_id"] = str(lines["own"].id)
+    assert client.post(f"{base(org)}/contracts", json=bad, headers=h).status_code == 422
+    run = client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h)
+    assert run.status_code == 200, run.text
+    rows = db.query(EntryLine).filter(EntryLine.grant_id == sor.id, EntryLine.entry_date >= date(2026, 11, 1)).all()
+    by_line: dict = {}
+    for x in rows:
+        by_line.setdefault(x.budget_line_id, []).append(x.amount)
+    # 2 × 10 000 brut pe 1.1; CNAS 2 400 pe chirie (contractul 1) și 2 400 pe 1.1 (contractul 2)
+    assert by_line[lines["chirie"].id] == [Decimal("2400.00")]  # Dt 716 CNAS al contractului 1
+    exp = client.get(f"{base(org)}/budget-execution?grant_id={sor.id}&date_from=2026-11-01&date_to=2026-11-30", headers=h).json()
+    spent = {r["code"]: Decimal(r["spent"]) for r in exp}
+    assert spent["3.1"] == Decimal("2400.00") and spent["1.1"] == Decimal("22400.00")
+    rep = client.get(f"{base(org)}/l5/reports/cost-by-project/2026/11", headers=h)
+    assert rep.status_code == 200, rep.text
+    rows = {r["budget_line"]: r for r in rep.json()["rows"]}
+    assert Decimal(rows["3.1 Chirie"]["cnas"]) == Decimal("2400.00") and Decimal(rows["3.1 Chirie"]["gross"]) == 0
