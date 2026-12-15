@@ -156,3 +156,4 @@ __all__ = [
 ]
 from app.mf.models import FaDocument, FaDocumentLine, FaOutput  # noqa: F401
 from app.autopost.models import PostingDecision, PostingRule  # noqa: F401
+from app.registry.models import RegistryCompany, RegistryImport  # noqa: E402,F401

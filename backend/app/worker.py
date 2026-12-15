@@ -41,6 +41,9 @@ def main() -> None:
         from app.efactura.sync import schedule_next as schedule_efactura
 
         schedule_efactura(first=True)  # facturile primite din e-Factura (API), zilnic
+        from app.registry.jobs import schedule_next as schedule_registry
+
+        schedule_registry(first=True)  # registrele ASP / SFS pentru căutarea după IDNO, săptămânal
     except Exception:  # noqa: BLE001
         pass
     Worker([QUEUE_NAME], connection=connection()).work(with_scheduler=True)

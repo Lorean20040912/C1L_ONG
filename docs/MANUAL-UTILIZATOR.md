@@ -12,6 +12,27 @@ Fluxul de lucru este cel din 1C: se configurează organizația, se introduc sold
 7. ONG: **Granturi și ONG → Donatori / Finanțatori**, **Proiecte / granturi**, **Linii de buget** și **Versiuni și tranșe**. Marcați articolele de mișcare „sursă țintă” (**Bancă și casă → Articole de mișcare**).
 8. Salarii: **Persoane fizice**, **Angajare**, **Tipuri de calcul**, **Cereri de scutire**, **Parametrii de contabilizare a salariului**.
 
+### Identificarea automată după IDNO (registrele publice)
+
+La *Bază nouă*, la crearea unei contrapartide (sau rapid, din document — doar cu IDNO) și în
+**Informații despre organizație → „Completează din registru”**, programul caută IDNO-ul în registrele publice
+și completează singur: denumirea completă, forma juridică (SRL, ÎI, GȚ, SA, AO, fundație — tipul firmei în expert),
+adresa juridică, CUATM, conducătorul, data înregistrării și dacă e **plătitor de TVA** (cu data înregistrării).
+Firma lichidată e semnalată.
+
+Sursele (date deschise, dataset.gov.md): Registrul de stat al unităților de drept — întreprinderile și
+organizațiile necomerciale (ASP, actualizat săptămânal) și lista SFS a plătitorilor de TVA (anuală) cu listele
+trimestriale ale celor anulați. Registrele se încarcă în baza programului (fără fondatori — doar datele firmei):
+
+```bash
+docker compose exec backend python -m app.registry.update
+```
+
+Worker-ul le actualizează apoi singur o dată pe săptămână. Fără internet: `--rsud company.xlsx --rson rson.xlsx
+--vat lista.pdf --vat-cancelled anulati.pdf`. Limite: lista TVA e la 31 decembrie a anului trecut (plus anulările
+publicate), deci firmele înregistrate după aceea apar „plătitor TVA: necunoscut”; codul TVA (7 cifre) nu este în
+liste și se scrie manual.
+
 ## 2. Solduri inițiale
 - **Administrare → Solduri inițiale**: soldurile conturilor la data începerii evidenței în ContaHub (cu analitică: contrapartidă, proiect, finanțator, valută).
 - Dacă veniți din 1C: **Administrare → Import din 1C** — „Previzualizare” nu scrie nimic (arată ce e nou, conturi necunoscute, erori); apoi importul, cu reconcilierea balanței.

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Counterparty } from "../api/types";
 import { useShell } from "../shell/tabs";
+import { type RegistryCompany, registryText, useRegistry, vatText } from "../lib/registry";
 
 interface Lookup {
   matches: Counterparty[];
   exact: boolean;
+  registry?: RegistryCompany | null;
 }
 
 const IDNO = /^\d{13}$/;
@@ -103,7 +105,16 @@ export function CounterpartyField({
                   </button>
                 </li>
               ))}
-              {found.matches.length === 0 && (
+              {found.matches.length === 0 && found.registry && (
+                <li>
+                  <span className="muted">Din registru: </span>
+                  <b>{found.registry.name}</b> <span className="muted">· {vatText(found.registry)}</span>{" "}
+                  <button type="button" className="b" onClick={() => setCreating(true)}>
+                    Adaugă
+                  </button>
+                </li>
+              )}
+              {found.matches.length === 0 && !found.registry && (
                 <li>
                   <span className="muted">Nu există în baza de contrapartide. </span>
                   <button type="button" className="b" onClick={() => setCreating(true)}>
@@ -167,6 +178,16 @@ function NewCounterpartyModal({
   }, [onClose]);
 
   const existing = IDNO.test(idno) ? byIdno.matches[0] : undefined;
+  const reg = useRegistry(existing ? "" : idno);
+  const [autoName, setAutoName] = useState("");
+  useEffect(() => {
+    const c = reg.found;
+    if (c && (!name.trim() || name === autoName)) {
+      setName(c.name);
+      setAutoName(c.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reg.found]);
 
   async function create() {
     setError(null);
@@ -201,6 +222,12 @@ function NewCounterpartyModal({
         )}
         <label htmlFor="ncp-idno">IDNO (13 cifre)</label>
         <input id="ncp-idno" value={idno} inputMode="numeric" maxLength={13} onChange={(e) => setIdno(e.target.value.replace(/\D/g, ""))} />
+        {!existing && reg.found && (
+          <div className={reg.found.active ? "hint" : "hint warn"} data-testid="registry-hit">
+            Din registru: {registryText(reg.found)}
+          </div>
+        )}
+        {!existing && reg.note && IDNO.test(idno) && <div className="muted">{reg.note}</div>}
         <label htmlFor="ncp-name">Denumirea</label>
         <input id="ncp-name" ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} />
         {!existing && byName.matches.length > 0 && (

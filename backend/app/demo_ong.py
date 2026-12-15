@@ -12,11 +12,12 @@ din octombrie – noiembrie 2026 (și începutul lui decembrie):
 - serviciile prestate (activitate economică) și încasarea lor; închiderea lunilor;
 - la final — verificarea tuturor rapoartelor (fiecare GET al organizației) fără erori.
 
-Datele sunt fictive (denumiri, IDNO / IDNP, IBAN-uri), dar corecte ca format (cifre de control).
+Datele sunt fictive (denumiri, IDNO / IDNP, IBAN-uri), dar corecte ca format (cifre de control); IDNO-urile încep
+cu 1099 (anul de atribuire 2099 — nefolosit de ASP) și se verifică să nu fie în registrul public.
 Rulat a doua oară, nu dublează: organizația cu același IDNO există deja → se oprește.
 
     python -m app.demo_ong                       # utilizatorul din DEMO_EMAIL / DEMO_PASSWORD
-    python -m app.demo_ong --email a@b.md --password ...  --idno 1013620000017
+    python -m app.demo_ong --email a@b.md --password ...  --idno 1099620000021
 """
 
 import argparse
@@ -53,54 +54,54 @@ def iban(bank: str, rest: str) -> str:
     return f"MD{check:02d}{body}"
 
 
-ORG_IDNO = idno("101362000001")
+ORG_IDNO = idno("109962000001")
 
 # furnizori, clienți, donator (fictivi)
 PARTNERS = {
     "rent": (
         "„Imobil Centru Grup” SRL",
-        idno("100260001231"),
+        idno("109960001231"),
         iban("AG", "000000022510001234"),
         "mun. Chișinău, str. Alexandru cel Bun 51",
     ),
     "net": (
         "„Net Conect Plus” SRL",
-        idno("100360004562"),
+        idno("109960004562"),
         iban("ML", "000000022510004562"),
         "mun. Chișinău, bd. Dacia 23",
     ),
     "office": (
         "„Papetăria Modernă” SRL",
-        idno("101060007893"),
+        idno("109960007893"),
         iban("VI", "000000022510007893"),
         "mun. Chișinău, str. Ismail 88",
     ),
     "tech": (
         "„Tehno Expert Sistem” SRL",
-        idno("100560003214"),
+        idno("109960003214"),
         iban("MO", "000000022510003214"),
         "mun. Chișinău, str. Calea Ieșilor 10",
     ),
     "training": (
         "„Codru Conferințe” SRL",
-        idno("101160006547"),
+        idno("109960006547"),
         iban("FT", "000000022510006547"),
         "or. Ialoveni, str. Alexandru cel Bun 3",
     ),
     "client": (
         "„Agro Vest Consult” SRL",
-        idno("101460009871"),
+        idno("109960009871"),
         iban("EX", "000000022510009871"),
         "or. Ungheni, str. Națională 12",
     ),
     "donor": (
         "Fundația „Orizont Comunitar”",
-        idno("100760002589"),
+        idno("109960002589"),
         iban("AG", "000000022510002589"),
         "mun. Chișinău, str. Bănulescu-Bodoni 57",
     ),
 }
-TREASURY = ("Ministerul Finanțelor — Trezoreria de Stat", idno("100560100001"))
+TREASURY = ("Ministerul Finanțelor — Trezoreria de Stat", idno("109960100001"))
 TREASURY_ACCOUNTS = [  # IBAN trezorerial pe fiecare obligație (fictive, structura reală TRPA / TRPC)
     (
         iban("TR", "PAAA142310D00442AA"),
@@ -201,6 +202,13 @@ class Demo:
     post = lambda self, p, b=None: self.call("POST", p, b)
     put = lambda self, p, b=None: self.call("PUT", p, b)
 
+    def ensure_fictitious(self, codes: list[str]) -> None:
+        """Datele demo sunt fictive: niciun IDNO nu trebuie să fie al unei firme reale din registrul public încărcat."""
+        for code in codes:
+            r = self.c.get(f"/registry/idno/{code}", headers=self.h)
+            if r.status_code == 200:
+                raise DemoError(f"IDNO {code} aparține unei unități reale („{r.json()['name']}”) — alegeți alt IDNO fictiv")
+
     def acc(self, code: str) -> str:
         return self.ids["accounts"][code]
 
@@ -213,6 +221,7 @@ class Demo:
                     raise DemoError(
                         f"Organizația cu IDNO {self.idno} există deja („{org['name']}”) — baza demo e deja creată."
                     )
+        self.ensure_fictitious([self.idno])
         r = self.post("/workspaces/wizard", {
             "name": "Demo ONG", "organization_name": ORG_NAME, "idno": self.idno, "entity_type": "ngo_association",
             "has_employees": True, "start_date": "2026-10-01", "activities": [],
@@ -293,6 +302,7 @@ class Demo:
     # ───────── 3. contrapartide ─────────
 
     def partners(self) -> None:
+        self.ensure_fictitious([v[1] for v in PARTNERS.values()] + [TREASURY[1]])
         cps = {}
         for key, (name, code, acc_iban, address) in PARTNERS.items():
             cp = self.post(

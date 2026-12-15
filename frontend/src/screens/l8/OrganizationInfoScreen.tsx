@@ -4,6 +4,7 @@ import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Field, Tabs, useOrgApi } from "./ui";
+import { type RegistryCompany, registryText } from "../../lib/registry";
 
 type Info = Record<string, string | string[] | null>;
 const TEXT_FIELDS: [string, string][] = [
@@ -81,6 +82,29 @@ function InfoTab({ orgId, editable }: { orgId: string; editable: boolean }) {
           }
         >
           Salvează
+        </button>
+      )}
+      {editable && (
+        <button
+          className="b"
+          disabled={busy}
+          title="Completează câmpurile goale din registrul ASP și lista SFS a plătitorilor de TVA (apoi Salvează)"
+          onClick={() =>
+            run(async () => {
+              const c = await api<RegistryCompany>(`/registry/idno/${info.idno}`);
+              const title = (s: string | null) => (s ? s.toLowerCase().replace(/(^|[\s-])\S/g, (m) => m.toUpperCase()) : null);
+              const fill: Info = {
+                legal_address: c.address, cuatm: c.cuatm, director_name: title(c.director), registration_date: c.registered_on,
+                registration_authority: "Agenția Servicii Publice", vat_payer_from: c.vat_payer ? c.vat_registered_on : null,
+              };
+              const next = { ...info };
+              for (const [k, v] of Object.entries(fill)) if (v && !next[k]) next[k] = v;
+              setInfo(next);
+              return `Din registru: ${c.name} — ${registryText(c)}. Verificați și apăsați „Salvează”.`;
+            })
+          }
+        >
+          Completează din registru
         </button>
       )}
     </>

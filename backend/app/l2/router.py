@@ -236,8 +236,13 @@ def quick_create(body: QuickIn, ctx: OrgContext = Depends(get_org_context), db: 
                                                         Counterparty.idno == body.idno))  # fmt: skip
         if existing:
             return {**_card(db, existing), "existing": True}
-    cp = Counterparty(organization_id=ctx.organization_id, name=(body.name or f"IDNO {body.idno}").strip(), idno=body.idno,
-                      kind=body.kind)  # fmt: skip
+    from app.registry.service import lookup as registry_lookup
+
+    info = registry_lookup(db, body.idno) if body.idno else None  # denumirea, adresa, conducătorul din registrul ASP
+    name = body.name or (info.name if info else None) or f"IDNO {body.idno}"
+    cp = Counterparty(organization_id=ctx.organization_id, name=name.strip(), idno=body.idno, kind=body.kind,
+                      address=info.address if info else None,
+                      director=info.director.title() if info and info.director else None)  # fmt: skip
     db.add(cp)
     db.flush()
     _audit(db, ctx, "create", "counterparties", cp.id, name=cp.name, quick=True)

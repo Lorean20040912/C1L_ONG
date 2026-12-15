@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { ENTITY_LABELS, type EntityType, type Workspace } from "../api/types";
 import { today } from "../lib/format";
 import { Checkbox, CheckboxGroup } from "../components/Checkbox";
+import { registryText, useRegistry } from "../lib/registry";
 
 interface Preview {
   accounting_method: "double_entry" | "single_entry";
@@ -47,6 +48,24 @@ export function NewBaseWizard({ onCreated }: { onCreated: (ws: Workspace) => voi
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const reg = useRegistry(idno.trim());
+  const [autoName, setAutoName] = useState("");
+  useEffect(() => {
+    const c = reg.found;
+    if (!c) return;
+    // denumirea, forma juridică și TVA din registru; denumirea scrisă de mână nu se suprascrie
+    if (!name.trim() || name === autoName) {
+      setName(c.name);
+      setAutoName(c.name);
+    }
+    if (c.entity_type in ENTITY_LABELS) setEntityType(c.entity_type as EntityType);
+    if (c.vat_payer) {
+      setVat(true);
+      if (c.vat_registered_on) setVatFrom(c.vat_registered_on);
+    } else if (c.vat_payer === false) setVat(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reg.found]);
 
   const canChooseMethod = entityType === "gt";
   const answers = {
@@ -98,12 +117,18 @@ export function NewBaseWizard({ onCreated }: { onCreated: (ws: Workspace) => voi
       {step === 1 && (
         <>
           <div className="field">
-            <label htmlFor="nb-name">Denumirea organizației</label>
-            <input id="nb-name" value={name} onChange={(e) => setName(e.target.value)} />
+            <label htmlFor="nb-idno">IDNO (13 cifre)</label>
+            <input id="nb-idno" value={idno} onChange={(e) => setIdno(e.target.value.replace(/\D/g, "").slice(0, 13))} inputMode="numeric" />
+            {reg.found && (
+              <div className={reg.found.active ? "hint" : "hint warn"} data-testid="registry-hit">
+                Găsit în registru: <b>{reg.found.name}</b> — {registryText(reg.found)}
+              </div>
+            )}
+            {reg.note && <div className="muted">{reg.note}. Completați denumirea manual.</div>}
           </div>
           <div className="field">
-            <label htmlFor="nb-idno">IDNO (13 cifre)</label>
-            <input id="nb-idno" value={idno} onChange={(e) => setIdno(e.target.value)} inputMode="numeric" />
+            <label htmlFor="nb-name">Denumirea organizației</label>
+            <input id="nb-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="nb-type">Forma juridică</label>

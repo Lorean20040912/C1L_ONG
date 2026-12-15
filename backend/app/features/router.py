@@ -76,6 +76,12 @@ def wizard_create(
     if regime not in service.TAX_REGIMES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Regim fiscal necunoscut")
     if body.vat_payer and body.vat_payer_from is None:
+        from app.registry.service import lookup as registry_lookup
+
+        info = registry_lookup(db, body.idno)  # data înregistrării ca plătitor din lista SFS
+        if info and info.vat_payer and info.vat_registered_on:
+            body.vat_payer_from = info.vat_registered_on
+    if body.vat_payer and body.vat_payer_from is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Indicați data de la care e plătitor de TVA")
 
     codes = [f.code for f in service.propose_features(db, a)] if body.features is None else list(dict.fromkeys(body.features))
@@ -100,6 +106,10 @@ def wizard_create(
     )
     db.add(org)
     db.flush()
+    from app.registry.service import fill_organization
+    from app.service_admin.models import OrganizationProfile
+
+    fill_organization(db, org, OrganizationProfile)  # rechizitele din registrul ASP, dacă IDNO e găsit
     db.add(OrganizationMember(organization_id=org.id, user_id=user.id, role=UserRole.admin))
     for code in codes:
         db.add(OrganizationFeature(organization_id=org.id, feature_code=code, enabled_from=start))

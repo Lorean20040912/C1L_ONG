@@ -1,5 +1,6 @@
 import re
 import uuid
+from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -66,10 +67,28 @@ def list_counterparties(
     return list(db.scalars(query.order_by(Counterparty.name).limit(200)))
 
 
+class RegistryHit(BaseModel):
+    """Firma găsită în registrele publice (ASP / SFS), încă neintrodusă ca contrapartidă."""
+
+    idno: str
+    name: str
+    legal_form: str | None
+    entity_label: str
+    address: str | None
+    director: str | None
+    active: bool
+    liquidated_on: date | None
+    vat_payer: bool | None
+    vat_registered_on: date | None
+    vat_as_of: date | None
+    registry_as_of: date | None
+
+
 class LookupOut(BaseModel):
     matches: list[CounterpartyOut]
     exact: bool  # IDNO complet (13 cifre) găsit exact
-    external_source: bool = False  # nu există sursă externă configurată în cod → se permite crearea rapidă
+    external_source: bool = False  # IDNO căutat și în registrele publice
+    registry: RegistryHit | None = None
 
 
 @router.get("/counterparties/lookup", response_model=LookupOut)
@@ -83,7 +102,13 @@ def lookup_counterparty(
     base = select(Counterparty).where(Counterparty.organization_id == ctx.organization_id)
     if re.fullmatch(r"\d{13}", q):
         found = list(db.scalars(base.where(Counterparty.idno == q)))
-        return LookupOut(matches=found, exact=bool(found))
+        if found:
+            return LookupOut(matches=found, exact=True)
+        from app.registry.service import lookup as registry_lookup
+
+        info = registry_lookup(db, q)
+        hit = RegistryHit(**{k: v for k, v in info.as_dict().items() if k in RegistryHit.model_fields}) if info else None
+        return LookupOut(matches=[], exact=False, external_source=True, registry=hit)
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     cond = Counterparty.name.ilike(like, escape="\\")
     if q.isdigit():
@@ -104,6 +129,12 @@ def create_counterparty(
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "Contrapartida cu acest IDNO există deja")
     cp = Counterparty(organization_id=ctx.organization_id, **body.model_dump())
+    if cp.idno:  # adresa și conducătorul din registrul ASP, dacă lipsesc
+        from app.registry.service import lookup as registry_lookup
+
+        if info := registry_lookup(db, cp.idno):
+            cp.address = cp.address or info.address
+            cp.director = cp.director or (info.director.title() if info.director else None)
     db.add(cp)
     db.flush()
     write_audit(

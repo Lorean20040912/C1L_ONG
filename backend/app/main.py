@@ -205,3 +205,6 @@ app.include_router(autopost_router)
 from app.itpark.router import router as itpark_router  # noqa: E402
 
 app.include_router(itpark_router)
+from app.registry.router import router as registry_router  # noqa: E402
+
+app.include_router(registry_router)
