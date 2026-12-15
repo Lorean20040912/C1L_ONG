@@ -92,7 +92,8 @@ Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`)
   furnizorului (TVA deductibilă pe 534.4 și în registrul TVA), vânzări cu TVA, costul mărfurilor vândute (711),
   reglementarea TVA și declarația TVA12;
 - **ÎI** și **GȚ** (partidă simplă): registrul-jurnal de venituri și cheltuieli se completează singur din încasări
-  și plăți (venit = încasare, cheltuială = plată); transferurile casă ↔ bancă nu intră.
+  și plăți (venit = încasare, cheltuială = plată); transferurile casă ↔ bancă, aportul titularului și împrumuturile
+  nu intră; un rând adăugat manual pentru același document îl înlocuiește pe cel automat.
 
 Diferențe față de ONG: venitul din vânzări pe **611** (altele pe 612), factura primită fără proiect pe **713**
 (sau contul ales pe rând), rezultatul lunii pe **351**, pașii ONG ai închiderii lunii apar „nu se aplică”.

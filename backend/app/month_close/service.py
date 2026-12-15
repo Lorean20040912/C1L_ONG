@@ -96,6 +96,13 @@ def _ensure_run(
         db.add(doc)
         db.flush()
         run.document_id = doc.id
+    from app.features.service import is_commercial
+
+    done = {s["step"] for s in (run.steps or [])}
+    if is_commercial(db, organization_id) and not NGO_ONLY_STEPS <= done:
+        # SRL / ÎI / GȚ: pașii ONG nu se aplică — nu blochează închiderea conturilor și starea lunii
+        for step in sorted(NGO_ONLY_STEPS - done):
+            _set_step(run, step, status="done", entries=0, total="0", not_applicable=True)
     return run
 
 
@@ -277,10 +284,7 @@ def run_step(
     from app.features.service import is_commercial
 
     if step in NGO_ONLY_STEPS and is_commercial(db, organization_id):
-        # SRL / ÎI / GȚ: proiectele și fondurile ONG nu există — pasul nu se aplică
-        _set_step(run, step, status="done", entries=0, total="0", not_applicable=True)
-        db.flush()
-        return StepResult()
+        return StepResult()  # SRL / ÎI / GȚ: pasul nu se aplică (marcat în _ensure_run)
     if step in nko_steps.NKO_STEPS:
         return _run_nko_step(db, run, organization_id, year, month, step, user_id, params)
     payroll_plan = allocations = None

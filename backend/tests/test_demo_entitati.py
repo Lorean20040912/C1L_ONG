@@ -67,3 +67,23 @@ def test_gt_partida_simpla(client, db):
     assert Decimal(journal["income"]) == Decimal("81000.00")
     assert Decimal(journal["result"]) == Decimal("71375.00")  # 81 000 − 9 600 − 25
     _closed(demo)
+
+
+def test_ii_inchiderea_fara_pasii_ong_si_rand_manual(client, db):
+    """Utilizatorul nu execută pașii ONG („nu se aplică”): închiderea conturilor merge; un rând manual legat de
+    documentul de încasare îl înlocuiește pe cel automat (nu se dublează)."""
+    make_user(db, "demo-ii2@exemplu.md", "Parola-demo-123")
+    demo = EntityDemo(client, "demo-ii2@exemplu.md", "Parola-demo-123", SPECS["ii"], verbose=False)
+    demo.organization()
+    demo.partners()
+    demo.m_ii(10)
+    for path in ("depreciation/run", "steps/payroll/run", "steps/fx_difference/run", "steps/account_closing/run", "steps/checks/run"):
+        demo.post(f"/month-close/2026/10/{path}")
+    steps = {s["step"]: s for s in demo.get("/month-close/2026/10")["steps"]}
+    assert steps["account_closing"]["status"] == "done" and steps["special_purpose_income"]["not_applicable"]
+    journal = demo.get("/simple-ledger?date_from=2026-10-01&date_to=2026-10-31")
+    cash = next(e for e in journal["entries"] if e["kind"] == "income" and e["amount"] == "600.00")
+    demo.post("/simple-ledger/entries", {"document_id": cash["document_id"], "entry_date": "2026-10-26", "kind": "income",
+                                         "category": "Servicii de diagnosticare", "amount": "600"})  # fmt: skip
+    again = demo.get("/simple-ledger?date_from=2026-10-01&date_to=2026-10-31")
+    assert Decimal(again["income"]) == Decimal("5600.00")

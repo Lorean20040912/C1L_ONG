@@ -60,7 +60,8 @@ def _out(e: SimpleLedgerEntry) -> EntryOut:
 
 
 CASH = "24"  # casa și conturile bancare (241, 242, 243 și subconturile)
-NOT_DEDUCTIBLE = ("731",)  # impozitul pe venit al întreprinzătorului nu e cheltuială deductibilă
+# nu sunt venituri / cheltuieli: aportul și retragerile titularului (clasa 3), împrumuturile primite / rambursate
+NOT_INCOME_EXPENSE = ("3", "41", "51")
 
 
 def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date_to: date | None) -> list[EntryOut]:
@@ -81,13 +82,16 @@ def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date
         q = q.where(EntryLine.entry_date >= date_from)
     if date_to:
         q = q.where(EntryLine.entry_date <= date_to)
+    manual = set(db.scalars(select(SimpleLedgerEntry.document_id).where(SimpleLedgerEntry.organization_id == org_id)))
     out = []
     for line, d, k in db.execute(q).all():
         income = d.code.startswith(CASH)
         other = k if income else d
+        if other.code.startswith(NOT_INCOME_EXPENSE) or line.document_id in manual:
+            continue  # rândul manual legat de document îl înlocuiește pe cel automat
         out.append(EntryOut(
             id=-line.id, document_id=line.document_id, entry_date=line.entry_date, kind="income" if income else "expense",
-            category=f"{other.code} {other.name}", amount=line.amount, is_deductible=income or not other.code.startswith(NOT_DEDUCTIBLE),
+            category=f"{other.code} {other.name}", amount=line.amount, is_deductible=True,
             description=line.description, auto=True,
         ))  # fmt: skip
     return out
