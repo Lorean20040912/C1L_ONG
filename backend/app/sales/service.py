@@ -27,6 +27,7 @@ from app.workspaces.models import Organization
 
 CENT = Decimal("0.01")
 REVENUE_TYPES = {"economic": "Activitate economică (618)", "organization": "Venituri ale organizației (617)"}
+COMMERCIAL_REVENUE_TYPES = {"economic": "Venituri din vânzări (611)", "organization": "Alte venituri operaționale (612)"}
 KINDS = {"invoice": "Factură emisă", "credit_note": "Notă de stornare"}
 DOC_TYPE = "sales_invoice"
 
@@ -113,6 +114,9 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
     foreign = doc.currency if doc.currency and doc.currency != "MDL" else None
     client = [AnalyticsInput(side=side, subconto_type=SubcontoType.counterparty, ref_id=doc.counterparty_id)]
     label = f"{invoice.series} {invoice.number}".strip()
+    from app.features.service import is_commercial
+
+    entity = {"entity": "commercial"} if is_commercial(db, org_id) else {}  # SRL / ÎI / GȚ: 611 / 612
     ops: list[OperationInput] = []
     for ln in invoice.lines:
         for operation, amount in (
@@ -127,7 +131,7 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
                 OperationInput(
                     operation=operation,
                     amount=mdl,
-                    attributes={"revenue_type": ln.revenue_type},
+                    attributes={"revenue_type": ln.revenue_type, **entity},
                     grant_id=ln.grant_id,
                     currency=foreign,
                     currency_amount=cur,

@@ -68,7 +68,8 @@ def test_baza_ii_fara_plan_de_conturi_si_ecrane_ascunse(client, db):
     u = make_user(db, "a@exemplu.md")
     r = client.post(WIZ, json=body(entity_type="ii"), headers=auth_headers(u))
     assert r.status_code == 201
-    assert r.json()["accounts_created"] == 0
+    # conturile tehnice ale documentelor (casa, banca, decontări), fără capital social; planul nu se arată
+    assert r.json()["accounts_created"] > 0
     org_id = r.json()["workspace"]["organizations"][0]["id"]
     p = client.get(f"/organizations/{org_id}/ui-profile", headers=auth_headers(u)).json()
     hidden_screens = set(p["gated_screens"]) - set(p["visible_screens"])

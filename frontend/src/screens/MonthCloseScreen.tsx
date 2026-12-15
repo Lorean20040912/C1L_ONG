@@ -117,6 +117,8 @@ export function MonthCloseScreen() {
                 <span className="muted">
                   {!s.implemented
                     ? "în lucru"
+                    : s.not_applicable
+                      ? "nu se aplică (nu e ONG)"
                     : s.status === "error"
                       ? `${s.issues.length} probleme de corectat`
                       : s.status === "done"

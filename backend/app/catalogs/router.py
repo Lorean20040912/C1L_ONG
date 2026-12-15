@@ -87,7 +87,7 @@ class RegistryHit(BaseModel):
 class LookupOut(BaseModel):
     matches: list[CounterpartyOut]
     exact: bool  # IDNO complet (13 cifre) găsit exact
-    external_source: bool = False  # IDNO căutat și în registrele publice
+    external_source: bool = False  # IDNO găsit în registrele publice (`registry`)
     registry: RegistryHit | None = None
 
 
@@ -108,7 +108,7 @@ def lookup_counterparty(
 
         info = registry_lookup(db, q)
         hit = RegistryHit(**{k: v for k, v in info.as_dict().items() if k in RegistryHit.model_fields}) if info else None
-        return LookupOut(matches=[], exact=False, external_source=True, registry=hit)
+        return LookupOut(matches=[], exact=False, external_source=hit is not None, registry=hit)
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     cond = Counterparty.name.ilike(like, escape="\\")
     if q.isdigit():

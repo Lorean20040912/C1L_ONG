@@ -229,6 +229,7 @@ export interface MonthCloseStep {
   entries: number | null;
   total: string | null;
   issues: string[];
+  not_applicable?: boolean;
   document_id?: string | null;
 }
 

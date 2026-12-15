@@ -15,6 +15,7 @@ interface Entry {
   amount: string;
   is_deductible: boolean;
   description: string | null;
+  auto?: boolean;
 }
 interface Journal {
   entries: Entry[];
@@ -61,6 +62,10 @@ export function SimpleJournal() {
   return (
     <>
       <h1>Registru-jurnal de venituri și cheltuieli</h1>
+      <p className="muted">
+        Venitul se înregistrează la încasare, cheltuiala la plată: rândurile vin singure din documentele de casă și bancă (încasări de la
+        clienți, plăți către furnizori, salarii, impozite). Mai jos se adaugă doar operațiunile fără document în program.
+      </p>
       <Messages error={error} info={null} />
       <div className="bar">
         <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="De la" />
@@ -102,15 +107,22 @@ export function SimpleJournal() {
           {data?.entries.map((e) => (
             <tr key={e.id}>
               <td>{day(e.entry_date)}</td>
-              <td>{e.category}</td>
+              <td>
+                {e.category}
+                {e.description ? <div className="muted">{e.description}</div> : null}
+              </td>
               <td className="num">{e.kind === "income" ? money(e.amount) : ""}</td>
               <td className="num">{e.kind === "expense" ? money(e.amount) : ""}</td>
               <td>{e.kind === "expense" ? (e.is_deductible ? "da" : "nu") : ""}</td>
               {editable && (
                 <td>
-                  <button className="b" disabled={busy} onClick={() => remove(e.id)}>
-                    Șterge
-                  </button>
+                  {e.auto ? (
+                    <span className="muted" title="Rândul vine din documentul de încasare / plată; se schimbă din document">din document</span>
+                  ) : (
+                    <button className="b" disabled={busy} onClick={() => remove(e.id)}>
+                      Șterge
+                    </button>
+                  )}
                 </td>
               )}
             </tr>

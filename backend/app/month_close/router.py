@@ -23,6 +23,7 @@ from app.month_close.service import (
     run_depreciation,
     steps_view,
 )
+from app.features.service import is_commercial
 from app.posting.engine import PostingError
 from app.posting.router import http_error
 
@@ -38,6 +39,7 @@ class StepOut(BaseModel):
     total: Decimal | None = None
     issues: list[str] = []
     document_id: uuid.UUID | None = None  # documentul pasului (ex. salariile lunii)
+    not_applicable: bool = False  # pasul ONG la SRL / ÎI / GȚ
 
 
 class MonthCloseOut(BaseModel):
@@ -106,7 +108,7 @@ def _month_close_out(db: Session, ctx: OrgContext, year: int, month: int) -> Mon
         month=month,
         status=run.status if run and run.status else "draft",
         document_id=run.document_id if run else None,
-        steps=[StepOut(**s) for s in steps_view(run)],
+        steps=[StepOut(**s) for s in steps_view(run, is_commercial(db, ctx.organization_id))],
     )
 
 

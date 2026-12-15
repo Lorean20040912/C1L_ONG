@@ -182,6 +182,7 @@ class Demo:
         self.idno = org_idno
         self.o = ""
         self.ids: dict = {}
+        self.approver = ("Ciobanu Elena", "Director executiv")  # cine aprobă pontajul
 
     # ───────── utilitare ─────────
 
@@ -747,8 +748,8 @@ class Demo:
                 "approver_name", "approver_position", "comment")  # fmt: skip
         body = {
             **{k: new[k] for k in keys if k in new},
-            "approver_name": "Ciobanu Elena",
-            "approver_position": "Director executiv",
+            "approver_name": self.approver[0],
+            "approver_position": self.approver[1],
             "rows": [
                 {
                     k: r[k]
@@ -816,6 +817,10 @@ class Demo:
 
     # ───────── 8. rapoartele ─────────
 
+    def report_ids(self) -> dict[str, str]:
+        return {"{grant_id}": self.ids["grant"], "{person_id}": self.ids["persons"]["Ciobanu Elena"],
+                "{schedule_id}": self.ids["schedule"], "{contract_id}": self.ids["contracts"]["Ciobanu Elena"]}  # fmt: skip
+
     def reports(self) -> list[tuple[str, int, str]]:
         """Fiecare GET al organizației (cu anul, luna, trimestrul înlocuite) — fără 5xx; lista erorilor."""
         from app.main import app
@@ -826,8 +831,7 @@ class Demo:
             "{quarter}": "4",
             "{fmt}": "xlsx",
         }
-        ids = {"{grant_id}": self.ids["grant"], "{person_id}": self.ids["persons"]["Ciobanu Elena"],
-               "{schedule_id}": self.ids["schedule"], "{contract_id}": self.ids["contracts"]["Ciobanu Elena"]}  # fmt: skip
+        ids = self.report_ids()
         errors, count = [], 0
         for route in app.routes:
             path = getattr(route, "path", "")

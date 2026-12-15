@@ -17,7 +17,7 @@ from app.taxes.models import TaxRate
 PLAN_1C: dict[str, str] = json.loads((Path(__file__).parent / "data" / "plan_conturi_1c.json").read_text())
 
 # 331 (închiderea anului, fix_0001) e bifuncțional în aplicație: primește și pierderea, și profitul anului
-TIP_DIFERIT_ADMIS = {"331", "336"}
+TIP_DIFERIT_ADMIS = {"331", "336", "351"}  # conturile rezultatului: profit sau pierdere
 
 
 def _latest(db, code):

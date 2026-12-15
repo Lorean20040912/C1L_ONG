@@ -26,7 +26,7 @@ def test_dupa_idno_exact(client, org):
     user, o = org
     res = lookup(client, user, o, "1002600000002")
     assert res["exact"] and [m["name"] for m in res["matches"]] == ["Moldtelecom SA"]
-    assert lookup(client, user, o, "1999999999999") == {"matches": [], "exact": False, "external_source": False}
+    assert lookup(client, user, o, "1999999999999") == {"matches": [], "exact": False, "external_source": False, "registry": None}
 
 
 def test_dupa_denumire_partiala_si_idno_partial(client, org):

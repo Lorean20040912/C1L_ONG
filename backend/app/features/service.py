@@ -30,6 +30,14 @@ def default_method(entity_type: EntityType) -> AccountingMethod:
     return AccountingMethod.single_entry if entity_type in SINGLE_ENTRY_TYPES else AccountingMethod.double_entry
 
 
+def is_commercial(db: Session, organization_id: uuid.UUID) -> bool:
+    """SRL, SA, ÎI, GȚ…: venituri din vânzări (611), cheltuieli fără proiect (713); ONG-urile — pe surse de finanțare."""
+    from app.workspaces.models import Organization
+
+    kind = db.scalar(select(Organization.entity_type).where(Organization.id == organization_id))
+    return kind is not None and kind not in NGO_TYPES
+
+
 def propose_regime(entity_type: EntityType) -> str:
     if entity_type in NGO_TYPES:
         return "ngo"

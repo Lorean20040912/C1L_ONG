@@ -48,6 +48,7 @@ STEPS = [
 
 L6_STEPS = ("omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup")
 OPTIONAL_STEPS = {"grant_allocation", *L6_STEPS, *nko_steps.NKO_STEPS}
+NGO_ONLY_STEPS = {"grant_allocation", "special_purpose_income", *nko_steps.NKO_STEPS}
 
 
 def get_run(db: Session, organization_id: uuid.UUID, year: int, month: int, lock: bool = False) -> MonthCloseRun | None:
@@ -57,12 +58,16 @@ def get_run(db: Session, organization_id: uuid.UUID, year: int, month: int, lock
     return db.scalar(query.with_for_update() if lock else query)
 
 
-def steps_view(run: MonthCloseRun | None) -> list[dict]:
+def steps_view(run: MonthCloseRun | None, commercial: bool = False) -> list[dict]:
+    """Pașii lunii; la SRL / ÎI / GȚ pașii ONG (proiecte, fonduri, 537) sunt marcați „nu se aplică”."""
     saved = {s["step"]: s for s in (run.steps or [])} if run else {}
-    return [
-        {"step": code, "title": title, "implemented": implemented, "status": "pending", **saved.get(code, {})}
-        for code, title, implemented in STEPS
-    ]
+    out = []
+    for code, title, implemented in STEPS:
+        step = {"step": code, "title": title, "implemented": implemented, "status": "pending", **saved.get(code, {})}
+        if commercial and code in NGO_ONLY_STEPS:
+            step["not_applicable"] = True
+        out.append(step)
+    return out
 
 
 def _ensure_month_open(db: Session, organization_id: uuid.UUID, year: int, month: int) -> None:
@@ -269,6 +274,13 @@ def run_step(
     cascade: bool = True,
 ) -> StepResult:
     run = _ensure_run(db, organization_id, year, month, user_id)
+    from app.features.service import is_commercial
+
+    if step in NGO_ONLY_STEPS and is_commercial(db, organization_id):
+        # SRL / ÎI / GȚ: proiectele și fondurile ONG nu există — pasul nu se aplică
+        _set_step(run, step, status="done", entries=0, total="0", not_applicable=True)
+        db.flush()
+        return StepResult()
     if step in nko_steps.NKO_STEPS:
         return _run_nko_step(db, run, organization_id, year, month, step, user_id, params)
     payroll_plan = allocations = None

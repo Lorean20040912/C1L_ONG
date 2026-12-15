@@ -79,6 +79,25 @@ rechizite (casare), ordine de plată, avans și decont, conversie valutară, sal
 trezorerie, servicii prestate, închiderea lunilor (amortizare, reevaluare, 616 = 716) și verificarea tuturor
 rapoartelor. Datele sunt fictive, dar cu IDNO / IDNP / IBAN corecte ca format. A doua rulare nu dublează datele.
 
+### Bazele demo SRL, SRL plătitor de TVA, ÎI și GȚ
+
+```bash
+docker compose exec backend python -m app.demo_entitati
+```
+
+Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`) cu octombrie – noiembrie 2026:
+- **SRL** neplătitor de TVA (atelier de mobilă): materiale, chirie, vânzări pe 611, producția (811 → 216 → 711),
+  un angajat cu salariul pe 713 și plata impozitelor la trezorerie;
+- **SRL plătitor de TVA** (comerț cu ridicata): capitalul social, mărfuri pe 217 cu TVA 20% inclusă în factura
+  furnizorului (TVA deductibilă pe 534.4 și în registrul TVA), vânzări cu TVA, costul mărfurilor vândute (711),
+  reglementarea TVA și declarația TVA12;
+- **ÎI** și **GȚ** (partidă simplă): registrul-jurnal de venituri și cheltuieli se completează singur din încasări
+  și plăți (venit = încasare, cheltuială = plată); transferurile casă ↔ bancă nu intră.
+
+Diferențe față de ONG: venitul din vânzări pe **611** (altele pe 612), factura primită fără proiect pe **713**
+(sau contul ales pe rând), rezultatul lunii pe **351**, pașii ONG ai închiderii lunii apar „nu se aplică”.
+Costul mărfurilor vândute se înregistrează cu o operație manuală (Dt 711 — Kt 217) la sfârșitul lunii.
+
 ### Contribuția CNAS pe o linie de buget separată
 
 În fișa proiectului (**Granturi**) alegeți „Linia pentru CNAS (24%)”: contribuția angajatorului din toate

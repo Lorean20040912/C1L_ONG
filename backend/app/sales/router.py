@@ -353,7 +353,10 @@ def meta(series: str = "", on_date: date | None = None, ctx: OrgContext = Depend
     on = on_date or date.today()
     payer = service.vat_payer_on(db, ctx.organization_id, on)
     rates = sorted(_allowed_rates(db, on)) if payer else [Decimal("0.00")]
-    return MetaOut(revenue_types=service.REVENUE_TYPES, vat_rates=rates, vat_payer=payer,
+    from app.features.service import is_commercial
+
+    labels = service.COMMERCIAL_REVENUE_TYPES if is_commercial(db, ctx.organization_id) else service.REVENUE_TYPES
+    return MetaOut(revenue_types=labels, vat_rates=rates, vat_payer=payer,
                    next_number=_next_number(db, ctx.organization_id, series.strip()), base_currency="MDL")
 
 

@@ -39,6 +39,8 @@ ACCOUNT_KEYS: dict[str, tuple[str, str]] = {
     "commission_revenue": ("Venituri din comision", "618"),
     "principal_settlement": ("Decontări cu comitentul", "221"),
 }
+# SRL / ÎI / GȚ: veniturile din vânzări pe 611, celelalte pe 612 (planul oficial)
+COMMERCIAL_DEFAULTS = {"revenue_economic": "611", "revenue_organization": "612", "commission_revenue": "611"}
 AGREEMENT_KEYS = ("payable", "advance_given", "receivable", "advance_received")
 SETTLEMENT_KEYS = ("payable", "advance_given", "receivable", "advance_received")
 
@@ -91,7 +93,12 @@ def get_settings(db: Session, org_id: uuid.UUID) -> dict[str, str]:
     """Codurile conturilor: implicite + setările organizației."""
     row = db.scalar(select(L2Settings).where(L2Settings.organization_id == org_id))
     saved = (row.settlement_accounts if row else {}) or {}
-    return {k: (saved.get(k) or default) for k, (_, default) in ACCOUNT_KEYS.items()}
+    from app.features.service import is_commercial
+
+    defaults = {k: d for k, (_, d) in ACCOUNT_KEYS.items()}
+    if is_commercial(db, org_id):
+        defaults.update(COMMERCIAL_DEFAULTS)
+    return {k: (saved.get(k) or default) for k, default in defaults.items()}
 
 
 def account_by_code(db: Session, org_id: uuid.UUID, code: str, label: str = "") -> uuid.UUID:

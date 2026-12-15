@@ -100,16 +100,23 @@ def invoice_operations(
         else []
     )
     ops: list[OperationInput] = []
+    from app.features.service import is_commercial
+
+    commercial = is_commercial(db, organization_id)
+    payer = commercial and _vat_payer(db, organization_id, doc.doc_date)
     for no, line in enumerate(invoice.lines, start=1):
+        vat = deductible_vat(line, payer)
         ctx = _line_context(db, organization_id, line)
+        if ctx.funding is None and commercial:
+            ctx.funding = "commercial"  # SRL / ÎI / GȚ: cheltuiala fără proiect (Dt 713 sau contul rândului)
         attrs: dict = {"line_kind": line.line_kind.value}
         if ctx.funding:
             attrs["funding"] = ctx.funding
 
-        def op(operation: str, extra: dict | None = None, main: bool = False, line=line, attrs=attrs, ctx=ctx):
+        def op(operation: str, extra: dict | None = None, main: bool = False, line=line, attrs=attrs, ctx=ctx, vat=vat):
             return OperationInput(
                 operation=operation,
-                amount=line.amount,
+                amount=line.amount - vat,
                 attributes={**attrs, **(extra or {})},
                 grant_id=ctx.grant.id if ctx.grant else None,
                 budget_line_id=line.budget_line_id,
@@ -136,7 +143,38 @@ def invoice_operations(
             ops.append(op("stock_receipt", main=True))
             if ctx.funding == "special_purpose" and policy and policy.stock_to_deferred_income == "all":
                 ops.append(op("deferred_income"))
+        if vat:  # plătitorul de TVA: TVA inclusă în sumă se deduce (Dt 534.4 — Kt 521)
+            ops.append(OperationInput(operation="vat_deductible", amount=vat, attributes={"line_kind": line.line_kind.value},
+                                      description=f"TVA {line.vat_rate}%: {line.description}"[:300], analytics=list(supplier)))  # fmt: skip
     return ops
+
+
+def _vat_payer(db: Session, organization_id: uuid.UUID, on_date: date) -> bool:
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, organization_id)
+    return bool(org and org.vat_payer_from and org.vat_payer_from <= on_date)
+
+
+def deductible_vat(line: InvoiceLine, payer: bool) -> Decimal:
+    """TVA inclusă în suma rândului (cota pe rând), deductibilă doar la plătitorul de TVA."""
+    rate = Decimal(line.vat_rate or 0)
+    if not payer or rate <= 0:
+        return Decimal(0)
+    return (Decimal(line.amount) * rate / (100 + rate)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _register_rows(db: Session, organization_id: uuid.UUID, doc: Document, invoice: Invoice) -> list:
+    from app.features.service import is_commercial
+    from app.l2.vat_register import RegRow
+
+    payer = is_commercial(db, organization_id) and _vat_payer(db, organization_id, doc.doc_date)
+    rows = []
+    for line in invoice.lines:
+        vat = deductible_vat(line, payer)
+        if vat:
+            rows.append(RegRow("received", "regular", doc.counterparty_id, Decimal(line.vat_rate), Decimal(line.amount) - vat, vat))
+    return rows
 
 
 def _create_fixed_assets(
@@ -168,7 +206,7 @@ def _create_fixed_assets(
             organization_id=organization_id,
             inventory_no=f"MF-{count:05d}",
             name=line.description,
-            initial_cost=line.amount,
+            initial_cost=generated_line.amount,  # fără TVA deductibilă la plătitorul de TVA
             account_id=generated_line.debit_account_id,
             depreciation_account_id=depreciation_account,
             commissioning_date=doc.doc_date if in_use else None,
@@ -228,10 +266,18 @@ def post_invoice(
     )
     _remove_fixed_assets(db, doc)  # la reînregistrare fișele se refac
     _create_fixed_assets(db, organization_id, doc, invoice, generated, entries)
+    rows = _register_rows(db, organization_id, doc, invoice)
+    if rows:  # TVA deductibilă în registrul TVA (TVA12, anexa achizițiilor)
+        from app.l2.vat_register import replace_register
+
+        replace_register(db, organization_id, user_id, doc, f"{invoice.series or ''}{doc.doc_number or ''}", rows)
     return entries
 
 
 def unpost_invoice(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID, user_id: uuid.UUID | None) -> None:
+    from app.l2.vat_register import clear_register
+
+    clear_register(db, organization_id, db.get(Document, document_id))
     unpost_document(db, organization_id=organization_id, document_id=document_id, user_id=user_id)
     _remove_fixed_assets(db, db.get(Document, document_id))
 

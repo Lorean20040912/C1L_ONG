@@ -8,9 +8,11 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.audit.service import write_audit
+from app.catalogs.models import Account
+from app.posting.models import EntryLine
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.core.enums import AccountingMethod
@@ -33,6 +35,7 @@ class EntryIn(BaseModel):
 
 class EntryOut(EntryIn):
     id: int
+    auto: bool = False  # din încasările / plățile documentelor (casa, banca); se schimbă din document
 
 
 class Journal(BaseModel):
@@ -56,6 +59,40 @@ def _out(e: SimpleLedgerEntry) -> EntryOut:
     )
 
 
+CASH = "24"  # casa și conturile bancare (241, 242, 243 și subconturile)
+NOT_DEDUCTIBLE = ("731",)  # impozitul pe venit al întreprinzătorului nu e cheltuială deductibilă
+
+
+def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date_to: date | None) -> list[EntryOut]:
+    """Partida simplă (docs/13 §4): venit = încasare, cheltuială = plată. Rândurile vin din documentele înregistrate
+    (încasări de la clienți, plăți către furnizori, salarii, impozite) care mișcă casa sau banca; transferurile
+    între casă și bancă nu sunt nici venit, nici cheltuială."""
+    method = db.scalar(select(Organization.accounting_method).where(Organization.id == org_id))
+    if method != AccountingMethod.single_entry:
+        return []
+    debit, credit = aliased(Account), aliased(Account)
+    q = (
+        select(EntryLine, debit, credit)
+        .join(debit, debit.id == EntryLine.debit_account_id)
+        .join(credit, credit.id == EntryLine.credit_account_id)
+        .where(EntryLine.organization_id == org_id, debit.code.startswith(CASH) != credit.code.startswith(CASH))
+    )
+    if date_from:
+        q = q.where(EntryLine.entry_date >= date_from)
+    if date_to:
+        q = q.where(EntryLine.entry_date <= date_to)
+    out = []
+    for line, d, k in db.execute(q).all():
+        income = d.code.startswith(CASH)
+        other = k if income else d
+        out.append(EntryOut(
+            id=-line.id, document_id=line.document_id, entry_date=line.entry_date, kind="income" if income else "expense",
+            category=f"{other.code} {other.name}", amount=line.amount, is_deductible=income or not other.code.startswith(NOT_DEDUCTIBLE),
+            description=line.description, auto=True,
+        ))  # fmt: skip
+    return out
+
+
 def _require_single_entry(db: Session, ctx: OrgContext) -> None:
     method = db.scalar(select(Organization.accounting_method).where(Organization.id == ctx.organization_id))
     if method != AccountingMethod.single_entry:
@@ -74,12 +111,14 @@ def journal(
         q = q.where(SimpleLedgerEntry.entry_date >= date_from)
     if date_to:
         q = q.where(SimpleLedgerEntry.entry_date <= date_to)
-    rows = db.scalars(q.order_by(SimpleLedgerEntry.entry_date, SimpleLedgerEntry.id)).all()
+    rows = [_out(e) for e in db.scalars(q.order_by(SimpleLedgerEntry.entry_date, SimpleLedgerEntry.id)).all()]
+    rows += _from_documents(db, ctx.organization_id, date_from, date_to)
+    rows.sort(key=lambda e: (e.entry_date, e.auto, e.id))
     income = sum((e.amount for e in rows if e.kind == "income"), Decimal("0"))
     expense = sum((e.amount for e in rows if e.kind == "expense"), Decimal("0"))
     deductible = sum((e.amount for e in rows if e.kind == "expense" and e.is_deductible), Decimal("0"))
     return Journal(
-        entries=[_out(e) for e in rows],
+        entries=rows,
         income=income,
         expense=expense,
         deductible_expense=deductible,

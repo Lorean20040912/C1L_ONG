@@ -113,8 +113,11 @@ def income_plan(
 def closing_account(db: Session, organization_id: uuid.UUID, on_date) -> Account:
     from app.posting.rules import policy_in_force
 
+    from app.features.service import is_commercial
+
     policy = policy_in_force(db, organization_id, on_date)
-    wanted = ((policy.settings or {}).get("closing_account") if policy else None) or "336"
+    default = "351" if is_commercial(db, organization_id) else "336"  # SRL / ÎI / GȚ: rezultatul financiar total
+    wanted = ((policy.settings or {}).get("closing_account") if policy else None) or default
     base = select(Account).where(Account.organization_id == organization_id, Account.is_group.is_not(True))
     account = db.scalar(base.where(Account.code == wanted))
     if account is None and wanted == "336":  # planurile create înainte de fixd_0003 folosesc 331
