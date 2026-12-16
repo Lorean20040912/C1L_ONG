@@ -27,9 +27,11 @@ interface Row {
   put_into_use: boolean;
   vat_rate: string; // "" = fără TVA, "0.00" = scutit
   fixed_asset_id?: string | null;
+  stock_item_id: string;
 }
 
 let rowKey = 0;
+const isStock = (r: Row) => r.line_kind === "goods" || r.line_kind === "material";
 const emptyRow = (): Row => ({
   key: ++rowKey,
   description: "",
@@ -42,6 +44,7 @@ const emptyRow = (): Row => ({
   account_id: "",
   put_into_use: true,
   vat_rate: "",
+  stock_item_id: "",
 });
 
 const toRow = (l: InvoiceLine): Row => ({
@@ -57,6 +60,7 @@ const toRow = (l: InvoiceLine): Row => ({
   put_into_use: l.put_into_use,
   vat_rate: l.vat_rate === null || l.vat_rate === undefined ? "" : Number(l.vat_rate).toFixed(2),
   fixed_asset_id: l.fixed_asset_id,
+  stock_item_id: l.stock_item_id ?? "",
 });
 
 const KIND_TAG: Record<LineKind, string> = {
@@ -89,6 +93,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   const [warnings, setWarnings] = useState<BudgetWarning[]>([]);
   const [thresholds, setThresholds] = useState<ThresholdWarning[]>([]);
   const [vatRates, setVatRates] = useState<string[]>([]);
+  const [stockItems, setStockItems] = useState<{ id: string; code: string; name: string }[]>([]);
 
   const base = `/organizations/${orgId}/invoices`;
 
@@ -109,6 +114,12 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
       .then(fill)
       .catch((e: Error) => setError(e.message));
   }, [base, initialId, fill]);
+
+  useEffect(() => {
+    api<{ id: string; code: string; name: string; is_active: boolean }[]>(`/organizations/${orgId}/stocks/items`)
+      .then((items) => setStockItems(items.filter((i) => i.is_active)))
+      .catch(() => setStockItems([]));
+  }, [orgId]);
 
   useEffect(() => {
     api<{ rates: string[] }>(`${base}/vat-rates?on_date=${docDate}`)
@@ -168,6 +179,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
           cost_item_id: r.cost_item_id || null,
           account_id: r.account_id || null,
           put_into_use: r.put_into_use,
+          stock_item_id: isStock(r) && r.stock_item_id ? r.stock_item_id : null,
           // furnizor neplătitor de TVA: fără TVA (câmpul nu se cere și nu se trimite)
           vat_rate: supplierPaysVat && r.vat_rate !== "" ? r.vat_rate : null,
         };
@@ -273,7 +285,9 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
   // coloanele rar folosite apar doar la cerere sau când au deja valori (ca să nu încarce formularul)
   const advanced = showAdvanced || rows.some((r) => r.cost_item_id || r.account_id);
   const hasAssets = rows.some((r) => r.line_kind === "fixed_asset" || r.line_kind === "low_value_item" || r.fixed_asset_id);
-  const supplierPaysVat = Boolean(counterparties.find((c) => c.id === counterpartyId)?.vat_code?.trim());
+  const supplier = counterparties.find((c) => c.id === counterpartyId);
+  const supplierPaysVat = Boolean(supplier?.vat_code?.trim() || supplier?.vat_payer);
+  const hasStock = stockItems.length > 0 && rows.some(isStock);
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
   const ro = posted || busy;
 
@@ -417,6 +431,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
               {advanced && <th title="Articolul de cheltuieli (rândul din 5-CON); gol = cel din linia de buget">Articol</th>}
               {advanced && <th title="Contul de cheltuieli/stocuri; gol = contul din regula de înregistrare">Cont</th>}
               {supplierPaysVat && <th title="Cota TVA inclusă în sumă; „Fără TVA” sau „Scutit” dacă nu se aplică">TVA</th>}
+              {hasStock && <th title="Articolul din nomenclatorul stocurilor: costul mediu se calculează pe el, iar la vânzare costul trece singur pe 711">Articol stoc</th>}
               {hasAssets && <th title="Bifat: mijlocul fix / OMVSD se dă în exploatare la înregistrare">În exploatare</th>}
               <th />
             </tr>
@@ -498,6 +513,20 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
                         </option>
                       ))}
                     </select>
+                  </td>
+                )}
+                {hasStock && (
+                  <td>
+                    {isStock(r) && (
+                      <select aria-label={`Articol stoc rând ${i + 1}`} value={r.stock_item_id} disabled={ro} onChange={(e) => setRow(r.key, { stock_item_id: e.target.value })}>
+                        <option value="">—</option>
+                        {stockItems.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.code} {it.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </td>
                 )}
                 {hasAssets && <td>

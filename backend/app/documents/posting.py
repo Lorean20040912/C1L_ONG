@@ -113,7 +113,18 @@ def invoice_operations(
         if ctx.funding:
             attrs["funding"] = ctx.funding
 
-        def op(operation: str, extra: dict | None = None, main: bool = False, line=line, attrs=attrs, ctx=ctx, vat=vat):
+        item = (
+            [AnalyticsInput(side="D", subconto_type=SubcontoType.item, ref_id=line.stock_item_id)]
+            if line.stock_item_id and line.line_kind in (LineKind.goods, LineKind.material) else []
+        )
+        stock_acc = None
+        if item and not line.account_id:
+            from app.stocks.models import StockItem
+
+            stock_acc = db.scalar(select(StockItem.account_id).where(StockItem.id == line.stock_item_id))
+
+        def op(operation: str, extra: dict | None = None, main: bool = False, line=line, attrs=attrs, ctx=ctx, vat=vat,
+               item=item, stock_acc=stock_acc):  # fmt: skip
             return OperationInput(
                 operation=operation,
                 amount=line.amount - vat,
@@ -123,8 +134,8 @@ def invoice_operations(
                 cost_item_id=line.cost_item_id,
                 quantity=line.quantity,
                 description=line.description,
-                analytics=list(supplier) if main else [],
-                debit_account_id=line.account_id if main else None,
+                analytics=(list(supplier) + item) if main else [],
+                debit_account_id=(line.account_id or stock_acc) if main else None,
             )
 
         consumed = line.line_kind in EXPENSE_KINDS or (line.line_kind == LineKind.low_value_item and line.put_into_use)

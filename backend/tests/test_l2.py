@@ -147,7 +147,7 @@ def test_furnizor_fara_tva_nu_cere_tva(api):
     r = api.doc("additional_costs", [L("Transport", "500.00", vat_rate="20")], cp="novat")
     did = r.json()["document_id"]
     p = api.c.post(f"{api.base}/docs/{did}/post", headers=api.h)
-    assert p.status_code == 422 and "cod TVA" in p.json()["detail"]
+    assert p.status_code == 422 and "plătitor de TVA" in p.json()["detail"]
 
 
 def test_returnare_catre_furnizor(api):

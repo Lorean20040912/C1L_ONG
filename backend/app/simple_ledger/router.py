@@ -17,7 +17,7 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.core.enums import AccountingMethod
 from app.documents.models import Document
-from app.simple_ledger.models import SimpleLedgerEntry
+from app.simple_ledger.models import SimpleLedgerEntry, SimpleLedgerOverride
 from app.workspaces.models import Organization
 
 router = APIRouter(prefix="/organizations/{organization_id}/simple-ledger", tags=["partidă simplă"])
@@ -83,18 +83,56 @@ def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date
     if date_to:
         q = q.where(EntryLine.entry_date <= date_to)
     manual = set(db.scalars(select(SimpleLedgerEntry.document_id).where(SimpleLedgerEntry.organization_id == org_id)))
+    overrides = {o.entry_line_id: o for o in db.scalars(select(SimpleLedgerOverride).where(SimpleLedgerOverride.organization_id == org_id))}
     out = []
     for line, d, k in db.execute(q).all():
         income = d.code.startswith(CASH)
         other = k if income else d
         if other.code.startswith(NOT_INCOME_EXPENSE) or line.document_id in manual:
             continue  # rândul manual legat de document îl înlocuiește pe cel automat
+        own = overrides.get(line.id)
         out.append(EntryOut(
             id=-line.id, document_id=line.document_id, entry_date=line.entry_date, kind="income" if income else "expense",
-            category=f"{other.code} {other.name}", amount=line.amount, is_deductible=True,
-            description=line.description, auto=True,
+            category=(own.category if own and own.category else f"{other.code} {other.name}"), amount=line.amount,
+            is_deductible=own.is_deductible if own else _default_deductible(other.code), description=line.description, auto=True,
         ))  # fmt: skip
     return out
+
+
+def _default_deductible(code: str) -> bool:
+    """Implicit deductibile; plata impozitului pe venit al titularului (pe 534, ca și impozitul reținut din salarii)
+    se marchează „nedeductibilă” pe rând (`PUT /auto/{id}`) — din înregistrare nu se pot deosebi."""
+    return True
+
+
+class AutoIn(BaseModel):
+    category: str | None = Field(default=None, max_length=200)
+    is_deductible: bool = True
+
+
+@router.put("/auto/{line_id}", response_model=EntryOut)
+def set_auto(line_id: int, body: AutoIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> EntryOut:
+    """Categoria și deductibilitatea unui rând automat (id-ul rândului = −id-ul înregistrării contabile)."""
+    ctx.require(POSTING_ROLES)
+    _require_single_entry(db, ctx)
+    line_id = abs(line_id)
+    line = db.scalar(select(EntryLine).where(EntryLine.id == line_id, EntryLine.organization_id == ctx.organization_id))
+    if line is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu a fost găsit")
+    own = db.get(SimpleLedgerOverride, (ctx.organization_id, line_id))
+    if own is None:
+        own = SimpleLedgerOverride(organization_id=ctx.organization_id, entry_line_id=line_id)
+        db.add(own)
+    own.category = (body.category or "").strip() or None
+    own.is_deductible = body.is_deductible
+    db.flush()
+    write_audit(db, action="update", entity="simple_ledger_overrides", organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"entry_line_id": line_id, **body.model_dump()})  # fmt: skip
+    db.commit()
+    row = next((e for e in _from_documents(db, ctx.organization_id, line.entry_date, line.entry_date) if e.id == -line_id), None)
+    if row is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Rândul nu e o încasare / plată din registru")
+    return row
 
 
 def _require_single_entry(db: Session, ctx: OrgContext) -> None:
@@ -110,13 +148,17 @@ def journal(
     ctx: OrgContext = Depends(get_org_context),
     db: Session = Depends(get_db),
 ) -> Journal:
-    q = select(SimpleLedgerEntry).where(SimpleLedgerEntry.organization_id == ctx.organization_id)
+    return build_journal(db, ctx.organization_id, date_from, date_to)
+
+
+def build_journal(db: Session, org_id: uuid.UUID, date_from: date | None, date_to: date | None) -> Journal:
+    q = select(SimpleLedgerEntry).where(SimpleLedgerEntry.organization_id == org_id)
     if date_from:
         q = q.where(SimpleLedgerEntry.entry_date >= date_from)
     if date_to:
         q = q.where(SimpleLedgerEntry.entry_date <= date_to)
     rows = [_out(e) for e in db.scalars(q.order_by(SimpleLedgerEntry.entry_date, SimpleLedgerEntry.id)).all()]
-    rows += _from_documents(db, ctx.organization_id, date_from, date_to)
+    rows += _from_documents(db, org_id, date_from, date_to)
     rows.sort(key=lambda e: (e.entry_date, e.auto, e.id))
     income = sum((e.amount for e in rows if e.kind == "income"), Decimal("0"))
     expense = sum((e.amount for e in rows if e.kind == "expense"), Decimal("0"))

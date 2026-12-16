@@ -26,6 +26,7 @@ import { TimesheetScreen } from "../screens/payroll/TimesheetScreen";
 import { PersonalCardScreen } from "../screens/payroll/PersonalCardScreen";
 import { WorkSchedulesScreen } from "../screens/payroll/WorkSchedulesScreen";
 import { SimpleJournal } from "../screens/SimpleJournal";
+import { GtHousehold } from "../screens/GtHousehold";
 import { AccountsScreen } from "../screens/admin/AccountsScreen";
 import { BankImportScreen } from "../screens/bank/BankImportScreen";
 import { ExchangeRatesScreen } from "../screens/bank/ExchangeRatesScreen";
@@ -481,6 +482,8 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
       return <ItParkScreen />;
     case "simple-journal":
       return <SimpleJournal />;
+    case "gt-household":
+      return <GtHousehold />;
     case "reporting-data":
       return <ReportingDataScreen />;
     case "donors":

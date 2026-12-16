@@ -81,6 +81,7 @@ class InvoiceLine(Base):
     vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     item_id: Mapped[uuid.UUID | None] = mapped_column(UUID)  # FK: items (modulul inventory)
+    stock_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("stock_items.id"))  # analitica 217 / 211
     warehouse_id: Mapped[uuid.UUID | None] = mapped_column(UUID)  # FK: warehouses (modulul inventory)
     line_kind: Mapped[LineKind] = mapped_column(line_kind, server_default=text("'service'"))
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))

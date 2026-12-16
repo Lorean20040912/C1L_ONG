@@ -717,6 +717,7 @@ class CounterpartyEdit(BaseModel):
     vat_code: str | None = None
     bank_code: str | None = None
     address: str | None = None
+    vat_payer: bool | None = None  # plătitor de TVA (marcat de utilizator); netrimis = neschimbat
 
 
 def _cp(db: Session, ctx: OrgContext, cp_id: uuid.UUID) -> Counterparty:
@@ -734,10 +735,11 @@ def update_counterparty(cp_id: uuid.UUID, body: CounterpartyEdit, ctx: OrgContex
                                                               Counterparty.idno == body.idno, Counterparty.id != cp.id)):  # fmt: skip
         raise HTTPException(status.HTTP_409_CONFLICT, "Contrapartida cu acest IDNO există deja")
     for k, v in body.model_dump().items():
-        setattr(cp, k, v)
+        if k != "vat_payer" or k in body.model_fields_set:
+            setattr(cp, k, v)
     _audit(db, ctx, "update", "counterparties", cp.id, new=body.model_dump())
     db.commit()
-    return body
+    return body.model_copy(update={"vat_payer": cp.vat_payer})
 
 
 @router.delete("/counterparties/{cp_id}", status_code=204)

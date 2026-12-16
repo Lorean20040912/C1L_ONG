@@ -175,9 +175,11 @@ def _require_counterparty(c: Ctx, cp_id: uuid.UUID | None, label: str = "contrap
 
 
 def _check_supplier_vat(c: Ctx, cp: Counterparty, lines: list[L2DocumentLine]) -> None:
-    """Factura fără TVA nu cere TVA; cu TVA cere cod TVA la furnizor."""
-    if any(Decimal(ln.vat_rate or 0) > 0 for ln in lines) and not (cp.vat_code or "").strip():
-        raise PostingError(f"„{cp.name}” nu are cod TVA: rândurile cu TVA nu sunt permise (factură fără TVA)")
+    """Factura fără TVA nu cere TVA; cu TVA cere furnizor plătitor (cod TVA, marcat sau în lista SFS)."""
+    from app.registry.service import pays_vat
+
+    if any(Decimal(ln.vat_rate or 0) > 0 for ln in lines) and not pays_vat(c.db, cp):
+        raise PostingError(f"„{cp.name}” nu e plătitor de TVA: rândurile cu TVA nu sunt permise (factură fără TVA)")
 
 
 def _deductible(c: Ctx, ln: L2DocumentLine) -> bool:

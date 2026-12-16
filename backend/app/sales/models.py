@@ -58,6 +58,7 @@ class SalesInvoiceLine(Base):
     revenue_type: Mapped[str] = mapped_column(String, server_default=text("'economic'"))  # economic | organization
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
+    stock_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("stock_items.id"))  # costul vânzării (711)
 
     invoice: Mapped[SalesInvoice] = relationship(back_populates="lines")
 

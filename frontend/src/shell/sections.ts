@@ -163,6 +163,7 @@ export const SECTIONS: Section[] = [
         "Jurnal-ordin",
         "Jurnal de documente",
         "Registru-jurnal (partidă simplă)",
+        "Gospodăria țărănească",
       ],
       "Conducător și termene": ["Panou conducător", "Sarcinile contabilului"],
       Verificare: ["Verificări contabile", "Verificarea contabilității"],

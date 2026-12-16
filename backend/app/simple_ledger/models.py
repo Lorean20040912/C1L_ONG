@@ -24,3 +24,14 @@ class SimpleLedgerEntry(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     is_deductible: Mapped[bool | None] = mapped_column(Boolean, server_default=text("true"))
     description: Mapped[str | None] = mapped_column(String)
+
+
+class SimpleLedgerOverride(Base):
+    """Categoria / deductibilitatea alese de utilizator pentru un rând automat (din încasări și plăți)."""
+
+    __tablename__ = "simple_ledger_overrides"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    entry_line_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    category: Mapped[str | None] = mapped_column(String)
+    is_deductible: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))

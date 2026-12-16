@@ -116,8 +116,11 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
     label = f"{invoice.series} {invoice.number}".strip()
     from app.features.service import is_commercial
 
-    entity = {"entity": "commercial"} if is_commercial(db, org_id) else {}  # SRL / ÎI / GȚ: 611 / 612
+    commercial = is_commercial(db, org_id)
+    entity = {"entity": "commercial"} if commercial else {}  # SRL / ÎI / GȚ: 611 / 612
     ops: list[OperationInput] = []
+    if commercial and any(ln.stock_item_id for ln in invoice.lines):
+        ops += _cost_of_sales(db, org_id, doc, invoice, label)
     for ln in invoice.lines:
         for operation, amount in (
             ("revenue_storno" if storno else "revenue", Decimal(ln.amount)),
@@ -142,6 +145,55 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
                 )
             )
     return ops
+
+
+def _cost_of_sales(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice, label: str) -> list[OperationInput]:
+    """Costul mărfii vândute (Dt 711 — Kt 217) la costul mediu ponderat; nota de stornare readuce marfa pe stoc
+    la costul unitar al facturii de bază."""
+    from app.stocks.cost import Consumption
+    from app.stocks.models import StockItem
+
+    storno = invoice.kind == "credit_note"
+    ops: list[OperationInput] = []
+    take = Consumption(db, org_id, doc.doc_date, doc.id)
+    for ln in invoice.lines:
+        if not ln.stock_item_id or not ln.quantity:
+            continue
+        item = db.get(StockItem, ln.stock_item_id)
+        analytics = [AnalyticsInput(side="D" if storno else "K", subconto_type=SubcontoType.item, ref_id=item.id)]
+        qty = Decimal(ln.quantity)
+        if storno:
+            account_id, unit = _original_unit_cost(db, org_id, invoice.storno_of_id, item.id)
+            cost = money(unit * qty)
+        else:
+            pos = take.take(item.id, item.name, qty)
+            account_id, cost = pos.account_id, pos.amount
+        if cost <= 0:
+            continue
+        ops.append(OperationInput(
+            operation="cost_of_sales_storno" if storno else "cost_of_sales", amount=cost, quantity=qty,
+            attributes={"entity": "commercial"}, analytics=analytics,
+            description=f"{'Stornare cost' if storno else 'Costul'} vânzării {label}: {item.name}"[:300],
+            debit_account_id=account_id if storno else None, credit_account_id=None if storno else account_id,
+        ))  # fmt: skip
+    return ops
+
+
+def _original_unit_cost(db: Session, org_id: uuid.UUID, original_id, item_id) -> tuple[uuid.UUID, Decimal]:
+    from app.posting.models import EntryLineAnalytics
+
+    original = db.get(SalesInvoice, original_id)
+    row = db.execute(
+        select(EntryLine.credit_account_id, func.sum(EntryLine.amount), func.sum(EntryLine.quantity))
+        .join(EntryLineAnalytics, (EntryLineAnalytics.entry_line_id == EntryLine.id) & (EntryLineAnalytics.entry_date == EntryLine.entry_date))
+        .where(EntryLine.organization_id == org_id, EntryLine.document_id == original.document_id,
+               EntryLineAnalytics.side == "K", EntryLineAnalytics.subconto_type == SubcontoType.item,
+               EntryLineAnalytics.ref_id == item_id)
+        .group_by(EntryLine.credit_account_id)
+    ).first()  # fmt: skip
+    if row is None or not row[2]:
+        raise PostingError("Factura de bază nu are costul vânzării pentru marfa stornată")
+    return row[0], Decimal(row[1]) / Decimal(row[2])
 
 
 def preview(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice) -> list[GeneratedLine]:

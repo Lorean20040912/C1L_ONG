@@ -5,8 +5,9 @@ import { refreshCatalogs } from "../../catalog/useCatalogs";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 
-const EMPTY = { name: "", idno: "", vat_code: "", bank_code: "", address: "" };
+const EMPTY = { name: "", idno: "", vat_code: "", bank_code: "", address: "", vat_payer: false };
 
 /** Contrapartide: furnizori, donatori, clienți — căutare după denumire sau IDNO, adăugare, modificare, ștergere. */
 export function CounterpartiesScreen() {
@@ -38,6 +39,7 @@ export function CounterpartiesScreen() {
       const body = {
         name, idno: idno || null, vat_code: form.vat_code.trim() || null,
         bank_code: form.bank_code.trim() || null, address: form.address.trim() || null,
+        vat_payer: form.vat_payer || Boolean(form.vat_code.trim()),
       };
       await api(editId ? `${base}/${editId}` : base, { method: editId ? "PUT" : "POST", body });
       setForm(EMPTY);
@@ -56,7 +58,7 @@ export function CounterpartiesScreen() {
     });
   const edit = (c: CounterpartyFull) => {
     setEditId(c.id);
-    setForm({ name: c.name, idno: c.idno ?? "", vat_code: c.vat_code ?? "", bank_code: c.bank_code ?? "", address: c.address ?? "" });
+    setForm({ name: c.name, idno: c.idno ?? "", vat_code: c.vat_code ?? "", bank_code: c.bank_code ?? "", address: c.address ?? "", vat_payer: Boolean(c.vat_payer) });
   };
 
   return (
@@ -83,7 +85,7 @@ export function CounterpartiesScreen() {
             <tr key={c.id}>
               <td>{c.name}</td>
               <td>{c.idno}</td>
-              <td>{c.vat_code}</td>
+              <td>{c.vat_code || (c.vat_payer ? <span className="muted">plătitor (fără cod)</span> : "")}</td>
               <td>{c.bank_code}</td>
               <td>{c.address}</td>
               <td>
@@ -119,6 +121,13 @@ export function CounterpartiesScreen() {
             <input id="cp-idno" value={form.idno} maxLength={13} onChange={(e) => setForm({ ...form, idno: e.target.value })} />
             <label htmlFor="cp-vat">Cod TVA</label>
             <input id="cp-vat" value={form.vat_code} onChange={(e) => setForm({ ...form, vat_code: e.target.value })} />
+            <span />
+            <Checkbox
+              label="Plătitor de TVA"
+              title="Bifați pentru firmele înregistrate ca plătitori după publicarea listei anuale SFS: facturile lor pot avea TVA deductibilă"
+              checked={form.vat_payer}
+              onChange={(e) => setForm({ ...form, vat_payer: e.target.checked })}
+            />
             <label htmlFor="cp-bank">Cod bancă</label>
             <input id="cp-bank" value={form.bank_code} onChange={(e) => setForm({ ...form, bank_code: e.target.value })} />
             <label htmlFor="cp-addr">Adresa</label>

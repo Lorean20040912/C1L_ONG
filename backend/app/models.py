@@ -58,7 +58,8 @@ from app.posting.models import (
     PostingRule,
 )
 from app.regulated.models import OrganizationStats, ReportForm, ReportingCalendar, TaxReport
-from app.simple_ledger.models import SimpleLedgerEntry
+from app.simple_ledger.models import SimpleLedgerEntry, SimpleLedgerOverride  # noqa: F401
+from app.gt.models import GtHarvest, GtMember  # noqa: F401
 from app.notifications.models import (
     CalendarEvent,
     CalendarEventSubscription,

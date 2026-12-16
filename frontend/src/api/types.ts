@@ -63,6 +63,7 @@ export interface Counterparty {
   name: string;
   idno: string | null;
   vat_code?: string | null;
+  vat_payer?: boolean | null; // plătitor de TVA (din registrul SFS sau marcat de utilizator)
 }
 
 export interface BudgetLine {
@@ -118,6 +119,7 @@ export interface InvoiceLine {
   cost_item_id: string | null;
   put_into_use: boolean;
   fixed_asset_id?: string | null;
+  stock_item_id?: string | null;
 }
 
 export interface InvoiceListItem {

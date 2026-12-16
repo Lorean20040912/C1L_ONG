@@ -13,6 +13,7 @@ export interface SalesLine {
   revenue_type: string;
   account_id: string | null;
   grant_id: string | null;
+  stock_item_id?: string | null; // marfa vândută: costul mediu trece singur pe 711
 }
 
 export interface SalesListItem {

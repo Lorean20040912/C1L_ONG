@@ -48,6 +48,14 @@ LEGAL_FORM_LABELS = {
 }  # fmt: skip
 
 
+def pays_vat(db: Session, cp) -> bool:
+    """Contrapartida e plătitor de TVA: are cod TVA, e marcată, sau e în lista SFS (fără anulare)."""
+    if (cp.vat_code or "").strip() or cp.vat_payer:
+        return True
+    info = lookup(db, cp.idno) if cp.idno else None
+    return bool(info and info.vat_payer)
+
+
 def fill_organization(db: Session, org, profile_cls) -> bool:
     """Completează rechizitele goale ale organizației din registru (forma, CUATM, conducătorul, adresa, data înregistrării)."""
     info = lookup(db, org.idno or "")

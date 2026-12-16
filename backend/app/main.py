@@ -66,6 +66,7 @@ from app.reports.accounts_router import router as account_reports_router
 from app.reports.router import router as reports_router
 from app.posting.rules_router import router as rules_router
 from app.simple_ledger.router import router as simple_ledger_router
+from app.gt.router import router as gt_router
 from app.notifications.calendar_router import router as calendar_events_router
 from app.notifications.router import router as notifications_router
 from app.tasks.router import router as tasks_router
@@ -105,6 +106,7 @@ app.include_router(catalogs_router)
 app.include_router(workspaces_router)
 app.include_router(features_router)
 app.include_router(simple_ledger_router)
+app.include_router(gt_router)
 app.include_router(documents_router)
 app.include_router(invoices_router)
 app.include_router(payments_router)

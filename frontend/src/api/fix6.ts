@@ -83,6 +83,7 @@ export interface CounterpartyFull {
   vat_code: string | null;
   bank_code: string | null;
   address: string | null;
+  vat_payer?: boolean | null;
 }
 
 export interface TrancheRow {

@@ -68,6 +68,13 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     [base],
   );
 
+  const [stockItems, setStockItems] = useState<{ id: string; code: string; name: string }[]>([]);
+  useEffect(() => {
+    api<{ id: string; code: string; name: string; is_active: boolean }[]>(`/organizations/${orgId}/stocks/items`).then(
+      (items) => setStockItems(items.filter((it) => it.is_active)),
+      () => setStockItems([]),
+    );
+  }, [orgId]);
   useEffect(() => {
     api<SalesMeta>(`${base}/meta?on_date=${docDate}`).then(setMeta, () => {});
   }, [base, docDate]);
@@ -127,6 +134,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
         revenue_type: r.revenue_type,
         account_id: r.account_id || null,
         grant_id: r.grant_id || null,
+        stock_item_id: r.stock_item_id || null,
       };
     }),
   });
@@ -394,6 +402,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
               <th>Tip venit</th>
               <th>Cont venit</th>
               <th>Proiect</th>
+              {stockItems.length > 0 && <th title="Marfa din stoc: la înregistrare costul mediu ponderat trece pe 711 (cantitatea e obligatorie)">Articol stoc</th>}
               {!ro && <th />}
             </tr>
           </thead>
@@ -464,6 +473,18 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                       ))}
                     </select>
                   </td>
+                  {stockItems.length > 0 && (
+                    <td>
+                      <select aria-label="Articol stoc" value={r.stock_item_id ?? ""} disabled={ro} onChange={(e) => setRow(i, { stock_item_id: e.target.value || null })}>
+                        <option value="">—</option>
+                        {stockItems.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.code} {it.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
                   {!ro && (
                     <td>
                       <button className="b" aria-label={`Șterge rândul ${i + 1}`} onClick={() => (touch(), setRows((rs) => (rs.length > 1 ? rs.filter((_, k) => k !== i) : rs)))}>

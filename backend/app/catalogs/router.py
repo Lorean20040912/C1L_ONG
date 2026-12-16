@@ -46,6 +46,7 @@ class CounterpartyIn(BaseModel):
     name: str = Field(min_length=1)
     idno: str | None = Field(default=None, pattern=r"^\d{13}$")
     vat_code: str | None = None
+    vat_payer: bool | None = None  # implicit din registrul SFS
     bank_code: str | None = None
     address: str | None = None
 
@@ -135,6 +136,8 @@ def create_counterparty(
         if info := registry_lookup(db, cp.idno):
             cp.address = cp.address or info.address
             cp.director = cp.director or (info.director.title() if info.director else None)
+            if cp.vat_payer is None and info.vat_payer is not None:
+                cp.vat_payer = info.vat_payer
     db.add(cp)
     db.flush()
     write_audit(

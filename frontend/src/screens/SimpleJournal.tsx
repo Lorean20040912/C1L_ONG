@@ -53,6 +53,11 @@ export function SimpleJournal() {
       setForm({ ...form, category: "", amount: "" });
       await load();
     });
+  const setAuto = (e: Entry, is_deductible: boolean, category: string) =>
+    run(async () => {
+      await api(`${base}/auto/${e.id}`, { method: "PUT", body: { category, is_deductible } });
+      await load();
+    });
   const remove = (id: number) =>
     run(async () => {
       await api(`${base}/entries/${id}`, { method: "DELETE" });
@@ -113,11 +118,37 @@ export function SimpleJournal() {
               </td>
               <td className="num">{e.kind === "income" ? money(e.amount) : ""}</td>
               <td className="num">{e.kind === "expense" ? money(e.amount) : ""}</td>
-              <td>{e.kind === "expense" ? (e.is_deductible ? "da" : "nu") : ""}</td>
+              <td>
+                {e.kind !== "expense" ? (
+                  ""
+                ) : e.auto && editable ? (
+                  <Checkbox
+                    label={e.is_deductible ? "da" : "nu"}
+                    checked={e.is_deductible}
+                    disabled={busy}
+                    title="Debifați pentru plățile nedeductibile (de ex. impozitul pe venit al titularului, cheltuielile personale)"
+                    onChange={(ev) => setAuto(e, ev.target.checked, e.category)}
+                  />
+                ) : e.is_deductible ? (
+                  "da"
+                ) : (
+                  "nu"
+                )}
+              </td>
               {editable && (
                 <td>
                   {e.auto ? (
-                    <span className="muted" title="Rândul vine din documentul de încasare / plată; se schimbă din document">din document</span>
+                    <button
+                      className="b"
+                      disabled={busy}
+                      title="Rândul vine din documentul de încasare / plată; aici se schimbă doar categoria și deductibilitatea"
+                      onClick={() => {
+                        const c = window.prompt("Categoria rândului", e.category);
+                        if (c !== null) setAuto(e, e.is_deductible, c);
+                      }}
+                    >
+                      Categoria
+                    </button>
                   ) : (
                     <button className="b" disabled={busy} onClick={() => remove(e.id)}>
                       Șterge

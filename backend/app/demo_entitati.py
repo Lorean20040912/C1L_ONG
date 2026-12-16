@@ -176,20 +176,22 @@ class EntityDemo(Demo):
     # ───────── documentele ─────────
 
     def purchase(self, number: str, day: str, partner: str, lines: list[tuple]) -> str:
-        """Factura furnizorului: rânduri (descriere, suma cu TVA inclusă, felul, cota TVA sau None, cantitate)."""
+        """Factura furnizorului: rânduri (descriere, suma cu TVA inclusă, felul, cota TVA sau None, cantitate[, articolul de stoc])."""
         body = {"doc_number": number, "series": "EAA", "doc_date": day, "counterparty_id": self.ids["cp"][partner], "lines": [
-            {"description": d, "amount": a, "line_kind": k, "vat_rate": v, "quantity": q, "put_into_use": k == "fixed_asset"}
-            for d, a, k, v, q in lines]}  # fmt: skip
+            {"description": d, "amount": a, "line_kind": k, "vat_rate": v, "quantity": q, "put_into_use": k == "fixed_asset",
+             "stock_item_id": self.ids.get("items", {}).get(item[0]) if item else None}
+            for d, a, k, v, q, *item in lines]}  # fmt: skip
         doc = self.post("/invoices", body)
         self.post(f"/invoices/{doc['document_id']}/post")
         return doc["document_id"]
 
     def sale(self, day: str, partner: str, lines: list[tuple], series: str = "AA") -> str:
-        """Factura emisă: rânduri (descriere, unitatea, cantitatea, prețul fără TVA)."""
+        """Factura emisă: rânduri (descriere, unitatea, cantitatea, prețul fără TVA[, articolul de stoc])."""
         rate = "20" if self.spec.vat else "0"
         sale = self.post("/sales/invoices", {"series": series, "doc_date": day, "counterparty_id": self.ids["cp"][partner], "lines": [
             {"description": d, "unit": u, "quantity": q, "unit_price": p, "vat_rate": rate,
-             "vat_regime": "taxable" if self.spec.vat else "exempt", "revenue_type": "economic"} for d, u, q, p in lines]})  # fmt: skip
+             "vat_regime": "taxable" if self.spec.vat else "exempt", "revenue_type": "economic",
+             "stock_item_id": self.ids.get("items", {}).get(item[0]) if item else None} for d, u, q, p, *item in lines]})  # fmt: skip
         self.post(f"/sales/invoices/{sale['document_id']}/post")
         return sale["document_id"]
 
@@ -231,21 +233,24 @@ class EntityDemo(Demo):
 
     def m_srl_tva(self, m: int) -> None:
         d = lambda day: f"{YEAR}-{m:02d}-{day:02d}"  # noqa: E731
-        if m == 10:  # capitalul social vărsat de asociat (Dt 242 — Kt 311)
+        if m == 10:  # capitalul social vărsat de asociat (Dt 242 — Kt 311); nomenclatorul mărfurilor (cont 217)
+            self.ids["items"] = {code: self.post("/stocks/items", {"code": code, "name": name, "unit": "bax",
+                                                                   "account_id": self.acc("217")})["id"]
+                                 for code, name in (("MAZ400", "Mazăre verde conservată 400 g (bax 12 buc)"),
+                                                    ("POR340", "Porumb dulce conservat 340 g (bax 12 buc)"))}  # fmt: skip
             self.treasury("bank_receipt", "other", d(1), "50000", "Vărsarea capitalului social conform deciziei asociatului unic",
                           account_id=self.acc("311"))  # fmt: skip
-        goods = self.purchase(f"30{m}33", d(2), "supplier", [("Mazăre verde conservată 400 g (bax 12 buc)", "36000", "goods", "20", 300),
-                                                             ("Porumb dulce conservat 340 g (bax 12 buc)", "24000", "goods", "20", 200)])  # fmt: skip
+        goods = self.purchase(f"30{m}33", d(2), "supplier", [("Mazăre verde conservată 400 g (bax 12 buc)", "36000", "goods", "20", 300, "MAZ400"),
+                                                             ("Porumb dulce conservat 340 g (bax 12 buc)", "24000", "goods", "20", 200, "POR340")])  # fmt: skip
         rent = self.purchase(f"40{m}44", d(1), "rent", [(f"Chiria depozitului, {m:02d}.{YEAR}", "14400", "service", "20", 1)])
         self.pay(f"{m}01", d(5), "rent", "14400", f"Chiria depozitului pe {m:02d}.{YEAR} (inclusiv TVA 2 400 lei)", rent)
         self.pay(f"{m}02", d(9), "supplier", "60000", f"Achitarea mărfurilor, factura EAA 30{m}33 (inclusiv TVA 10 000 lei)", goods)
-        self.sale(d(15), "shop", [("Mazăre verde conservată 400 g (bax 12 buc)", "bax", "180", "190"),
-                                  ("Porumb dulce conservat 340 g (bax 12 buc)", "bax", "100", "165")])  # fmt: skip
-        self.sale(d(22), "shop2", [("Mazăre verde conservată 400 g (bax 12 buc)", "bax", "60", "195")])
+        self.sale(d(15), "shop", [("Mazăre verde conservată 400 g (bax 12 buc)", "bax", "180", "190", "MAZ400"),
+                                  ("Porumb dulce conservat 340 g (bax 12 buc)", "bax", "100", "165", "POR340")])  # fmt: skip
+        self.sale(d(22), "shop2", [("Mazăre verde conservată 400 g (bax 12 buc)", "bax", "60", "195", "MAZ400")])
         self.receive(d(25), "shop", "60840", "Plata mărfurilor conform facturii AA")
         self.receive(d(29), "shop2", "14040", "Plata mărfurilor conform facturii AA")
-        # costul mărfurilor vândute la costul de intrare fără TVA (100 lei bax): 240 bax mazăre + 100 bax porumb
-        self.manual(d(30), f"CMV-{m}", "Costul mărfurilor vândute în lună", [("711", "217", "34000", "240 + 100 baxuri × 100 lei")])
+        # costul mărfurilor vândute (Dt 711 — Kt 217) se înregistrează automat la vânzare, la costul mediu ponderat
         self.fee(d(30), "60")
         self.log(f"✓ {m:02d}.{YEAR}: mărfuri cu TVA 20% (deductibilă), vânzări cu TVA, încasări; comisioane")
 
@@ -264,7 +269,16 @@ class EntityDemo(Demo):
 
     def m_gt(self, m: int) -> None:
         d = lambda day: f"{YEAR}-{m:02d}-{day:02d}"  # noqa: E731
-        if m == 10:
+        if m == 10:  # membrii (fictivi) și recolta
+            for name, base, role, share in (("Moraru Petru", "209900007771", "head", "50"),
+                                            ("Moraru Elena", "209900007772", "member", "30"),
+                                            ("Moraru Andrei", "209900007773", "member", "20")):  # fmt: skip
+                self.post("/gt/members", {"full_name": name, "idnp": _control(base), "role": role, "share_percent": share,
+                                          "joined_on": "2018-05-21"})  # fmt: skip
+            for day, crop, plot, area, qty in ((5, "Mere Golden Delicious", "Livada nr. 1", "2.5", "8400"),
+                                               (7, "Mere Idared", "Livada nr. 2", "1.8", "5300"),
+                                               (9, "Prune Stanley (uscate)", "Livada nr. 3", "0.6", "650")):  # fmt: skip
+                self.post("/gt/harvests", {"harvest_date": d(day), "crop": crop, "plot": plot, "area_ha": area, "quantity": qty})
             agro = self.purchase("6010", d(2), "agro", [("Îngrășământ complex NPK 16-16-16, sac 50 kg", "7200", "material", None, 12),
                                                         ("Ladițe din plastic pentru fructe, 20 kg", "2400", "material", None, 80)])  # fmt: skip
             self.pay("1001", d(3), "agro", "9600", "Achitarea îngrășămintelor și ladițelor, factura EAA 6010", agro)

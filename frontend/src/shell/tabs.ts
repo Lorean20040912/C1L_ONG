@@ -44,6 +44,7 @@ export type TabKind =
   | "activity-kinds"
   | "storage"
   | "simple-journal"
+  | "gt-household"
   | "donors"
   | "grant-advanced"
   | "stock-distribution"
@@ -270,6 +271,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Genuri de activitate": "activity-kinds",
   "Stocare externă": "storage",
   "Registru-jurnal (partidă simplă)": "simple-journal",
+  "Gospodăria țărănească": "gt-household",
   Donatori: "donors",
   "Versiuni și tranșe": "grant-advanced",
   "Distribuirea stocurilor": "stock-distribution",

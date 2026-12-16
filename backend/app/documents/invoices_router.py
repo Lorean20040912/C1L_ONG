@@ -41,6 +41,7 @@ class InvoiceLineIn(BaseModel):
     account_id: uuid.UUID | None = None
     budget_line_id: uuid.UUID | None = None
     cost_item_id: uuid.UUID | None = None
+    stock_item_id: uuid.UUID | None = None  # mărfuri / materiale: analitica pe articol (costul mediu la vânzare)
     put_into_use: bool = True
 
 
@@ -127,13 +128,18 @@ def _owned(db: Session, model, org_id: uuid.UUID, ids: set, label: str) -> None:
 
 def _validate(db: Session, ctx: OrgContext, body: InvoiceIn, exclude_id: uuid.UUID | None = None) -> None:
     _owned(db, Counterparty, ctx.organization_id, {body.counterparty_id}, "Furnizorul")
-    supplier_vat_code = db.scalar(select(Counterparty.vat_code).where(Counterparty.id == body.counterparty_id))
-    if not (supplier_vat_code or "").strip() and any((ln.vat_rate or 0) > 0 for ln in body.lines):
-        # furnizor neplătitor de TVA (fără cod TVA): factura nu are TVA, ca în 1C
+    from app.registry.service import pays_vat
+
+    supplier = db.get(Counterparty, body.counterparty_id)
+    if not pays_vat(db, supplier) and any((ln.vat_rate or 0) > 0 for ln in body.lines):
+        # furnizor neplătitor de TVA (fără cod TVA, nemarcat, nu e în lista SFS): factura nu are TVA, ca în 1C
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Furnizorul nu este plătitor de TVA: factura nu poate avea TVA (alegeți „Fără TVA”)")
     _owned(db, Account, ctx.organization_id, {ln.account_id for ln in body.lines}, "Contul")
     _owned(db, BudgetLine, ctx.organization_id, {ln.budget_line_id for ln in body.lines}, "Linia de buget")
     _owned(db, CostItem, ctx.organization_id, {ln.cost_item_id for ln in body.lines}, "Articolul de cheltuieli")
+    from app.stocks.models import StockItem
+
+    _owned(db, StockItem, ctx.organization_id, {ln.stock_item_id for ln in body.lines}, "Articolul de stoc")
     dup = duplicate_invoice(db, organization_id=ctx.organization_id, counterparty_id=body.counterparty_id,
                             doc_number=body.doc_number, doc_date=body.doc_date, series=body.series, exclude_id=exclude_id)  # fmt: skip
     if dup is not None:

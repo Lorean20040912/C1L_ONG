@@ -29,9 +29,10 @@ docker compose exec backend python -m app.registry.update
 ```
 
 Worker-ul le actualizează apoi singur o dată pe săptămână. Fără internet: `--rsud company.xlsx --rson rson.xlsx
---vat lista.pdf --vat-cancelled anulati.pdf`. Limite: lista TVA e la 31 decembrie a anului trecut (plus anulările
-publicate), deci firmele înregistrate după aceea apar „plătitor TVA: necunoscut”; codul TVA (7 cifre) nu este în
-liste și se scrie manual.
+--vat lista.pdf --vat-cancelled anulati.pdf`. Lista TVA a SFS e la 31 decembrie a anului trecut (plus anulările
+publicate; o listă lunară a înregistrărilor noi nu se publică). Pentru firmele înregistrate după aceea bifați
+**„Plătitor de TVA”** în fișa contrapartidei (Cataloage → Contrapartide): factura lor poate avea TVA deductibilă și
+fără codul TVA. Codul TVA (7 cifre) nu e în liste; îl aduce importul e-Factura, altfel se scrie din factură.
 
 ## 2. Solduri inițiale
 - **Administrare → Solduri inițiale**: soldurile conturilor la data începerii evidenței în ContaHub (cu analitică: contrapartidă, proiect, finanțator, valută).
@@ -91,13 +92,36 @@ Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`)
 - **SRL plătitor de TVA** (comerț cu ridicata): capitalul social, mărfuri pe 217 cu TVA 20% inclusă în factura
   furnizorului (TVA deductibilă pe 534.4 și în registrul TVA), vânzări cu TVA, costul mărfurilor vândute (711),
   reglementarea TVA și declarația TVA12;
+- **GȚ**: trei membri (fictivi) cu cotele 50/30/20%, recolta pe culturi și repartizarea venitului;
 - **ÎI** și **GȚ** (partidă simplă): registrul-jurnal de venituri și cheltuieli se completează singur din încasări
   și plăți (venit = încasare, cheltuială = plată); transferurile casă ↔ bancă, aportul titularului și împrumuturile
   nu intră; un rând adăugat manual pentru același document îl înlocuiește pe cel automat.
 
 Diferențe față de ONG: venitul din vânzări pe **611** (altele pe 612), factura primită fără proiect pe **713**
 (sau contul ales pe rând), rezultatul lunii pe **351**, pașii ONG ai închiderii lunii apar „nu se aplică”.
-Costul mărfurilor vândute se înregistrează cu o operație manuală (Dt 711 — Kt 217) la sfârșitul lunii.
+
+### Costul mărfurilor vândute (automat)
+
+Creați marfa în **Stocuri → Nomenclator** (contul 217) și alegeți-o în coloana **„Articol stoc”** pe rândul
+facturii primite (tip „Mărfuri” / „Materiale”) și pe rândul facturii emise (cu cantitate). La înregistrarea
+vânzării costul mediu ponderat trece singur Dt 711 — Kt 217; nota de stornare readuce marfa în stoc la costul
+vânzării. Vânzarea peste cantitatea din stoc e refuzată („Stoc insuficient”). Rândurile fără articol se
+înregistrează ca până acum (costul prin operație manuală). Producția proprie (811 → 216) rămâne prin operație manuală.
+
+### Registrul-jurnal: rânduri nedeductibile
+
+În **Registru-jurnal (partidă simplă)** rândurile venite din plăți au bifa „Deductibilă” și butonul „Categoria”:
+debifați plățile care nu se scad din venit (impozitul pe venit al titularului, cheltuielile personale). Alegerea se
+păstrează și la recalcularea registrului.
+
+### Gospodăria țărănească (GȚ)
+
+Ecranul **Gospodăria țărănească** (Rapoarte, pornit singur pentru GȚ) are trei file:
+- **Membri** — numele, IDNP, conducător / membru, cota-parte (%), perioada; avertizează dacă cotele active nu fac 100%;
+- **Recoltă** — data, cultura, parcela, suprafața, cantitatea; totalul și randamentul la hectar pe culturi;
+- **Repartizarea venitului** — pe an: venitul din registrul-jurnal minus cheltuielile deductibile, impozitul
+  pe venit **7%** (Codul fiscal art. 15 lit. c; cota e dată cu perioadă de valabilitate, se adaugă alta dacă legea
+  se schimbă) și venitul net împărțit membrilor după cotă × zilele de membru în an.
 
 ### Contribuția CNAS pe o linie de buget separată
 

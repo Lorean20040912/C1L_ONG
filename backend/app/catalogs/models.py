@@ -56,6 +56,7 @@ class Counterparty(Base):
     name: Mapped[str] = mapped_column(String)
     idno: Mapped[str | None] = mapped_column(String(13))
     vat_code: Mapped[str | None] = mapped_column(String)
+    vat_payer: Mapped[bool | None] = mapped_column(Boolean)  # din registrul SFS sau marcat de utilizator
     iban_enc: Mapped[str | None] = mapped_column(String)
     bank_code: Mapped[str | None] = mapped_column(String)
     address: Mapped[str | None] = mapped_column(String)

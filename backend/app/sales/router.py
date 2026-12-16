@@ -47,6 +47,7 @@ class LineIn(BaseModel):
     revenue_type: str = "economic"
     account_id: uuid.UUID | None = None
     grant_id: uuid.UUID | None = None
+    stock_item_id: uuid.UUID | None = None  # marfa vândută: costul mediu trece pe 711
 
 
 class LineOut(LineIn):
@@ -204,7 +205,7 @@ def _out(db: Session, doc: Document, inv: SalesInvoice) -> InvoiceOut:
     client = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
     lines = [
         LineOut(**{k: getattr(ln, k) for k in ("description", "unit", "quantity", "unit_price", "amount", "vat_rate", "vat_regime",
-                                                 "revenue_type", "account_id", "grant_id", "vat_amount")},
+                                                 "revenue_type", "account_id", "grant_id", "vat_amount", "stock_item_id")},
                 total=Decimal(ln.amount) + Decimal(ln.vat_amount))
         for ln in inv.lines
     ]  # fmt: skip
@@ -247,6 +248,12 @@ def _owned(db: Session, model, org_id: uuid.UUID, ids: set, label: str) -> None:
 def _prepare_lines(db: Session, ctx: OrgContext, body_lines: list[LineIn], doc_date: date) -> list[SalesInvoiceLine]:
     _owned(db, Account, ctx.organization_id, {ln.account_id for ln in body_lines}, "Contul")
     _owned(db, Grant, ctx.organization_id, {ln.grant_id for ln in body_lines}, "Grantul")
+    from app.stocks.models import StockItem
+
+    _owned(db, StockItem, ctx.organization_id, {ln.stock_item_id for ln in body_lines}, "Articolul de stoc")
+    for i, ln in enumerate(body_lines, start=1):
+        if ln.stock_item_id and not ln.quantity:
+            raise _bad(f"Rândul {i}: indicați cantitatea mărfii vândute")
     allowed = _allowed_rates(db, doc_date)
     revenue_codes = dict(db.execute(select(Account.id, Account.code).where(
         Account.id.in_({ln.account_id for ln in body_lines if ln.account_id}))).all()) if any(
@@ -274,7 +281,7 @@ def _prepare_lines(db: Session, ctx: OrgContext, body_lines: list[LineIn], doc_d
             organization_id=ctx.organization_id, position=i - 1, description=ln.description, unit=ln.unit,
             quantity=ln.quantity, unit_price=ln.unit_price, amount=amount, vat_rate=rate, vat_regime=ln.vat_regime,
             vat_amount=service.vat_of(amount, rate), revenue_type=ln.revenue_type, account_id=ln.account_id,
-            grant_id=ln.grant_id,
+            grant_id=ln.grant_id, stock_item_id=ln.stock_item_id,
         ))  # fmt: skip
     return out
 
@@ -544,7 +551,7 @@ def credit_note(document_id: uuid.UUID, body: CreditNoteIn, ctx: OrgContext = De
     lines = body.lines or [
         LineIn(description=ln.description, unit=ln.unit, quantity=ln.quantity, unit_price=ln.unit_price,
                amount=ln.amount, vat_rate=ln.vat_rate, vat_regime=ln.vat_regime, revenue_type=ln.revenue_type,
-               account_id=ln.account_id, grant_id=ln.grant_id)
+               account_id=ln.account_id, grant_id=ln.grant_id, stock_item_id=ln.stock_item_id)
         for ln in inv.lines
     ]
     payload = InvoiceIn(
