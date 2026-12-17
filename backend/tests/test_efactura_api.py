@@ -1,0 +1,99 @@
+"""e-Factura: formatul XML al SIA (Documents/Document) și clientul API (SOAP, UsernameToken), cu răspunsuri simulate."""
+
+from datetime import date
+from decimal import Decimal
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.autopost.models import PostingRule
+from app.catalogs.models import Counterparty
+from app.core.crypto import encrypt
+from app.documents.models import Document, Invoice
+from app.efactura import sfs
+from app.efactura.api import EfacturaApiError, EfacturaClient
+from app.efactura.models import EfacturaApiSettings, EfacturaMessage
+from app.efactura.sync import run_for
+from tests.conftest import auth_headers, make_accounts, make_org, make_user
+
+SFS_XML = """<Documents><Document><SupplierInfo>
+<DeliveryDate>2026-12-03T00:00:00.000Z</DeliveryDate>
+<Supplier IDNO="1002600000052"><BankAccount Account="22241410046" /></Supplier>
+<Buyer IDNO="1012620000000" />
+<Merchandises>
+ <Row Code="1" Name="Servicii internet" UnitOfMeasure="lună" Quantity="1" UnitPriceWithoutTVA="1000.00"
+      TotalPriceWithoutTVA="1000.00" TVA="20" TotalTVA="200.00" TotalPrice="1200.00" />
+ <Row Code="2" Name="Telefonie" UnitOfMeasure="buc" Quantity="2" UnitPriceWithoutTVA="150.00"
+      TotalPriceWithoutTVA="300.00" TVA="20" TotalTVA="60.00" TotalPrice="360.00" />
+</Merchandises></SupplierInfo><AdditionalInformation><id>X-1</id></AdditionalInformation></Document></Documents>"""
+
+
+def test_formatul_sfs_citire_si_scriere():
+    [inv] = sfs.parse(SFS_XML, "EAA", "1234567")
+    assert inv.supplier_idno == "1002600000052" and inv.delivery_date == date(2026, 12, 3)
+    assert inv.total == Decimal("1560.00") and inv.rows[1].quantity == 2 and inv.external_id == "X-1"
+    again = sfs.parse(sfs.build([inv], supplier_account="22241410046"), "EAA", "1234567")[0]
+    assert again.total == inv.total and again.rows[0].vat_rate == 20
+    with pytest.raises(sfs.SfsFormatError):
+        sfs.parse("<Documents><Document/></Documents>")
+
+
+def _soap(op: str, inner: str) -> bytes:
+    return (f'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><{op}Response xmlns="http://tempuri.org/">'
+            f'<{op}Result xmlns:a="urn:x">{inner}</{op}Result></{op}Response></s:Body></s:Envelope>').encode()
+
+
+def _transport(calls):
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode()
+        calls.append((request.headers["SOAPAction"], body))
+        assert "<o:Username>api-user</o:Username>" in body and "PasswordText" in body
+        if "SearchInvoices" in request.headers["SOAPAction"]:
+            assert "<d:ActorRole>2</d:ActorRole>" in body
+            return httpx.Response(200, content=_soap("SearchInvoices",
+                "<a:Status>2</a:Status><a:Results><a:Invoice><a:Seria>EAA</a:Seria><a:Number>1234567</a:Number>"
+                "<a:InvoiceStatus>3</a:InvoiceStatus></a:Invoice><a:Invoice><a:Seria>EAB</a:Seria><a:Number>1</a:Number>"
+                "<a:InvoiceStatus>0</a:InvoiceStatus></a:Invoice></a:Results>"))
+        if "GetInvoicesBySeriaNumber" in request.headers["SOAPAction"]:
+            from xml.sax.saxutils import escape
+            return httpx.Response(200, content=_soap("GetInvoicesBySeriaNumber",
+                f"<a:Status>2</a:Status><a:Results><a:XmlInvoice><a:XML>{escape(SFS_XML)}</a:XML><a:Seria>EAA</a:Seria>"
+                "<a:Number>1234567</a:Number><a:InvoiceStatus>3</a:InvoiceStatus></a:XmlInvoice></a:Results>"))
+        return httpx.Response(500, content=b'<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault>'
+                                           b"<faultstring>AuthenticationFailedException</faultstring></s:Fault></s:Body></s:Envelope>")
+    return httpx.MockTransport(handler)
+
+
+def test_preluarea_zilnica_importa_si_aplica_regula(db, client):
+    user = make_user(db, "ef@test.md")
+    org = make_org(db, user, "AO E")
+    acc = make_accounts(db, org, "713", "521")
+    cp = Counterparty(organization_id=org.id, name="Moldtelecom SA", idno="1002600000052")
+    db.add(cp)
+    db.flush()
+    db.add(PostingRule(organization_id=org.id, counterparty_id=cp.id, account_id=acc["713"].id, created_by=user.id))
+    s = EfacturaApiSettings(organization_id=org.id, username="api-user", password_enc=encrypt("secret"))
+    db.add(s)
+    db.flush()
+    calls = []
+    res = run_for(db, s, today=date(2026, 12, 8), http=httpx.Client(transport=_transport(calls)))
+    assert (res.found, res.imported, res.errors) == (1, 1, [])  # ciorna (status 0) nu se preia
+    msg = db.scalar(select(EfacturaMessage).where(EfacturaMessage.organization_id == org.id))
+    doc = db.get(Document, msg.document_id)
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    assert doc.doc_number == "EAA1234567" and doc.total_amount == Decimal("1560.00")
+    assert {ln.account_id for ln in inv.lines} == {acc["713"].id}
+    assert s.synced_until == date(2026, 12, 8) and s.last_status == "ok"
+    # a doua rulare nu dublează
+    res = run_for(db, s, today=date(2026, 12, 9), http=httpx.Client(transport=_transport(calls)))
+    assert res.imported == 0 and res.skipped == 1
+    h = auth_headers(user)
+    out = client.get(f"/organizations/{org.id}/efactura/api-settings", headers=h).json()
+    assert out["configured"] and out["username"] == "api-user" and "password" not in str(out).lower()
+
+
+def test_eroare_de_autentificare():
+    c = EfacturaClient("api-user", "gresit", http=httpx.Client(transport=_transport([])))
+    with pytest.raises(EfacturaApiError, match="Autentificarea"):
+        c.post_invoices("<Documents/>")

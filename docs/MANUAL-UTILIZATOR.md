@@ -1,0 +1,144 @@
+# Manualul utilizatorului ContaHub
+
+Fluxul de lucru este cel din 1C: se configurează organizația, se introduc soldurile inițiale, se înregistrează documentele, se închide luna, se depun declarațiile. Meniul din stânga are secțiunile de mai jos; denumirile între ghilimele sunt cele din interfață.
+
+## 1. Configurarea organizației
+1. **Autentificare** (cont demo: `demo@contahub.local` / `demo12345`) → „Bazele mele” → *Bază nouă*. Expertul cere tipul firmei (ONG, SRL, ÎI, GȚ), IDNO, adresa, CAEM; după tip se pornesc doar modulele potrivite.
+2. **Administrare → Informații despre organizație**: date de identificare, plătitor de TVA, birou fiscal, director, contabil-șef.
+3. **Politica contabilă** (cu dată de la care se aplică; versiunile vechi se păstrează) și **Parametri de contabilizare**: conturile folosite implicit. Planul de conturi este cel oficial (Ordinul MF 119/2013); subconturile se adaugă doar sub conturi existente (**Cataloage → Planul de conturi**).
+4. **Conturi bancare**, **Valute** și **Curs BNM** (descărcare automată sau import manual în lot).
+5. **Utilizatori și drepturi**: roluri (administrator, contabil, auditor — acesta doar citește).
+6. **Cataloage**: *Contrapartide* (căutare după IDNO sau denumire; furnizori noi se creează rapid), *Subdiviziuni*, *Articole de cheltuieli*.
+7. ONG: **Granturi și ONG → Donatori / Finanțatori**, **Proiecte / granturi**, **Linii de buget** și **Versiuni și tranșe**. Marcați articolele de mișcare „sursă țintă” (**Bancă și casă → Articole de mișcare**).
+8. Salarii: **Persoane fizice**, **Angajare**, **Tipuri de calcul**, **Cereri de scutire**, **Parametrii de contabilizare a salariului**.
+
+### Identificarea automată după IDNO (registrele publice)
+
+La *Bază nouă*, la crearea unei contrapartide (sau rapid, din document — doar cu IDNO) și în
+**Informații despre organizație → „Completează din registru”**, programul caută IDNO-ul în registrele publice
+și completează singur: denumirea completă, forma juridică (SRL, ÎI, GȚ, SA, AO, fundație — tipul firmei în expert),
+adresa juridică, CUATM, conducătorul, data înregistrării și dacă e **plătitor de TVA** (cu data înregistrării).
+Firma lichidată e semnalată.
+
+Sursele (date deschise, dataset.gov.md): Registrul de stat al unităților de drept — întreprinderile și
+organizațiile necomerciale (ASP, actualizat săptămânal) și lista SFS a plătitorilor de TVA (anuală) cu listele
+trimestriale ale celor anulați. Registrele se încarcă în baza programului (fără fondatori — doar datele firmei):
+
+```bash
+docker compose exec backend python -m app.registry.update
+```
+
+Worker-ul le actualizează apoi singur o dată pe săptămână. Fără internet: `--rsud company.xlsx --rson rson.xlsx
+--vat lista.pdf --vat-cancelled anulati.pdf`. Lista TVA a SFS e la 31 decembrie a anului trecut (plus anulările
+publicate; o listă lunară a înregistrărilor noi nu se publică). Pentru firmele înregistrate după aceea bifați
+**„Plătitor de TVA”** în fișa contrapartidei (Cataloage → Contrapartide): factura lor poate avea TVA deductibilă și
+fără codul TVA. Codul TVA (7 cifre) nu e în liste; îl aduce importul e-Factura, altfel se scrie din factură.
+
+## 2. Solduri inițiale
+- **Administrare → Solduri inițiale**: soldurile conturilor la data începerii evidenței în ContaHub (cu analitică: contrapartidă, proiect, finanțator, valută).
+- Dacă veniți din 1C: **Administrare → Import din 1C** — „Previzualizare” nu scrie nimic (arată ce e nou, conturi necunoscute, erori); apoi importul, cu reconcilierea balanței.
+- Verificați cu **Balanța de verificare (OSV)** și **Cifre de control**.
+
+## 3. Documente curente
+- **Bancă și casă**: ordine de plată, încasări / plăți pe cont, încasări / plăți numerar, transferuri și conversii, decont de avans, registru de casă, extras de cont. **Import extras bancar** acceptă formatele băncilor (de ex. Agroindbank XML, în lot, cu deduplicare); **Export ordine de plată** pentru banca-client.
+- **Achiziții**: *Facturi primite* (furnizor fără cod TVA = fără coloana TVA), *Documente scanate (AI)* (citire cu Anthropic sau Azure; verificați câmpurile înainte de validare), servicii primite, decontări, compensarea avansurilor. Plata se leagă de factură; nu se acceptă același furnizor + număr de două ori.
+- **Vânzări**: facturi emise, încasări, sold clienți, e-Factura emisă.
+- **Depozit**, **Mijloace fixe și INM**: intrare 121.3 → *Act de dare în exploatare* (Dt 123.5 / Kt 121.3, concomitent Dt 537 / Kt 341), amortizare lunară (Dt 341 / Kt 214). Pragul de mijloc fix este 12.000 lei și peste un an; sub prag, contul 213.
+- **Salarii și personal**: calcul (impozit cumulativ anual numai pentru CIM, scutiri 2026; contractul civil separat, fără scutiri), plata (borderouri), IPC21.
+- **ONG**: *Intrare de finanțare* (valută: Dt 243 / Kt 537 sau 425; lei: Dt 242 / Kt 537), *Trecere / vânzare valută* (Dt 242 / Kt 243, diferența de curs pe finanțator în 537), *Plăți pe proiect*, *Acte de stoc* (stocuri neutilizate: Dt 537 / Kt 535; la casare Dt 716 / Kt stoc și Dt 535 / Kt 616).
+- **Operațiuni → Operațiune manuală / șabloane** pentru ce nu are document propriu. Documentele înregistrate se corectează prin anulare, nu prin ștergere.
+
+## 4. Închiderea lunii (**Operațiuni → Închiderea lunii**)
+Pașii se rulează în ordine și se pot anula doar cât luna nu e închisă:
+1. amortizarea, salariile, reevaluarea valutară (243 și 425.x pe finanțator);
+2. ONG: *Calcul surse țintă*, *Distribuirea cheltuielilor pe proiecte* (824.2 → 716), *Închiderea contului 537* pe contul proiectului (537 → 425);
+3. închiderea conturilor 6/7 și a 81x/82x; la sfârșit de an, **Închiderea anului**.
+4. **Verificări contabile** (greșeli de cont, 213 > 12.000, creanțe vechi, 521 plătit din alt proiect, 242 față de 357) și **Cifre de control**: 616 = 716; sold(123) − sold(124) = sold Kt 341.
+5. **Administrare → Perioade închise / Data interzicerii modificării** blochează luna.
+
+## 5. Declarații și rapoarte (**Rapoarte**, grupate: Salarii / Impozite / Taxe locale / Financiare)
+- **IPC21** (lunar) și **IRM19**: din calculele de salarii; „Previzualizează” arată rândurile și sumele de control, apoi se exportă XML în formatul oficial.
+- **5-CON** (trimestrial, în mii lei) și **ONG17**; **RSF2** (anual; previzualizarea arată anexele și sumele de control și avertizează dacă bilanțul nu e închis). Selectorul „Varianta”: *Declarația corectată* (implicită: Anexa 3 doar fondurile, Anexa 2 necompletată) sau *Clasică* (granturile în Anexa 3, Anexa 2 completată).
+- **TVA**: cartea de achiziții / vânzări și decontul pe cote. **TVA12** (Rapoarte → Impozite și declarații fiscale): alegeți luna, verificați rândurile și sumele de control, apoi „Descarcă XML” (windows-1251). Cifrele vin din facturile fiscale înregistrate; o factură eliberată în luna următoare se include prin câmpul „Luna declarației” din „Contabilizarea fiscală TVA”.
+- **Taxe locale**: în „Taxe locale — obiecte impozabile” se introduc clădirile și terenurile (valoarea impozabilă, cota consiliului local, data dobândirii); raportul „Impozit pe bunuri imobiliare” calculează impozitul anual și ratele, cu export Excel / PDF (nu există formular oficial în aplicație).
+- **BASS (CNAS)** și **CNAM**: declarații lunare pe persoană din statul de plată, cu control față de IPC21; export Excel / PDF. Fișierul depus rămâne IPC21 (XML). Termenele apar în „Sarcinile contabilului”.
+- Rapoarte financiare: bilanț, cont de profit și pierdere, OSV, fișa și analiza contului, cartea mare. Orice cifră se decriptează până la document.
+- **Pachet pentru donator** și **Execuția bugetului** pe grant. **Sarcinile contabilului** arată termenele.
+
+Ce nu e încă acoperit: vezi `PUNCTE-DESCHISE.md`.
+
+## 6. Baza demo (ONG complet, pentru a vedea programul în lucru)
+
+```bash
+docker compose exec backend python -m app.demo_ong
+```
+
+Folosește utilizatorul din `DEMO_EMAIL` / `DEMO_PASSWORD` (sau `--email` / `--password`) și creează
+„Asociația Obștească „Comunitatea Activă”” cu octombrie – noiembrie 2026: proiect în EUR cu linii de buget,
+cotizații, angajări prin ordin (3 CIM + un contract civil), pontaj, concediu, facturi de la furnizori, mijloc fix,
+rechizite (casare), ordine de plată, avans și decont, conversie valutară, salarii cu plata impozitelor la
+trezorerie, servicii prestate, închiderea lunilor (amortizare, reevaluare, 616 = 716) și verificarea tuturor
+rapoartelor. Datele sunt fictive, dar cu IDNO / IDNP / IBAN corecte ca format. A doua rulare nu dublează datele.
+
+### Bazele demo SRL, SRL plătitor de TVA, ÎI și GȚ
+
+```bash
+docker compose exec backend python -m app.demo_entitati
+```
+
+Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`) cu octombrie – noiembrie 2026:
+- **SRL** neplătitor de TVA (atelier de mobilă): materiale, chirie, vânzări pe 611, producția (811 → 216 → 711, cost automat din raportul de producție),
+  un angajat cu salariul pe 713 și plata impozitelor la trezorerie;
+- **SRL plătitor de TVA** (comerț cu ridicata): capitalul social, mărfuri pe 217 cu TVA 20% inclusă în factura
+  furnizorului (TVA deductibilă pe 534.4 și în registrul TVA), vânzări cu TVA, costul mărfurilor vândute (711),
+  reglementarea TVA și declarația TVA12;
+- **GȚ**: trei membri (fictivi) cu cotele 50/30/20%, recolta pe culturi și repartizarea venitului;
+- **ÎI** și **GȚ** (partidă simplă): registrul-jurnal de venituri și cheltuieli se completează singur din încasări
+  și plăți (venit = încasare, cheltuială = plată); transferurile casă ↔ bancă, aportul titularului și împrumuturile
+  nu intră; un rând adăugat manual pentru același document îl înlocuiește pe cel automat.
+
+Diferențe față de ONG: venitul din vânzări pe **611** (altele pe 612), factura primită fără proiect pe **713**
+(sau contul ales pe rând), rezultatul lunii pe **351**, pașii ONG ai închiderii lunii apar „nu se aplică”.
+
+### Costul mărfurilor vândute (automat)
+
+Creați marfa în **Stocuri → Nomenclator** (contul 217) și alegeți-o în coloana **„Articol stoc”** pe rândul
+facturii primite (tip „Mărfuri” / „Materiale”) și pe rândul facturii emise (cu cantitate). La înregistrarea
+vânzării costul mediu ponderat trece singur Dt 711 — Kt 217; nota de stornare readuce marfa în stoc la costul
+vânzării. Vânzarea peste cantitatea din stoc e refuzată („Stoc insuficient”). Rândurile fără articol se
+înregistrează ca până acum (costul prin operație manuală).
+
+**Producția proprie:** în **Depozit → Raport de producție pe tură** rândurile „Consum de materiale” (articol +
+cantitate) și „Produs emis” (articol pe 216 + cantitate) se lasă **fără sumă**. La înregistrare consumul ia costul
+mediu ponderat (Dt 811 — Kt 211), iar produsele primesc costul efectiv (Dt 216 — Kt 811): materialele raportului,
+serviciile auxiliare trecute pe 811, minus deșeurile, plus cheltuielile deja adunate pe 811 până la data raportului
+(salariile de producție, energia etc.; `allocate_811: false` în parametri le exclude). Mai multe produse își
+împart costul după cantitate × „Preț planificat” (sau după cantitate). La vânzarea produsului cu „Articol stoc”
+costul trece singur Dt 711 — Kt 216. O sumă scrisă de mână pe rând rămâne neschimbată.
+
+### Registrul-jurnal: rânduri nedeductibile
+
+În **Registru-jurnal (partidă simplă)** rândurile venite din plăți au bifa „Deductibilă” și butonul „Categoria”:
+debifați plățile care nu se scad din venit (impozitul pe venit al titularului, cheltuielile personale). Alegerea se
+păstrează și la recalcularea registrului.
+
+### Gospodăria țărănească (GȚ)
+
+Ecranul **Gospodăria țărănească** (Rapoarte, pornit singur pentru GȚ) are trei file:
+- **Membri** — numele, IDNP, conducător / membru, cota-parte (%), perioada; avertizează dacă cotele active nu fac 100%;
+- **Recoltă** — data, cultura, parcela, suprafața, cantitatea; totalul și randamentul la hectar pe culturi;
+- **Repartizarea venitului** — pe an: venitul din registrul-jurnal minus cheltuielile deductibile, impozitul
+  pe venit **7%** (Codul fiscal art. 15 lit. c; cota e dată cu perioadă de valabilitate, se adaugă alta dacă legea
+  se schimbă) și venitul net împărțit membrilor după cotă × zilele de membru în an.
+
+### Contribuția CNAS pe o linie de buget separată
+
+În fișa proiectului (**Granturi**) alegeți „Linia pentru CNAS (24%)”: contribuția angajatorului din toate
+contractele proiectului se înregistrează pe acea linie (salariul rămâne pe linia lui). O excepție se pune pe
+rândul de finanțare al contractului, coloana „Linia CNAS”. Execuția bugetului și raportul „Salarii pe proiecte”
+arată CNAS pe linia aleasă.
+
+### Concediul înregistrat după validarea pontajului
+
+Calculul nu mai plătește dublu: zilele de concediu / boală / absență se scad și din pontajul validat, iar
+pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți pontajul”.
