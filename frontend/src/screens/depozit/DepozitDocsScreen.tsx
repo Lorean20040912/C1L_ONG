@@ -209,6 +209,12 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               </>
             )}
           </div>
+          {kind === "prod_report" && (
+            <p className="muted">
+              Lăsați suma goală: consumul de materiale se calculează la costul mediu ponderat, iar produsele emise primesc costul
+              efectiv (materialele + serviciile pe 811 + cheltuielile deja adunate pe 811, de ex. salariile de producție).
+            </p>
+          )}
           <table className="grid">
             <thead>
               <tr>
@@ -231,6 +237,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                         <th className="num">Preț nou</th>
                       </>
                     )}
+                    {kind === "prod_report" && <th className="num" title="Doar pentru produse: repartizarea costului după cantitate × preț">Preț planificat</th>}
                     {kind !== "reprice" && <th className="num">Suma</th>}
                   </>
                 )}
@@ -305,9 +312,24 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                           </td>
                         </>
                       ) : (
-                        <td className="num">
-                          <input aria-label="Suma" size={10} value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
-                        </td>
+                        <>
+                          {kind === "prod_report" && (
+                            <td className="num">
+                              {l.role === "output" && (
+                                <input aria-label="Preț planificat" size={8} value={l.price} onChange={(e) => setLine(i, { price: e.target.value })} />
+                              )}
+                            </td>
+                          )}
+                          <td className="num">
+                            <input
+                              aria-label="Suma"
+                              size={10}
+                              value={l.amount}
+                              placeholder={kind === "prod_report" && (l.role === "output" || l.role === "material") ? "automat" : undefined}
+                              onChange={(e) => setLine(i, { amount: e.target.value })}
+                            />
+                          </td>
+                        </>
                       )}
                     </>
                   )}

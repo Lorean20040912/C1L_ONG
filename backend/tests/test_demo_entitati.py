@@ -34,6 +34,8 @@ def test_srl_fara_tva(client, db):
     assert "534.4" not in rows
     assert Decimal(rows["611"]["closing_credit"] or 0) == 0  # închis pe 351
     assert Decimal(rows["351"]["closing_credit"]) == Decimal("2475.00")  # 33 000 − 9 700 − 9 000 − 9 500 − 2 280 − 45
+    assert Decimal(rows["216"]["turnover_debit"]) == Decimal("9700.00")  # raportul de producție: costul automat
+    assert Decimal(rows["711"]["turnover_debit"]) == Decimal("9700.00") and not Decimal(rows["216"]["closing_debit"] or 0)
     _closed(demo)
     assert not [(p, c) for p, c, _ in demo.reports()]
 
@@ -141,3 +143,27 @@ def test_gt_membri_recolta_repartizare(client, db):
     amounts = [Decimal(s["amount"]) for s in dist["shares"]]
     assert amounts == [Decimal("33189.38"), Decimal("13275.75"), Decimal("19913.62")]
     assert dist["shares"][0]["full_name"] == "Moraru Petru"
+
+
+def test_productie_cost_automat_cu_cheltuieli_811(client, db):
+    """Al doilea raport: chiria atelierului pe 811 intră în cost; două produse după cantitate × prețul planificat."""
+    demo = _run(client, db, "srl")
+    items = demo.ids["items"]
+    shelf = demo.post("/stocks/items", {"code": "RAFT", "name": "Raft din stejar", "unit": "buc", "account_id": demo.acc("216")})
+    demo.purchase("9901", "2026-10-25", "pal", [("PAL melaminat 18 mm", "1400", "material", None, 2, "PAL18")])
+    demo.manual("2026-10-25", "CH-1", "Energia atelierului", [("811", "521", "600", "Energie electrică pentru producție")])
+    rp = demo.post("/depozit/docs", {"kind": "prod_report", "doc_date": "2026-10-26", "lines": [
+        {"stock_item_id": items["MASA120"], "quantity": "1", "price": "1000", "extra": {"role": "output"}},
+        {"stock_item_id": shelf["id"], "quantity": "2", "price": "500", "extra": {"role": "output"}},
+        {"stock_item_id": items["PAL18"], "quantity": "2", "extra": {"role": "material"}}]})  # fmt: skip
+    preview = client.post(f"{demo.o}/depozit/docs/{rp['id']}/preview", headers=demo.h).json()
+    out = sorted(Decimal(str(p["amount"])) for p in preview if p["debit_account"] == "216")
+    assert out == [Decimal("1000.00"), Decimal("1000.00")]  # 1 400 + 600 = 2 000, câte jumătate
+    demo.post(f"/depozit/docs/{rp['id']}/post")
+    doc = demo.get(f"/depozit/docs/{rp['id']}")
+    assert Decimal(doc["lines"][2]["amount"]) == Decimal("1400.00") and doc["lines"][0]["extra"]["auto_cost"]
+    too_much = demo.post("/depozit/docs", {"kind": "prod_report", "doc_date": "2026-10-27", "lines": [
+        {"stock_item_id": shelf["id"], "quantity": "1", "extra": {"role": "output"}},
+        {"stock_item_id": items["CANT2"], "quantity": "50", "extra": {"role": "material"}}]})  # fmt: skip
+    r = client.post(f"{demo.o}/depozit/docs/{too_much['id']}/post", headers=demo.h)
+    assert r.status_code == 422 and "Stoc insuficient" in r.text

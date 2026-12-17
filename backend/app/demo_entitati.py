@@ -216,18 +216,27 @@ class EntityDemo(Demo):
 
     def m_srl(self, m: int) -> None:
         d = lambda day: f"{YEAR}-{m:02d}-{day:02d}"  # noqa: E731
-        inv = self.purchase(f"10{m}11", d(3), "pal", [("PAL melaminat 18 mm, 2800×2070, stejar", "8400", "material", None, 12),
-                                                      ("Cant ABS 2 mm, rolă 100 m", "1300", "material", None, 4)])  # fmt: skip
+        if m == 10:  # nomenclatorul: materialele (211) și produsul finit (216)
+            self.ids["items"] = {code: self.post("/stocks/items", {"code": code, "name": name, "unit": unit,
+                                                                   "account_id": self.acc(acc)})["id"]
+                                 for code, name, unit, acc in (("PAL18", "PAL melaminat 18 mm, stejar", "foaie", "211"),
+                                                               ("CANT2", "Cant ABS 2 mm, rolă 100 m", "rolă", "211"),
+                                                               ("MASA120", "Masă din stejar 120×80", "buc", "216"))}  # fmt: skip
+        inv = self.purchase(f"10{m}11", d(3), "pal", [("PAL melaminat 18 mm, 2800×2070, stejar", "8400", "material", None, 12, "PAL18"),
+                                                      ("Cant ABS 2 mm, rolă 100 m", "1300", "material", None, 4, "CANT2")])  # fmt: skip
         rent = self.purchase(f"20{m}22", d(1), "rent", [(f"Chiria atelierului, {m:02d}.{YEAR} (120 m²)", "9000", "service", None, 1)])
         self.pay(f"{m}01", d(6), "rent", "9000", f"Chiria atelierului pe {m:02d}.{YEAR}, factura EAA 20{m}22", rent)
         self.pay(f"{m}02", d(8), "pal", "9700", f"Achitarea materialelor, factura EAA 10{m}11", inv)
-        self.sale(d(20), "client", [("Mobilier la comandă: mese din stejar 120×80", "buc", "6", "5200"),
+        # raportul de producție: consumul la cost mediu, mesele la costul efectiv (fără sume introduse)
+        items = self.ids["items"]
+        rp = self.post("/depozit/docs", {"kind": "prod_report", "doc_date": d(19), "note": "Mese din stejar 120×80", "lines": [
+            {"stock_item_id": items["MASA120"], "quantity": "6", "extra": {"role": "output"}},
+            {"stock_item_id": items["PAL18"], "quantity": "12", "extra": {"role": "material"}},
+            {"stock_item_id": items["CANT2"], "quantity": "4", "extra": {"role": "material"}}]})  # fmt: skip
+        self.post(f"/depozit/docs/{rp['id']}/post")
+        self.sale(d(20), "client", [("Mobilier la comandă: mese din stejar 120×80", "buc", "6", "5200", "MASA120"),
                                     ("Montaj și livrare", "serv.", "1", "1800")])  # fmt: skip
         self.receive(d(27), "client", "33000", "Plata pentru mobilier conform facturii AA")
-        self.manual(d(30), f"PR-{m}", "Mesele produse și vândute în lună: materialele consumate", [
-            ("811", "211", "9700", "Materiale consumate în producție (PAL, cant)"),
-            ("216", "811", "9700", "Produse obținute: mese din stejar"),
-            ("711", "216", "9700", "Costul mobilierului vândut")])  # fmt: skip
         self.fee(d(28), "45")
         self.log(f"✓ {m:02d}.{YEAR}: materiale și chirie (fără TVA), mobilier vândut 33 000 lei, încasat; comisioane")
 

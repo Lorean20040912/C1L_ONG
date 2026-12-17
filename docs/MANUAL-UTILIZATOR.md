@@ -87,7 +87,7 @@ docker compose exec backend python -m app.demo_entitati
 ```
 
 Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`) cu octombrie – noiembrie 2026:
-- **SRL** neplătitor de TVA (atelier de mobilă): materiale, chirie, vânzări pe 611, producția (811 → 216 → 711),
+- **SRL** neplătitor de TVA (atelier de mobilă): materiale, chirie, vânzări pe 611, producția (811 → 216 → 711, cost automat din raportul de producție),
   un angajat cu salariul pe 713 și plata impozitelor la trezorerie;
 - **SRL plătitor de TVA** (comerț cu ridicata): capitalul social, mărfuri pe 217 cu TVA 20% inclusă în factura
   furnizorului (TVA deductibilă pe 534.4 și în registrul TVA), vânzări cu TVA, costul mărfurilor vândute (711),
@@ -106,7 +106,15 @@ Creați marfa în **Stocuri → Nomenclator** (contul 217) și alegeți-o în co
 facturii primite (tip „Mărfuri” / „Materiale”) și pe rândul facturii emise (cu cantitate). La înregistrarea
 vânzării costul mediu ponderat trece singur Dt 711 — Kt 217; nota de stornare readuce marfa în stoc la costul
 vânzării. Vânzarea peste cantitatea din stoc e refuzată („Stoc insuficient”). Rândurile fără articol se
-înregistrează ca până acum (costul prin operație manuală). Producția proprie (811 → 216) rămâne prin operație manuală.
+înregistrează ca până acum (costul prin operație manuală).
+
+**Producția proprie:** în **Depozit → Raport de producție pe tură** rândurile „Consum de materiale” (articol +
+cantitate) și „Produs emis” (articol pe 216 + cantitate) se lasă **fără sumă**. La înregistrare consumul ia costul
+mediu ponderat (Dt 811 — Kt 211), iar produsele primesc costul efectiv (Dt 216 — Kt 811): materialele raportului,
+serviciile auxiliare trecute pe 811, minus deșeurile, plus cheltuielile deja adunate pe 811 până la data raportului
+(salariile de producție, energia etc.; `allocate_811: false` în parametri le exclude). Mai multe produse își
+împart costul după cantitate × „Preț planificat” (sau după cantitate). La vânzarea produsului cu „Articol stoc”
+costul trece singur Dt 711 — Kt 216. O sumă scrisă de mână pe rând rămâne neschimbată.
 
 ### Registrul-jurnal: rânduri nedeductibile
 

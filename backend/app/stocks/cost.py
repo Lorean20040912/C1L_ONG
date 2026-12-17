@@ -59,7 +59,7 @@ class Consumption:
         pos = self.left[item_id]
         have = pos.quantity if pos else Decimal(0)
         if pos is None or have < quantity:
-            raise PostingError(f"Stoc insuficient: „{name}” are {have.normalize()} la {self.on:%d.%m.%Y}, se vând {quantity.normalize()}")
+            raise PostingError(f"Stoc insuficient: „{name}” are {have.normalize()} la {self.on:%d.%m.%Y}, se cer {quantity.normalize()}")
         cost = pos.amount if quantity == have else (pos.amount * quantity / have).quantize(CENT, rounding=ROUND_HALF_UP)
         self.left[item_id] = Position(pos.account_id, have - quantity, pos.amount - cost)
         return Position(pos.account_id, quantity, cost)

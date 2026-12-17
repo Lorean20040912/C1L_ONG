@@ -188,6 +188,8 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
         raise PostingError("Actul nu are rânduri")
     c, k, oid, accs = _Ctx(db, dd, doc), dd.kind, dd.organization_id, None
     accs = c.accs
+    if k == "prod_report":
+        auto_production_cost(db, dd, doc, accs)
     acc = lambda key: account_id(db, oid, accs[key])  # noqa: E731
     for ln in dd.lines:
         amount = ln.amount
@@ -264,13 +266,13 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
         elif k == "prod_report":
             item, st = _item_stock(db, oid, ln, accs, "finished" if role == "output" else "stock")
             if role == "output":
-                c.op("prod_output", amount, dt=st, item=item, item_side="D", cp=False)
+                c.op("prod_output", amount, dt=st, item=item, item_side="D", line=ln, cp=False)
             elif role == "service":
                 c.op("prod_service", amount, dt=ln.account2_id, kt=ln.account_id or acc("aux_expense"), cp=False)
             elif role == "waste":
-                c.op("prod_waste", amount, dt=st, item=item, item_side="D", cp=False)
+                c.op("prod_waste", amount, dt=st, item=item, item_side="D", line=ln, cp=False)
             else:
-                c.op("prod_material", amount, kt=st, item=item, item_side="K", cp=False)
+                c.op("prod_material", amount, kt=st, item=item, item_side="K", line=ln, cp=False)
         elif k in ("service_act", "client_service"):
             if role == "cost":
                 c.op("sale_cost", amount, cp=False)
@@ -290,6 +292,72 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
                 c.op("proc_return", amount, dt=st, item=item, item_side="D", cp=False)
         # wip: fără note contabile
     return c.ops
+
+
+# ───────────────────────── costul automat al producției ─────────────────────────
+
+
+def _is_auto(ln: DepLine) -> bool:
+    """Rândul fără sumă (sau calculat anterior) primește costul automat."""
+    return not ln.amount or bool((ln.extra or {}).get("auto_cost"))
+
+
+def _balance(db: Session, oid: uuid.UUID, account: uuid.UUID, on: date, exclude: uuid.UUID) -> Decimal:
+    def side(col) -> Decimal:
+        return db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
+            EntryLine.organization_id == oid, col == account, EntryLine.entry_date <= on, EntryLine.document_id != exclude))  # fmt: skip
+
+    return Decimal(side(EntryLine.debit_account_id)) - Decimal(side(EntryLine.credit_account_id))
+
+
+def auto_production_cost(db: Session, dd: DepDoc, doc: Document, accs: dict) -> None:
+    """Raportul de producție cu cost automat:
+    - consumul de materiale cu articol și cantitate, fără sumă → costul mediu ponderat (Dt 811 — Kt 211);
+    - produsele emise fără sumă → costul efectiv: materialele consumate + serviciile auxiliare trecute pe 811
+      − deșeurile + soldul cheltuielilor deja acumulate pe 811 până la data raportului (salariile, amortizarea,
+      alte costuri de producție; `params.allocate_811 = false` îl exclude), repartizat pe produse după
+      cantitate × prețul planificat (sau după cantitate)."""
+    from app.stocks.cost import Consumption
+
+    lines = list(dd.lines)
+    cons = Consumption(db, dd.organization_id, doc.doc_date, doc.id)
+    for ln in lines:
+        role = (ln.extra or {}).get("role") or "material"
+        if role == "material" and ln.stock_item_id and ln.quantity and _is_auto(ln):
+            item = db.get(StockItem, ln.stock_item_id)
+            pos = cons.take(item.id, item.name, Decimal(ln.quantity))
+            ln.amount = pos.amount
+            ln.account_id = ln.account_id or pos.account_id
+            ln.extra = {**(ln.extra or {}), "auto_cost": True}
+    outputs = [ln for ln in lines if (ln.extra or {}).get("role") == "output"]
+    auto = [ln for ln in outputs if _is_auto(ln)]
+    if not auto:
+        return
+    expense = account_id(db, dd.organization_id, accs["expense"])
+    total = Decimal(0)
+    for ln in lines:
+        role = (ln.extra or {}).get("role") or "material"
+        if role == "material":
+            total += ln.amount
+        elif role == "service" and ln.account2_id == expense:
+            total += ln.amount
+        elif role == "waste":
+            total -= ln.amount
+    if dd.params.get("allocate_811", True):
+        total += _balance(db, dd.organization_id, expense, doc.doc_date, doc.id)
+    total -= sum((ln.amount for ln in outputs if ln not in auto), Decimal(0))
+    if total <= 0:
+        raise PostingError(f"Costul produselor nu se poate calcula: pe contul {accs['expense']} nu sunt cheltuieli de repartizat")
+    if any(not ln.quantity for ln in auto):
+        raise PostingError("Produsul emis cu cost automat cere cantitatea")
+    weights = [Decimal(ln.quantity) * (ln.price if all(x.price for x in auto) else 1) for ln in auto]
+    left, rest = total, sum(weights)
+    for ln, w in zip(auto, weights, strict=True):
+        part = left if ln is auto[-1] else q2(total * w / rest)
+        left -= part
+        ln.amount = q2(part)
+        ln.extra = {**(ln.extra or {}), "auto_cost": True}
+    doc.total_amount = sum((abs(ln.amount) for ln in lines), Decimal(0))
 
 
 def build(db: Session, dd: DepDoc, doc: Document):
