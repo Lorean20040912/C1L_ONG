@@ -34,8 +34,9 @@ def test_srl_fara_tva(client, db):
     assert "534.4" not in rows
     assert Decimal(rows["611"]["closing_credit"] or 0) == 0  # închis pe 351
     assert Decimal(rows["351"]["closing_credit"]) == Decimal("2475.00")  # 33 000 − 9 700 − 9 000 − 9 500 − 2 280 − 45
-    assert Decimal(rows["216"]["turnover_debit"]) == Decimal("9700.00")  # raportul de producție: costul automat
-    assert Decimal(rows["711"]["turnover_debit"]) == Decimal("9700.00") and not Decimal(rows["216"]["closing_debit"] or 0)
+    # raportul de producție: materialele 9 700 + salariul tâmplarului 9 500 + CNAS 2 280 (pe 811) = 21 480
+    assert Decimal(rows["216"]["turnover_debit"]) == Decimal("21480.00")
+    assert Decimal(rows["711"]["turnover_debit"]) == Decimal("21480.00") and not Decimal(rows["216"]["closing_debit"] or 0)
     _closed(demo)
     assert not [(p, c) for p, c, _ in demo.reports()]
 

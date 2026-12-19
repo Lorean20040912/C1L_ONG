@@ -116,6 +116,13 @@ serviciile auxiliare trecute pe 811, minus deșeurile, plus cheltuielile deja ad
 împart costul după cantitate × „Preț planificat” (sau după cantitate). La vânzarea produsului cu „Articol stoc”
 costul trece singur Dt 711 — Kt 216. O sumă scrisă de mână pe rând rămâne neschimbată.
 
+**Secții și comenzi (locuri de cost):** creați subdiviziunile (Cataloage → Subdiviziuni, de ex. „Comanda 208”) și
+alegeți-le pe operațiile manuale (811 / 821), în parametrii de contabilizare a salariului (salariul pe 811 al
+secției) și în antetul raportului de producție: raportul ia atunci doar costurile acelei comenzi. **Producția în
+curs** la sfârșitul lunii: rândul „Producție în curs (215)” cu suma evaluată rămâne pe 215, restul trece pe produse.
+Salariul muncitorilor de producție: **Parametrii de contabilizare a salariului**, angajatul, contul 811 — salariul și
+CNAS ajung în costul produselor. Conturile 215, 812 și 821 se adaugă singure bazelor SRL / SA.
+
 ### Registrul-jurnal: rânduri nedeductibile
 
 În **Registru-jurnal (partidă simplă)** rândurile venite din plăți au bifa „Deductibilă” și butonul „Categoria”:

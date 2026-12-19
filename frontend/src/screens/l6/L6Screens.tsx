@@ -28,7 +28,11 @@ export function ManualOperations() {
   const base = `/organizations/${orgId}`;
   const [ops, setOps] = useState<Op[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [form, setForm] = useState({ kind: "manual", doc_date: today(), debit: "", credit: "", amount: "", note: "", basis: "" });
+  const [form, setForm] = useState({ kind: "manual", doc_date: today(), debit: "", credit: "", amount: "", note: "", basis: "", department_id: "" });
+  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    api<{ id: string; name: string }[]>(`/organizations/${orgId}/departments`).then(setDepartments, () => setDepartments([]));
+  }, [orgId]);
   const [tpl, setTpl] = useState({ name: "", debit: "", credit: "", amount: "" });
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
@@ -47,7 +51,7 @@ export function ManualOperations() {
         method: "POST",
         body: {
           kind: form.kind, doc_date: form.doc_date, note: form.note || null, basis: form.basis || null,
-          lines: [{ debit: form.debit, credit: form.credit, amount: form.amount }],
+          lines: [{ debit: form.debit, credit: form.credit, amount: form.amount, department_id: form.department_id || null }],
         },
       });
       await load();
@@ -99,6 +103,19 @@ export function ManualOperations() {
           <input id="mo-k" value={form.credit} onChange={(e) => setForm({ ...form, credit: e.target.value })} />
           <label htmlFor="mo-a">Suma</label>
           <input id="mo-a" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+          {departments.length > 0 && (
+            <>
+              <label htmlFor="mo-dep" title="Locul de cost (secția / comanda) pentru 811, 812, 821">Subdiviziune / comandă</label>
+              <select id="mo-dep" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
+                <option value="">—</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <label htmlFor="mo-b">Temei (certificat)</label>
           <input id="mo-b" value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })} />
           <button type="button" disabled={busy || !form.debit || !form.credit || !form.amount} onClick={create}>

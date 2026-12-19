@@ -1,6 +1,6 @@
 # ContaHub
 
-Sistem web de contabilitate pentru ONG-uri, SRL-uri (inclusiv plătitori de TVA, comerț, alimentație publică, cazare), întreprinderi individuale și gospodării țărănești din Republica Moldova. Înlocuiește 1C:Contabilitate păstrând modul de lucru familiar din 1C 8.3, cu asistență AI. La crearea bazei se alege tipul firmei, iar aplicația pornește doar modulele potrivite. Rulează pe server prin Docker, pentru mai mulți contabili simultan.
+Sistem web de contabilitate pentru ONG-uri, SRL-uri (inclusiv plătitori de TVA, comerț, alimentație publică, cazare), întreprinderi individuale și gospodării țărănești din Republica Moldova. Înlocuiește 1C:Contabilitate păstrând modul de lucru familiar din 1C 8.3, cu asistență AI. La crearea bazei se alege tipul firmei, iar aplicația pornește doar modulele potrivite. Rulează pe server prin Docker, pentru mai mulți contabili simultan. Instalarea pe server cu HTTPS și utilizatori: [docs/INSTALARE-SERVER.md](docs/INSTALARE-SERVER.md).
 
 Proiect pentru examenul **Programare Web 2** și teza de licență.
 

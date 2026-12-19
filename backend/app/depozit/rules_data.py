@@ -35,6 +35,7 @@ RULES = [
     ("prod_service", "811", "812", {}, "Raport de producție: servicii ale producțiilor auxiliare"),
     ("prod_waste", "211", "811", {}, "Raport de producție: deșeuri returnabile"),
     ("prod_material", "811", "211", {}, "Raport de producție: consum de materiale"),
+    # ("prod_wip", "215", "811") — adăugată în migrarea ent_0003: producția în curs la sfârșitul lunii
     ("sale_revenue", "221", "611", {}, "Act de prestare servicii: venit"),
     ("sale_cost", "711", "811", {}, "Act de prestare servicii: costul"),
     ("off_in", "913", "000", {}, "Materie primă a clientului: intrare (în afara bilanțului)"),

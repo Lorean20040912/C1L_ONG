@@ -49,6 +49,7 @@ class LineIn(BaseModel):
     description: str | None = None
     grant_id: uuid.UUID | None = None
     counterparty_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None  # subdiviziunea / locul de cost (secția, comanda)
 
 
 class OperationIn(BaseModel):

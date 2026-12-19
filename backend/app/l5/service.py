@@ -113,8 +113,9 @@ def check_param(db: Session, org: uuid.UUID, p: AccountingParam) -> None:
     if p.method != "accrual":
         raise PostingError("Metoda de cheltuială: doar „la calcul” (la plată nu este încă disponibilă)")
     account = account_by_code(db, org, p.expense_account)
-    if not account.code.startswith("7"):
-        raise PostingError("Contul de cheltuieli trebuie să fie din clasa 7")
+    if not account.code.startswith(("7", "81", "82")):
+        # clasa 7 (cheltuieli ale perioadei) sau 811 / 812 / 821 (costuri de producție, auxiliare, indirecte — SNC „Stocuri”)
+        raise PostingError("Contul de cheltuieli trebuie să fie din clasa 7 sau un cont de costuri 811 / 812 / 821")
 
 
 def resolve_param(

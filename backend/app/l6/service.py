@@ -13,7 +13,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.catalogs.models import Account, Counterparty
+from app.catalogs.models import Account, Counterparty, Department
 from app.core.enums import DocumentType, SubcontoType
 from app.documents.models import Document
 from app.l6.models import ManualOperation, OperationTemplate
@@ -32,6 +32,7 @@ class LineSpec:
     description: str | None = None
     grant_id: uuid.UUID | None = None
     counterparty_id: uuid.UUID | None = None  # analitica contului de decontări (Dt și/sau Kt)
+    department_id: uuid.UUID | None = None  # subdiviziunea / locul de cost (secția, comanda) — 811, 812, 821
 
 
 def account_by_code(db: Session, organization_id: uuid.UUID, code: str) -> Account:
@@ -80,6 +81,10 @@ def line_inputs(db: Session, organization_id: uuid.UUID, specs: list[LineSpec], 
         if s.debit == s.credit:
             raise PostingError(f"Rândul {i}: contul debitor și cel creditor coincid")
         check_counterparty(db, organization_id, s.counterparty_id)
+        if s.department_id is not None and db.scalar(
+            select(Department.id).where(Department.id == s.department_id, Department.organization_id == organization_id)
+        ) is None:
+            raise PostingError(f"Rândul {i}: subdiviziunea nu aparține organizației")
         analytics = (
             [AnalyticsInput(side=side, subconto_type=SubcontoType.counterparty, ref_id=s.counterparty_id) for side in "DK"]
             if s.counterparty_id
@@ -90,6 +95,7 @@ def line_inputs(db: Session, organization_id: uuid.UUID, specs: list[LineSpec], 
                 debit_account_id=account_by_code(db, organization_id, s.debit).id,
                 credit_account_id=account_by_code(db, organization_id, s.credit).id,
                 amount=amount, entry_date=entry_date, grant_id=s.grant_id, description=s.description, analytics=analytics,
+                department_id=s.department_id,
             )
         )
     return out
@@ -157,7 +163,7 @@ def storno_operation(
     lines = [
         LineInput(
             debit_account_id=e.credit_account_id, credit_account_id=e.debit_account_id, amount=e.amount, entry_date=on,
-            grant_id=e.grant_id, currency=e.currency, currency_amount=e.currency_amount,
+            grant_id=e.grant_id, currency=e.currency, currency_amount=e.currency_amount, department_id=e.department_id,
             description=f"Storno: {e.description or ''}".strip(), analytics=analytics.get(e.id, []),
         )
         for e in entries

@@ -63,7 +63,7 @@ const GROUPS: Record<DepozitGroup, { title: string; kinds: string[] }> = {
   },
 };
 const ROLES: Record<string, [string, string][]> = {
-  prod_report: [["output", "Produs emis"], ["material", "Consum de materiale"], ["service", "Serviciu auxiliar"], ["waste", "Deșeu returnabil"]],
+  prod_report: [["output", "Produs emis"], ["material", "Consum de materiale"], ["service", "Serviciu auxiliar"], ["waste", "Deșeu returnabil"], ["wip", "Producție în curs (215)"]],
   waybill: [["fuel", "Combustibil"], ["wear", "Uzura anvelopei / bateriei (km)"]],
   service_act: [["revenue", "Venit"], ["cost", "Cost"]],
   client_service: [["revenue", "Venit"], ["cost", "Cost"]],
@@ -89,6 +89,11 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   const [grantId, setGrantId] = useState("");
   const [counterparty, setCounterparty] = useState("");
   const [vehicle, setVehicle] = useState("");
+  const [department, setDepartment] = useState("");
+  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    api<{ id: string; name: string }[]>(`/organizations/${orgId}/departments`).then(setDepartments, () => setDepartments([]));
+  }, [orgId]);
   const [lines, setLines] = useState<Line[]>([blank(GROUPS[group].kinds[0])]);
   const { busy, error, info, run, setError } = useAction();
 
@@ -118,6 +123,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
     doc_date: date,
     grant_id: grantId || null,
     counterparty_id: counterparty || null,
+    department_id: department || null,
     params: vehicle ? { vehicle } : {},
     lines: lines.map((l) => ({
       stock_item_id: l.stock_item_id || null,
@@ -202,6 +208,21 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                 </option>
               ))}
             </select>
+            {GROUPS[group].kinds.includes("prod_report") && departments.length > 0 && (
+              <>
+                <label htmlFor="d-dep" title="Secția / comanda: raportul de producție ia doar costurile de pe 811 ale acestui loc de cost">
+                  Subdiviziune / comandă
+                </label>
+                <select id="d-dep" value={department} onChange={(e) => setDepartment(e.target.value)}>
+                  <option value="">toată întreprinderea</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             {kind === "waybill" && (
               <>
                 <label htmlFor="d-veh">Autovehicul</label>

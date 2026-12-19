@@ -864,6 +864,7 @@ def contract_operations(calc: ContractCalc, year: int, month: int) -> list[Opera
                 budget_line_id=cnas_line if operation == "employer_contribution" else line_id,
                 cost_item_id=calc.cost_item_id if expense else None,
                 debit_account_id=calc.expense_account_id if expense else None,
+                department_id=calc.contract.department_id if expense else None,  # locul de cost (secția / comanda)
                 description=f"{what}: {label}",
                 analytics=list(analytics),
             )

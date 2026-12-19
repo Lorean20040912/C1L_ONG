@@ -271,6 +271,8 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
                 c.op("prod_service", amount, dt=ln.account2_id, kt=ln.account_id or acc("aux_expense"), cp=False)
             elif role == "waste":
                 c.op("prod_waste", amount, dt=st, item=item, item_side="D", line=ln, cp=False)
+            elif role == "wip":  # producția neterminată la sfârșitul lunii (evaluată), rămâne pe 215
+                c.op("prod_wip", amount, dt=ln.account_id, cp=False)
             else:
                 c.op("prod_material", amount, kt=st, item=item, item_side="K", line=ln, cp=False)
         elif k in ("service_act", "client_service"):
@@ -302,10 +304,15 @@ def _is_auto(ln: DepLine) -> bool:
     return not ln.amount or bool((ln.extra or {}).get("auto_cost"))
 
 
-def _balance(db: Session, oid: uuid.UUID, account: uuid.UUID, on: date, exclude: uuid.UUID) -> Decimal:
+def _balance(db: Session, oid: uuid.UUID, account: uuid.UUID, on: date, exclude: uuid.UUID,
+             department_id: uuid.UUID | None = None) -> Decimal:  # fmt: skip
+    """Soldul contului de costuri; cu subdiviziune (secția / comanda) — doar costurile acelui loc de cost."""
     def side(col) -> Decimal:
-        return db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
-            EntryLine.organization_id == oid, col == account, EntryLine.entry_date <= on, EntryLine.document_id != exclude))  # fmt: skip
+        q = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
+            EntryLine.organization_id == oid, col == account, EntryLine.entry_date <= on, EntryLine.document_id != exclude)  # fmt: skip
+        if department_id is not None:
+            q = q.where(EntryLine.department_id == department_id)
+        return db.scalar(q)
 
     return Decimal(side(EntryLine.debit_account_id)) - Decimal(side(EntryLine.credit_account_id))
 
@@ -314,8 +321,9 @@ def auto_production_cost(db: Session, dd: DepDoc, doc: Document, accs: dict) -> 
     """Raportul de producție cu cost automat:
     - consumul de materiale cu articol și cantitate, fără sumă → costul mediu ponderat (Dt 811 — Kt 211);
     - produsele emise fără sumă → costul efectiv: materialele consumate + serviciile auxiliare trecute pe 811
-      − deșeurile + soldul cheltuielilor deja acumulate pe 811 până la data raportului (salariile, amortizarea,
-      alte costuri de producție; `params.allocate_811 = false` îl exclude), repartizat pe produse după
+      − deșeurile − producția în curs (rând „wip”, Dt 215) + soldul cheltuielilor deja acumulate pe 811 până la data raportului (salariile, amortizarea,
+      alte costuri de producție; `params.allocate_811 = false` îl exclude; cu subdiviziune pe raport — doar costurile
+      acelei secții / comenzi), repartizat pe produse după
       cantitate × prețul planificat (sau după cantitate)."""
     from app.stocks.cost import Consumption
 
@@ -341,10 +349,10 @@ def auto_production_cost(db: Session, dd: DepDoc, doc: Document, accs: dict) -> 
             total += ln.amount
         elif role == "service" and ln.account2_id == expense:
             total += ln.amount
-        elif role == "waste":
+        elif role in ("waste", "wip"):
             total -= ln.amount
     if dd.params.get("allocate_811", True):
-        total += _balance(db, dd.organization_id, expense, doc.doc_date, doc.id)
+        total += _balance(db, dd.organization_id, expense, doc.doc_date, doc.id, dd.department_id)
     total -= sum((ln.amount for ln in outputs if ln not in auto), Decimal(0))
     if total <= 0:
         raise PostingError(f"Costul produselor nu se poate calcula: pe contul {accs['expense']} nu sunt cheltuieli de repartizat")

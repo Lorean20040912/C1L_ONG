@@ -18,6 +18,7 @@ public), corecte ca format. A doua rulare nu dublează: organizația cu același
 """
 
 import argparse
+import calendar
 import os
 import re
 import sys
@@ -50,7 +51,7 @@ class Spec:
     cuatm: str
     activities: tuple[str, ...]
     partners: dict[str, Partner]
-    employees: tuple[tuple[str, str, str, str, str], ...] = ()  # nume, IDNP (bază), CPAS, funcția, salariul
+    employees: tuple[tuple[str, ...], ...] = ()  # nume, IDNP (bază), CPAS, funcția, salariul[, contul de cheltuieli]
     tax_regime: str | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -66,7 +67,7 @@ SPECS: dict[str, Spec] = {
         {"pal": _p("„Lemn-Plac Import” SRL", "70000101", "AG", "mun. Chișinău, str. Uzinelor 8"),
          "rent": _p("„Hala Industrială Nord” SRL", "70000202", "ML", "mun. Chișinău, str. Industrială 10"),
          "client": _p("„Cafenea La Fântână” SRL", "70000303", "VI", "or. Orhei, str. Vasile Lupu 21")},
-        (("Ceban Ion", "209900005551", "005678901", "Tâmplar", "9500"),),
+        (("Ceban Ion", "209900005551", "005678901", "Tâmplar", "9500", "811"),),  # salariul de producție pe 811
     ),  # fmt: skip
     "srl_tva": Spec(
         "srl_tva", "„Agro-Distribuție Nord” SRL", "srl", True, idno("109963000002"), "46.39", ("Bejan Aurel", "Director"),
@@ -154,7 +155,7 @@ class EntityDemo(Demo):
         sch = self.post("/work-schedules", {"name": "Normă întreagă 40 ore", "mode": "weekly", "week_hours": "40", "days_per_week": 5})
         self.ids["schedule"] = sch["id"]
         start = f"{YEAR}-10-01"
-        for n, (name, idnp, cpas, position, gross) in enumerate(self.spec.employees, 1):
+        for n, (name, idnp, cpas, position, gross, *expense) in enumerate(self.spec.employees, 1):
             p = self.post("/persons", {"full_name": name, "idnp": _control(idnp), "cpas": cpas})
             self.post("/l5/hr-orders", {"kind": "hire", "order_date": start, "person_id": p["id"], "number": f"{n}-p",
                                         "position": position, "gross_amount": gross})  # fmt: skip
@@ -164,6 +165,9 @@ class EntityDemo(Demo):
                          "exemptions": [{"kind": "personal", "valid_from": start}]})  # fmt: skip
             c = self.put(f"/contracts/{c['id']}", body)
             self.ids["persons"][name], self.ids["contracts"][name] = p["id"], c["id"]
+            if expense:  # parametrii de contabilizare a salariului: salariul și CNAS pe contul ales (ex. 811 producție)
+                self.put("/l5/accounting-params", {"scope": "person", "ref_key": p["id"], "valid_from": start,
+                                                   "expense_account": expense[0], "note": f"{position}: cost de producție"})  # fmt: skip
         sp = self.post("/l5/salary-projects", {"name": "Carduri salariale", "bank_account_id": self.ids["bank"],
                                                "agreement_number": "SP-7/2026", "agreement_date": "2026-09-25",
                                                "commission_percent": "0.5", "file_format": "csv"})  # fmt: skip
@@ -212,6 +216,8 @@ class EntityDemo(Demo):
             self.payroll(m)
         else:  # fără angajați: pasul salariilor se execută gol (închiderea conturilor îl cere)
             self.post(f"/month-close/{YEAR}/{m}/steps/payroll/run")
+        if after := getattr(self, f"m_{self.spec.key}_after_payroll", None):
+            after(m)
         self.close_month(m)
 
     def m_srl(self, m: int) -> None:
@@ -227,18 +233,24 @@ class EntityDemo(Demo):
         rent = self.purchase(f"20{m}22", d(1), "rent", [(f"Chiria atelierului, {m:02d}.{YEAR} (120 m²)", "9000", "service", None, 1)])
         self.pay(f"{m}01", d(6), "rent", "9000", f"Chiria atelierului pe {m:02d}.{YEAR}, factura EAA 20{m}22", rent)
         self.pay(f"{m}02", d(8), "pal", "9700", f"Achitarea materialelor, factura EAA 10{m}11", inv)
+        self.fee(d(28), "45")
+        self.log(f"✓ {m:02d}.{YEAR}: materiale și chirie (fără TVA), comisioane")
+
+    def m_srl_after_payroll(self, m: int) -> None:
+        """La sfârșitul lunii, după salarii: raportul de producție (materialele + salariul tâmplarului de pe 811),
+        apoi vânzarea meselor (costul trece singur pe 711) și încasarea."""
+        last = f"{YEAR}-{m:02d}-{calendar.monthrange(YEAR, m)[1]:02d}"
         # raportul de producție: consumul la cost mediu, mesele la costul efectiv (fără sume introduse)
         items = self.ids["items"]
-        rp = self.post("/depozit/docs", {"kind": "prod_report", "doc_date": d(19), "note": "Mese din stejar 120×80", "lines": [
+        rp = self.post("/depozit/docs", {"kind": "prod_report", "doc_date": last, "note": "Mese din stejar 120×80", "lines": [
             {"stock_item_id": items["MASA120"], "quantity": "6", "extra": {"role": "output"}},
             {"stock_item_id": items["PAL18"], "quantity": "12", "extra": {"role": "material"}},
             {"stock_item_id": items["CANT2"], "quantity": "4", "extra": {"role": "material"}}]})  # fmt: skip
         self.post(f"/depozit/docs/{rp['id']}/post")
-        self.sale(d(20), "client", [("Mobilier la comandă: mese din stejar 120×80", "buc", "6", "5200", "MASA120"),
+        self.sale(last, "client", [("Mobilier la comandă: mese din stejar 120×80", "buc", "6", "5200", "MASA120"),
                                     ("Montaj și livrare", "serv.", "1", "1800")])  # fmt: skip
-        self.receive(d(27), "client", "33000", "Plata pentru mobilier conform facturii AA")
-        self.fee(d(28), "45")
-        self.log(f"✓ {m:02d}.{YEAR}: materiale și chirie (fără TVA), mobilier vândut 33 000 lei, încasat; comisioane")
+        self.receive(last, "client", "33000", "Plata pentru mobilier conform facturii AA")
+        self.log(f"✓ {m:02d}.{YEAR}: raport de producție (materiale + salariul tâmplarului), 6 mese vândute 33 000 lei, încasat")
 
     def m_srl_tva(self, m: int) -> None:
         d = lambda day: f"{YEAR}-{m:02d}-{day:02d}"  # noqa: E731
