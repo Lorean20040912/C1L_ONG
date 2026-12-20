@@ -61,7 +61,9 @@ const CATS: [string, string][] = [
 export function Unif25Screen() {
   const { orgId } = useShell();
   const [year, setYear] = useState(new Date().getFullYear() - (new Date().getMonth() < 3 ? 1 : 0));
+  const key = `unif25.${orgId}.${year}`;
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  useEffect(() => setInputs(JSON.parse(localStorage.getItem(key) ?? "{}")), [key]);
   const [data, setData] = useState<Unif25 | null>(null);
   const { busy, error, run } = useAction();
 
@@ -69,11 +71,12 @@ export function Unif25Screen() {
     (vals: Record<string, string>) => {
       const q = new URLSearchParams();
       for (const [k, v] of Object.entries(vals)) if (v.trim()) q.set(`r${k}`, v.trim());
+      localStorage.setItem(`unif25.${orgId}.${year}`, JSON.stringify(vals));
       run(async () => setData(await api<Unif25>(`/organizations/${orgId}/reports/unif25/${year}?${q}`)));
     },
     [orgId, year, run],
   );
-  useEffect(() => load(inputs), [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => load(JSON.parse(localStorage.getItem(`unif25.${orgId}.${year}`) ?? "{}")), [load, orgId, year]);
 
   const h = data?.header ?? {};
   const box: React.CSSProperties = { border: "1px solid #bbb", padding: "6px 10px", borderRadius: 4 };
@@ -237,6 +240,10 @@ export function Unif25Screen() {
               </tr>
             </tbody>
           </table>
+          <p className="muted small">
+            Aici nu se calculează: anexele 2–9 la Tabelul nr.1 (inclusiv Anexa 3 — plata în rate), Tabelul nr.4 (nerezidenți) și Tabelul nr.6
+            (pe localități); acestea se completează în e-Cabinet.
+          </p>
           <div className="bar no-print" style={{ marginTop: 16 }}>
             <button className="b" onClick={() => window.print()}>
               Tipărește
