@@ -250,7 +250,10 @@ def resolve_names(db: Session, kind: str, ids: set[uuid.UUID]) -> dict[uuid.UUID
     elif kind == "fixed_asset":
         stmt = select(FixedAsset.id, func.concat(FixedAsset.inventory_no, " ", FixedAsset.name)).where(FixedAsset.id.in_(ids))
     elif kind == "bank_account":
-        stmt = select(BankAccount.id, func.concat(func.coalesce(BankAccount.bank_name, "Cont bancar"), " ", BankAccount.currency)).where(BankAccount.id.in_(ids))
+        # IBAN-ul e criptat: denumirea se compune după decriptare (banca, IBAN, valuta)
+        accounts = db.scalars(select(BankAccount).where(BankAccount.id.in_(ids))).all()
+        named = {a.id: f"{a.bank_name or 'Cont bancar'} {a.iban} {a.currency}" for a in accounts}
+        return {i: named.get(i) or f"({str(i)[:8]})" for i in ids}
     elif kind == "financing_source":
         stmt = select(Funder.id, func.concat(Funder.code, " ", Funder.name)).where(Funder.id.in_(ids))
     elif kind == "contract":

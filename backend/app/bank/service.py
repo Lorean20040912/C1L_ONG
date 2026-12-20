@@ -17,20 +17,22 @@ from decimal import Decimal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.bank.classify import guess_operation
 from app.bank.export_check import check_orders, is_resident
 from app.bank.exporters import ExportError, ExportOrder, clean_doc_number, export_orders
 from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, PaymentBatch
 from app.bank.parsers import ParseError, StatementRow, parse_amount, parse_statement
 from app.bank.rates import RateError, fresh_rate
-from app.catalogs.models import Counterparty
+from app.catalogs.models import Account, Counterparty
 from app.core import iban as ib
 from app.core.crypto_bank import normalize_iban
 from app.core.enums import DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
-from app.documents.posting import BASE_CURRENCY, post_payment
+from app.documents.posting import BASE_CURRENCY, order_kind, post_payment
 from app.grants.models import Grant
 from app.posting.engine import PostingError
 from app.storage.service import register_bank_import
+from app.treasury.service import OPS
 from app.workspaces.models import Organization
 
 IMPORT, EXPORT = "import_statement", "export_payments"
@@ -161,6 +163,8 @@ def _draft(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: Stat
         beneficiary_name=row.counterparty_name or (cp.name if cp else None),
         beneficiary_idno=row.counterparty_idno or (cp.idno if cp else None),
         bank_status="executed",
+        operation=guess_operation(row.direction, row.purpose, row.counterparty_name or (cp.name if cp else None),
+                                  has_grant=bool(grant_id)),
         lines=[PaymentOrderLine(grant_id=grant_id, amount=row.amount)] if grant_id else [],
     )
     db.add(order)
@@ -277,6 +281,8 @@ class PostItem:
     grant_id: uuid.UUID | None = None
     counterparty_id: uuid.UUID | None = None
     exchange_rate: Decimal | None = None  # cursul introdus de contabil (plăți în valută fără curs proaspăt)
+    operation: str | None = None  # tipul operațiunii schimbat de contabil
+    account_id: uuid.UUID | None = None  # contul corespondent ales de contabil
 
 
 def post_transactions(
@@ -308,6 +314,16 @@ def post_transactions(
                 if cp is None or cp.organization_id != organization_id:
                     raise BankError("Contrapartida nu aparține organizației")
                 doc.counterparty_id = cp.id
+            if item.operation:
+                kind = order_kind(order)
+                if item.operation not in OPS[kind]:
+                    raise BankError("Tipul operațiunii nu se potrivește cu plata / încasarea")
+                order.operation = item.operation
+            if item.account_id:
+                acc = db.get(Account, item.account_id)
+                if acc is None or acc.organization_id != organization_id:
+                    raise BankError("Contul contabil nu aparține organizației")
+                order.account_id = acc.id
             if item.grant_id:
                 if db.scalar(select(Grant.id).where(Grant.id == item.grant_id, Grant.organization_id == organization_id)) is None:
                     raise BankError("Grantul nu aparține organizației")
@@ -326,7 +342,7 @@ def post_transactions(
             post_payment(db, organization_id, doc.id, user_id)
             savepoint.commit()
             results[tx.id] = None
-        except PostingError as exc:
+        except (PostingError, BankError) as exc:
             savepoint.rollback()
             results[tx.id] = str(exc)
         except Exception:  # noqa: BLE001 - o eroare neprevăzută nu strică celelalte rânduri

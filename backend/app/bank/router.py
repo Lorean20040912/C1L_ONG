@@ -32,7 +32,10 @@ from app.bank.service import (
 )
 from app.core.db import get_db
 from app.core.enums import PaymentDirection
+from app.catalogs.models import Account
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
+from app.documents.posting import preview_payment
+from app.posting.engine import PostingError
 
 router = APIRouter(prefix="/organizations/{organization_id}", tags=["bancă"])
 
@@ -174,6 +177,11 @@ class TransactionOut(BaseModel):
     document_id: uuid.UUID | None
     grant_id: uuid.UUID | None
     is_posted: bool
+    operation: str | None = None
+    account_id: uuid.UUID | None = None
+    debit_account: str | None = None  # Dt / Kt cum se va înregistra (sau cum s-a înregistrat)
+    credit_account: str | None = None
+    posting_error: str | None = None
 
 
 class ImportOut(BaseModel):
@@ -201,9 +209,21 @@ def _transactions_out(db: Session, rows: list[BankTransaction]) -> list[Transact
             .where(PaymentOrder.document_id.in_(doc_ids))
         ).all()
     ) if doc_ids else {}  # fmt: skip
+    orders = {o.document_id: o for o in db.scalars(select(PaymentOrder).where(PaymentOrder.document_id.in_(doc_ids)))} if doc_ids else {}
     out = []
     for tx in rows:
         doc = docs.get(tx.document_id)
+        order = orders.get(tx.document_id)
+        dt = kt = err = None
+        if doc is not None:
+            try:
+                lines = preview_payment(db, doc.organization_id, doc.id)
+                codes = dict(db.execute(select(Account.id, Account.code).where(Account.id.in_(
+                    {g.line.debit_account_id for g in lines} | {g.line.credit_account_id for g in lines}))).all())
+                dt = ", ".join(dict.fromkeys(codes[g.line.debit_account_id] for g in lines))
+                kt = ", ".join(dict.fromkeys(codes[g.line.credit_account_id] for g in lines))
+            except PostingError as exc:
+                err = str(exc)
         out.append(
             TransactionOut(
                 id=tx.id, tx_date=tx.tx_date, direction=tx.direction, amount=tx.amount, currency=tx.currency,
@@ -211,6 +231,8 @@ def _transactions_out(db: Session, rows: list[BankTransaction]) -> list[Transact
                 counterparty_iban=tx.counterparty_iban, counterparty_idno=tx.counterparty_idno,
                 counterparty_id=doc.counterparty_id if doc else None, purpose=tx.purpose, match=tx.match,
                 document_id=tx.document_id, grant_id=grants.get(tx.document_id), is_posted=bool(doc and doc.is_posted),
+                operation=order.operation if order else None, account_id=order.account_id if order else None,
+                debit_account=dt, credit_account=kt, posting_error=err,
             )  # fmt: skip
         )
     return out
@@ -357,6 +379,8 @@ class PostItemIn(BaseModel):
     grant_id: uuid.UUID | None = None
     counterparty_id: uuid.UUID | None = None
     exchange_rate: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=4)
+    operation: str | None = None
+    account_id: uuid.UUID | None = None
 
 
 class UnpostIn(BaseModel):

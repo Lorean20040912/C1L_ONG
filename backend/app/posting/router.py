@@ -101,7 +101,7 @@ class PreviewLine(BaseModel):
     grant_id: uuid.UUID | None
     budget_line_id: uuid.UUID | None
     activity_type: str | None
-    rule_id: uuid.UUID
+    rule_id: uuid.UUID | None = None
     source_ref: str
     debit_analytics: list[str] = []  # subconto Dt / Kt, ca în 1C
     credit_analytics: list[str] = []

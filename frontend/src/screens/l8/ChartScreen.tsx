@@ -13,6 +13,18 @@ interface Acc {
 const SUBCONTO = ["counterparty", "contract", "person", "item", "fixed_asset", "bank_account", "grant", "budget_line", "financing_source"];
 const SUBCONTO_RO: Record<string, string> = { counterparty: "Contrapartidă", contract: "Contract", person: "Persoană", item: "Articol", fixed_asset: "Mijloc fix", bank_account: "Cont bancar", grant: "Proiect", budget_line: "Linie buget", financing_source: "Sursă finanțare" };
 
+const CLASSES: Record<string, string> = {
+  "1": "Clasa 1. Active imobilizate",
+  "2": "Clasa 2. Active circulante",
+  "3": "Clasa 3. Capital propriu",
+  "4": "Clasa 4. Datorii pe termen lung",
+  "5": "Clasa 5. Datorii curente",
+  "6": "Clasa 6. Venituri",
+  "7": "Clasa 7. Cheltuieli",
+  "8": "Clasa 8. Conturi de gestiune",
+  "9": "Clasa 9. Conturi extrabilanțiere",
+};
+
 /** 3.5 Planul de conturi: vizualizare, extindere (subconturi, analitică) fără a încălca Ordinul MF 119/2013. */
 export function ChartScreen() {
   const { orgId, role } = useShell();
@@ -67,16 +79,19 @@ export function ChartScreen() {
             <table className="grid">
               <thead><tr><th>Cod</th><th>Denumire</th><th>Tip</th><th>Oficial</th><th>Analitică</th><th>Mișcări</th></tr></thead>
               <tbody>
-                {filtered.map((a) => (
+                {filtered.flatMap((a, i) => [
+                  ...(i === 0 || filtered[i - 1].code[0] !== a.code[0]
+                    ? [<tr key={`c${a.code[0]}`}><th colSpan={6} style={{ textAlign: "left" }}>{CLASSES[a.code[0]] ?? `Clasa ${a.code[0]}`}</th></tr>]
+                    : []),
                   <tr key={a.id} className={cur?.id === a.id ? "sel" : ""} onClick={() => setSel(a)} style={{ cursor: "pointer" }}>
-                    <td style={{ paddingLeft: a.parent_id ? 18 : undefined }}>{a.code}</td>
+                    <td style={{ paddingLeft: a.parent_id ? 22 : undefined, fontWeight: a.parent_id ? undefined : 600 }}>{a.code}</td>
                     <td>{a.name}</td>
                     <td>{a.kind_short}</td>
                     <td>{a.is_official ? "✔" : "extindere"}</td>
                     <td>{a.analytics.map((x) => SUBCONTO_RO[x.subconto_type] ?? x.subconto_type).join(", ")}</td>
                     <td>{a.movements || ""}</td>
-                  </tr>
-                ))}
+                  </tr>,
+                ])}
               </tbody>
             </table>
           </div>
@@ -123,7 +138,7 @@ export function ChartScreen() {
                 )}
               </>
             ) : (
-              <p className="hint">Alegeți un cont pentru a-i vedea analitica și a adăuga subconturi.</p>
+              <p className="hint">Alegeți un cont din listă: îi vedeți analitica și îi puteți adăuga subconturi proprii (de ex. 2421.1 „Cont curent MAIB” sau 5211.1 pe un furnizor important).</p>
             )}
           </div>
         </div>

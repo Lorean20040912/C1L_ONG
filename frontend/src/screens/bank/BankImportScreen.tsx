@@ -7,6 +7,7 @@ import { day, money } from "../../lib/format";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
+import type { PayOp } from "../PaymentForm";
 
 const MATCH: Record<string, string> = {
   exported_order: "ordin exportat",
@@ -16,7 +17,12 @@ const MATCH: Record<string, string> = {
 interface FileReport {
   index: number;
   file_name: string | null;
-  status: "imported" | "partial" | "duplicate_file" | "duplicate_rows" | "error";
+  status:
+    | "imported"
+    | "partial"
+    | "duplicate_file"
+    | "duplicate_rows"
+    | "error";
   rows_total: number;
   rows_created: number;
   rows_duplicate: number;
@@ -50,7 +56,8 @@ const FILE_STATUS: Record<FileReport["status"], string> = {
 function toBase64(buf: ArrayBuffer): string {
   let s = "";
   const bytes = new Uint8Array(buf);
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
@@ -66,31 +73,53 @@ export function BankImportScreen() {
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [batch, setBatch] = useState<BatchResult | null>(null);
   const [result, setResult] = useState<BankImport | null>(null);
-  const [choice, setChoice] = useState<Record<string, { grant?: string; cp?: string; rate?: string }>>({});
+  const [choice, setChoice] = useState<
+    Record<
+      string,
+      { grant?: string; cp?: string; rate?: string; op?: string; acc?: string }
+    >
+  >({});
+  const [ops, setOps] = useState<Record<string, PayOp[]>>({});
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const { busy, error, info, run } = useAction();
   const allowed = can(role, POSTING_ROLES);
 
-  const loadHistory = () => api<BankImport[]>(`/organizations/${orgId}/bank-imports`).then(setHistory).catch(() => {});
+  const loadHistory = () =>
+    api<BankImport[]>(`/organizations/${orgId}/bank-imports`)
+      .then(setHistory)
+      .catch(() => {});
   useEffect(() => {
-    api<BankFormat[]>(`/organizations/${orgId}/bank-formats?direction=import_statement`).then(setFormats).catch(() => {});
+    api<BankFormat[]>(
+      `/organizations/${orgId}/bank-formats?direction=import_statement`,
+    )
+      .then(setFormats)
+      .catch(() => {});
     loadHistory();
+    api<Record<string, PayOp[]>>(
+      `/organizations/${orgId}/payment-orders/operations`,
+    )
+      .then(setOps)
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
 
   const send = (dryRun: boolean) =>
     run(async () => {
-      if (!accountId || !formatId || !file) throw new Error("Alegeți contul, formatul băncii și fișierul");
-      const res = await api<BankImport>(`/organizations/${orgId}/bank-imports`, {
-        method: "POST",
-        body: {
-          bank_account_id: accountId,
-          format_id: formatId,
-          file_name: file.name,
-          content_base64: toBase64(await file.arrayBuffer()),
-          dry_run: dryRun,
+      if (!accountId || !formatId || !file)
+        throw new Error("Alegeți contul, formatul băncii și fișierul");
+      const res = await api<BankImport>(
+        `/organizations/${orgId}/bank-imports`,
+        {
+          method: "POST",
+          body: {
+            bank_account_id: accountId,
+            format_id: formatId,
+            file_name: file.name,
+            content_base64: toBase64(await file.arrayBuffer()),
+            dry_run: dryRun,
+          },
         },
-      });
+      );
       setResult(res);
       if (!dryRun) loadHistory();
       return dryRun
@@ -100,14 +129,26 @@ export function BankImportScreen() {
 
   const sendBatch = (dryRun: boolean) =>
     run(async () => {
-      if (!accountId || !formatId || batchFiles.length === 0) throw new Error("Alegeți contul, formatul băncii și fișierele");
+      if (!accountId || !formatId || batchFiles.length === 0)
+        throw new Error("Alegeți contul, formatul băncii și fișierele");
       const files = await Promise.all(
-        batchFiles.map(async (f) => ({ file_name: f.name, content_base64: toBase64(await f.arrayBuffer()) })),
+        batchFiles.map(async (f) => ({
+          file_name: f.name,
+          content_base64: toBase64(await f.arrayBuffer()),
+        })),
       );
-      const res = await api<BatchResult>(`/organizations/${orgId}/bank-imports/batch`, {
-        method: "POST",
-        body: { bank_account_id: accountId, format_id: formatId, files, dry_run: dryRun },
-      });
+      const res = await api<BatchResult>(
+        `/organizations/${orgId}/bank-imports/batch`,
+        {
+          method: "POST",
+          body: {
+            bank_account_id: accountId,
+            format_id: formatId,
+            files,
+            dry_run: dryRun,
+          },
+        },
+      );
       setBatch(res);
       if (!dryRun) loadHistory();
       return `${dryRun ? "Previzualizare lot" : "Lot importat"}: ${res.imported} fișiere importate, ${res.duplicates} duplicate, ${res.failed} cu erori; ${res.rows_created} rânduri noi.`;
@@ -115,7 +156,9 @@ export function BankImportScreen() {
 
   const open = (id: string) =>
     run(async () => {
-      const res = await api<BankImport>(`/organizations/${orgId}/bank-imports/${id}`);
+      const res = await api<BankImport>(
+        `/organizations/${orgId}/bank-imports/${id}`,
+      );
       setResult(res);
       setChoice({});
       setPicked({});
@@ -124,8 +167,15 @@ export function BankImportScreen() {
   const act = (kind: "post" | "unpost") =>
     run(async () => {
       if (!result) return;
-      const ids = result.transactions.filter((t) => picked[t.id] && t.is_posted === (kind === "unpost")).map((t) => t.id);
-      if (ids.length === 0) throw new Error(kind === "post" ? "Bifați rândurile de înregistrat" : "Bifați rândurile înregistrate");
+      const ids = result.transactions
+        .filter((t) => picked[t.id] && t.is_posted === (kind === "unpost"))
+        .map((t) => t.id);
+      if (ids.length === 0)
+        throw new Error(
+          kind === "post"
+            ? "Bifați rândurile de înregistrat"
+            : "Bifați rândurile înregistrate",
+        );
       const body =
         kind === "post"
           ? {
@@ -134,15 +184,22 @@ export function BankImportScreen() {
                 grant_id: choice[id]?.grant || null,
                 counterparty_id: choice[id]?.cp || null,
                 exchange_rate: choice[id]?.rate ? choice[id]!.rate : null,
+                operation: choice[id]?.op || null,
+                account_id: choice[id]?.acc || null,
               })),
             }
           : { transaction_ids: ids };
-      const out = await api<BankPostResult[]>(`/organizations/${orgId}/bank-imports/${result.id}/${kind}`, {
-        method: "POST",
-        body,
-      });
+      const out = await api<BankPostResult[]>(
+        `/organizations/${orgId}/bank-imports/${result.id}/${kind}`,
+        {
+          method: "POST",
+          body,
+        },
+      );
       const failed = out.filter((r) => !r.ok);
-      const fresh = await api<BankImport>(`/organizations/${orgId}/bank-imports/${result.id}`);
+      const fresh = await api<BankImport>(
+        `/organizations/${orgId}/bank-imports/${result.id}`,
+      );
       setResult(fresh);
       setPicked({});
       if (failed.length) throw new Error(failed.map((f) => f.error).join("; "));
@@ -157,7 +214,11 @@ export function BankImportScreen() {
       {allowed && (
         <div className="form">
           <label htmlFor="i-acc">Cont bancar</label>
-          <select id="i-acc" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+          <select
+            id="i-acc"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+          >
             <option value="" />
             {catalogs.bankAccounts.map((b) => (
               <option key={b.id} value={b.id}>
@@ -166,7 +227,11 @@ export function BankImportScreen() {
             ))}
           </select>
           <label htmlFor="i-fmt">Format</label>
-          <select id="i-fmt" value={formatId} onChange={(e) => setFormatId(e.target.value)}>
+          <select
+            id="i-fmt"
+            value={formatId}
+            onChange={(e) => setFormatId(e.target.value)}
+          >
             <option value="" />
             {formats.map((f) => (
               <option key={f.id} value={f.id}>
@@ -175,22 +240,43 @@ export function BankImportScreen() {
             ))}
           </select>
           <label htmlFor="i-file">Fișier</label>
-          <input id="i-file" type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <input
+            id="i-file"
+            type="file"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
           <div className="bar">
             <button className="b" disabled={busy} onClick={() => send(true)}>
               Previzualizare
             </button>
-            <button className="b primary" disabled={busy} onClick={() => send(false)}>
+            <button
+              className="b primary"
+              disabled={busy}
+              onClick={() => send(false)}
+            >
               Importă
             </button>
           </div>
           <label htmlFor="i-files">Lot de fișiere (mai multe luni)</label>
-          <input id="i-files" type="file" multiple onChange={(e) => setBatchFiles(Array.from(e.target.files ?? []))} />
+          <input
+            id="i-files"
+            type="file"
+            multiple
+            onChange={(e) => setBatchFiles(Array.from(e.target.files ?? []))}
+          />
           <div className="bar">
-            <button className="b" disabled={busy} onClick={() => sendBatch(true)}>
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() => sendBatch(true)}
+            >
               Previzualizare lot
             </button>
-            <button className="b primary" disabled={busy} onClick={() => sendBatch(false)}>
+            <button
+              className="b primary"
+              disabled={busy}
+              onClick={() => sendBatch(false)}
+            >
               Importă lotul
             </button>
           </div>
@@ -219,16 +305,41 @@ export function BankImportScreen() {
                 <tr key={r.index}>
                   <td>{r.file_name}</td>
                   <td>{FILE_STATUS[r.status]}</td>
-                  <td>{r.date_from ? `${day(r.date_from)} – ${day(r.date_to)}` : ""}</td>
+                  <td>
+                    {r.date_from
+                      ? `${day(r.date_from)} – ${day(r.date_to)}`
+                      : ""}
+                  </td>
                   <td className="num">{r.rows_total}</td>
                   <td className="num">{r.rows_created}</td>
                   <td className="num">{r.rows_duplicate}</td>
                   <td className="num">{r.rows_failed}</td>
-                  <td className="num">{r.opening_balance ? money(r.opening_balance) : ""}</td>
-                  <td className="num">{r.closing_balance ? money(r.closing_balance) : ""}</td>
-                  <td className={r.status === "error" || r.warnings.length ? "error" : "muted"}>
-                    {[r.message, ...r.warnings, ...r.errors.map((e) => (typeof e === "string" ? e : JSON.stringify(e)))].filter(Boolean).join("; ")}
-                    {r.balance_checked && r.status !== "error" && !r.warnings.length && " sold controlat ✔"}
+                  <td className="num">
+                    {r.opening_balance ? money(r.opening_balance) : ""}
+                  </td>
+                  <td className="num">
+                    {r.closing_balance ? money(r.closing_balance) : ""}
+                  </td>
+                  <td
+                    className={
+                      r.status === "error" || r.warnings.length
+                        ? "error"
+                        : "muted"
+                    }
+                  >
+                    {[
+                      r.message,
+                      ...r.warnings,
+                      ...r.errors.map((e) =>
+                        typeof e === "string" ? e : JSON.stringify(e),
+                      ),
+                    ]
+                      .filter(Boolean)
+                      .join("; ")}
+                    {r.balance_checked &&
+                      r.status !== "error" &&
+                      !r.warnings.length &&
+                      " sold controlat ✔"}
                   </td>
                 </tr>
               ))}
@@ -240,24 +351,59 @@ export function BankImportScreen() {
         <section>
           <h2>{result.dry_run ? "Previzualizare" : "Rezultat"}</h2>
           {result.errors.length > 0 && (
-            <div className="error">{result.errors.map((e) => (typeof e === "string" ? e : JSON.stringify(e))).join("; ")}</div>
+            <div className="error">
+              {result.errors
+                .map((e) => (typeof e === "string" ? e : JSON.stringify(e)))
+                .join("; ")}
+            </div>
           )}
           <table className="grid">
             <thead>
               <tr>
-                {saved && allowed && <th />}
+                {saved && allowed && (
+                  <th>
+                    <Checkbox
+                      aria-label="Bifează toate rândurile"
+                      title="Bifează toate"
+                      checked={
+                        result.transactions.length > 0 &&
+                        result.transactions.every((t) => picked[t.id])
+                      }
+                      onChange={(e) =>
+                        setPicked(
+                          Object.fromEntries(
+                            result.transactions.map((t) => [
+                              t.id,
+                              e.target.checked,
+                            ]),
+                          ),
+                        )
+                      }
+                    />
+                  </th>
+                )}
                 <th>Data</th>
                 <th>Nr.</th>
                 <th>D/C</th>
-                <th>Contrapartidă</th>
+                <th title="Numele plătitorului / beneficiarului, așa cum e scris în extras">
+                  Din extras
+                </th>
                 <th className="num">Suma</th>
                 <th>Valuta</th>
                 <th>Destinația</th>
-                <th>Potrivire</th>
+                {!saved && <th>Potrivire</th>}
                 {saved && allowed && (
                   <>
-                    <th>Grant</th>
-                    <th>Contrapartidă</th>
+                    <th>Operațiunea</th>
+                    <th title="Contul corespondent: se completează singur după operațiune; îl puteți schimba">
+                      Cont corespondent
+                    </th>
+                    <th>Dt</th>
+                    <th>Kt</th>
+                    <th title="Firma sau persoana din catalogul programului căreia i se atribuie plata (subcontoul). Se găsește singură după IDNO / IBAN; dacă lipsește, alegeți-o">
+                      Contrapartida (catalog) ⓘ
+                    </th>
+                    {catalogs.grants.length > 0 && <th>Grant</th>}
                     <th>Curs</th>
                     <th>Stare</th>
                   </>
@@ -269,7 +415,13 @@ export function BankImportScreen() {
                 <tr key={t.id}>
                   {saved && allowed && (
                     <td>
-                      <Checkbox aria-label="Alege rândul" checked={!!picked[t.id]} onChange={(e) => setPicked({ ...picked, [t.id]: e.target.checked })} />
+                      <Checkbox
+                        aria-label="Alege rândul"
+                        checked={!!picked[t.id]}
+                        onChange={(e) =>
+                          setPicked({ ...picked, [t.id]: e.target.checked })
+                        }
+                      />
                     </td>
                   )}
                   <td>{day(t.tx_date)}</td>
@@ -279,30 +431,114 @@ export function BankImportScreen() {
                   <td className="num">{money(t.amount)}</td>
                   <td>{t.currency}</td>
                   <td>{t.purpose}</td>
-                  <td>{t.match ? (MATCH[t.match] ?? t.match) : ""}</td>
+                  {!saved && (
+                    <td>{t.match ? (MATCH[t.match] ?? t.match) : ""}</td>
+                  )}
                   {saved && allowed && (
                     <>
                       <td>
                         <select
-                          aria-label="Grant"
+                          aria-label="Operațiunea"
                           disabled={t.is_posted}
-                          value={choice[t.id]?.grant ?? t.grant_id ?? ""}
-                          onChange={(e) => setChoice({ ...choice, [t.id]: { ...choice[t.id], grant: e.target.value } })}
+                          value={choice[t.id]?.op ?? t.operation ?? ""}
+                          onChange={(e) =>
+                            setChoice({
+                              ...choice,
+                              [t.id]: {
+                                ...choice[t.id],
+                                op: e.target.value,
+                                acc: "",
+                              },
+                            })
+                          }
                         >
-                          <option value="" />
-                          {catalogs.grants.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.code}
+                          {!t.operation && (
+                            <option value="">
+                              furnizor / tranșă (implicit)
+                            </option>
+                          )}
+                          {(ops[t.direction] ?? []).map((o) => (
+                            <option key={o.code} value={o.code}>
+                              {o.label}
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td>
+                        {(() => {
+                          const code = choice[t.id]?.op ?? t.operation ?? "";
+                          const op = (ops[t.direction] ?? []).find(
+                            (o) => o.code === code,
+                          );
+                          if (!op?.explicit)
+                            return <span className="muted">după regulă</span>;
+                          const def =
+                            catalogs.accounts.find(
+                              (a) => a.code === op.default_account,
+                            )?.id ?? "";
+                          const changedOp =
+                            choice[t.id]?.op !== undefined &&
+                            choice[t.id]?.op !== t.operation;
+                          return (
+                            <select
+                              aria-label="Cont corespondent"
+                              disabled={t.is_posted}
+                              value={
+                                choice[t.id]?.acc ||
+                                (changedOp ? def : t.account_id || def)
+                              }
+                              onChange={(e) =>
+                                setChoice({
+                                  ...choice,
+                                  [t.id]: {
+                                    ...choice[t.id],
+                                    acc: e.target.value,
+                                  },
+                                })
+                              }
+                            >
+                              <option value="">—</option>
+                              {catalogs.accounts
+                                .filter((a) => !a.is_group)
+                                .map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.code} {a.name}
+                                  </option>
+                                ))}
+                            </select>
+                          );
+                        })()}
+                      </td>
+                      <td>
+                        <b>
+                          {choice[t.id]?.op || choice[t.id]?.acc
+                            ? "…"
+                            : t.debit_account}
+                        </b>
+                      </td>
+                      <td>
+                        <b>
+                          {choice[t.id]?.op || choice[t.id]?.acc
+                            ? "…"
+                            : t.credit_account}
+                        </b>
+                        {t.posting_error && !t.is_posted && (
+                          <div className="bad" title={t.posting_error}>
+                            ⚠ {t.posting_error}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <select
                           aria-label="Contrapartidă"
                           disabled={t.is_posted}
                           value={choice[t.id]?.cp ?? t.counterparty_id ?? ""}
-                          onChange={(e) => setChoice({ ...choice, [t.id]: { ...choice[t.id], cp: e.target.value } })}
+                          onChange={(e) =>
+                            setChoice({
+                              ...choice,
+                              [t.id]: { ...choice[t.id], cp: e.target.value },
+                            })
+                          }
                         >
                           <option value="" />
                           {catalogs.counterparties.map((c) => (
@@ -312,6 +548,31 @@ export function BankImportScreen() {
                           ))}
                         </select>
                       </td>
+                      {catalogs.grants.length > 0 && (
+                        <td>
+                          <select
+                            aria-label="Grant"
+                            disabled={t.is_posted}
+                            value={choice[t.id]?.grant ?? t.grant_id ?? ""}
+                            onChange={(e) =>
+                              setChoice({
+                                ...choice,
+                                [t.id]: {
+                                  ...choice[t.id],
+                                  grant: e.target.value,
+                                },
+                              })
+                            }
+                          >
+                            <option value="" />
+                            {catalogs.grants.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.code}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
                       <td>
                         {t.currency && t.currency !== "MDL" && !t.is_posted && (
                           <input
@@ -319,7 +580,15 @@ export function BankImportScreen() {
                             size={7}
                             placeholder="curs BNM"
                             value={choice[t.id]?.rate ?? ""}
-                            onChange={(e) => setChoice({ ...choice, [t.id]: { ...choice[t.id], rate: e.target.value } })}
+                            onChange={(e) =>
+                              setChoice({
+                                ...choice,
+                                [t.id]: {
+                                  ...choice[t.id],
+                                  rate: e.target.value,
+                                },
+                              })
+                            }
                           />
                         )}
                       </td>
@@ -332,10 +601,18 @@ export function BankImportScreen() {
           </table>
           {saved && allowed && (
             <div className="bar">
-              <button className="b primary" disabled={busy} onClick={() => act("post")}>
+              <button
+                className="b primary"
+                disabled={busy}
+                onClick={() => act("post")}
+              >
                 Înregistrează rândurile bifate
               </button>
-              <button className="b" disabled={busy} onClick={() => act("unpost")}>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => act("unpost")}
+              >
                 Anulează înregistrarea
               </button>
             </div>

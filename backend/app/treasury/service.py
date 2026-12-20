@@ -46,6 +46,7 @@ class OpDef:
     analytics: tuple[str, str] | None = None  # (partea, counterparty|person)
     explicit: str | None = None  # "D"/"K": partea pe care o ocupă contul ales (operațiuni fără regulă)
     optional: tuple[str, ...] = ()  # câmpuri opționale afișate
+    default_account: str | None = None  # contul propus (se poate schimba), pentru operațiunile fără regulă
 
 
 OPS: dict[str, dict[str, OpDef]] = {
@@ -58,14 +59,14 @@ OPS: dict[str, dict[str, OpDef]] = {
         "customer": OpDef("Încasare de la client", ("bank_receipt", "customer_payment"), "D",
                           needs=("bank", "counterparty"), analytics=("K", "counterparty")),
         "loan": OpDef("Împrumut primit", None, "D", needs=("bank", "account"), explicit="K",
-                      optional=("counterparty", "grant")),
+                      optional=("counterparty", "grant"), default_account="512"),
         "interest": OpDef("Dobânzi bancare încasate", None, "D", needs=("bank", "account"), explicit="K",
-                          optional=("grant",)),
+                          optional=("grant",), default_account="622"),
         "pos_card": OpDef("Încasări prin card (terminal POS)", None, "D", needs=("bank", "account"), explicit="K",
-                          optional=("counterparty", "grant")),
+                          optional=("counterparty", "grant"), default_account="221"),
         "advance_return": OpDef("Restituire avans de la persoană", None, "D", needs=("bank", "person", "account"),
-                                analytics=("K", "person"), explicit="K"),
-        "other": OpDef("Alt cont (se alege contul creditor)", None, "D", needs=("bank", "account"), explicit="K",
+                                analytics=("K", "person"), explicit="K", default_account="226"),
+        "other": OpDef("Altă operațiune (contul creditor se alege)", None, "D", needs=("bank", "account"), explicit="K",
                        optional=("counterparty", "grant")),
     },
     "bank_payment": {
@@ -79,14 +80,19 @@ OPS: dict[str, dict[str, OpDef]] = {
         "budget": OpDef("Plăți către buget", ("bank_payment", "budget"), "K", needs=("bank",), optional=("grant",)),
         "grant_refund": OpDef("Restituire grant către donator", ("payment_order", "grant_refund"), "K",
                               needs=("bank", "grant")),
-        "bank_fee": OpDef("Comision bancar", None, "K", needs=("bank", "account"), explicit="D", optional=("grant",)),
+        "bank_fee": OpDef("Comision bancar", None, "K", needs=("bank", "account"), explicit="D", optional=("grant",),
+                          default_account="713"),
+        "customer_refund": OpDef("Returnare către cumpărător", None, "K", needs=("bank", "counterparty", "account"),
+                                 analytics=("D", "counterparty"), explicit="D", default_account="221"),
         "loan_repay": OpDef("Rambursare împrumut", None, "K", needs=("bank", "account"), explicit="D",
-                            optional=("counterparty",)),
+                            optional=("counterparty",), default_account="512"),
+        "loan_issue": OpDef("Împrumut acordat", None, "K", needs=("bank", "account"), explicit="D",
+                            optional=("counterparty",), default_account="251"),
         "advance_issue": OpDef("Avans către persoană (virament)", None, "K", needs=("bank", "person", "account"),
-                               analytics=("D", "person"), explicit="D"),
+                               analytics=("D", "person"), explicit="D", default_account="226"),
         "card_payment": OpDef("Plată prin card bancar", None, "K", needs=("bank", "account"), explicit="D",
                               optional=("counterparty", "grant")),
-        "other": OpDef("Alt cont (se alege contul debitor)", None, "K", needs=("bank", "account"), explicit="D",
+        "other": OpDef("Altă operațiune (contul debitor se alege)", None, "K", needs=("bank", "account"), explicit="D",
                        optional=("counterparty", "grant")),
     },
     "cash_receipt": {
@@ -249,6 +255,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
         else:
             credit_id = cash
     analytics = _analytics(opdef, doc, td)
+    if opdef.bank and bank is not None:  # subcontoul băncii: contul bancar al organizației (ca în 1C)
+        analytics.append(AnalyticsInput(side=opdef.bank, subconto_type=SubcontoType.bank_account, ref_id=bank.id))
     description = td.purpose
     fx = dict(currency=currency if currency_amount is not None else None, currency_amount=currency_amount)
     if opdef.rule:
@@ -258,16 +266,20 @@ def _money_rows(c: _Ctx) -> list[Row]:
         generated = build_lines(c.db, organization_id=c.org, document_type=opdef.rule[0], doc_date=doc.doc_date,
                                 operations=[op])
         return [Row(g.line, f"{g.rule.id} ({g.rule.source_ref})", g.rule.source_ref) for g in generated]
-    if td.account_id is None:
+    account = td.account_id
+    if account is None and opdef.default_account:
+        account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org,
+                                                       Account.code == opdef.default_account))
+    if account is None:
         raise PostingError("Alegeți contul contabil al contrapartidei")
-    other = c.db.get(Account, td.account_id)
+    other = c.db.get(Account, account)
     if other is None or other.organization_id != c.org:
         raise PostingError("Contul contabil nu aparține organizației")
     if opdef.explicit == "D":
-        debit_id = td.account_id
+        debit_id = account
     else:
-        credit_id = td.account_id
-    if not analytics and doc.counterparty_id and "counterparty" in opdef.optional:
+        credit_id = account
+    if not any(a.side == (opdef.explicit or "D") for a in analytics) and doc.counterparty_id and "counterparty" in opdef.optional:
         analytics = [AnalyticsInput(side=opdef.explicit or "D", subconto_type=SubcontoType.counterparty,
                                     ref_id=doc.counterparty_id)]
     line = LineInput(debit_account_id=debit_id, credit_account_id=credit_id, amount=amount, entry_date=doc.doc_date,

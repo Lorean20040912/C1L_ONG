@@ -139,6 +139,7 @@ class OpMeta(BaseModel):
     explicit: str | None
     bank: str | None
     cash: str | None
+    default_account: str | None = None
 
 
 class KindMeta(BaseModel):
@@ -153,7 +154,7 @@ def meta(ctx: OrgContext = Depends(get_org_context)) -> list[KindMeta]:
     for kind, label in service.KINDS.items():
         ops = [
             OpMeta(code=code, label=d.label, needs=list(d.needs), optional=list(d.optional), explicit=d.explicit,
-                   bank=d.bank, cash=d.cash)
+                   bank=d.bank, cash=d.cash, default_account=d.default_account)
             for code, d in service.OPS.get(kind, {}).items()
         ]
         out.append(KindMeta(kind=kind, label=label, operations=ops))
@@ -265,7 +266,7 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, td: TreasuryDoc, body: D
         for need in opdef.needs:
             value = {"bank": body.bank_account_id, "counterparty": body.counterparty_id, "person": body.person_id,
                      "grant": body.grant_id, "account": body.account_id, "bank_to": body.bank_account_to_id}[need]
-            if value is None:
+            if value is None and not (need == "account" and opdef.default_account):
                 raise _bad(f"Operațiunea „{opdef.label}” cere {service.NEED_LABELS[need]}")
         if body.bank_account_id:
             bank = db.get(BankAccount, body.bank_account_id)

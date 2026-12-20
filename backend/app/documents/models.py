@@ -115,6 +115,10 @@ class PaymentOrder(Base):
     beneficiary_idno: Mapped[str | None] = mapped_column(String)
     is_urgent: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
     kind: Mapped[str | None] = mapped_column(String, server_default=text("'regular'"))
+    # tipul operațiunii (treasury.service.OPS bank_payment / bank_receipt); gol = vechea regulă (furnizor / tranșă)
+    operation: Mapped[str | None] = mapped_column(String)
+    account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))  # contul ales de contabil
+    person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("persons.id"))
     tax_kind: Mapped[str | None] = mapped_column(String)
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("payment_batches.id"))
     bank_status: Mapped[str | None] = mapped_column(String, server_default=text("'draft'"))

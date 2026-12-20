@@ -101,14 +101,18 @@ def copy_coa_template(db: Session, organization_id: uuid.UUID, code: str) -> int
     tpl = db.scalar(select(CoaTemplate).where(CoaTemplate.code == code).order_by(CoaTemplate.version.desc()))
     if tpl is None:
         return 0
-    for item in tpl.accounts:
-        db.add(
-            Account(
-                organization_id=organization_id,
-                code=item["code"],
-                name=item["name"],
-                account_kind=AccountKind(item["kind"]),
-            )
+    created: dict[str, Account] = {}
+    for item in sorted(tpl.accounts, key=lambda a: (len(a["code"]), a["code"])):  # părinții înaintea subconturilor
+        parent = created.get(item.get("parent") or "")
+        acc = Account(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            code=item["code"],
+            name=item["name"],
+            account_kind=AccountKind(item["kind"]),
+            parent_id=parent.id if parent else None,
         )
+        db.add(acc)
+        created[item["code"]] = acc
     db.flush()
     return len(tpl.accounts)

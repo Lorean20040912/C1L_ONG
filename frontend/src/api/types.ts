@@ -163,6 +163,9 @@ export interface PaymentOrder {
   counterparty_bank_account_id?: string | null;
   kind?: string | null;
   tax_kind?: string | null;
+  operation?: string | null;
+  account_id?: string | null;
+  person_id?: string | null;
   invoice_document_id: string | null;
   bank_status: string | null;
   is_posted: boolean | null;
@@ -534,6 +537,11 @@ export interface BankTransaction {
   counterparty_id: string | null;
   grant_id: string | null;
   is_posted: boolean;
+  operation?: string | null;
+  account_id?: string | null;
+  debit_account?: string | null;
+  credit_account?: string | null;
+  posting_error?: string | null;
 }
 
 export interface BankPostResult {

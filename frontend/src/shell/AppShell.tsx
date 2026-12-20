@@ -357,7 +357,7 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "payment-list":
       return <PaymentList />;
     case "payment":
-      return <PaymentForm tabId={tab.id} documentId={p.documentId} invoiceId={p.invoiceId} />;
+      return <PaymentForm tabId={tab.id} documentId={p.documentId} invoiceId={p.invoiceId} direction={p.direction} copyFrom={p.copyFrom} />;
     case "budget":
       return <BudgetExecution />;
     case "month-close":
@@ -639,9 +639,9 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "verification-settings":
       return <VerificationSettingsScreen />;
     case "bank-receipts":
-      return <TreasuryList kind="bank_receipt" />;
+      return <PaymentList direction="incoming" />;
     case "bank-payments":
-      return <TreasuryList kind="bank_payment" />;
+      return <PaymentList direction="outgoing" />;
     case "cash-receipts":
       return <TreasuryList kind="cash_receipt" />;
     case "cash-payments":

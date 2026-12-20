@@ -273,7 +273,7 @@ def post_invoice(
         document_id=document_id,
         lines=[g.line for g in generated],
         user_id=user_id,
-        rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated],
+        rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" if g.rule.id else g.rule.source_ref for g in generated],
     )
     _remove_fixed_assets(db, doc)  # la reînregistrare fișele se refac
     _create_fixed_assets(db, organization_id, doc, invoice, generated, entries)
@@ -336,7 +336,7 @@ def payment_operations(
             [AnalyticsInput(side="D", subconto_type=SubcontoType.counterparty, ref_id=counterparty)]
             if counterparty
             else []
-        )
+        ) + [AnalyticsInput(side="K", subconto_type=SubcontoType.bank_account, ref_id=bank.id)]
         return "payment_order", [
             OperationInput(
                 operation="supplier_payment", analytics=analytics, credit_account_id=bank.account_id, **common
@@ -348,7 +348,9 @@ def payment_operations(
         raise PostingError(
             "Încasarea fără grant nu are încă regulă; indicați grantul (cont bancar dedicat sau rândul plății)"
         )
-    return "grant_income", [OperationInput(operation="tranche_received", debit_account_id=bank.account_id, **common)]
+    return "grant_income", [OperationInput(operation="tranche_received", debit_account_id=bank.account_id, **common,
+                                           analytics=[AnalyticsInput(side="D", subconto_type=SubcontoType.bank_account,
+                                                                     ref_id=bank.id)])]
 
 
 def grouped_tax_operations(doc: Document, order: PaymentOrder, bank: BankAccount) -> list[OperationInput]:
@@ -375,15 +377,44 @@ def grouped_tax_operations(doc: Document, order: PaymentOrder, bank: BankAccount
                 [AnalyticsInput(side="D", subconto_type=SubcontoType.person, ref_id=ln.person_id)]
                 if ln.person_id
                 else []
-            ),
+            ) + [AnalyticsInput(side="K", subconto_type=SubcontoType.bank_account, ref_id=bank.id)],
         )
         for ln in order.lines
     ]
 
 
+@dataclass
+class _ChosenRule:
+    """Rândul fără regulă din `posting_rules` (contul ales de contabil sau regula operațiunii de trezorerie)."""
+
+    source_ref: str
+    id: uuid.UUID | None = None
+
+
+def order_kind(order: PaymentOrder) -> str:
+    return "bank_payment" if order.direction == PaymentDirection.outgoing else "bank_receipt"
+
+
+def _operation_lines(db: Session, organization_id: uuid.UUID, doc: Document, order: PaymentOrder) -> list:
+    """Ordinul / rândul extrasului cu tipul operațiunii: aceleași reguli ca „Plăți din cont” / „Încasări pe cont”."""
+    from app.treasury.models import TreasuryDoc
+    from app.treasury.service import OPS, _Ctx, _money_rows
+
+    kind = order_kind(order)
+    if order.operation not in OPS[kind]:
+        raise PostingError("Tipul operațiunii nu se potrivește cu plata / încasarea")
+    td = TreasuryDoc(kind=kind, operation=order.operation, bank_account_id=order.bank_account_id,
+                     person_id=order.person_id, account_id=order.account_id, exchange_rate=order.exchange_rate,
+                     grant_id=next((ln.grant_id for ln in order.lines if ln.grant_id), None), purpose=order.purpose)
+    rows = _money_rows(_Ctx(db, organization_id, doc, td))
+    return [GeneratedLine(line=r.line, rule=_ChosenRule(r.source_ref)) for r in rows]
+
+
 def preview_payment(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> list[GeneratedLine]:
     order = _load(db, PaymentOrder, organization_id, document_id)
     doc = db.get(Document, document_id)
+    if order.operation and order.kind != "grouped_tax":
+        return _operation_lines(db, organization_id, doc, order)
     document_type, ops = payment_operations(db, organization_id, doc, order)
     return build_lines(
         db, organization_id=organization_id, document_type=document_type, doc_date=doc.doc_date, operations=ops
@@ -400,5 +431,5 @@ def post_payment(
         document_id=document_id,
         lines=[g.line for g in generated],
         user_id=user_id,
-        rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated],
+        rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" if g.rule.id else g.rule.source_ref for g in generated],
     )
