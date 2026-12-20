@@ -5,7 +5,8 @@ nr. 2(92), p. 214–219, „metoda pe comenzi”). Cifrele sunt cele din articol
   contribuții 46 920 + 9 180, costuri indirecte 145 000) → 905 100 lei, 181,02 lei / piesă (Dt 211 — Kt 811);
 - Comanda 208: 500 buc. produsul A (4 piese + 3 semifabricate × 120 lei pe bucată, salarii 317 000 …) → 1 049 638,46;
 - Comanda 209: 1 000 buc. produsul B (3 piese + 2 semifabricate) → 1 708 586,54.
-Fiecare comandă e o subdiviziune (loc de cost): raportul de producție ia doar costurile de pe 811 ale comenzii lui."""
+Fiecare comandă e o subdiviziune (loc de cost) în secția ei: costurile indirecte ale secției (821) se repartizează
+automat pe comenzi după salariile directe, iar raportul de producție ia doar costurile de pe 811 ale comenzii lui."""
 
 from decimal import Decimal
 
@@ -30,9 +31,10 @@ def test_calculatia_pe_comenzi_caz_usm(client, db):
     demo = EntityDemo(client, "comenzi@exemplu.md", "Parola-demo-123", SPECS["srl"], verbose=False)
     demo.organization()
     demo.partners()
-    dept = {k: demo.post("/departments", {"name": n})["id"] for k, n in (
-        ("101", "Secția prelucrări mecanice — comanda 101"), ("208", "Secția montaj — comanda 208"),
-        ("209", "Secția montaj — comanda 209"))}  # fmt: skip
+    dept = {"S1": demo.post("/departments", {"name": "Secția prelucrări mecanice"})["id"],
+            "S2": demo.post("/departments", {"name": "Secția montaj"})["id"]}
+    for k, parent in (("101", "S1"), ("208", "S2"), ("209", "S2")):  # comenzile, în secțiile lor
+        dept[k] = demo.post("/departments", {"name": f"Comanda {k}", "parent_id": dept[parent]})["id"]
     item = {code: demo.post("/stocks/items", {"code": code, "name": name, "unit": "buc", "account_id": demo.acc(acc)})["id"]
             for code, name, acc in (("MAT", "Metal laminat", "211"), ("PIESA", "Piesă fabricată (comanda 101)", "211"),
                                     ("SEMI", "Semifabricat cumpărat", "211"), ("A", "Produsul A", "216"),
@@ -40,19 +42,41 @@ def test_calculatia_pe_comenzi_caz_usm(client, db):
     demo.ids["items"] = item
     demo.purchase("M1", "2026-10-02", "pal", [("Metal laminat", "500000", "material", None, 10000, "MAT"),
                                               ("Semifabricate, 120 lei / buc.", "420000", "material", None, 3500, "SEMI")])  # fmt: skip
-    # costurile indirecte ale secțiilor (821), apoi repartizate pe comenzi (montaj: după salariile directe, coef. 0,3262)
-    demo.manual("2026-10-05", "CI-1", "Costuri indirecte de producție", [("821", "521", "437000", "Secția prelucrări 145 000 + montaj 292 000")])
+    # costurile indirecte ale secțiilor (821), fiecare pe secția ei
+    demo.post("/manual-operations", {"doc_date": "2026-10-05", "number": "CI-1", "note": "Costuri indirecte de producție", "lines": [
+        {"debit": "821", "credit": "521", "amount": "145000", "description": "Secția prelucrări", "department_id": dept["S1"]},
+        {"debit": "821", "credit": "521", "amount": "292000", "description": "Secția montaj", "department_id": dept["S2"]}]})  # fmt: skip
 
-    def costs(number: str, d: str, salary: str, cas: str, cam: str, indirect: str) -> None:
+    def costs(number: str, d: str, salary: str, cas: str, cam: str) -> None:
         demo.post("/manual-operations", {"doc_date": "2026-10-10", "number": number, "note": f"Costurile comenzii {d}", "lines": [
             {"debit": "811", "credit": "531", "amount": salary, "description": "Salarii calculate", "department_id": dept[d]},
             {"debit": "811", "credit": "533", "amount": cas, "description": "Contribuții de asigurări sociale", "department_id": dept[d]},
-            {"debit": "811", "credit": "533", "amount": cam, "description": "Prime de asigurare medicală", "department_id": dept[d]},
-            {"debit": "811", "credit": "821", "amount": indirect, "description": "Costuri indirecte repartizate", "department_id": dept[d]}]})  # fmt: skip
+            {"debit": "811", "credit": "533", "amount": cam, "description": "Prime de asigurare medicală", "department_id": dept[d]}]})  # fmt: skip
 
-    costs("C101", "101", "204000", "46920", "9180", "145000")
-    costs("C208", "208", "317000", "72910", "14265", "103423.46")
-    costs("C209", "209", "578000", "132940", "26010", "188576.54")
+    costs("C101", "101", "204000", "46920", "9180")
+    costs("C208", "208", "317000", "72910", "14265")
+    costs("C209", "209", "578000", "132940", "26010")
+
+    # repartizarea automată a costurilor indirecte ale fiecărei secții pe comenzile ei, după salariile directe
+    def allocate(section: str, orders: list[str]) -> dict:
+        ri = demo.post("/depozit/docs", {"kind": "overhead", "doc_date": "2026-10-12", "department_id": dept[section],
+                                         "params": {"base": "salary"},
+                                         "lines": [{"extra": {"department_id": dept[o]}} for o in orders]})  # fmt: skip
+        demo.post(f"/depozit/docs/{ri['id']}/post")
+        return demo.get(f"/depozit/docs/{ri['id']}")
+
+    assert [Decimal(ln["amount"]) for ln in allocate("S1", ["101"])["lines"]] == [Decimal("145000.00")]
+    montaj = allocate("S2", ["208", "209"])  # coeficientul 292 000 / 895 000 = 0,3262 (tabelul 2 din articol)
+    assert [Decimal(ln["amount"]) for ln in montaj["lines"]] == [Decimal("103423.46"), Decimal("188576.54")]
+    assert montaj["lines"][0]["extra"]["coefficient"].startswith("0.32625")
+    r = client.post(f"{demo.o}/depozit/docs/{montaj['id']}/unpost", headers=demo.h)  # anulat și reînregistrat: aceleași sume
+    assert r.status_code == 200
+    demo.post(f"/depozit/docs/{montaj['id']}/post")
+    again = client.post(f"{demo.o}/depozit/docs", headers=demo.h, json={
+        "kind": "overhead", "doc_date": "2026-10-12", "department_id": dept["S2"], "params": {"base": "salary"},
+        "lines": [{"extra": {"department_id": dept["208"]}}]}).json()  # fmt: skip
+    r = client.post(f"{demo.o}/depozit/docs/{again['id']}/post", headers=demo.h)
+    assert r.status_code == 422 and "nu este sold" in r.text  # repartizat o dată, nu de două ori
 
     r101 = _report(demo, "2026-10-15", dept["101"], [
         {"stock_item_id": item["PIESA"], "quantity": "5000", "extra": {"role": "output"}},
@@ -95,8 +119,15 @@ def test_ghid_mf_productie_in_curs(client, db):
         ("811", "533", "4185.56", "Op. 44: contribuții de asigurări sociale"),
         ("811", "534", "727.92", "Op. 45: prime de asigurare medicală"),
         ("821", "521", "16143.70", "Costuri indirecte de producție"),
-        ("811", "821", "16143.70", "Op. 60: decontarea costurilor indirecte"),
         ("711", "811", "10000.00", "Op. 73: costul serviciilor prestate")])  # fmt: skip
+    # op. 60: costurile indirecte repartizate automat; baza dată pe rânduri (ore-mașină): 120 + 30 ore
+    a1 = demo.post("/departments", {"name": "Linia 1"})["id"]
+    a2 = demo.post("/departments", {"name": "Linia 2"})["id"]
+    ri = demo.post("/depozit/docs", {"kind": "overhead", "doc_date": "2026-10-31", "params": {"base": "manual"}, "lines": [
+        {"quantity": "120", "extra": {"department_id": a1}}, {"quantity": "30", "extra": {"department_id": a2}}]})  # fmt: skip
+    demo.post(f"/depozit/docs/{ri['id']}/post")
+    ri = demo.get(f"/depozit/docs/{ri['id']}")
+    assert [Decimal(ln["amount"]) for ln in ri["lines"]] == [Decimal("12914.96"), Decimal("3228.74")]  # 16 143,70 × 4/5, 1/5
     prod = demo.post("/stocks/items", {"code": "PROD", "name": "Produse", "unit": "buc", "account_id": demo.acc("216")})
     r = _report(demo, "2026-10-31", None, [
         {"stock_item_id": prod["id"], "quantity": "1000", "extra": {"role": "output"}},

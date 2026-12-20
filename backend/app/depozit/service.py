@@ -44,6 +44,7 @@ KINDS = {
     "prod_report": ("Raport de producție pe tură", "RP-"),
     "service_act": ("Act de prestare a serviciilor de producție", "PS-"),
     "wip": ("Inventarierea producției nefinisate", "PN-"),
+    "overhead": ("Repartizarea costurilor indirecte (821) pe comenzi", "RI-"),
     "client_intake": ("Intrarea materiei prime de la client", "CI-"),
     "client_transfer": ("Transmiterea materiei clientului în producție", "CT-"),
     "client_output": ("Emiterea produselor din materia clientului", "CO-"),
@@ -53,7 +54,7 @@ KINDS = {
     "proc_cost": ("Costurile prelucrării la contractant", "PC-"),
     "proc_return": ("Primirea produselor de la contractant", "PR-"),
 }
-PRODUCTION_KINDS = {"prod_report", "service_act", "wip", "client_intake", "client_transfer", "client_output", "client_release", "client_service", "proc_send", "proc_cost", "proc_return"}  # fmt: skip
+PRODUCTION_KINDS = {"prod_report", "service_act", "wip", "overhead", "client_intake", "client_transfer", "client_output", "client_release", "client_service", "proc_send", "proc_cost", "proc_return"}  # fmt: skip
 
 
 def q2(x: Decimal) -> Decimal:
@@ -144,11 +145,12 @@ class _Ctx:
         if amount <= 0:
             return
         analytics = _an(item, item_side) if item_side else []
+        department = kw.pop("department_id", self.dd.department_id)
         if cp and self.doc.counterparty_id:
             analytics.append(AnalyticsInput(side="K" if name in ("pack_in", "omvsd_in", "proc_cost") else "D", subconto_type=SubcontoType.counterparty, ref_id=self.doc.counterparty_id))  # fmt: skip
         self.ops.append(OperationInput(
             operation=name, amount=amount, debit_account_id=dt, credit_account_id=kt, analytics=analytics,
-            grant_id=self.grant.id if (grant and self.grant) else None, department_id=self.dd.department_id,
+            grant_id=self.grant.id if (grant and self.grant) else None, department_id=department,
             quantity=(abs(line.quantity) if line is not None and line.quantity else None), description=description or (item.name if item else None), **kw,
         ))  # fmt: skip
 
@@ -190,6 +192,8 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
     accs = c.accs
     if k == "prod_report":
         auto_production_cost(db, dd, doc, accs)
+    if k == "overhead":
+        allocate_overhead(db, dd, doc, accs)
     acc = lambda key: account_id(db, oid, accs[key])  # noqa: E731
     for ln in dd.lines:
         amount = ln.amount
@@ -292,6 +296,10 @@ def build_operations(db: Session, dd: DepDoc, doc: Document) -> list[OperationIn
                 c.op("proc_cost", amount)
             else:
                 c.op("proc_return", amount, dt=st, item=item, item_side="D", cp=False)
+        elif k == "overhead":  # Dt 811 (comanda) — Kt 821 (secția); locul de cost al rândului = comanda
+            target = uuid.UUID(ln.extra["department_id"])
+            c.op("overhead_alloc", amount, dt=ln.account2_id, kt=ln.account_id, line=None, cp=False, department_id=target,
+                 description=(ln.extra or {}).get("label"))  # fmt: skip
         # wip: fără note contabile
     return c.ops
 
@@ -366,6 +374,103 @@ def auto_production_cost(db: Session, dd: DepDoc, doc: Document, accs: dict) -> 
         ln.amount = q2(part)
         ln.extra = {**(ln.extra or {}), "auto_cost": True}
     doc.total_amount = sum((abs(ln.amount) for ln in lines), Decimal(0))
+
+
+# ───────────────────────── repartizarea costurilor indirecte (821) ─────────────────────────
+
+OVERHEAD_BASES = {
+    "salary": "salariile directe (Dt 811 — Kt 531) ale comenzii în perioadă",
+    "direct": "costurile directe ale comenzii (Dt 811, fără costurile indirecte) în perioadă",
+    "manual": "baza dată pe rând (ore-mașină, ore-om, cantitate)",
+}
+
+
+def _subtree(db: Session, oid: uuid.UUID, root: uuid.UUID) -> set[uuid.UUID]:
+    from app.catalogs.models import Department
+
+    rows = db.execute(select(Department.id, Department.parent_id).where(Department.organization_id == oid)).all()
+    out, todo = {root}, [root]
+    while todo:
+        cur = todo.pop()
+        for did, parent in rows:
+            if parent == cur and did not in out:
+                out.add(did)
+                todo.append(did)
+    return out
+
+
+def overhead_balance(db: Session, dd: DepDoc, doc: Document, account: uuid.UUID) -> Decimal:
+    """Costurile indirecte de repartizat: soldul contului 821 al secției (subdiviziunea actului și subdiviziunile ei),
+    fără ce au repartizat deja alte acte de repartizare ale aceleiași secții; fără secție — soldul întreg."""
+    oid, on = dd.organization_id, doc.doc_date
+    base = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
+        EntryLine.organization_id == oid, EntryLine.entry_date <= on, EntryLine.document_id != doc.id)  # fmt: skip
+    if dd.department_id is None:
+        debit = db.scalar(base.where(EntryLine.debit_account_id == account))
+        credit = db.scalar(base.where(EntryLine.credit_account_id == account))
+        return Decimal(debit) - Decimal(credit)
+    tree = _subtree(db, oid, dd.department_id)
+    earlier = (
+        select(DepDoc.document_id).join(Document, Document.id == DepDoc.document_id)
+        .where(DepDoc.organization_id == oid, DepDoc.kind == "overhead", DepDoc.department_id == dd.department_id,
+               Document.is_posted.is_(True))
+    )  # fmt: skip
+    debit = db.scalar(base.where(EntryLine.debit_account_id == account, EntryLine.department_id.in_(tree)))
+    credit = db.scalar(base.where(EntryLine.credit_account_id == account,
+                                  EntryLine.department_id.in_(tree) | EntryLine.document_id.in_(earlier)))  # fmt: skip
+    return Decimal(debit) - Decimal(credit)
+
+
+def _overhead_base(db: Session, oid: uuid.UUID, target: uuid.UUID, start: date, end: date, expense: uuid.UUID,
+                   kind: str, exclude: list[uuid.UUID]) -> Decimal:  # fmt: skip
+    q = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
+        EntryLine.organization_id == oid, EntryLine.debit_account_id == expense, EntryLine.department_id == target,
+        EntryLine.entry_date >= start, EntryLine.entry_date <= end)  # fmt: skip
+    if kind == "salary":
+        salary = db.scalar(select(Account.id).where(Account.organization_id == oid, Account.code == "531"))
+        q = q.where(EntryLine.credit_account_id == salary)
+    else:
+        q = q.where(EntryLine.credit_account_id.not_in(exclude))
+    return Decimal(db.scalar(q))
+
+
+def allocate_overhead(db: Session, dd: DepDoc, doc: Document, accs: dict) -> None:
+    """Repartizează costurile indirecte ale secției pe comenzi (rândurile actului, fiecare cu subdiviziunea comenzii),
+    proporțional cu baza aleasă (`params.base`: salary / direct / manual); perioada bazei: `params.date_from`
+    (implicit prima zi a lunii) — data actului. Suma fiecărui rând se calculează la înregistrare; ultimul rând ia
+    restul din rotunjire."""
+    oid = dd.organization_id
+    kind = dd.params.get("base") or "salary"
+    if kind not in OVERHEAD_BASES:
+        raise PostingError("Baza de repartizare: salariile directe, costurile directe sau baza dată pe rând")
+    lines = list(dd.lines)
+    if any(not (ln.extra or {}).get("department_id") for ln in lines):
+        raise PostingError("Fiecare rând al repartizării are comanda (subdiviziunea) căreia i se repartizează costurile")
+    indirect = account_id(db, oid, dd.params.get("indirect_account") or "821")
+    expense = account_id(db, oid, accs["expense"])
+    total = q2(Decimal(str(dd.params["amount"]))) if dd.params.get("amount") else overhead_balance(db, dd, doc, indirect)
+    if total <= 0:
+        raise PostingError("Pe contul costurilor indirecte nu este sold de repartizat la data actului")
+    start = date.fromisoformat(dd.params["date_from"]) if dd.params.get("date_from") else doc.doc_date.replace(day=1)
+    bases = []
+    for ln in lines:
+        target = uuid.UUID(ln.extra["department_id"])
+        if kind == "manual":
+            b = Decimal(ln.quantity or 0)
+        else:
+            b = _overhead_base(db, oid, target, start, doc.doc_date, expense, kind, [indirect])
+        bases.append(b)
+    rest = sum(bases)
+    if rest <= 0:
+        raise PostingError(f"Baza de repartizare e zero: {OVERHEAD_BASES[kind]}")
+    left = total
+    for i, (ln, b) in enumerate(zip(lines, bases, strict=True)):
+        part = left if i == len(lines) - 1 else q2(total * b / rest)
+        left -= part
+        ln.amount, ln.price = part, (b if kind != "manual" else ln.price)
+        ln.account_id, ln.account2_id = indirect, expense
+        ln.extra = {**(ln.extra or {}), "base": str(b), "coefficient": str((total / rest).quantize(Decimal("0.000001")))}
+    doc.total_amount = total
 
 
 def build(db: Session, dd: DepDoc, doc: Document):

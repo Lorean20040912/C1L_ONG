@@ -37,6 +37,7 @@ interface Line {
   book: string;
   fact: string;
   imputed: boolean;
+  department_id: string;
 }
 interface Doc {
   id: string;
@@ -59,7 +60,7 @@ const GROUPS: Record<DepozitGroup, { title: string; kinds: string[] }> = {
   omvsd: { title: "OMVSD și transport", kinds: ["omvsd_intake", "omvsd_commission", "omvsd_return", "omvsd_retire", "omvsd_amort", "waybill"] },
   productie: {
     title: "Producție",
-    kinds: ["prod_report", "service_act", "wip", "client_intake", "client_transfer", "client_output", "client_release", "client_service", "proc_send", "proc_cost", "proc_return"],
+    kinds: ["prod_report", "overhead", "service_act", "wip", "client_intake", "client_transfer", "client_output", "client_release", "client_service", "proc_send", "proc_cost", "proc_return"],
   },
 };
 const ROLES: Record<string, [string, string][]> = {
@@ -70,8 +71,13 @@ const ROLES: Record<string, [string, string][]> = {
 };
 const ASSET_KINDS = new Set(["omvsd_intake", "omvsd_commission", "omvsd_return", "omvsd_retire", "omvsd_amort", "waybill"]);
 const blank = (kind: string): Line => ({
-  stock_item_id: null, asset_id: null, quantity: "", price: "", price2: "", amount: "", role: ROLES[kind]?.[0][0] ?? "", book: "", fact: "", imputed: false,
+  stock_item_id: null, asset_id: null, quantity: "", price: "", price2: "", amount: "", role: ROLES[kind]?.[0][0] ?? "", book: "", fact: "", imputed: false, department_id: "",
 });
+const OVERHEAD_BASES: [string, string][] = [
+  ["salary", "salariile directe ale comenzii (Dt 811 — Kt 531)"],
+  ["direct", "costurile directe ale comenzii (Dt 811)"],
+  ["manual", "baza de pe rând (ore-mașină, ore-om)"],
+];
 
 /** Acte de depozit, OMVSD / transport și producție (lotul L3): un singur formular după tipul actului. */
 export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
@@ -90,6 +96,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   const [counterparty, setCounterparty] = useState("");
   const [vehicle, setVehicle] = useState("");
   const [department, setDepartment] = useState("");
+  const [allocBase, setAllocBase] = useState("salary");
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     api<{ id: string; name: string }[]>(`/organizations/${orgId}/departments`).then(setDepartments, () => setDepartments([]));
@@ -124,7 +131,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
     grant_id: grantId || null,
     counterparty_id: counterparty || null,
     department_id: department || null,
-    params: vehicle ? { vehicle } : {},
+    params: kind === "overhead" ? { base: allocBase } : vehicle ? { vehicle } : {},
     lines: lines.map((l) => ({
       stock_item_id: l.stock_item_id || null,
       asset_id: l.asset_id || null,
@@ -132,7 +139,14 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
       price: num(l.price),
       price2: num(l.price2),
       amount: num(l.amount) ?? "0",
-      extra: kind === "inventory" ? { book: num(l.book) ?? "0", fact: num(l.fact) ?? "0", imputed: l.imputed } : l.role ? { role: l.role } : {},
+      extra:
+        kind === "inventory"
+          ? { book: num(l.book) ?? "0", fact: num(l.fact) ?? "0", imputed: l.imputed }
+          : kind === "overhead"
+            ? { department_id: l.department_id }
+            : l.role
+              ? { role: l.role }
+              : {},
     })),
   });
   const save = (andPost: boolean) =>
@@ -167,7 +181,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
       return `${rows.length} obiecte cu uzură lunară.`;
     });
 
-  const showItem = !ASSET_KINDS.has(kind) || kind === "waybill";
+  const showItem = (!ASSET_KINDS.has(kind) || kind === "waybill") && kind !== "overhead";
   const showAsset = ASSET_KINDS.has(kind);
   const roles = ROLES[kind];
 
@@ -208,10 +222,25 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                 </option>
               ))}
             </select>
+            {kind === "overhead" && (
+              <>
+                <label htmlFor="d-base">Baza de repartizare</label>
+                <select id="d-base" value={allocBase} onChange={(e) => setAllocBase(e.target.value)}>
+                  {OVERHEAD_BASES.map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             {GROUPS[group].kinds.includes("prod_report") && departments.length > 0 && (
               <>
-                <label htmlFor="d-dep" title="Secția / comanda: raportul de producție ia doar costurile de pe 811 ale acestui loc de cost">
-                  Subdiviziune / comandă
+                <label
+                  htmlFor="d-dep"
+                  title="Raportul de producție: comanda ale cărei costuri de pe 811 le ia. Repartizarea: secția ale cărei costuri indirecte (821) se împart"
+                >
+                  {kind === "overhead" ? "Secția (sursa 821)" : "Subdiviziune / comandă"}
                 </label>
                 <select id="d-dep" value={department} onChange={(e) => setDepartment(e.target.value)}>
                   <option value="">toată întreprinderea</option>
@@ -230,6 +259,12 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               </>
             )}
           </div>
+          {kind === "overhead" && (
+            <p className="muted">
+              Pe rânduri — comenzile secției. La înregistrare soldul contului 821 al secției se împarte pe comenzi după baza aleasă
+              (Dt 811 comanda — Kt 821); sumele se calculează singure, ultimul rând ia restul din rotunjire.
+            </p>
+          )}
           {kind === "prod_report" && (
             <p className="muted">
               Lăsați suma goală: consumul de materiale se calculează la costul mediu ponderat, iar produsele emise primesc costul
@@ -240,6 +275,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             <thead>
               <tr>
                 {roles && <th>Rol</th>}
+                {kind === "overhead" && <th>Comanda (subdiviziunea)</th>}
                 {showItem && <th>Articol</th>}
                 {showAsset && <th>Obiect în exploatare</th>}
                 {kind === "inventory" ? (
@@ -251,7 +287,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   </>
                 ) : (
                   <>
-                    <th className="num">{kind === "waybill" ? "Cantitate / km" : "Cantitate"}</th>
+                    <th className="num">{kind === "waybill" ? "Cantitate / km" : kind === "overhead" ? "Baza (doar manuală)" : "Cantitate"}</th>
                     {kind === "reprice" && (
                       <>
                         <th className="num">Preț vechi</th>
@@ -274,6 +310,18 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                         {roles.map(([v, t]) => (
                           <option key={v} value={v}>
                             {t}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
+                  {kind === "overhead" && (
+                    <td>
+                      <select aria-label="Comanda" value={l.department_id} onChange={(e) => setLine(i, { department_id: e.target.value })}>
+                        <option value="" />
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
                           </option>
                         ))}
                       </select>
@@ -346,7 +394,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                               aria-label="Suma"
                               size={10}
                               value={l.amount}
-                              placeholder={kind === "prod_report" && (l.role === "output" || l.role === "material") ? "automat" : undefined}
+                              placeholder={kind === "overhead" || (kind === "prod_report" && (l.role === "output" || l.role === "material")) ? "automat" : undefined}
                               onChange={(e) => setLine(i, { amount: e.target.value })}
                             />
                           </td>

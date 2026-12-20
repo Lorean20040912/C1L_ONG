@@ -123,6 +123,18 @@ curs** la sfârșitul lunii: rândul „Producție în curs (215)” cu suma eva
 Salariul muncitorilor de producție: **Parametrii de contabilizare a salariului**, angajatul, contul 811 — salariul și
 CNAS ajung în costul produselor. Conturile 215, 812 și 821 se adaugă singure bazelor SRL / SA.
 
+**Repartizarea costurilor indirecte (821):** înregistrați costurile indirecte pe secția lor (operație manuală
+Dt 821, cu subdiviziunea secției). Comenzile se creează ca subdiviziuni ale secției. În **Producție → Repartizarea
+costurilor indirecte (821) pe comenzi** alegeți secția (sursa), baza și, pe rânduri, comenzile:
+- **salariile directe** ale comenzii (Dt 811 — Kt 531) — implicit;
+- **costurile directe** ale comenzii (tot Dt 811, fără costurile indirecte);
+- **baza de pe rând** (ore-mașină, ore-om), scrisă în coloana „Baza”.
+
+La înregistrare soldul 821 al secției se împarte proporțional (Dt 811 comanda — Kt 821), ultimul rând ia restul
+din rotunjire; coeficientul rămâne pe rând. Perioada bazei e luna actului (`date_from` în parametri o schimbă). Un
+sold deja repartizat nu se mai repartizează a doua oară. Apoi raportul de producție al fiecărei comenzi ia și
+costurile indirecte ale ei.
+
 ### Registrul-jurnal: rânduri nedeductibile
 
 În **Registru-jurnal (partidă simplă)** rândurile venite din plăți au bifa „Deductibilă” și butonul „Categoria”:

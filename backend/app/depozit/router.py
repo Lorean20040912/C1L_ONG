@@ -510,6 +510,13 @@ def _apply(db, ctx, d: DepDoc, doc: Document, body: DocIn) -> None:
         _own(db, StockItem, ctx, ln.stock_item_id, "Articolul")
         _own(db, DepAsset, ctx, ln.asset_id, "Obiectul")
         _own_accounts(db, ctx, ln.account_id, ln.account2_id)
+        if body.kind == "overhead":
+            from app.catalogs.models import Department
+
+            dep = ln.extra.get("department_id")
+            if not dep or db.scalar(select(Department.id).where(Department.id == uuid.UUID(str(dep)),
+                                                                Department.organization_id == oid)) is None:  # fmt: skip
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Rândul {pos + 1}: alegeți comanda (subdiviziunea)")
         if body.kind in ("omvsd_intake", "omvsd_commission", "omvsd_return", "omvsd_retire", "omvsd_amort") and not ln.asset_id:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Rândul {pos + 1}: alegeți obiectul în exploatare")
         d.lines.append(DepLine(organization_id=oid, position=pos, **ln.model_dump(exclude={"extra"}), extra={k: v for k, v in ln.extra.items() if k != "prev"}))
