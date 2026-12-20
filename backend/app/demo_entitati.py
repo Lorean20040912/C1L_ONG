@@ -208,7 +208,7 @@ class EntityDemo(Demo):
         self.treasury(kind, "customer", day, amount, purpose, counterparty_id=self.ids["cp"][partner])
 
     def fee(self, day: str, amount: str) -> None:
-        self.treasury("bank_payment", "bank_fee", day, amount, f"Comisioane bancare, {day[5:7]}.{YEAR}", account_id=self.acc("714"))
+        self.treasury("bank_payment", "bank_fee", day, amount, f"Comisioane bancare, {day[5:7]}.{YEAR}", account_id=self.acc("713"))
 
     def month(self, m: int) -> None:
         getattr(self, f"m_{self.spec.key}")(m)

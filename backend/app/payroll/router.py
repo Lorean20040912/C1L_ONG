@@ -1025,6 +1025,40 @@ def ipc21_xml(year: int, month: int, ctx: OrgContext = Depends(get_org_context),
     )
 
 
+class Irm19RowOut(BaseModel):
+    no: int
+    full_name: str
+    idnp: str
+    cpas: str | None
+    category: str
+    date_from: date | None
+    date_to: date | None
+    event_code: str | None
+    event_label: str | None
+    reason_code: str | None
+    reason: str | None
+    event_date: date
+
+
+class Irm19Out(BaseModel):
+    year: int
+    month: int
+    rows: list[Irm19RowOut]
+    errors: list[str]
+
+
+@router.get("/reports/irm19/{year}/{month}", response_model=Irm19Out)
+def irm19_view(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """IRM19 pentru ecran: angajări (01/05) și încetări (02) cu temeiul și data evenimentului."""
+    if not 1 <= month <= 12:
+        raise _unprocessable("Luna trebuie să fie între 1 și 12")
+    r = irm19.build(db, ctx.organization_id, year, month)
+    rows = [Irm19RowOut(no=x.no, full_name=x.full_name, idnp=x.idnp, cpas=x.cpas, category=x.category, date_from=x.date_from,
+                        date_to=x.date_to, event_code=x.event_code, event_label=irm19.EVENTS.get(x.event_code or ""),
+                        reason_code=x.reason_code, reason=x.reason, event_date=x.event_date) for x in r.rows]
+    return Irm19Out(year=year, month=month, rows=rows, errors=r.errors)
+
+
 @router.get("/reports/irm19/{year}/{month}/xml")
 def irm19_xml(year: int, month: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     """IRM19 — angajările lunii; cu erori de verificare nu se exportă."""

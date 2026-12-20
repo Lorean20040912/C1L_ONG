@@ -6,6 +6,7 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
+import { Ipc21Form } from "./Ipc21Form";
 
 /** Declarația IPC21 (docs/05): Tabelul 1 pe coduri, descifrarea, anexa pe subdiviziuni, Tabelul 2 nominal, verificări și XML. */
 export function Ipc21Screen() {
@@ -14,6 +15,8 @@ export function Ipc21Screen() {
   const [report, setReport] = useState<Ipc21 | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
+  const [view, setView] = useState<"form" | "work">("form");
+  const [correction, setCorrection] = useState(false);
   const { busy, error, info, run } = useAction();
   const [year, month] = period.split("-").map(Number);
   const base = `/organizations/${orgId}/reports/ipc21/${year}/${month}`;
@@ -42,7 +45,24 @@ export function Ipc21Screen() {
         <button className="b" onClick={load} disabled={busy}>
           Actualizează
         </button>
-        <Checkbox className="muted" label="toate rândurile" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+        <span className="seg">
+          <button className={"b" + (view === "form" ? " primary" : "")} onClick={() => setView("form")}>
+            Formular (ca la SFS)
+          </button>
+          <button className={"b" + (view === "work" ? " primary" : "")} onClick={() => setView("work")}>
+            Tabele de lucru
+          </button>
+        </span>
+        {view === "form" ? (
+          <>
+            <Checkbox className="muted" label="dare de seamă corectată" checked={correction} onChange={(e) => setCorrection(e.target.checked)} />
+            <button className="b" onClick={() => window.print()} disabled={!report}>
+              Tipărește
+            </button>
+          </>
+        ) : (
+          <Checkbox className="muted" label="toate rândurile" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+        )}
         <span className="sp" />
         {can(role, POSTING_ROLES) && (
           <button className="b primary" onClick={download} disabled={busy || !report || report.errors.length > 0}>
@@ -51,7 +71,7 @@ export function Ipc21Screen() {
         )}
         {can(role, POSTING_ROLES) && (
           <button className="b" onClick={downloadIrm19} disabled={busy}>
-            IRM19 — angajările lunii (XML)
+            IRM19 (XML)
           </button>
         )}
       </div>
@@ -64,7 +84,8 @@ export function Ipc21Screen() {
           ))}
         </div>
       )}
-      {report && (
+      {report && view === "form" && orgId && <Ipc21Form orgId={orgId} report={report} correction={correction} />}
+      {report && view === "work" && (
         <>
           <section>
             <h2>Tabelul 1</h2>

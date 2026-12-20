@@ -493,3 +493,23 @@ def test_irm19_fara_angajari_si_perioada_nedeterminata(db, ong):
     assert not report.errors and report.rows[0].event_code == "01"
     row = ET.fromstring(irm19.to_xml(report)).find("dinamicTable/row")
     assert row.find("c8").text == "01" and row.find("c8").attrib["title"] == "01, ANGAJARE PE PERIOADĂ NEDETERMINATĂ"
+
+
+def test_irm19_incetari_cod_02(db, ong):
+    from app.l5.models import HrOrder
+
+    _, org, *_ = ong
+    p = person(db, org)
+    c = contract(db, p, start=date(2025, 1, 10), end=date(2026, 11, 14), funding=[])
+    db.add(HrOrder(organization_id=org.id, kind="dismissal", order_date=date(2026, 11, 14), person_id=p.id,
+                   contract_id=c.id, reason="114 la inițiativa salariatului"))
+    q = person(db, org, name="Termen Expirat", idnp="2009876543210")
+    contract(db, q, start=date(2026, 1, 1), end=date(2026, 11, 30), funding=[])
+    db.flush()
+    report = irm19.build(db, org.id, Y, M)
+    assert [(r.full_name, r.event_code, r.reason_code, r.event_date) for r in report.rows] == [
+        ("Popescu Ion", "02", "114", date(2026, 11, 14)),
+        ("Termen Expirat", "02", None, date(2026, 11, 30)),
+    ]
+    row = ET.fromstring(irm19.to_xml(report)).find("dinamicTable/row")
+    assert row.find("c8").text == "02" and row.find("c9").text == "114" and row.find("c10").text == "14.11.2026"

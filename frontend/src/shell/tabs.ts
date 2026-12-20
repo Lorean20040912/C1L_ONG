@@ -30,6 +30,7 @@ export type TabKind =
   | "payroll"
   | "individual-payments"
   | "ipc21"
+  | "irm19"
   | "local-tax-objects"
   | "tl13"
   | "ong17"
@@ -405,7 +406,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Formare fond de imobilizări": "fund-formation",
   "Amortizare lunară": "monthly-amortization",
   "Cifre de control": "control-figures",
-  IRM19: "ipc21",
+  IRM19: "irm19",
   "CNAM / CNAS": "payroll",
   Bilanț: "rsf2",
   "Cont de profit și pierdere": "rsf2",
