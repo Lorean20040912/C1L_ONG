@@ -98,6 +98,15 @@ export const REPORTS: ReportEntry[] = [
     keywords: ["persoane fizice", "retineri la sursa", "irm19", "onorarii", "contracte civile"],
   },
   {
+    code: "UNIF25",
+    title: "UNIF25 — declarația unificată (ÎI, GȚ)",
+    description: "Anual: impozitul pe venit din registrul-jurnal, salariile și taxele locale, într-o singură declarație.",
+    link: "UNIF25",
+    groups: ["fiscale", "taxe-locale"],
+    period: "year",
+    keywords: ["declaratia unificata", "intreprindere individuala", "gospodarie taraneasca", "impozit pe venit", "taxe locale", "unif"],
+  },
+  {
     code: "5-CON",
     title: "5-CON — consumurile și cheltuielile ONG",
     description: "Trimestrial, pentru statistică; se completează din contabilitate, cu descifrarea fiecărui rând.",

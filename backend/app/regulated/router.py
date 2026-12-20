@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.audit.models import AuditLog
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.regulated import export, rsf2, tva12
+from app.regulated import export, rsf2, tva12, unif25
 from app.regulated.errors import ReportError, ReportFrozen
 from app.regulated.models import ReportForm, ReportingCalendar, ReportStatus, TaxReport
 from app.regulated.service import (
@@ -498,3 +498,28 @@ def reporting_calendar(
             )  # fmt: skip
         )
     return items
+
+
+@router.get("/unif25/{year}")
+def preview_unif25(
+    year: int,
+    request: Request,
+    ctx: OrgContext = Depends(get_org_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Declarația unificată UNIF25 (ÎI / GȚ): Tabelul 1 din registrul-jurnal, Tabelul 3 din salarii,
+    Tabelul 7 din taxele locale. Rândurile completate de contabil vin ca parametri (?r020=…&r050=…)."""
+    if not 2000 <= year <= 2100:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Perioada nu este validă")
+    inputs = {}
+    for code in unif25.INPUTS:
+        raw = request.query_params.get(f"r{code}")
+        if raw:
+            try:
+                inputs[code] = Decimal(raw.replace(",", "."))
+            except InvalidOperation as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Rândul {code}: sumă greșită") from exc
+    try:
+        return unif25.as_json(unif25.build(db, ctx.organization_id, year, inputs))
+    except unif25.Unif25Error as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
