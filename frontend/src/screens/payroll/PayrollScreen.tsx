@@ -10,8 +10,27 @@ import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
 import type { OrganizationBrief } from "../../api/types";
 import { DocActions } from "../../components/DocActions";
+import { Note } from "../../components/Note";
 import { type CpBankAccount, cpAccountLabel, prettyIban } from "../../lib/iban";
 import { printBorderou, printPayslips, printStatement, type Borderou, type Payslips, type Statement } from "./payrollPrints";
+
+const NOTES = {
+  calc: "Calculul salariului e un pas din închiderea lunii. Impozitul pe venit se calculează cumulat de la începutul anului; cheltuielile se repartizează pe granturi după contract.",
+  timesheet: "Pontajul lunii: zilele și orele lucrate. Fără pontaj se consideră lucrate toate zilele lucrătoare.",
+  step: "Calculează brutul, CNAM, impozitul, netul și CNAS pentru toți angajații și face înregistrările contabile. Se poate recalcula oricând până la închiderea lunii.",
+  borderou: "Borderou bancă — lista pentru virarea salariilor pe cardurile angajaților (proiect salarial). Borderou casierie — lista pentru plata salariului în numerar din casă.",
+  taxes: "Ordinele de plată pentru impozitul pe venit, CNAS și CNAM — câte un ordin pentru toți angajații.",
+  gross: "Salariile calculate din contracte, înainte de rețineri.",
+  net: "Cât primesc angajații în mână: brut − CNAM 9% − impozit pe venit.",
+  allTaxes: "Impozit pe venit + CNAM 9% (reținute din salariu) + CNAS 24% (plătit de firmă).",
+  cost: "Cât costă salariile pentru firmă: brut + CNAS 24%.",
+  sheet: "Câte un rând pe contract. CIM — cu scutiri la locul de bază (cod SAL); cumul intern — veniturile se adună la baza cumulată; cumul extern — 12% fără scutiri; contract civil — reținere fără scutiri (cod PL).",
+  tax: "Impozitul lunii = impozitul cumulat de la începutul anului − impozitul reținut în lunile anterioare. Bifați „detaliile impozitului” pentru calcul.",
+  inputs: "Zilele lucrate pe contractele CIM și indemnizația de boală plătită de angajator; se aplică la următorul calcul.",
+  grouped: "Un singur ordin (un comision) pe fiecare impozit, cu rândurile pe persoane în destinație.",
+  iban: "Se alege singur după impozit, dacă în fișa beneficiarului contul are completat „Pentru plata” (impozit pe venit, CNAS, CNAM).",
+  purpose: "Dacă lista persoanelor nu încape în destinație, rămân doar numele de familie; dacă nici așa nu încape — împărțiți plata pe proiecte.",
+};
 
 /** „Calcul salariu”: pasul din închiderea lunii, statul de plată și plata cumulată a impozitelor (docs/09 §3). */
 export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; org?: OrganizationBrief } = {}) {
@@ -28,6 +47,8 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
   const [gpCp, setGpCp] = useState("");
   const [gpAccounts, setGpAccounts] = useState<CpBankAccount[]>([]);
   const [gpAccountId, setGpAccountId] = useState("");
+  const [details, setDetails] = useState(false);
+  const [showNew, setShowNew] = useState(false);
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
 
@@ -116,20 +137,62 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
   const printBd = () => run(async () => printBorderou(await api<Borderou>(`${base}/l5/reports/borderou-calcul/${year}/${month}.json`)));
   const printStat = () => run(async () => printStatement(await api<Statement>(`${base}/l5/reports/statement/${year}/${month}`), org?.name ?? "", org?.idno ?? ""));
 
+  const t = sheet?.totals ?? {};
+  const taxes = Number(t.income_tax ?? 0) + Number(t.cnam_employee ?? 0) + Number(t.cnas_employer ?? 0);
+  const cost = Number(t.gross ?? 0) + Number(t.cnas_employer ?? 0);
+  const card = (label: string, value: string | number, note: string, strong = false) => (
+    <div
+      style={{
+        flex: "1 1 170px",
+        border: `2px solid ${strong ? "#d4a017" : "#e3e3e3"}`,
+        borderRadius: 10,
+        padding: "10px 14px",
+        background: strong ? "#fffbea" : "#fff",
+      }}
+    >
+      <div style={{ fontSize: 13, color: "#555" }}>
+        {label}
+        <Note text={note} />
+      </div>
+      <div className="num" style={{ fontSize: 22, fontWeight: 600, textAlign: "left" }}>
+        {sheet?.calculated ? money(String(value)) : "—"}
+      </div>
+    </div>
+  );
+  const stepBox = (n: number, title: string, done: boolean, body: React.ReactNode, note: string) => (
+    <div style={{ flex: "1 1 220px", border: `1px solid ${done ? "#9bc59b" : "#e3e3e3"}`, borderRadius: 10, padding: "10px 14px", background: done ? "#f3faf3" : "#fff" }}>
+      <div style={{ fontWeight: 600, marginBottom: 6 }}>
+        {done ? "✓" : `${n}.`} {title}
+        <Note text={note} />
+      </div>
+      {body}
+    </div>
+  );
+  const pending = grouped.filter((g) => !g.is_posted).length;
+
   return (
     <>
-      <h1>Calcul salariu</h1>
+      <h1>
+        Calcul salariu
+        <Note text={NOTES.calc} />
+      </h1>
       <div className="bar">
         <label htmlFor="pay-period" className="muted">
           Luna
         </label>
         <input id="pay-period" className="b" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} />
-        <button className="b" onClick={() => action("preview")} disabled={busy}>
-          Previzualizare
-        </button>
         {editable && (
           <button className="b primary" onClick={() => action("run")} disabled={busy || sheet?.is_closed}>
-            {calculated ? "Recalculează" : "Calculează"}
+            {calculated ? "Recalculează" : "Calculează salariul"}
+          </button>
+        )}
+        <button className="b" onClick={() => action("preview")} disabled={busy} title="Vedeți ce se va calcula, fără să înregistrați">
+          Previzualizare
+        </button>
+        <span className="sp" />
+        {stepDoc && (
+          <button className="b" onClick={() => dtkt(stepDoc, `salarii ${mm}`, "documents")} title="Înregistrările contabile ale salariului">
+            Dt/Kt
           </button>
         )}
         {editable && calculated && (
@@ -137,65 +200,55 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
             Anulează calculul
           </button>
         )}
-        <span className="sp" />
-        {stepDoc && (
-          <button className="b" onClick={() => dtkt(stepDoc, `salarii ${String(month).padStart(2, "0")}.${year}`, "documents")}>
-            Dt/Kt
-          </button>
-        )}
-      </div>
-      <div className="flow">
-        <button className={`flowstep ${tsStatus === "validated" ? "done" : ""}`} onClick={openTimesheet} title="Pontajul lunii: zilele și orele lucrate">
-          1. Pontaj {tsStatus === "validated" ? "✓ validat" : tsStatus ? "(salvat, nevalidat)" : "(nu e întocmit)"}
-        </button>
-        <span className="flowarrow">→</span>
-        <span className={`flowstep ${calculated ? "done" : "cur"}`}>2. Calcul salariu {calculated ? "✓" : ""}</span>
-        <span className="flowarrow">→</span>
-        <span className="flowstep">
-          3. Creare pe baza:{" "}
-          <button className="b" disabled={!calculated} onClick={() => openSheets("bank")}>
-            Borderou bancă
-          </button>{" "}
-          <button className="b" disabled={!calculated} onClick={() => openSheets("cash")}>
-            Borderou casierie
-          </button>{" "}
-          <a href="#plata-impozite">plata impozitelor ↓</a>
-        </span>
-        <span className="sp" />
-        <span className="muted">Documentele lunii:</span>
-        <DocActions label="Fluturași" run={run} disabled={!calculated || busy} disabledHint={NOT_CALC} onPrint={printSlips} word={`${base}/print/docx/payslips/${year}/${month}`} file={`fluturasi-${year}-${month}`} />
-        <DocActions
-          label="Borderou de calcul"
-          hint="Salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net"
-          run={run}
-          disabled={!calculated || busy}
-          disabledHint={NOT_CALC}
-          onPrint={printBd}
-          word={`${base}/print/docx/borderou-calcul/${year}/${month}`}
-          excel={`${base}/print/xlsx/borderou-calcul/${year}/${month}`}
-          file={`borderou-calcul-${year}-${month}`}
-        />
-        <DocActions
-          label="Stat de plată"
-          run={run}
-          disabled={!calculated || busy}
-          disabledHint={NOT_CALC}
-          onPrint={printStat}
-          word={`${base}/print/docx/statement/${year}/${month}`}
-          excel={`${base}/print/xlsx/statement/${year}/${month}`}
-          file={`stat-de-plata-${year}-${month}`}
-        />
-        <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
-          Fișa personală
-        </button>
-      </div>
-      <TimesheetPanel orgId={orgId} year={year} month={month} editable={editable && !sheet?.is_closed} />
-      <div className="hint">
-        Calculul e pasul „Calculul salariului” din închiderea lunii: CIM — CNAS, CNAM, impozit cu scutiri doar la locul de bază (cod SAL); contract
-        cumul intern (același angajator) — veniturile se adună în baza cumulată, scutirile rămân la contractul de bază; cumul extern (alt angajator) — fără scutiri, 12% pe baza proprie; contract
-        civil — reținere fără scutiri (cod PL). Impozitul pe salarii e cumulativ anual: baza și scutirile se adună de la începutul anului, iar impozitul lunii = impozit cumulat − impozit reținut anterior. Cheltuielile se repartizează pe granturi după contract.
       </div>
       <Messages error={error} info={info} />
+
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", margin: "8px 0 14px" }}>
+        {stepBox(
+          1,
+          "Pontajul",
+          tsStatus === "validated",
+          <button className="b" onClick={openTimesheet}>
+            {tsStatus === "validated" ? "Deschide pontajul" : tsStatus ? "Validați pontajul" : "Întocmiți pontajul"}
+          </button>,
+          NOTES.timesheet,
+        )}
+        {stepBox(
+          2,
+          "Calculul",
+          calculated,
+          calculated ? <span className="muted">calculat și înregistrat</span> : <span className="muted">apăsați „Calculează salariul”</span>,
+          NOTES.step,
+        )}
+        {stepBox(
+          3,
+          "Plata salariului",
+          false,
+          <>
+            <button className="b" disabled={!calculated} onClick={() => openSheets("bank")}>
+              Pe card (borderou bancă)
+            </button>{" "}
+            <button className="b" disabled={!calculated} onClick={() => openSheets("cash")}>
+              Din casă
+            </button>
+          </>,
+          NOTES.borderou,
+        )}
+        {stepBox(
+          4,
+          "Impozitele",
+          calculated && grouped.length > 0 && pending === 0,
+          <a href="#plata-impozite">{grouped.length ? `${grouped.length} ordine${pending ? `, ${pending} neînregistrate` : ""}` : "creați ordinele ↓"}</a>,
+          NOTES.taxes,
+        )}
+      </div>
+
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", maxWidth: 1000 }}>
+        {card("Brut (salarii calculate)", t.gross ?? 0, NOTES.gross)}
+        {card("Net de plată (pe card)", t.net ?? 0, NOTES.net, true)}
+        {card("Impozite și contribuții", taxes, NOTES.allTaxes)}
+        {card("Cost total pentru firmă", cost, NOTES.cost)}
+      </div>
 
       {preview && (
         <section>
@@ -222,88 +275,95 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
       )}
 
       <section>
-        <h2>Statul de plată {sheet?.calculated ? "" : "— luna nu este calculată"}</h2>
+        <div className="bar" style={{ marginTop: 16 }}>
+          <h2 style={{ margin: 0 }}>
+            Statul de plată
+            <Note text={NOTES.sheet} />
+          </h2>
+          {!sheet?.calculated && <span className="muted">— luna nu este calculată</span>}
+          <span className="sp" />
+          {sheet?.calculated && (
+            <label className="muted" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} /> detaliile impozitului
+            </label>
+          )}
+        </div>
         {sheet?.calculated && (
           <table className="grid">
             <thead>
               <tr>
-                <th>Persoana</th>
+                <th>Angajatul</th>
                 <th>Contract</th>
-                <th>Cod</th>
-                <th>Perioada</th>
                 <th className="num">Brut</th>
-                <th className="num">Baza cumulată</th>
-                <th className="num">Scutiri aplicate (cumulat)</th>
-                <th className="num">Impozit cumulat</th>
-                <th className="num">Reținut anterior</th>
-                <th className="num">CNAM</th>
-                <th className="num">Impozit de reținut</th>
+                <th className="num">
+                  CNAM 9%
+                  <Note text="Prima de asigurare medicală reținută din salariul angajatului." />
+                </th>
+                <th className="num">
+                  Impozit
+                  <Note text={NOTES.tax} />
+                </th>
+                {details && (
+                  <>
+                    <th className="num">Baza cumulată</th>
+                    <th className="num">Scutiri (cumulat)</th>
+                    <th className="num">Impozit cumulat</th>
+                    <th className="num">Reținut anterior</th>
+                  </>
+                )}
                 <th className="num">Net</th>
-                <th className="num">CNAS angajator</th>
-                <th>Granturi</th>
+                <th className="num">
+                  CNAS 24%
+                  <Note text="Contribuția de asigurări sociale plătită de angajator, peste brut." />
+                </th>
+                <th>Sursa</th>
               </tr>
             </thead>
             <tbody>
-              {sheet.entries.map((e) => (
-                <tr key={e.id}>
-                  <td>{e.person_name}</td>
-                  <td>
-                    {e.contract_type === "cim" ? "CIM" : "civil"} {e.contract_number}
-                    {e.calc_details?.cumul_kind === "intern" && <span className="muted"> · cumul intern</span>}
-                    {e.calc_details?.cumul_kind === "extern" && (
-                      <span className="muted" title={e.calc_details.cumul_extern?.employer ?? undefined}> · cumul extern</span>
+              {sheet.entries.map((e) => {
+                const cum = e.calc_details?.cumulative;
+                const int = e.calc_details?.internal;
+                const warn = e.calc_details?.exemption_warnings;
+                return (
+                  <tr key={e.id}>
+                    <td>{e.person_name}</td>
+                    <td title={`Cod ${e.income_code}, ${day(e.period_start)} – ${day(e.period_end)}`}>
+                      {e.contract_type === "cim" ? "CIM" : "civil"} {e.contract_number}
+                      {e.calc_details?.cumul_kind === "intern" && <span className="muted"> · cumul intern</span>}
+                      {e.calc_details?.cumul_kind === "extern" && <span className="muted"> · cumul extern</span>}
+                    </td>
+                    <td className="num">{money(e.gross)}</td>
+                    <td className="num">{money(e.cnam_employee)}</td>
+                    <td className="num" title={warn?.join("; ")}>
+                      {money(e.income_tax)}
+                      {warn?.length ? " ⚠" : ""}
+                    </td>
+                    {details && (
+                      <>
+                        <td className="num">{cum ? money(cum.base) : int ? money(int.base_cumulated) : "—"}</td>
+                        <td className="num">{money(Number(e.personal_exemption ?? 0) + Number(e.dependents_exemption ?? 0))}</td>
+                        <td className="num">{cum ? money(cum.cumulated_tax) : int ? money(int.cumulated_internal_tax) : "—"}</td>
+                        <td className="num">{cum ? money(cum.withheld_before) : int ? money(int.withheld_before) : "—"}</td>
+                      </>
                     )}
-                  </td>
-                  <td>{e.income_code}</td>
-                  <td>
-                    {day(e.period_start)} – {day(e.period_end)}
-                  </td>
-                  <td className="num">{money(e.gross)}</td>
-                  <td className="num">
-                    {e.calc_details?.cumulative
-                      ? money(e.calc_details.cumulative.base)
-                      : e.calc_details?.internal
-                        ? money(e.calc_details.internal.base_cumulated)
-                        : "—"}
-                  </td>
-                  <td className="num" title={e.calc_details?.exemption_warnings?.join("; ")}>
-                    {money(Number(e.personal_exemption ?? 0) + Number(e.dependents_exemption ?? 0))}
-                    {e.calc_details?.exemption_warnings?.length ? " ⚠" : ""}
-                  </td>
-                  <td className="num">
-                    {e.calc_details?.cumulative
-                      ? money(e.calc_details.cumulative.cumulated_tax)
-                      : e.calc_details?.internal
-                        ? money(e.calc_details.internal.cumulated_internal_tax)
-                        : "—"}
-                  </td>
-                  <td className="num">
-                    {e.calc_details?.cumulative
-                      ? money(e.calc_details.cumulative.withheld_before)
-                      : e.calc_details?.internal
-                        ? money(e.calc_details.internal.withheld_before)
-                        : "—"}
-                  </td>
-                  <td className="num">{money(e.cnam_employee)}</td>
-                  <td className="num">{money(e.income_tax)}</td>
-                  <td className="num">{money(e.net)}</td>
-                  <td className="num">{money(e.cnas_employer)}</td>
-                  <td className="muted">{e.calc_details?.funding?.map((f) => f.grant_code ? `${f.grant_code} ${Number(f.share)}%` : "activitatea proprie").join(", ")}</td>
-                </tr>
-              ))}
+                    <td className="num">
+                      <b>{money(e.net)}</b>
+                    </td>
+                    <td className="num">{money(e.cnas_employer)}</td>
+                    <td className="muted">{e.calc_details?.funding?.map((f) => (f.grant_code ? `${f.grant_code} ${Number(f.share)}%` : "activitatea proprie")).join(", ")}</td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr>
-                <th colSpan={4}>Total</th>
-                <th className="num">{money(sheet.totals.gross)}</th>
-                <th />
-                <th />
-                <th />
-                <th />
-                <th className="num">{money(sheet.totals.cnam_employee)}</th>
-                <th className="num">{money(sheet.totals.income_tax)}</th>
-                <th className="num">{money(sheet.totals.net)}</th>
-                <th className="num">{money(sheet.totals.cnas_employer)}</th>
+                <th colSpan={2}>Total</th>
+                <th className="num">{money(t.gross)}</th>
+                <th className="num">{money(t.cnam_employee)}</th>
+                <th className="num">{money(t.income_tax)}</th>
+                {details && <th colSpan={4} />}
+                <th className="num">{money(t.net)}</th>
+                <th className="num">{money(t.cnas_employer)}</th>
                 <th />
               </tr>
             </tfoot>
@@ -311,15 +371,55 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         )}
       </section>
 
+      <div className="bar" style={{ marginTop: 10 }}>
+        <span className="muted">Tipărire:</span>
+        <DocActions label="Fluturași" run={run} disabled={!calculated || busy} disabledHint={NOT_CALC} onPrint={printSlips} word={`${base}/print/docx/payslips/${year}/${month}`} file={`fluturasi-${year}-${month}`} />
+        <DocActions
+          label="Stat de plată"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printStat}
+          word={`${base}/print/docx/statement/${year}/${month}`}
+          excel={`${base}/print/xlsx/statement/${year}/${month}`}
+          file={`stat-de-plata-${year}-${month}`}
+        />
+        <DocActions
+          label="Borderou de calcul"
+          hint="Salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printBd}
+          word={`${base}/print/docx/borderou-calcul/${year}/${month}`}
+          excel={`${base}/print/xlsx/borderou-calcul/${year}/${month}`}
+          file={`borderou-calcul-${year}-${month}`}
+        />
+        <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
+          Fișa personală
+        </button>
+      </div>
+
+      <details style={{ marginTop: 14 }} open={!calculated}>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+          Zile lucrate și indemnizații de boală
+          <Note text={NOTES.inputs} />
+        </summary>
+        <TimesheetPanel orgId={orgId} year={year} month={month} editable={editable && !sheet?.is_closed} />
+      </details>
+
       {sheet?.calculated && (
         <section>
-          <h2 id="plata-impozite">Plata cumulată a impozitelor și contribuțiilor</h2>
+          <h2 id="plata-impozite">
+            Plata impozitelor și contribuțiilor
+            <Note text={NOTES.grouped} />
+          </h2>
           <table className="grid">
             <thead>
               <tr>
                 <th>Nr.</th>
                 <th>Data</th>
-                <th>Tipul</th>
+                <th>Ce se plătește</th>
                 <th className="num">Suma</th>
                 <th>Destinația</th>
                 <th>IBAN beneficiar</th>
@@ -334,12 +434,14 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                   <td>{day(g.doc_date)}</td>
                   <td>{TAX_KIND_LABELS[g.tax_kind ?? ""] ?? g.tax_kind}</td>
                   <td className="num">{money(g.amount)}</td>
-                  <td className="muted">{g.purpose}</td>
+                  <td className="muted" style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={g.purpose ?? ""}>
+                    {g.purpose}
+                  </td>
                   <td style={{ fontFamily: "monospace", whiteSpace: "nowrap" }} title={g.beneficiary_name ?? ""}>
                     {g.beneficiary_iban ? prettyIban(g.beneficiary_iban) : <span className="bad">lipsește</span>}
                   </td>
-                  <td>{g.is_posted ? "înregistrat" : "ciornă"}</td>
-                  <td>
+                  <td>{g.is_posted ? "✓ înregistrat" : "ciornă"}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
                     <button className="b" onClick={() => dtkt(g.document_id, `plata ${g.doc_number ?? ""}`)}>
                       Dt/Kt
                     </button>{" "}
@@ -361,16 +463,23 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
               {grouped.length === 0 && (
                 <tr>
                   <td colSpan={8} className="muted">
-                    Nu sunt plăți cumulate pe această lună.
+                    Încă nu sunt ordine de plată pentru impozitele acestei luni.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
-          {editable && (
-            <>
+          {editable && !showNew && (
+            <div className="bar">
+              <button className="b primary" onClick={() => setShowNew(true)}>
+                + Ordin de plată pentru impozit
+              </button>
+            </div>
+          )}
+          {editable && showNew && (
+            <div style={{ border: "1px solid #e3e3e3", borderRadius: 10, padding: "10px 14px", marginTop: 8, maxWidth: 900 }}>
               <div className="form">
-                <label htmlFor="gp-kind">Obligația</label>
+                <label htmlFor="gp-kind">Ce plătim</label>
                 <select id="gp-kind" value={gp.tax_kind} onChange={(e) => setGp({ ...gp, tax_kind: e.target.value })}>
                   {Object.entries(TAX_KIND_LABELS).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -378,16 +487,7 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                     </option>
                   ))}
                 </select>
-                <label htmlFor="gp-grant">Proiectul</label>
-                <select id="gp-grant" value={gp.grant_id} onChange={(e) => setGp({ ...gp, grant_id: e.target.value })}>
-                  <option value="">toate</option>
-                  {catalogs.grants.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.code} {g.title}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="gp-bank">Contul bancar</label>
+                <label htmlFor="gp-bank">Din contul</label>
                 <select id="gp-bank" value={gp.bank_account_id} onChange={(e) => setGp({ ...gp, bank_account_id: e.target.value })}>
                   <option value="">— alegeți —</option>
                   {catalogs.bankAccounts
@@ -407,7 +507,10 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                     </option>
                   ))}
                 </select>
-                <label htmlFor="gp-iban">IBAN-ul beneficiarului</label>
+                <label htmlFor="gp-iban">
+                  IBAN-ul beneficiarului
+                  <Note text={NOTES.iban} />
+                </label>
                 <select id="gp-iban" value={gpAccountId} onChange={(e) => setGpAccountId(e.target.value)} disabled={!gpCp}>
                   <option value="">{gpCp && gpAccounts.length === 0 ? "— beneficiarul nu are IBAN-uri —" : "— alegeți —"}</option>
                   {gpAccounts.map((b) => (
@@ -416,27 +519,47 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
                     </option>
                   ))}
                 </select>
-                <label htmlFor="gp-no">Nr. ordinului</label>
-                <input id="gp-no" value={gp.doc_number} onChange={(e) => setGp({ ...gp, doc_number: e.target.value })} />
                 <label htmlFor="gp-date">Data</label>
                 <input id="gp-date" type="date" value={gp.doc_date} onChange={(e) => setGp({ ...gp, doc_date: e.target.value })} />
-                <label htmlFor="gp-limit">Lungimea destinației</label>
-                <select id="gp-limit" value={gp.purpose_limit} onChange={(e) => setGp({ ...gp, purpose_limit: e.target.value })}>
-                  <option value="210">210 caractere (OTP)</option>
-                  <option value="440">440 caractere (MAIB, DE1 + DE2)</option>
-                </select>
+                <label htmlFor="gp-no">Nr. ordinului</label>
+                <input id="gp-no" placeholder="automat" value={gp.doc_number} onChange={(e) => setGp({ ...gp, doc_number: e.target.value })} />
               </div>
-              <div className="hint">
-                IBAN-ul se alege singur după obligație, dacă în fișa beneficiarului (Contrapartide — fișa completă) contul are „Pentru plata” completat
-                (impozit pe venit, CNAS, CNAM). Un singur ordin (un comision) cu rândurile pe persoane; dacă lista nu încape, destinația păstrează doar numele de familie, iar dacă nici
-                așa nu încape — împărțiți plata pe proiecte.
-              </div>
+              <details style={{ margin: "6px 0" }}>
+                <summary className="muted" style={{ cursor: "pointer" }}>
+                  Mai multe opțiuni
+                </summary>
+                <div className="form">
+                  <label htmlFor="gp-grant">
+                    Proiectul
+                    <Note text="Lăsați „toate” pentru o singură plată; alegeți un proiect dacă donatorul cere plăți separate." />
+                  </label>
+                  <select id="gp-grant" value={gp.grant_id} onChange={(e) => setGp({ ...gp, grant_id: e.target.value })}>
+                    <option value="">toate</option>
+                    {catalogs.grants.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.code} {g.title}
+                      </option>
+                    ))}
+                  </select>
+                  <label htmlFor="gp-limit">
+                    Lungimea destinației
+                    <Note text={NOTES.purpose} />
+                  </label>
+                  <select id="gp-limit" value={gp.purpose_limit} onChange={(e) => setGp({ ...gp, purpose_limit: e.target.value })}>
+                    <option value="210">210 caractere (OTP)</option>
+                    <option value="440">440 caractere (MAIB, DE1 + DE2)</option>
+                  </select>
+                </div>
+              </details>
               <div className="bar">
-                <button className="b primary" onClick={createGrouped} disabled={busy || !gp.doc_number.trim()}>
-                  Creează plata cumulată
+                <button className="b primary" onClick={createGrouped} disabled={busy}>
+                  Creează ordinul
+                </button>
+                <button className="b" onClick={() => setShowNew(false)}>
+                  Închide
                 </button>
               </div>
-            </>
+            </div>
           )}
         </section>
       )}

@@ -45,7 +45,6 @@ export function TimesheetPanel({ orgId, year, month, editable }: { orgId: string
   if (rows.length === 0) return null;
   return (
     <section>
-      <h2>Pontaj și indemnizații de boală</h2>
       <Messages error={error} info={info} />
       <table className="grid">
         <thead>

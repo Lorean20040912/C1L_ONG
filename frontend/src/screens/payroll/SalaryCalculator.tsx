@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { money, parseAmount, today } from "../../lib/format";
+import { Note } from "../../components/Note";
 import { useShell } from "../../shell/tabs";
 
 interface Res {
@@ -35,15 +36,6 @@ const NOTES = {
 };
 
 const pct = (x: string | undefined) => `${Number(x ?? 0).toLocaleString("ro-RO", { maximumFractionDigits: 2 })}%`;
-
-/** O notă care nu distrage: un asterisc; explicația apare la trecerea mouse-ului (sau la atingere). */
-function Note({ text }: { text: string }) {
-  return (
-    <sup className="note" title={text} tabIndex={0} aria-label={text} style={{ cursor: "help", color: "#888", marginLeft: 2 }}>
-      *
-    </sup>
-  );
-}
 
 /** Calculator brut – net – total (o lună): scrieți oricare sumă, celelalte se calculează singure. */
 export function SalaryCalculator() {

@@ -694,7 +694,7 @@ def payroll_period(year: int, month: int, ctx: OrgContext = Depends(get_org_cont
 class GroupedPaymentIn(BaseModel):
     tax_kind: str
     bank_account_id: uuid.UUID
-    doc_number: str = Field(min_length=1)
+    doc_number: str | None = None  # gol: următorul număr de ordin
     doc_date: date
     grant_id: uuid.UUID | None = None
     purpose_limit: int = Field(default=210, ge=50, le=1000, description="OTP — 210; MAIB — 2 × 220 (DE1 + DE2)")
@@ -787,9 +787,13 @@ def create_grouped(
     ctx.require(POSTING_ROLES)
     if body.tax_kind not in TAX_KINDS:
         raise _unprocessable("Tipul plății: income_tax, cnas, cnam sau net_salary")
+    from app.documents.payments_router import next_number
+
+    data = body.model_dump()
+    data["doc_number"] = (body.doc_number or "").strip() or next_number(db, ctx.organization_id)
     try:
         doc, order = create_grouped_payment(
-            db, ctx.organization_id, GroupedPaymentInput(year=year, month=month, **body.model_dump()), ctx.user.id
+            db, ctx.organization_id, GroupedPaymentInput(year=year, month=month, **data), ctx.user.id
         )
     except PostingError as exc:
         db.rollback()
