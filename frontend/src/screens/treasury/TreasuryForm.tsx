@@ -306,7 +306,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
           {error}
         </div>
       )}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {isCash && balance !== null && <div className="hint">Soldul casei la {day(docDate)}: {money(balance)} MDL</div>}
       {kind === "advance_report" && balance !== null && (
         <div className="hint">

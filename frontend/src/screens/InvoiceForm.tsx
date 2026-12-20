@@ -340,7 +340,7 @@ export function InvoiceForm({ tabId, documentId: initialId }: { tabId: string; d
           {error}
         </div>
       )}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {thresholds.length > 0 && (
         <div className="hint warn" role="status">
           <b>Prag mijloc fix depășit:</b>

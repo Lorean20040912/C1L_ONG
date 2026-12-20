@@ -238,7 +238,7 @@ export function ScannedDocuments() {
             )}
           </div>
           {sel.ai_fields && (
-            <div className="hint">
+            <div className="hint keep">
               Propus de AI:{" "}
               {Object.entries(sel.ai_fields)
                 .filter(([k]) => !["lines", "vat_breakdown", "confidence"].includes(k))
@@ -264,7 +264,7 @@ export function ScannedDocuments() {
             </div>
           )}
           {sel.new_supplier && editable && !locked && (
-            <div className="hint">
+            <div className="hint keep">
               Furnizor nou, nu e în catalog: <b>{sel.new_supplier.name}</b> {sel.new_supplier.idno ? `(IDNO ${sel.new_supplier.idno})` : "(fără IDNO)"}.{" "}
               <button className="b" disabled={busy} onClick={() => addSupplier(sel)}>Verific și adaug furnizorul</button>
             </div>

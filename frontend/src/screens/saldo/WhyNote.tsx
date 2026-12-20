@@ -23,7 +23,7 @@ export function WhyNote({ orgId, documentId, version = 0 }: { orgId: string; doc
   }, [orgId, documentId, version]);
   if (!documentId || rows.length === 0) return null;
   return (
-    <div className="hint">
+    <div className="hint keep">
       <button className="b" onClick={() => setOpen(!open)}>{open ? "Ascunde" : "De ce aceste conturi?"}</button>
       {open && (
         <ul>

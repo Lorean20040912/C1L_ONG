@@ -64,7 +64,7 @@ export function ManualOperation({ tabId }: { tabId: string }) {
         </button>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       <div className="form">
         <label htmlFor={`${tabId}-nr`}>Număr</label>
         <input id={`${tabId}-nr`} value={number} disabled={posted} onChange={(e) => setNumber(e.target.value)} />

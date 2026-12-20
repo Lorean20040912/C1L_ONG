@@ -79,7 +79,7 @@ export function FixedAssets() {
         </button>
       </div>
       {error && <div className="error">{error}</div>}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {rows?.some((r) => !r.useful_life_months && r.status === "in_use" && !r.fund_managed) && (
         <div className="hint warn">Mijloacele fixe fără durată de utilizare nu se pot amortiza; completați durata în luni.</div>
       )}

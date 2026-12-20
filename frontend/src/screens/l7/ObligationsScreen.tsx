@@ -81,7 +81,7 @@ export function ObligationsScreen() {
         <span className="muted">Restante: <b>{counts.overdue}</b> · în curând: <b>{counts.soon}</b> · îndeplinite: <b>{counts.done}</b></span>
       </div>
       {error && <div className="error">{error}</div>}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {view === "list" ? (
         <table className="grid">
           <thead><tr><th>Termen</th><th>Obligația</th><th>Perioada</th><th>Stare</th><th /></tr></thead>

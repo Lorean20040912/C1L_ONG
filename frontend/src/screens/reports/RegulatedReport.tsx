@@ -165,7 +165,7 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
         )}
       </div>
       {error && <div className="error">{error}</div>}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {saved.filter((r) => r.period_from === start).length > 1 && (
         <div className="muted small">
           Versiuni pe perioadă:{" "}
@@ -189,7 +189,7 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
             </div>
           ))}
           {warnings.length > 0 && (
-            <div className="hint">
+            <div className="hint keep">
               {warnings.map((c, i) => (
                 <div key={i}>{c.message}</div>
               ))}

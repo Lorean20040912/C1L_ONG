@@ -967,7 +967,7 @@ table.timesheet td.err { background: #fdd; color: #a00; }
 .iban-field .iban-status.ok { color: var(--green); }
 
 /* Explicațiile nu încarcă ecranul: un rând scurt „ⓘ …”, textul întreg la trecerea mouse-ului */
-.hint:not(.warn) {
+.hint:not(.warn):not(.keep):not([role="status"]) {
   background: none;
   border: none;
   padding: 2px 0;
@@ -978,20 +978,20 @@ table.timesheet td.err { background: #fdd; color: #a00; }
   max-width: 900px;
   cursor: help;
 }
-.hint:not(.warn)::before {
+.hint:not(.warn):not(.keep):not([role="status"])::before {
   content: "ⓘ ";
 }
-.hint:not(.warn):hover,
-.hint:not(.warn):active {
+.hint:not(.warn):not(.keep):not([role="status"]):hover,
+.hint:not(.warn):not(.keep):not([role="status"]):active {
   white-space: normal;
   overflow: visible;
   background: #f6f9fd;
   border-radius: 3px;
 }
-.hint:not(.warn) div,
-.hint:not(.warn) p {
+.hint:not(.warn):not(.keep):not([role="status"]) div,
+.hint:not(.warn):not(.keep):not([role="status"]) p {
   display: inline;
 }
-.hint:not(.warn) > div + div::before {
+.hint:not(.warn):not(.keep):not([role="status"]) > div + div::before {
   content: " · ";
 }

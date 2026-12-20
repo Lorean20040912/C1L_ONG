@@ -213,7 +213,7 @@ function NewCounterpartyModal({
         <h3>{title}</h3>
         {error && <div className="error">{error}</div>}
         {existing && (
-          <div className="hint">
+          <div className="hint keep">
             IDNO-ul există deja: <b>{existing.name}</b>.{" "}
             <button type="button" className="b" onClick={() => onExisting(existing)}>
               Folosește-l

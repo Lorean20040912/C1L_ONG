@@ -226,7 +226,7 @@ export function ReportViewer({ code, preset }: { code: string; preset?: Record<s
         <button className="b" disabled={!table} onClick={() => file("pdf")}>PDF</button>
       </div>
       {error && <div className="error">{error}</div>}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {table && (
         <>
           <p className="muted">{table.subtitle}</p>

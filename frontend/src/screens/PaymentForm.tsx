@@ -468,7 +468,7 @@ export function PaymentForm({
           {error}
         </div>
       )}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {grouped && !posted && (
         <div className="hint">
           Plata cumulată din „Calcul salariu”: suma și destinația vin din

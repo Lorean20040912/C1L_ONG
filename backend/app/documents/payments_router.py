@@ -350,7 +350,9 @@ def journal(
                 d, k = [], []
         kind = "bank_payment" if order.direction == PaymentDirection.outgoing else "bank_receipt"
         opdef = OPS[kind].get(order.operation or "")
-        label = opdef.label if opdef else ("Plata salariilor / impozitelor (cumulată)" if order.kind == "grouped_tax"
+        tax_label = {"income_tax": "Plata impozitului pe venit (salarii)", "cnas": "Plata CNAS (salarii)", "cnam": "Plata CNAM (salarii)",
+                     "net_salary": "Plata salariilor pe card"}.get(order.tax_kind or "", "Plata salariilor / impozitelor")
+        label = opdef.label if opdef else (tax_label if order.kind == "grouped_tax"
                                            else "Plată către furnizor" if order.direction == PaymentDirection.outgoing
                                            else "Încasare")
         amount = doc.total_amount or Decimal(0)

@@ -302,7 +302,7 @@ export function PaymentList({ direction: preset }: { direction?: Direction }) {
           {error}
         </div>
       )}
-      {info && <div className="hint">{info}</div>}
+      {info && <div className="hint" role="status">{info}</div>}
       {!data && !error && <p className="muted">Se încarcă…</p>}
       {data && (
         <table className="grid">
