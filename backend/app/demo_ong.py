@@ -235,7 +235,7 @@ class Demo:
             f"✓ organizația „{ORG_NAME}” (IDNO {self.idno}), {r['accounts_created']} conturi"
         )
         info = self.get("/info")
-        info.update({"short_name": "AO „Comunitatea Activă”", "cuatm": "0100", "caem": "94.99", "director_name": "Ciobanu Elena",
+        info.update({"short_name": "AO „Comunitatea Activă”", "ngo_category": "A", "cuatm": "0100", "caem": "94.99", "director_name": "Ciobanu Elena",
                      "chief_accountant_name": "Munteanu Victor", "legal_address": "MD-2012, mun. Chișinău, str. Alexandru cel Bun 51, of. 12",
                      "phone": "+373 22 000 101", "email": "office@comunitatea-activa.example", "registration_date": "2019-03-14",
                      "registration_number": "8754", "registration_authority": "Agenția Servicii Publice"})  # fmt: skip

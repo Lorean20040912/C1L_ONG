@@ -4,6 +4,7 @@ import { monthPeriod } from "../../api/payroll";
 import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { Note } from "../../components/Note";
 import { Messages } from "../admin/Messages";
 
 interface Annex {
@@ -94,19 +95,18 @@ export function Tva12Screen({ period: initial }: { period?: string }) {
 
   return (
     <>
-      <h1>TVA12 — declarația cu privire la TVA</h1>
+      <h1>
+        TVA12 — declarația cu privire la TVA
+        <Note text="Cifrele vin din registrul facturilor fiscale înregistrate: facturile lunii (sau cele cu „luna declarației” indicată), proporția și reglementarea. XML-ul se încarcă în e-Cabinet SFS." />
+      </h1>
       <Messages error={error} info={info} />
-      <p>
-        Cifrele vin din registrul facturilor fiscale înregistrate (Contabilizarea fiscală TVA): facturile lunii sau cele cu „luna declarației”
-        indicată, proporția și reglementarea. Rândurile fără corespondent confirmat în exemplul fiscului rămân goale.
-      </p>
       <div className="bar">
         <label htmlFor="tva12-period" className="muted">
           Luna
         </label>
         <input id="tva12-period" type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
         <button className="b primary" disabled={busy || !can(role, POSTING_ROLES)} onClick={xml}>
-          Descarcă XML
+          XML (e-Cabinet SFS)
         </button>
         <button className="b" disabled={busy} onClick={load}>
           Recalculează
@@ -120,31 +120,35 @@ export function Tva12Screen({ period: initial }: { period?: string }) {
             </div>
           ))}
           <section>
-            <h2>Tabelul 1 — rândurile declarației</h2>
-            <table>
+            <h2>Declarația</h2>
+            <table className="grid" style={{ maxWidth: 900 }}>
               <thead>
                 <tr>
-                  <th>Rând</th>
+                  <th style={{ width: 70 }}>Rândul</th>
                   <th>Indicator</th>
-                  <th>Baza</th>
-                  <th>TVA</th>
+                  <th className="num">Valoarea (fără TVA), lei</th>
+                  <th className="num">Suma TVA, lei</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((r) => (
-                  <tr key={r.code}>
-                    <td>{r.code}</td>
-                    <td>{r.label}</td>
-                    <td style={{ textAlign: "right" }}>{r.base === null ? "" : money(r.base)}</td>
-                    <td style={{ textAlign: "right" }}>{money(r.vat)}</td>
-                  </tr>
-                ))}
+                {data.rows.map((r) => {
+                  const total = ["row9t", "row11t", "row15t", "row18t"].includes(r.code);
+                  return (
+                    <tr key={r.code} className={total ? "total-row" : ""}>
+                      <td>{r.code.replace(/^row(\d+)t$/, "$1")}</td>
+                      <td>{r.label}</td>
+                      <td className="num">{r.base === null ? "" : money(r.base)}</td>
+                      <td className="num">{total ? <b>{money(r.vat)}</b> : money(r.vat)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </section>
           <section>
-            <h2>Sume de control</h2>
-            <p>{failed.length === 0 ? "Toate sumele de control se potrivesc." : `${failed.length} verificări nu se potrivesc:`}</p>
+            <p className={failed.length ? "bad" : "muted"}>
+              {failed.length === 0 ? "✓ Sumele de control se potrivesc." : `${failed.length} sume de control nu se potrivesc:`}
+            </p>
             {failed.length > 0 && (
               <ul>
                 {failed.map((c) => (

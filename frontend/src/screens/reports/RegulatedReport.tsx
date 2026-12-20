@@ -67,9 +67,11 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
         const pick = forPeriod.find((r) => r.status !== "submitted") ?? forPeriod[0];
         if (pick) return api<TaxReport>(`${base}/${pick.id}`).then(show);
         setReport(null);
+        // se completează singur din contabilitate, fără „Generează”
+        if (can(role, POSTING_ROLES)) return api<TaxReport>(base, { method: "POST", body: { code, period_from: start } }).then(show).then(() => void loadSaved());
       })
       .catch(() => setReport(null));
-  }, [base, start, loadSaved]);
+  }, [base, start, loadSaved, code, role]);
 
   const generate = () =>
     run(async () => {
@@ -151,7 +153,7 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
         )}
         {report?.xml_export && (
           <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.xml`, `${fileName}.xml`))}>
-            XML (BNS)
+            {code === "ONG17" ? "XML (e-Cabinet SFS)" : "XML (BNS)"}
           </button>
         )}
         <span className="sp" />
@@ -193,12 +195,16 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
               ))}
             </div>
           )}
-          <div className="muted small">
-            {Object.entries(report.header)
-              .filter(([, v]) => v)
-              .map(([k, v]) => `${k}: ${v}`)
-              .join(" · ")}
-          </div>
+          {code === "ONG17" ? (
+            <Ong17Head h={report.header} />
+          ) : (
+            <div className="muted small">
+              {Object.entries(report.header)
+                .filter(([, v]) => v)
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(" · ")}
+            </div>
+          )}
           <table className="grid">
             <thead>
               <tr>
@@ -217,7 +223,7 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
                     <td>{r.code}</td>
                     <td style={{ paddingLeft: 8 + r.indent * 14 }}>
                       {r.label}
-                      {r.informative && <span className="muted"> (informativ)</span>}
+                      {r.informative && !/informativ/i.test(r.label) && <span className="muted"> (informativ)</span>}
                     </td>
                     <td className="num">
                       <button className="link" title="Descifrare: înregistrările din care provine" onClick={() => openDrill(r.code)}>
@@ -245,6 +251,11 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
               })}
             </tbody>
           </table>
+          {code === "ONG17" && (
+            <div style={{ textAlign: "right", margin: "4px 0 10px" }}>
+              Suma de control (rând. 060): <b>{money(report.rows.find((r) => r.code === "060")?.value ?? 0)}</b>
+            </div>
+          )}
           {drill && <Drilldown drill={drill} onClose={() => setDrill(null)} />}
           {report.annex_1d.length > 0 && <Annex rows={report.annex_1d} />}
         </>
@@ -370,5 +381,48 @@ function Annex({ rows }: { rows: TaxReport["annex_1d"] }) {
         </table>
       ))}
     </>
+  );
+}
+
+const ONG17_CATS: [string, string][] = [
+  ["A", "Asociația obștească"],
+  ["B", "Fundația"],
+  ["C", "Organizația filantropică"],
+  ["D", "Cultele religioase și părțile componente ale lor"],
+  ["E", "Partidele politice și organizațiile social-politice"],
+  ["F", "Publicațiile periodice și agențiile de presă"],
+  ["G", "Alte tipuri de organizații necomerciale"],
+];
+
+/** Antetul ca pe formularul ONG17: categoria bifată, denumirea, codul fiscal, CAEM, subdiviziunea SFS, perioada. */
+function Ong17Head({ h }: { h: Record<string, string | null> }) {
+  const cat = (h.ngo_category ?? "").toUpperCase();
+  const box: React.CSSProperties = { border: "1px solid #bbb", padding: "6px 10px", borderRadius: 4 };
+  const val = (v: string | null | undefined) => v || <span className="bad">necompletat</span>;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 1fr) 2fr", gap: 10, margin: "10px 0", maxWidth: 1100 }}>
+      <div style={box}>
+        <div className="muted small">Categoria contribuabilului</div>
+        {ONG17_CATS.map(([l, t]) => (
+          <div key={l} style={{ fontWeight: cat === l ? 600 : 400 }}>
+            {cat === l ? "☑" : "☐"} {l}. {t}
+          </div>
+        ))}
+      </div>
+      <div style={{ ...box, display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", alignContent: "start" }}>
+        <span className="muted">Perioada fiscală</span>
+        <b>{h.period}</b>
+        <span className="muted">Denumirea</span>
+        <span>{val(h.name)}</span>
+        <span className="muted">Codul fiscal</span>
+        <span>{val(h.idno)}</span>
+        <span className="muted">Cod CAEM</span>
+        <span>{val(h.caem)}</span>
+        <span className="muted">Subdiviziunea SFS</span>
+        <span>{val(h.sfs_office)}</span>
+        <span className="muted">Data prezentării</span>
+        <span>{h.date ? day(h.date) : ""}</span>
+      </div>
+    </div>
   );
 }

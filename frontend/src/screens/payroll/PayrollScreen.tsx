@@ -20,10 +20,6 @@ const NOTES = {
   step: "Calculează brutul, CNAM, impozitul, netul și CNAS pentru toți angajații și face înregistrările contabile. Se poate recalcula oricând până la închiderea lunii.",
   borderou: "Borderou bancă — lista pentru virarea salariilor pe cardurile angajaților (proiect salarial). Borderou casierie — lista pentru plata salariului în numerar din casă.",
   taxes: "Ordinele de plată pentru impozitul pe venit, CNAS și CNAM — câte un ordin pentru toți angajații.",
-  gross: "Salariile calculate din contracte, înainte de rețineri.",
-  net: "Cât primesc angajații în mână: brut − CNAM 9% − impozit pe venit.",
-  allTaxes: "Impozit pe venit + CNAM 9% (reținute din salariu) + CNAS 24% (plătit de firmă).",
-  cost: "Cât costă salariile pentru firmă: brut + CNAS 24%.",
   sheet: "Câte un rând pe contract. CIM — cu scutiri la locul de bază (cod SAL); cumul intern — veniturile se adună la baza cumulată; cumul extern — 12% fără scutiri; contract civil — reținere fără scutiri (cod PL).",
   tax: "Impozitul lunii = impozitul cumulat de la începutul anului − impozitul reținut în lunile anterioare. Bifați „detaliile impozitului” pentru calcul.",
   inputs: "Zilele lucrate pe contractele CIM și indemnizația de boală plătită de angajator; se aplică la următorul calcul.",
@@ -138,27 +134,6 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
   const printStat = () => run(async () => printStatement(await api<Statement>(`${base}/l5/reports/statement/${year}/${month}`), org?.name ?? "", org?.idno ?? ""));
 
   const t = sheet?.totals ?? {};
-  const taxes = Number(t.income_tax ?? 0) + Number(t.cnam_employee ?? 0) + Number(t.cnas_employer ?? 0);
-  const cost = Number(t.gross ?? 0) + Number(t.cnas_employer ?? 0);
-  const card = (label: string, value: string | number, note: string, strong = false) => (
-    <div
-      style={{
-        flex: "1 1 170px",
-        border: `2px solid ${strong ? "#d4a017" : "#e3e3e3"}`,
-        borderRadius: 10,
-        padding: "10px 14px",
-        background: strong ? "#fffbea" : "#fff",
-      }}
-    >
-      <div style={{ fontSize: 13, color: "#555" }}>
-        {label}
-        <Note text={note} />
-      </div>
-      <div className="num" style={{ fontSize: 22, fontWeight: 600, textAlign: "left" }}>
-        {sheet?.calculated ? money(String(value)) : "—"}
-      </div>
-    </div>
-  );
   const stepBox = (n: number, title: string, done: boolean, body: React.ReactNode, note: string) => (
     <div style={{ flex: "1 1 220px", border: `1px solid ${done ? "#9bc59b" : "#e3e3e3"}`, borderRadius: 10, padding: "10px 14px", background: done ? "#f3faf3" : "#fff" }}>
       <div style={{ fontWeight: 600, marginBottom: 6 }}>
@@ -243,12 +218,6 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
         )}
       </div>
 
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", maxWidth: 1000 }}>
-        {card("Brut (salarii calculate)", t.gross ?? 0, NOTES.gross)}
-        {card("Net de plată (pe card)", t.net ?? 0, NOTES.net, true)}
-        {card("Impozite și contribuții", taxes, NOTES.allTaxes)}
-        {card("Cost total pentru firmă", cost, NOTES.cost)}
-      </div>
 
       {preview && (
         <section>
@@ -370,35 +339,6 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
           </table>
         )}
       </section>
-
-      <div className="bar" style={{ marginTop: 10 }}>
-        <span className="muted">Tipărire:</span>
-        <DocActions label="Fluturași" run={run} disabled={!calculated || busy} disabledHint={NOT_CALC} onPrint={printSlips} word={`${base}/print/docx/payslips/${year}/${month}`} file={`fluturasi-${year}-${month}`} />
-        <DocActions
-          label="Stat de plată"
-          run={run}
-          disabled={!calculated || busy}
-          disabledHint={NOT_CALC}
-          onPrint={printStat}
-          word={`${base}/print/docx/statement/${year}/${month}`}
-          excel={`${base}/print/xlsx/statement/${year}/${month}`}
-          file={`stat-de-plata-${year}-${month}`}
-        />
-        <DocActions
-          label="Borderou de calcul"
-          hint="Salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net"
-          run={run}
-          disabled={!calculated || busy}
-          disabledHint={NOT_CALC}
-          onPrint={printBd}
-          word={`${base}/print/docx/borderou-calcul/${year}/${month}`}
-          excel={`${base}/print/xlsx/borderou-calcul/${year}/${month}`}
-          file={`borderou-calcul-${year}-${month}`}
-        />
-        <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
-          Fișa personală
-        </button>
-      </div>
 
       <details style={{ marginTop: 14 }} open={!calculated}>
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
@@ -563,6 +503,35 @@ export function PayrollScreen({ initialPeriod, org }: { initialPeriod?: string; 
           )}
         </section>
       )}
+      <div className="bar" style={{ marginTop: 24, borderTop: "1px solid #eee", paddingTop: 10 }}>
+        <span className="muted">Tipărire:</span>
+        <DocActions label="Fluturași" run={run} disabled={!calculated || busy} disabledHint={NOT_CALC} onPrint={printSlips} word={`${base}/print/docx/payslips/${year}/${month}`} file={`fluturasi-${year}-${month}`} />
+        <DocActions
+          label="Stat de plată"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printStat}
+          word={`${base}/print/docx/statement/${year}/${month}`}
+          excel={`${base}/print/xlsx/statement/${year}/${month}`}
+          file={`stat-de-plata-${year}-${month}`}
+        />
+        <DocActions
+          label="Borderou de calcul"
+          hint="Salariu total, CAS 24%, brut, CNAM 9%, impozit 12%, net"
+          run={run}
+          disabled={!calculated || busy}
+          disabledHint={NOT_CALC}
+          onPrint={printBd}
+          word={`${base}/print/docx/borderou-calcul/${year}/${month}`}
+          excel={`${base}/print/xlsx/borderou-calcul/${year}/${month}`}
+          file={`borderou-calcul-${year}-${month}`}
+        />
+        <button className="b" onClick={() => openTab({ id: "personal-card", title: "Fișa personală (Anexa 8)", kind: "personal-card" })}>
+          Fișa personală
+        </button>
+      </div>
+
     </>
   );
 }

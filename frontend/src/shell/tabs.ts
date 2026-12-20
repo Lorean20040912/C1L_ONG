@@ -229,6 +229,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Setări de sincronizare": "sync-settings",
   "Facturi primite": "invoice-list",
   "Ordine de plată": "payment-list",
+  "Bancă: încasări și plăți": "payment-list",
   "Execuția bugetului": "budget",
   "Închiderea lunii": "month-close",
   "Fișa mijloacelor fixe": "fixed-assets",

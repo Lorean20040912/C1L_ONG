@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, downloadFile } from "../../api/client";
 import { useAction } from "../../lib/useAction";
 import { useShell } from "../../shell/tabs";
+import { Note } from "../../components/Note";
 import { Messages } from "../admin/Messages";
 
 type Row = { code: string; budget_class: string; name: string; unit: string };
@@ -15,6 +16,16 @@ export function Tl13Screen() {
   const [f, setF] = useState({ year: new Date().getFullYear(), semester: 1, cuatm: "", cuatm_title: "", fisc: "", fisc_title: "", director: "", accountant: "", caem: "" });
   const { busy, error, run } = useAction();
   useEffect(() => { api<Row[]>(`${base}/tl13/rows`).then(setRows).catch(() => undefined); }, [base]);
+  // antetul se completează din „Date despre organizație”; se poate corecta
+  useEffect(() => {
+    api<Record<string, string | null>>(`/organizations/${orgId}/info`)
+      .then((o) => setF((x) => ({
+        ...x,
+        cuatm: x.cuatm || o.cuatm || "", fisc: x.fisc || o.sfs_office || "", caem: x.caem || o.caem || "",
+        director: x.director || o.director_name || "", accountant: x.accountant || o.chief_accountant_name || "",
+      })))
+      .catch(() => undefined);
+  }, [orgId]);
   const [calc, setCalc] = useState<Record<string, { qty: string; rate: string; fac: string }>>({});
   const c = (code: string) => calc[code] ?? { qty: "", rate: "", fac: "" };
   const upd = (code: string, k: "qty" | "rate" | "fac", v: string) => {
@@ -33,7 +44,10 @@ export function Tl13Screen() {
   const text = (k: keyof typeof f, label: string) => (<><label htmlFor={`tl-${k}`}>{label}</label><input id={`tl-${k}`} value={String(f[k])} onChange={(e) => set(k, e.target.value)} /></>);
   return (
     <>
-      <h1>TL13 — dare de seamă pe taxele locale</h1>
+      <h1>
+        TL13 — dare de seamă pe taxele locale
+        <Note text="Cotele le stabilește primăria (decizia consiliului local). Scrieți baza și cota — suma se calculează; antetul se ia din datele organizației. XML-ul se încarcă în e-Cabinet SFS." />
+      </h1>
       <Messages error={error} info={null} />
       <div className="form">
         <label htmlFor="tl-year">Anul</label><input id="tl-year" type="number" value={f.year} onChange={(e) => set("year", Number(e.target.value))} />
@@ -43,7 +57,7 @@ export function Tl13Screen() {
         {text("fisc", "Cod inspectorat SFS")}{text("fisc_title", "Denumire inspectorat (ex. 279, DDF RISCANI)")}
         {text("caem", "Genul principal de activitate (CAEM)")}{text("director", "Conducătorul")}{text("accountant", "Contabil-șef")}
       </div>
-      <table>
+      <table className="grid">
         <thead><tr><th>Nr.</th><th>Clasificare</th><th>Denumirea taxei</th><th>U/M</th><th>Baza (cantitate)</th><th>Cota</th><th>Facilități</th><th>Suma taxei, lei</th></tr></thead>
         <tbody>
           {rows.map((r, i) => (
@@ -56,10 +70,10 @@ export function Tl13Screen() {
           <tr><th colSpan={7}>Total pe taxele locale</th><th>{total.toFixed(2)}</th></tr>
         </tbody>
       </table>
-      <div className="form">
-        <button type="button" disabled={busy} onClick={() => run(() => downloadFile(`${base}/tl13.xml`, `tl13-${f.year}-S${f.semester}.xml`, {
-          method: "POST", body: { ...f, amounts: Object.fromEntries(Object.entries(amounts).filter(([, v]) => v !== "")) } }))}>Descarcă XML</button>
-        <button type="button" disabled={busy || docLines.length === 0} onClick={saveDoc}>Salvează documentul și înregistrează (Dt 713.3 — Kt 534.6)</button>
+      <div className="bar" style={{ marginTop: 10 }}>
+        <button type="button" className="b primary" disabled={busy} onClick={() => run(() => downloadFile(`${base}/tl13.xml`, `tl13-${f.year}-S${f.semester}.xml`, {
+          method: "POST", body: { ...f, amounts: Object.fromEntries(Object.entries(amounts).filter(([, v]) => v !== "")) } }))}>XML (e-Cabinet SFS)</button>
+        <button type="button" className="b" disabled={busy || docLines.length === 0} onClick={saveDoc}>Salvează documentul și înregistrează (Dt 713.3 — Kt 534.6)</button>
       </div>
     </>
   );

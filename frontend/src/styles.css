@@ -965,3 +965,33 @@ table.timesheet td.err { background: #fdd; color: #a00; }
 .iban-field { display: flex; flex-direction: column; gap: 2px; }
 .iban-field .iban-status { font-size: 12px; }
 .iban-field .iban-status.ok { color: var(--green); }
+
+/* Explicațiile nu încarcă ecranul: un rând scurt „ⓘ …”, textul întreg la trecerea mouse-ului */
+.hint:not(.warn) {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 900px;
+  cursor: help;
+}
+.hint:not(.warn)::before {
+  content: "ⓘ ";
+}
+.hint:not(.warn):hover,
+.hint:not(.warn):active {
+  white-space: normal;
+  overflow: visible;
+  background: #f6f9fd;
+  border-radius: 3px;
+}
+.hint:not(.warn) div,
+.hint:not(.warn) p {
+  display: inline;
+}
+.hint:not(.warn) > div + div::before {
+  content: " · ";
+}
