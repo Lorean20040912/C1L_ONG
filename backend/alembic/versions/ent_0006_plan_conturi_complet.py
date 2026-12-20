@@ -26,11 +26,10 @@ def upgrade() -> None:
 
     import sqlalchemy as sa
 
-    from app.catalogs.coa_119 import NOMENCLATOR, kind_of, parent_code
+    from app.catalogs.coa_119 import entries
 
     conn = op.get_bind()
-    full = [{"code": c, "name": n, "kind": kind_of(c), **({"parent": parent_code(c)} if parent_code(c) else {})}
-            for c, n in NOMENCLATOR]  # fmt: skip
+    full = entries()
     for tpl in ("general", "ngo"):
         row = conn.execute(sa.text("SELECT version, accounts FROM coa_templates WHERE code = :c ORDER BY version DESC LIMIT 1"),
                            {"c": tpl}).first()  # fmt: skip
@@ -38,7 +37,7 @@ def upgrade() -> None:
             continue
         accounts = list(row[1])
         have = {a["code"] for a in accounts}
-        accounts += [a for a in full if a["code"] not in have]
+        accounts += [a for a in full if a["code"] not in have and not (tpl == "ngo" and a["code"] == "331")]  # ONG: 336
         accounts.sort(key=lambda a: a["code"])
         conn.execute(
             sa.text("INSERT INTO coa_templates (id, code, version, valid_from, accounts) VALUES (:id, :c, :v, :vf, CAST(:a AS jsonb))"),

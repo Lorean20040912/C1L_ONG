@@ -18,6 +18,8 @@ PLAN_1C: dict[str, str] = json.loads((Path(__file__).parent / "data" / "plan_con
 
 # 331 (închiderea anului, fix_0001) e bifuncțional în aplicație: primește și pierderea, și profitul anului
 TIP_DIFERIT_ADMIS = {"331", "336", "351"}  # conturile rezultatului: profit sau pierdere
+# subconturi din modificările ulterioare ale planului general (lipsesc în configurația 1C v3.0.63.11)
+NOI_OFICIALE = {"142.2", "142.3", "214.2"}
 
 
 def _latest(db, code):
@@ -31,6 +33,8 @@ def test_sabloanele_de_plan_au_conturi_si_tipuri_din_1c(db):
         codes = [a["code"] for a in tpl.accounts]
         assert len(codes) == len(set(codes)), f"{tpl_code}: coduri duplicate"
         for acc in tpl.accounts:
+            if acc["code"] in NOI_OFICIALE:
+                continue
             assert acc["code"] in PLAN_1C, f"{tpl_code}: contul {acc['code']} nu există în planul 1C"
             if acc["code"] not in TIP_DIFERIT_ADMIS:
                 assert acc["kind"] == PLAN_1C[acc["code"]], f"{tpl_code}: {acc['code']} are tipul {acc['kind']}"
@@ -42,7 +46,13 @@ def test_fondurile_ong_sunt_subconturile_341_2_si_341_3(db):
     assert not {"3411", "3412"} & set(ngo)
     general = {a["code"] for a in _latest(db, "general").accounts}
     assert {"123", "124", "112", "113", "225", "226", "523", "533", "534.4"} <= general
-    assert not {"111", "114", "522", "532", "535"} & general  # codurile greșite din prima versiune
+    # 111, 114, 522, 532, 535 sunt acum în plan, dar cu denumirile oficiale (nu sensurile greșite din prima versiune)
+    from app.catalogs.coa_119 import NOMENCLATOR
+
+    official = dict(NOMENCLATOR)
+    names = {a["code"]: a["name"] for a in _latest(db, "general").accounts}
+    for code in ("111", "114", "522", "532", "535"):
+        assert names[code] == official[code], code
 
 
 def test_regulile_standard_folosesc_doar_conturi_din_planul_1c(db):

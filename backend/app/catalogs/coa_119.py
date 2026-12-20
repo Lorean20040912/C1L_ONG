@@ -495,13 +495,14 @@ NOMENCLATOR: list[tuple[str, str]] = [
 _PASSIVE = {"113", "114", "116", "117", "124", "126", "127", "128", "129", "133", "143", "152", "214", "218", "222",
             "253", "254", "831", "832"}
 _ACTIVE_IN_PASSIVE = {"313", "315", "334"}
-_BOTH = {"331", "332", "333", "335", "336", "343", "351"}
+_BOTH = {"331", "336", "351"}  # rezultatul: profit sau pierdere
+_OFF_BALANCE_BOTH = {str(c) for c in range(912, 926)}  # conturile extrabilanțiere de evidență (ca în 1C)
 
 
 def kind_of(code: str) -> str:
     """active / passive / active_passive, după contul sintetic (primele 3 cifre)."""
     syn = code[:3]
-    if syn in _BOTH:
+    if syn in _BOTH or syn in _OFF_BALANCE_BOTH:
         return "active_passive"
     if syn in _PASSIVE:
         return "passive"
@@ -511,4 +512,15 @@ def kind_of(code: str) -> str:
 
 
 def parent_code(code: str) -> str | None:
-    return code[:3] if len(code) == 4 else None
+    return code[:3] if len(code) > 3 else None
+
+
+def app_code(code: str) -> str:
+    """Codul în aplicație, ca în 1C: subcontul de gradul II se scrie cu punct (1121 → 112.1)."""
+    return code if len(code) == 3 else f"{code[:3]}.{code[3:]}"
+
+
+def entries() -> list[dict]:
+    """Nomenclatorul ca rânduri de șablon: cod (cu punct), denumire, tip, părinte."""
+    return [{"code": app_code(c), "name": n, "kind": kind_of(c), **({"parent": parent_code(c)} if parent_code(c) else {})}
+            for c, n in NOMENCLATOR]  # fmt: skip
