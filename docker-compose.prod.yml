@@ -3,6 +3,16 @@
 # Valorile (domeniul, parolele, cheile) se pun în .env — vezi deploy/env.prod.example și docs/INSTALARE-SERVER.md.
 
 services:
+  # pe server cheile implicite nu sunt acceptate: fără ele în .env aplicația nu pornește
+  api: &secrets
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?setați JWT_SECRET în .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?setați ENCRYPTION_KEY în .env}
+      PERSONAL_DATA_KEY: ${PERSONAL_DATA_KEY:?setați PERSONAL_DATA_KEY în .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?setați APP_DB_PASSWORD în .env}
+      DEMO_EMAIL: ${DEMO_EMAIL:-}  # pe server fără cont demo, dacă nu e cerut anume
+  worker: *secrets
+
   caddy:
     image: caddy:2
     restart: unless-stopped

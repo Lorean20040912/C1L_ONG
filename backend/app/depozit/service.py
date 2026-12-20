@@ -446,12 +446,17 @@ def allocate_overhead(db: Session, dd: DepDoc, doc: Document, accs: dict) -> Non
     lines = list(dd.lines)
     if any(not (ln.extra or {}).get("department_id") for ln in lines):
         raise PostingError("Fiecare rând al repartizării are comanda (subdiviziunea) căreia i se repartizează costurile")
+    try:
+        start = date.fromisoformat(dd.params["date_from"]) if dd.params.get("date_from") else doc.doc_date.replace(day=1)
+    except (TypeError, ValueError):
+        raise PostingError("Perioada bazei: data de început nu e o dată validă") from None
+    if start > doc.doc_date:
+        raise PostingError("Perioada bazei începe după data actului")
     indirect = account_id(db, oid, dd.params.get("indirect_account") or "821")
     expense = account_id(db, oid, accs["expense"])
     total = q2(Decimal(str(dd.params["amount"]))) if dd.params.get("amount") else overhead_balance(db, dd, doc, indirect)
     if total <= 0:
         raise PostingError("Pe contul costurilor indirecte nu este sold de repartizat la data actului")
-    start = date.fromisoformat(dd.params["date_from"]) if dd.params.get("date_from") else doc.doc_date.replace(day=1)
     bases = []
     for ln in lines:
         target = uuid.UUID(ln.extra["department_id"])

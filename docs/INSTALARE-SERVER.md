@@ -4,6 +4,29 @@ ContaHub e o aplicație web. Se instalează o singură dată pe un server. Conta
 tabletă, telefon) la `https://contahub.firma.md`, fiecare cu contul și rolul lui. Datele stau într-o singură
 bază PostgreSQL, deci toți văd aceleași documente în timp real.
 
+## 0. Încercarea pe calculatorul propriu
+
+Înainte de server, aplicația se poate încerca pe orice calculator cu Docker Desktop:
+
+```bash
+git clone https://github.com/Lorean20040912/C1L_ONG.git contahub && cd contahub && git checkout feature/schelet-aplicatie
+```
+```bash
+docker compose up -d --build
+```
+
+Bazele demo cu date fictive (ONG, SRL, ÎI, GȚ, câteva minute):
+
+```bash
+docker compose exec api python -m app.demo_ong
+```
+```bash
+docker compose exec api python -m app.demo_entitati
+```
+
+Deschideți `http://localhost:8080` și intrați cu `demo@contahub.local` / `demo12345`. Acest cont există doar la
+încercare: pe server nu se creează.
+
 ## 1. Ce trebuie
 
 - **Un server cu Linux** (Ubuntu 24.04): VPS la un furnizor din Moldova sau din UE, ori un calculator din birou
@@ -11,7 +34,23 @@ bază PostgreSQL, deci toți văd aceleași documente în timp real.
 - **Un domeniu** (de ex. `contahub.firma.md`), cu o înregistrare DNS `A` spre IP-ul serverului.
 - **Porturile 80 și 443** deschise spre server. La un calculator din birou: redirecționare în router.
 
-## 2. Instalarea (o singură dată)
+## 1a. Instalarea automată
+
+Pe server, în dosarul aplicației, o singură comandă face tot ce e descris la punctul 2:
+
+```bash
+sudo bash deploy/install.sh
+```
+
+Scriptul:
+- instalează Docker, dacă lipsește;
+- întreabă dacă e un server cu domeniu (HTTPS) sau un calculator din rețeaua biroului;
+- generează `.env` cu parole și chei aleatorii (doar prima dată; apoi nu le mai schimbă);
+- pornește aplicația și creează primul utilizator.
+
+Păstrați o copie a fișierului `.env` într-un loc sigur.
+
+## 2. Instalarea manuală (o singură dată)
 
 Pe server, ca administrator:
 
@@ -93,7 +132,7 @@ docker compose exec -T postgres pg_restore -U contahub -d contahub --clean < bac
 
 ## 6. Varianta fără domeniu (doar în rețeaua biroului)
 
-Pe un calculator din birou porniți aplicația cu `docker compose up -d --build`, fără fișierul `prod`. Colegii din
+Pe un calculator din birou rulați `sudo bash deploy/install.sh` și alegeți varianta 2 (fără cont demo, cu chei proprii). Colegii din
 aceeași rețea intră la `http://IP-calculatorului:8080`.
 
 În această variantă conexiunea nu e criptată. Folosiți-o doar în rețeaua internă, nu deschideți portul 8080 spre

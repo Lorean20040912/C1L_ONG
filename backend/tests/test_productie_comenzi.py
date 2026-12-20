@@ -77,6 +77,13 @@ def test_calculatia_pe_comenzi_caz_usm(client, db):
         "lines": [{"extra": {"department_id": dept["208"]}}]}).json()  # fmt: skip
     r = client.post(f"{demo.o}/depozit/docs/{again['id']}/post", headers=demo.h)
     assert r.status_code == 422 and "nu este sold" in r.text  # repartizat o dată, nu de două ori
+    for d_from, err in (("2026-10-13", "după data actului"), ("2026-10-11", "Baza de repartizare e zero")):
+        x = client.post(f"{demo.o}/depozit/docs", headers=demo.h, json={
+            "kind": "overhead", "doc_date": "2026-10-12", "department_id": dept["S1"],
+            "params": {"base": "salary", "date_from": d_from, "amount": "100"},
+            "lines": [{"extra": {"department_id": dept["101"]}}]}).json()  # fmt: skip
+        r = client.post(f"{demo.o}/depozit/docs/{x['id']}/post", headers=demo.h)
+        assert r.status_code == 422 and err in r.text, r.text  # perioada bazei: salariile sunt din 10.10
 
     r101 = _report(demo, "2026-10-15", dept["101"], [
         {"stock_item_id": item["PIESA"], "quantity": "5000", "extra": {"role": "output"}},

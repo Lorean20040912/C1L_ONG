@@ -25,7 +25,7 @@ organizațiile necomerciale (ASP, actualizat săptămânal) și lista SFS a plă
 trimestriale ale celor anulați. Registrele se încarcă în baza programului (fără fondatori — doar datele firmei):
 
 ```bash
-docker compose exec backend python -m app.registry.update
+docker compose exec api python -m app.registry.update
 ```
 
 Worker-ul le actualizează apoi singur o dată pe săptămână. Fără internet: `--rsud company.xlsx --rson rson.xlsx
@@ -70,7 +70,7 @@ Ce nu e încă acoperit: vezi `PUNCTE-DESCHISE.md`.
 ## 6. Baza demo (ONG complet, pentru a vedea programul în lucru)
 
 ```bash
-docker compose exec backend python -m app.demo_ong
+docker compose exec api python -m app.demo_ong
 ```
 
 Folosește utilizatorul din `DEMO_EMAIL` / `DEMO_PASSWORD` (sau `--email` / `--password`) și creează
@@ -83,7 +83,7 @@ rapoartelor. Datele sunt fictive, dar cu IDNO / IDNP / IBAN corecte ca format. A
 ### Bazele demo SRL, SRL plătitor de TVA, ÎI și GȚ
 
 ```bash
-docker compose exec backend python -m app.demo_entitati
+docker compose exec api python -m app.demo_entitati
 ```
 
 Creează patru organizații (sau doar cele numite: `srl`, `srl_tva`, `ii`, `gt`) cu octombrie – noiembrie 2026:
@@ -131,7 +131,7 @@ costurilor indirecte (821) pe comenzi** alegeți secția (sursa), baza și, pe r
 - **baza de pe rând** (ore-mașină, ore-om), scrisă în coloana „Baza”.
 
 La înregistrare soldul 821 al secției se împarte proporțional (Dt 811 comanda — Kt 821), ultimul rând ia restul
-din rotunjire; coeficientul rămâne pe rând. Perioada bazei e luna actului (`date_from` în parametri o schimbă). Un
+din rotunjire; coeficientul rămâne pe rând. Perioada bazei: de la data din câmpul **Perioada bazei de la** până la data actului (gol = de la începutul lunii actului). Un
 sold deja repartizat nu se mai repartizează a doua oară. Apoi raportul de producție al fiecărei comenzi ia și
 costurile indirecte ale ei.
 

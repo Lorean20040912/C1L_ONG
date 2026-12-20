@@ -97,6 +97,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   const [vehicle, setVehicle] = useState("");
   const [department, setDepartment] = useState("");
   const [allocBase, setAllocBase] = useState("salary");
+  const [allocFrom, setAllocFrom] = useState("");
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     api<{ id: string; name: string }[]>(`/organizations/${orgId}/departments`).then(setDepartments, () => setDepartments([]));
@@ -131,7 +132,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
     grant_id: grantId || null,
     counterparty_id: counterparty || null,
     department_id: department || null,
-    params: kind === "overhead" ? { base: allocBase } : vehicle ? { vehicle } : {},
+    params: kind === "overhead" ? { base: allocBase, ...(allocFrom ? { date_from: allocFrom } : {}) } : vehicle ? { vehicle } : {},
     lines: lines.map((l) => ({
       stock_item_id: l.stock_item_id || null,
       asset_id: l.asset_id || null,
@@ -232,6 +233,18 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                     </option>
                   ))}
                 </select>
+                <label htmlFor="d-from" title="Perioada din care se ia baza (salariile sau costurile directe): de la această dată până la data actului. Gol = de la începutul lunii actului">
+                  Perioada bazei de la
+                </label>
+                <input
+                  id="d-from"
+                  type="date"
+                  value={allocFrom}
+                  max={date}
+                  disabled={allocBase === "manual"}
+                  onChange={(e) => setAllocFrom(e.target.value)}
+                />
+                <span className="muted">până la {date}{allocFrom ? "" : " (gol = de la începutul lunii)"}</span>
               </>
             )}
             {GROUPS[group].kinds.includes("prod_report") && departments.length > 0 && (
