@@ -18,7 +18,7 @@ interface Annex {
 interface Tva12Preview {
   year: number;
   month: number;
-  rows: { code: string; label: string; base: string | null; vat: string }[];
+  rows: { code: string; label: string; base: string | null; vat: string; box_base: string | null; box_vat: string | null }[];
   checks: { message: string; ok: boolean; expected: string; actual: string }[];
   warnings: string[];
   received: Annex[];
@@ -124,20 +124,22 @@ export function Tva12Screen({ period: initial }: { period?: string }) {
             <table className="grid" style={{ maxWidth: 900 }}>
               <thead>
                 <tr>
-                  <th style={{ width: 70 }}>Rândul</th>
                   <th>Indicator</th>
-                  <th className="num">Valoarea (fără TVA), lei</th>
-                  <th className="num">Suma TVA, lei</th>
+                  <th style={{ width: 50 }}>№</th>
+                  <th className="num">Valoarea fără TVA (lei)</th>
+                  <th style={{ width: 50 }}>№</th>
+                  <th className="num">Suma TVA (lei)</th>
                 </tr>
               </thead>
               <tbody>
                 {data.rows.map((r) => {
-                  const total = ["row9t", "row11t", "row15t", "row18t"].includes(r.code);
+                  const total = ["row9t", "row15t", "row16t", "row18t"].includes(r.code);
                   return (
                     <tr key={r.code} className={total ? "total-row" : ""}>
-                      <td>{r.code.replace(/^row(\d+)t$/, "$1")}</td>
                       <td>{r.label}</td>
+                      <td className="muted">{r.box_base ?? ""}</td>
                       <td className="num">{r.base === null ? "" : money(r.base)}</td>
+                      <td className="muted">{r.box_vat ?? ""}</td>
                       <td className="num">{total ? <b>{money(r.vat)}</b> : money(r.vat)}</td>
                     </tr>
                   );
