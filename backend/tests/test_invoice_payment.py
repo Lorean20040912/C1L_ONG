@@ -13,8 +13,19 @@ from sqlalchemy import select
 from app.bank.models import BankAccount
 from app.catalogs.models import Account, Counterparty
 from app.core.enums import DocumentType, LineKind, PaymentDirection, SubcontoType
-from app.documents.models import Document, Invoice, InvoiceLine, PaymentOrder, PaymentOrderLine
-from app.documents.posting import post_invoice, post_payment, preview_invoice, unpost_invoice
+from app.documents.models import (
+    Document,
+    Invoice,
+    InvoiceLine,
+    PaymentOrder,
+    PaymentOrderLine,
+)
+from app.documents.posting import (
+    post_invoice,
+    post_payment,
+    preview_invoice,
+    unpost_invoice,
+)
 from app.fixed_assets.models import FixedAsset
 from app.grants.models import BudgetLine, Grant
 from app.posting.engine import PostingError, turnover_differences
@@ -305,7 +316,7 @@ def test_plata_furnizorului(db, ong):
     ref = db.scalar(
         select(EntryLineAnalytics.ref_id)
         .join(EntryLine, EntryLine.id == EntryLineAnalytics.entry_line_id)
-        .where(EntryLine.document_id == doc.id)
+        .where(EntryLine.document_id == doc.id, EntryLineAnalytics.subconto_type == SubcontoType.counterparty)
     )
     assert ref == supplier.id
 
