@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { api, download } from "../../api/client";
 import {
   DESIGNATION_LABELS,
@@ -12,6 +18,15 @@ import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, POSTING_ROLES, can, useShell } from "../../shell/tabs";
 
+// antetul formularului pe înțeles; câmpurile tehnice (flag-uri, coduri interne) nu se afișează
+const HEADER_LABELS: Record<string, string> = {
+  ENT_NAME: "Organizația",
+  IDNO: "IDNO",
+  YEAR: "Anul",
+  TRIM: "Trimestrul",
+  EXECUTOR: "Executor",
+};
+
 export type RegulatedCode = "ONG17" | "5-CON";
 
 function decimalsOf(report: TaxReport, row: ReportRow): number {
@@ -22,22 +37,41 @@ function decimalsOf(report: TaxReport, row: ReportRow): number {
 function fmt(value: string, decimals: number): string {
   const n = Number(value);
   if (decimals === 2) return money(n);
-  return n.toFixed(decimals).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return n
+    .toFixed(decimals)
+    .replace(".", ",")
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
 function startOf(code: RegulatedCode, year: number, quarter: number): string {
-  return code === "ONG17" ? `${year}-01-01` : `${year}-${String((quarter - 1) * 3 + 1).padStart(2, "0")}-01`;
+  return code === "ONG17"
+    ? `${year}-01-01`
+    : `${year}-${String((quarter - 1) * 3 + 1).padStart(2, "0")}-01`;
 }
 
 /** Raportul reglementat: completare automată → corecții pe celule → verificare → depunere; descifrarea fiecărei cifre. */
-export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; periodFrom?: string }) {
+export function RegulatedReport({
+  code,
+  periodFrom,
+}: {
+  code: RegulatedCode;
+  periodFrom?: string;
+}) {
   const { orgId, role } = useShell();
   const now = new Date();
   // „2025-01-01” se citește de mână: new Date() ar lua miezul nopții UTC și, la fusul local negativ, ziua precedentă
   const [py, pm] = (periodFrom ?? "").split("-").map(Number);
-  const initial = periodFrom ? new Date(py, pm - 1, 1) : new Date(now.getFullYear(), now.getMonth() - 3, 1);
-  const [year, setYear] = useState(code === "ONG17" && !periodFrom ? now.getFullYear() - 1 : initial.getFullYear());
-  const [quarter, setQuarter] = useState(Math.floor(initial.getMonth() / 3) + 1);
+  const initial = periodFrom
+    ? new Date(py, pm - 1, 1)
+    : new Date(now.getFullYear(), now.getMonth() - 3, 1);
+  const [year, setYear] = useState(
+    code === "ONG17" && !periodFrom
+      ? now.getFullYear() - 1
+      : initial.getFullYear(),
+  );
+  const [quarter, setQuarter] = useState(
+    Math.floor(initial.getMonth() / 3) + 1,
+  );
   const [report, setReport] = useState<TaxReport | null>(null);
   const [saved, setSaved] = useState<TaxReportListItem[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -45,7 +79,10 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
   const { busy, error, info, run } = useAction();
   const base = `/organizations/${orgId}/reports/tax-reports`;
   const start = startOf(code, year, quarter);
-  const editable = report !== null && report.status !== "submitted" && can(role, POSTING_ROLES);
+  const editable =
+    report !== null &&
+    report.status !== "submitted" &&
+    can(role, POSTING_ROLES);
 
   const show = (r: TaxReport) => {
     setReport(r);
@@ -53,7 +90,9 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
   };
 
   const loadSaved = useCallback(async () => {
-    const list = await api<TaxReportListItem[]>(`${base}?code=${encodeURIComponent(code)}`);
+    const list = await api<TaxReportListItem[]>(
+      `${base}?code=${encodeURIComponent(code)}`,
+    );
     setSaved(list);
     return list;
   }, [base, code]);
@@ -64,18 +103,30 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
     loadSaved()
       .then((list) => {
         const forPeriod = list.filter((r) => r.period_from === start);
-        const pick = forPeriod.find((r) => r.status !== "submitted") ?? forPeriod[0];
+        const pick =
+          forPeriod.find((r) => r.status !== "submitted") ?? forPeriod[0];
         if (pick) return api<TaxReport>(`${base}/${pick.id}`).then(show);
         setReport(null);
         // se completează singur din contabilitate, fără „Generează”
-        if (can(role, POSTING_ROLES)) return api<TaxReport>(base, { method: "POST", body: { code, period_from: start } }).then(show).then(() => void loadSaved());
+        if (can(role, POSTING_ROLES))
+          return api<TaxReport>(base, {
+            method: "POST",
+            body: { code, period_from: start },
+          })
+            .then(show)
+            .then(() => void loadSaved());
       })
       .catch(() => setReport(null));
   }, [base, start, loadSaved, code, role]);
 
   const generate = () =>
     run(async () => {
-      show(await api<TaxReport>(base, { method: "POST", body: { code, period_from: start } }));
+      show(
+        await api<TaxReport>(base, {
+          method: "POST",
+          body: { code, period_from: start },
+        }),
+      );
       setDrill(null);
       await loadSaved();
       return "Raportul a fost completat din contabilitate";
@@ -85,21 +136,44 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
     if (!report || !(rowCode in edits)) return;
     const value = edits[rowCode].replace(/\s/g, "").replace(",", ".");
     run(async () => {
-      show(await api<TaxReport>(`${base}/${report.id}/overrides`, { method: "PUT", body: { cells: { [rowCode]: value || null } } }));
+      show(
+        await api<TaxReport>(`${base}/${report.id}/overrides`, {
+          method: "PUT",
+          body: { cells: { [rowCode]: value || null } },
+        }),
+      );
     });
   };
 
   const setStatus = (status: "checked" | "submitted" | "draft") =>
     report &&
     run(async () => {
-      if (status === "submitted" && !window.confirm("După depunere raportul nu se mai modifică. Depuneți?")) return;
-      show(await api<TaxReport>(`${base}/${report.id}/status`, { method: "POST", body: { status } }));
+      if (
+        status === "submitted" &&
+        !window.confirm("După depunere raportul nu se mai modifică. Depuneți?")
+      )
+        return;
+      show(
+        await api<TaxReport>(`${base}/${report.id}/status`, {
+          method: "POST",
+          body: { status },
+        }),
+      );
       await loadSaved();
-      return status === "submitted" ? "Raportul a fost marcat ca depus" : undefined;
+      return status === "submitted"
+        ? "Raportul a fost marcat ca depus"
+        : undefined;
     });
 
   const openDrill = (rowCode: string) =>
-    report && run(async () => setDrill(await api<CellDrilldown>(`${base}/${report.id}/cells/${encodeURIComponent(rowCode)}`)));
+    report &&
+    run(async () =>
+      setDrill(
+        await api<CellDrilldown>(
+          `${base}/${report.id}/cells/${encodeURIComponent(rowCode)}`,
+        ),
+      ),
+    );
 
   const fileName = report ? `${code}_${report.period_from}` : code;
   const years = Array.from({ length: 6 }, (_, i) => now.getFullYear() - 4 + i);
@@ -108,9 +182,18 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
 
   return (
     <>
-      <h1>{code === "ONG17" ? "ONG17 — declarația organizației necomerciale" : "5-CON — consumurile și cheltuielile ONG"}</h1>
+      <h1>
+        {code === "ONG17"
+          ? "ONG17 — declarația organizației necomerciale"
+          : "5-CON — consumurile și cheltuielile ONG"}
+      </h1>
       <div className="bar">
-        <select className="b" aria-label="Anul" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+        <select
+          className="b"
+          aria-label="Anul"
+          value={year}
+          onChange={(e) => setYear(Number(e.target.value))}
+        >
           {years.map((y) => (
             <option key={y} value={y}>
               {y}
@@ -118,7 +201,12 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
           ))}
         </select>
         {code === "5-CON" && (
-          <select className="b" aria-label="Trimestrul" value={quarter} onChange={(e) => setQuarter(Number(e.target.value))}>
+          <select
+            className="b"
+            aria-label="Trimestrul"
+            value={quarter}
+            onChange={(e) => setQuarter(Number(e.target.value))}
+          >
             {[1, 2, 3, 4].map((q) => (
               <option key={q} value={q}>
                 Trimestrul {q}
@@ -128,31 +216,67 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
         )}
         {can(role, POSTING_ROLES) && (
           <button className="b primary" onClick={generate} disabled={busy}>
-            {report && report.status !== "submitted" ? "Recalculează" : "Generează"}
+            {report && report.status !== "submitted"
+              ? "Recalculează"
+              : "Generează"}
           </button>
         )}
         {report && editable && report.status === "draft" && (
-          <button className="b" onClick={() => setStatus("checked")} disabled={busy}>
+          <button
+            className="b"
+            onClick={() => setStatus("checked")}
+            disabled={busy}
+          >
             Verificat
           </button>
         )}
         {report && report.status !== "submitted" && can(role, ADMIN_ROLES) && (
-          <button className="b" onClick={() => setStatus("submitted")} disabled={busy || errors.length > 0} title={errors.length ? "Corectați erorile" : ""}>
+          <button
+            className="b"
+            onClick={() => setStatus("submitted")}
+            disabled={busy || errors.length > 0}
+            title={errors.length ? "Corectați erorile" : ""}
+          >
             Marchează depus
           </button>
         )}
         {report && (
-          <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.xlsx`, `${fileName}.xlsx`))}>
+          <button
+            className="b"
+            onClick={() =>
+              run(() =>
+                download(
+                  `${base}/${report.id}/export.xlsx`,
+                  `${fileName}.xlsx`,
+                ),
+              )
+            }
+          >
             Excel
           </button>
         )}
         {report && (
-          <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.pdf`, `${fileName}.pdf`))} title="Tipar cu sumele de control">
+          <button
+            className="b"
+            onClick={() =>
+              run(() =>
+                download(`${base}/${report.id}/export.pdf`, `${fileName}.pdf`),
+              )
+            }
+            title="Tipar cu sumele de control"
+          >
             PDF
           </button>
         )}
         {report?.xml_export && (
-          <button className="b" onClick={() => run(() => download(`${base}/${report.id}/export.xml`, `${fileName}.xml`))}>
+          <button
+            className="b"
+            onClick={() =>
+              run(() =>
+                download(`${base}/${report.id}/export.xml`, `${fileName}.xml`),
+              )
+            }
+          >
             {code === "ONG17" ? "XML (e-Cabinet SFS)" : "XML (BNS)"}
           </button>
         )}
@@ -160,27 +284,44 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
         {report && (
           <span className="muted">
             {REPORT_STATUS_LABELS[report.status]}
-            {report.submitted_at ? ` ${day(report.submitted_at)}` : ""} · forma {report.form_version} · {report.unit}
+            {report.submitted_at ? ` ${day(report.submitted_at)}` : ""} · forma{" "}
+            {report.form_version} · {report.unit}
           </span>
         )}
       </div>
       {error && <div className="error">{error}</div>}
-      {info && <div className="hint" role="status">{info}</div>}
+      {info && (
+        <div className="hint" role="status">
+          {info}
+        </div>
+      )}
       {saved.filter((r) => r.period_from === start).length > 1 && (
         <div className="muted small">
           Versiuni pe perioadă:{" "}
           {saved
             .filter((r) => r.period_from === start)
             .map((r) => (
-              <button key={r.id} className="link" onClick={() => api<TaxReport>(`${base}/${r.id}`).then(show)}>
+              <button
+                key={r.id}
+                className="link"
+                onClick={() => api<TaxReport>(`${base}/${r.id}`).then(show)}
+              >
                 {REPORT_STATUS_LABELS[r.status]}
                 {r.submitted_at ? ` ${day(r.submitted_at)}` : ""}
               </button>
             ))
-            .reduce<ReactNode[]>((acc, el, i) => (i ? [...acc, " · ", el] : [el]), [])}
+            .reduce<ReactNode[]>(
+              (acc, el, i) => (i ? [...acc, " · ", el] : [el]),
+              [],
+            )}
         </div>
       )}
-      {!report && <p className="muted">Raportul pe perioadă nu este întocmit. Apăsați „Generează” — se completează din înregistrările contabile.</p>}
+      {!report && (
+        <p className="muted">
+          Raportul pe perioadă nu este întocmit. Apăsați „Generează” — se
+          completează din înregistrările contabile.
+        </p>
+      )}
       {report && (
         <>
           {errors.map((c, i) => (
@@ -200,8 +341,8 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
           ) : (
             <div className="muted small">
               {Object.entries(report.header)
-                .filter(([, v]) => v)
-                .map(([k, v]) => `${k}: ${v}`)
+                .filter(([k, v]) => v && HEADER_LABELS[k])
+                .map(([k, v]) => `${HEADER_LABELS[k]}: ${v}`)
                 .join(" · ")}
             </div>
           )}
@@ -219,29 +360,56 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
               {report.rows.map((r) => {
                 const d = decimalsOf(report, r);
                 return (
-                  <tr key={r.code} className={r.has_formula ? "total-row" : drill?.code === r.code ? "sel" : ""}>
+                  <tr
+                    key={r.code}
+                    className={
+                      r.has_formula
+                        ? "total-row"
+                        : drill?.code === r.code
+                          ? "sel"
+                          : ""
+                    }
+                  >
                     <td>{r.code}</td>
                     <td style={{ paddingLeft: 8 + r.indent * 14 }}>
                       {r.label}
-                      {r.informative && !/informativ/i.test(r.label) && <span className="muted"> (informativ)</span>}
+                      {r.informative && !/informativ/i.test(r.label) && (
+                        <span className="muted"> (informativ)</span>
+                      )}
                     </td>
                     <td className="num">
-                      <button className="link" title="Descifrare: înregistrările din care provine" onClick={() => openDrill(r.code)}>
+                      <button
+                        className="link"
+                        title="Descifrare: înregistrările din care provine"
+                        onClick={() => openDrill(r.code)}
+                      >
                         {fmt(r.value, d)}
                       </button>
                       {r.unit && r.unit !== "lei" ? ` ${r.unit}` : ""}
                     </td>
-                    <td className="num muted">{r.overridden ? fmt(r.calculated, d) : ""}</td>
+                    <td className="num muted">
+                      {r.overridden ? fmt(r.calculated, d) : ""}
+                    </td>
                     {editable && (
                       <td className="num">
                         <input
                           className="short"
                           aria-label={`Corecție rândul ${r.code}`}
                           placeholder={r.overridden ? "" : "—"}
-                          value={edits[r.code] ?? (r.overridden ? String(Number(r.value)) : "")}
-                          onChange={(e) => setEdits((x) => ({ ...x, [r.code]: e.target.value }))}
+                          value={
+                            edits[r.code] ??
+                            (r.overridden ? String(Number(r.value)) : "")
+                          }
+                          onChange={(e) =>
+                            setEdits((x) => ({
+                              ...x,
+                              [r.code]: e.target.value,
+                            }))
+                          }
                           onBlur={() => saveCell(r.code)}
-                          onKeyDown={(e) => e.key === "Enter" && saveCell(r.code)}
+                          onKeyDown={(e) =>
+                            e.key === "Enter" && saveCell(r.code)
+                          }
                           style={{ width: 90 }}
                         />
                       </td>
@@ -253,7 +421,10 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
           </table>
           {code === "ONG17" && (
             <div style={{ textAlign: "right", margin: "4px 0 10px" }}>
-              Suma de control (rând. 060): <b>{money(report.rows.find((r) => r.code === "060")?.value ?? 0)}</b>
+              Suma de control (rând. 060):{" "}
+              <b>
+                {money(report.rows.find((r) => r.code === "060")?.value ?? 0)}
+              </b>
             </div>
           )}
           {drill && <Drilldown drill={drill} onClose={() => setDrill(null)} />}
@@ -264,7 +435,13 @@ export function RegulatedReport({ code, periodFrom }: { code: RegulatedCode; per
   );
 }
 
-function Drilldown({ drill, onClose }: { drill: CellDrilldown; onClose: () => void }) {
+function Drilldown({
+  drill,
+  onClose,
+}: {
+  drill: CellDrilldown;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
@@ -280,10 +457,20 @@ function Drilldown({ drill, onClose }: { drill: CellDrilldown; onClose: () => vo
           Închide
         </button>
       </div>
-      {drill.overridden && <div className="hint">Valoarea rândului e corectată manual.</div>}
-      {drill.changed_since_report && <div className="hint warn">Înregistrările s-au schimbat după completarea raportului — recalculați.</div>}
+      {drill.overridden && (
+        <div className="hint">Valoarea rândului e corectată manual.</div>
+      )}
+      {drill.changed_since_report && (
+        <div className="hint warn">
+          Înregistrările s-au schimbat după completarea raportului —
+          recalculați.
+        </div>
+      )}
       {drill.items.length === 0 ? (
-        <p className="muted">Rândul nu are înregistrări-sursă (valoare din formulă, corecție sau zero).</p>
+        <p className="muted">
+          Rândul nu are înregistrări-sursă (valoare din formulă, corecție sau
+          zero).
+        </p>
       ) : (
         <table className="grid">
           <thead>
@@ -308,9 +495,17 @@ function Drilldown({ drill, onClose }: { drill: CellDrilldown; onClose: () => vo
                 <td>{i.grant_code}</td>
                 <td>{i.cost_item}</td>
                 <td>
-                  {i.kind === "budget_excess" ? `${i.label} (planificat ${money(i.planned)}, cheltuit ${money(i.spent)})` : i.kind === "entry" ? i.description : i.label}
+                  {i.kind === "budget_excess"
+                    ? `${i.label} (planificat ${money(i.planned)}, cheltuit ${money(i.spent)})`
+                    : i.kind === "entry"
+                      ? i.description
+                      : i.label}
                 </td>
-                <td className="num">{i.kind === "rate" || i.kind === "stats" ? i.amount : money(i.amount)}</td>
+                <td className="num">
+                  {i.kind === "rate" || i.kind === "stats"
+                    ? i.amount
+                    : money(i.amount)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -397,10 +592,23 @@ const ONG17_CATS: [string, string][] = [
 /** Antetul ca pe formularul ONG17: categoria bifată, denumirea, codul fiscal, CAEM, subdiviziunea SFS, perioada. */
 function Ong17Head({ h }: { h: Record<string, string | null> }) {
   const cat = (h.ngo_category ?? "").toUpperCase();
-  const box: React.CSSProperties = { border: "1px solid #bbb", padding: "6px 10px", borderRadius: 4 };
-  const val = (v: string | null | undefined) => v || <span className="bad">necompletat</span>;
+  const box: React.CSSProperties = {
+    border: "1px solid #bbb",
+    padding: "6px 10px",
+    borderRadius: 4,
+  };
+  const val = (v: string | null | undefined) =>
+    v || <span className="bad">necompletat</span>;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 1fr) 2fr", gap: 10, margin: "10px 0", maxWidth: 1100 }}>
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(260px, 1fr) 2fr",
+        gap: 10,
+        margin: "10px 0",
+        maxWidth: 1100,
+      }}
+    >
       <div style={box}>
         <div className="muted small">Categoria contribuabilului</div>
         {ONG17_CATS.map(([l, t]) => (
@@ -409,7 +617,15 @@ function Ong17Head({ h }: { h: Record<string, string | null> }) {
           </div>
         ))}
       </div>
-      <div style={{ ...box, display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", alignContent: "start" }}>
+      <div
+        style={{
+          ...box,
+          display: "grid",
+          gridTemplateColumns: "auto 1fr",
+          gap: "4px 12px",
+          alignContent: "start",
+        }}
+      >
         <span className="muted">Perioada fiscală</span>
         <b>{h.period}</b>
         <span className="muted">Denumirea</span>
