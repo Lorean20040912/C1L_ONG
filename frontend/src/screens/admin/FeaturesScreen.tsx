@@ -20,6 +20,11 @@ interface OrgFeature {
 
 // metoda de evidență (dublă / simplă) nu se comută de aici
 const FIXED = new Set(["double_entry", "single_entry"]);
+// funcționalități care țin de forma juridică: se arată doar formei potrivite (sau dacă sunt deja pornite)
+const FOR_ENTITY: Record<string, (entity: string) => boolean> = {
+  ngo_grants: (e) => e.startsWith("ngo"),
+  gt_household: (e) => e === "gt",
+};
 
 /** Administrare → Funcționalitate (ca în 1C): pornirea / oprirea funcționalităților de la o dată. */
 export function FeaturesScreen() {
@@ -28,6 +33,7 @@ export function FeaturesScreen() {
   const [catalog, setCatalog] = useState<FeatureInfo[]>([]);
   const [rows, setRows] = useState<OrgFeature[] | null>(null);
   const [date, setDate] = useState(today());
+  const [entity, setEntity] = useState<string | null>(null);
   const { busy, error, info, run } = useAction();
   const editable = can(role, ADMIN_ROLES);
   const base = `/organizations/${orgId}/features`;
@@ -35,10 +41,14 @@ export function FeaturesScreen() {
   const load = useCallback(() => api<OrgFeature[]>(base).then(setRows), [base]);
   useEffect(() => {
     api<FeatureInfo[]>("/features").then(setCatalog);
+    api<{ entity_type: string }>(`/organizations/${orgId}/info`)
+      .then((i) => setEntity(i.entity_type))
+      .catch(() => setEntity(""));
     load();
-  }, [load]);
+  }, [load, orgId]);
 
-  const open = (code: string) => rows?.find((r) => r.feature_code === code && r.enabled_to === null);
+  const open = (code: string) =>
+    rows?.find((r) => r.feature_code === code && r.enabled_to === null);
   const after = async (msg: string) => {
     await load();
     profile.refresh();
@@ -47,24 +57,38 @@ export function FeaturesScreen() {
 
   const enable = (code: string) =>
     run(async () => {
-      await api(base, { method: "POST", body: { feature_code: code, enabled_from: date } });
+      await api(base, {
+        method: "POST",
+        body: { feature_code: code, enabled_from: date },
+      });
       return after(`Funcționalitatea e pornită de la ${day(date)}.`);
     });
   const disable = (code: string) =>
     run(async () => {
-      await api(`${base}/${code}/disable`, { method: "POST", body: { enabled_to: date } });
+      await api(`${base}/${code}/disable`, {
+        method: "POST",
+        body: { enabled_to: date },
+      });
       return after(`Funcționalitatea e oprită la ${day(date)}.`);
     });
 
   return (
     <>
       <h1>Funcționalitate</h1>
-      <ReadOnlyNote show={!editable} what="funcționalitățile le schimbă contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="funcționalitățile le schimbă contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
         <div className="form">
           <label htmlFor="f-date">Data de la care se aplică</label>
-          <input id="f-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input
+            id="f-date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
         </div>
       )}
       <table className="grid">
@@ -77,33 +101,62 @@ export function FeaturesScreen() {
           </tr>
         </thead>
         <tbody>
-          {catalog.map((f) => {
-            const current = open(f.code);
-            const periods = (rows ?? []).filter((r) => r.feature_code === f.code);
-            return (
-              <tr key={f.code}>
-                <td>{f.name}</td>
-                <td>{current ? <span className="ok">pornită</span> : <span className="muted">oprită</span>}</td>
-                <td>
-                  {periods.map((p) => `${day(p.enabled_from)} – ${p.enabled_to ? day(p.enabled_to) : "…"}`).join("; ") || "—"}
-                </td>
-                {editable && (
+          {catalog
+            .filter((f) => {
+              if (open(f.code)) return true;
+              // metoda de evidență: doar cea folosită
+              if (FIXED.has(f.code)) return false;
+              const fits = FOR_ENTITY[f.code];
+              return !fits || (entity !== null && fits(entity));
+            })
+            .map((f) => {
+              const current = open(f.code);
+              const periods = (rows ?? []).filter(
+                (r) => r.feature_code === f.code,
+              );
+              return (
+                <tr key={f.code}>
+                  <td>{f.name}</td>
                   <td>
-                    {!FIXED.has(f.code) &&
-                      (current ? (
-                        <button className="b" disabled={busy} onClick={() => disable(f.code)}>
-                          Oprește
-                        </button>
-                      ) : (
-                        <button className="b" disabled={busy} onClick={() => enable(f.code)}>
-                          Pornește
-                        </button>
-                      ))}
+                    {current ? (
+                      <span className="ok">pornită</span>
+                    ) : (
+                      <span className="muted">oprită</span>
+                    )}
                   </td>
-                )}
-              </tr>
-            );
-          })}
+                  <td>
+                    {periods
+                      .map(
+                        (p) =>
+                          `${day(p.enabled_from)} – ${p.enabled_to ? day(p.enabled_to) : "…"}`,
+                      )
+                      .join("; ") || "—"}
+                  </td>
+                  {editable && (
+                    <td>
+                      {!FIXED.has(f.code) &&
+                        (current ? (
+                          <button
+                            className="b"
+                            disabled={busy}
+                            onClick={() => disable(f.code)}
+                          >
+                            Oprește
+                          </button>
+                        ) : (
+                          <button
+                            className="b"
+                            disabled={busy}
+                            onClick={() => enable(f.code)}
+                          >
+                            Pornește
+                          </button>
+                        ))}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
         </tbody>
       </table>
     </>
