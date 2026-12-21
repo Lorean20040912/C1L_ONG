@@ -135,7 +135,7 @@ def test_preferinte_si_mesaj_de_test(client, db, smtp):
 def test_scanare_sarcini_calendar_si_deduplicare(db, smtp):
     u = make_user(db, "ntf2@x.md")
     org = make_org(db, u, "Org N2")
-    org.created_at = datetime(2025, 1, 1, tzinfo=timezone.utc)  # baza există dinaintea perioadei raportate
+    org.created_at = datetime(2026, 10, 31, tzinfo=timezone.utc)  # baza există în perioada raportată (octombrie)
     today = date(2026, 12, 4)
     _enable(db, org, u, days_before=3)
     _task(db, org, u, "Sarcină apropiată", today + timedelta(days=2))
