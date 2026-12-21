@@ -452,6 +452,11 @@ export function SalesInvoiceForm({
   );
   const client = counterparties.find((c) => c.id === clientId);
   const vatRates = meta?.vat_rates ?? ["0.00"];
+  // neplătitor de TVA (și nicio cotă pe rânduri): fără coloanele TVA
+  const vatCols =
+    meta?.vat_payer !== false || rows.some((r) => num(r.vat_rate) > 0);
+  const hasGrants = catalogs.grants.length > 0;
+  const advCols = (vatCols ? 1 : 0) + 2 + (hasGrants ? 1 : 0);
   const title = credit ? "Notă de stornare" : "Factură emisă";
 
   return (
@@ -525,8 +530,8 @@ export function SalesInvoiceForm({
       )}
       {meta && !meta.vat_payer && (
         <div className="hint">
-          Organizația nu este plătitoare de TVA la data facturii: se poate
-          folosi doar cota 0%.
+          Factură fără TVA: organizația nu este plătitoare de TVA la data
+          facturii.
         </div>
       )}
 
@@ -644,11 +649,7 @@ export function SalesInvoiceForm({
             Adaugă
           </button>
           <Checkbox
-            label={
-              catalogs.grants.length > 0
-                ? "arată regimul TVA, contul și proiectul (avansat)"
-                : "arată regimul TVA și contul (avansat)"
-            }
+            label={`arată ${vatCols ? "regimul TVA și " : ""}contul${hasGrants ? " și proiectul" : ""} (avansat)`}
             checked={adv}
             onChange={(e) => setShowAdv(e.target.checked)}
           />
@@ -663,15 +664,19 @@ export function SalesInvoiceForm({
               <th>U.M.</th>
               <th className="num">Cantitatea</th>
               <th className="num">Prețul</th>
-              <th className="num">Suma fără TVA</th>
-              <th>Cota TVA</th>
-              <th className="num">TVA</th>
+              <th className="num">{vatCols ? "Suma fără TVA" : "Suma"}</th>
+              {vatCols && (
+                <>
+                  <th>Cota TVA</th>
+                  <th className="num">TVA</th>
+                </>
+              )}
               {adv && (
                 <>
-                  <th>Regim TVA</th>
+                  {vatCols && <th>Regim TVA</th>}
                   <th>Tip venit</th>
                   <th>Cont venit</th>
-                  <th>Proiect</th>
+                  {hasGrants && <th>Proiect</th>}
                 </>
               )}
               {stockItems.length > 0 && (
@@ -734,55 +739,65 @@ export function SalesInvoiceForm({
                   <td>
                     <input
                       className="num"
-                      aria-label="Suma fără TVA"
+                      aria-label={vatCols ? "Suma fără TVA" : "Suma"}
                       value={r.amount}
                       disabled={ro}
                       onChange={(e) => setRow(i, { amount: e.target.value })}
                       style={{ width: 110 }}
                     />
                   </td>
-                  <td>
-                    <select
-                      aria-label="Cota TVA"
-                      style={{ minWidth: 70 }}
-                      value={Number(r.vat_rate).toFixed(2)}
-                      disabled={ro}
-                      onChange={(e) => setRow(i, { vat_rate: e.target.value })}
-                    >
-                      {vatRates.map((v) => (
-                        <option key={v} value={Number(v).toFixed(2)}>
-                          {Number(v)}%
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="num">
-                    {money(round2((a * num(r.vat_rate)) / 100))}
-                  </td>
-                  {adv && (
+                  {vatCols && (
                     <>
                       <td>
                         <select
-                          aria-label="Regim TVA"
-                          value={r.vat_regime ?? "taxable"}
+                          aria-label="Cota TVA"
+                          style={{ minWidth: 70 }}
+                          value={Number(r.vat_rate).toFixed(2)}
                           disabled={ro}
                           onChange={(e) =>
-                            setRow(i, {
-                              vat_regime: e.target
-                                .value as SalesLine["vat_regime"],
-                              ...(e.target.value !== "taxable"
-                                ? { vat_rate: "0" }
-                                : {}),
-                            })
+                            setRow(i, { vat_rate: e.target.value })
                           }
                         >
-                          <option value="taxable">Impozabilă</option>
-                          <option value="zero">
-                            Cota 0% (cu drept de deducere)
-                          </option>
-                          <option value="exempt">Fără drept de deducere</option>
+                          {vatRates.map((v) => (
+                            <option key={v} value={Number(v).toFixed(2)}>
+                              {Number(v)}%
+                            </option>
+                          ))}
                         </select>
                       </td>
+                      <td className="num">
+                        {money(round2((a * num(r.vat_rate)) / 100))}
+                      </td>
+                    </>
+                  )}
+                  {adv && (
+                    <>
+                      {vatCols && (
+                        <td>
+                          <select
+                            aria-label="Regim TVA"
+                            value={r.vat_regime ?? "taxable"}
+                            disabled={ro}
+                            onChange={(e) =>
+                              setRow(i, {
+                                vat_regime: e.target
+                                  .value as SalesLine["vat_regime"],
+                                ...(e.target.value !== "taxable"
+                                  ? { vat_rate: "0" }
+                                  : {}),
+                              })
+                            }
+                          >
+                            <option value="taxable">Impozabilă</option>
+                            <option value="zero">
+                              Cota 0% (cu drept de deducere)
+                            </option>
+                            <option value="exempt">
+                              Fără drept de deducere
+                            </option>
+                          </select>
+                        </td>
+                      )}
                       <td>
                         <select
                           aria-label="Tip venit"
@@ -821,23 +836,25 @@ export function SalesInvoiceForm({
                           ))}
                         </select>
                       </td>
-                      <td>
-                        <select
-                          aria-label="Proiect"
-                          value={r.grant_id ?? ""}
-                          disabled={ro}
-                          onChange={(e) =>
-                            setRow(i, { grant_id: e.target.value || null })
-                          }
-                        >
-                          <option value="">—</option>
-                          {catalogs.grants.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.code}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
+                      {hasGrants && (
+                        <td>
+                          <select
+                            aria-label="Proiect"
+                            value={r.grant_id ?? ""}
+                            disabled={ro}
+                            onChange={(e) =>
+                              setRow(i, { grant_id: e.target.value || null })
+                            }
+                          >
+                            <option value="">—</option>
+                            {catalogs.grants.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.code}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
                     </>
                   )}
                   {stockItems.length > 0 && (
@@ -887,11 +904,15 @@ export function SalesInvoiceForm({
               <td className="num">
                 <b>{money(totals.net)}</b>
               </td>
-              <td />
-              <td className="num">
-                <b>{money(totals.vat)}</b>
-              </td>
-              <td colSpan={adv ? 4 : 1}>
+              {vatCols && (
+                <>
+                  <td />
+                  <td className="num">
+                    <b>{money(totals.vat)}</b>
+                  </td>
+                </>
+              )}
+              <td colSpan={adv ? advCols : 1}>
                 <b>De plată: {money(totals.gross)}</b>
               </td>
             </tr>
