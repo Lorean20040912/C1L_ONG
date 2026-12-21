@@ -533,58 +533,65 @@ function ParamsTab({ orgId, editable }: { orgId: string; editable: boolean }) {
           gap: 8,
         }}
       >
-        {Object.entries(PARAM_LABELS).map(([k, [label, choices]]) => {
-          const v = params[k];
-          return (
-            <Field key={k} label={label}>
-              {typeof data.defaults[k] === "boolean" ? (
-                <input
-                  type="checkbox"
-                  disabled={!editable}
-                  checked={!!v}
-                  onChange={(e) =>
-                    setParams({ ...params, [k]: e.target.checked })
-                  }
-                />
-              ) : choices ? (
-                <select
-                  disabled={!editable}
-                  value={String(v)}
-                  onChange={(e) =>
-                    setParams({ ...params, [k]: e.target.value })
-                  }
-                >
-                  {choices.map(([c, l]) => (
-                    <option key={c} value={c}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              ) : typeof data.defaults[k] === "number" ? (
-                <input
-                  type="number"
-                  disabled={!editable}
-                  value={
-                    Number.isFinite(Number(v ?? data.defaults[k]))
-                      ? Number(v ?? data.defaults[k])
-                      : ""
-                  }
-                  onChange={(e) =>
-                    setParams({ ...params, [k]: Number(e.target.value) })
-                  }
-                />
-              ) : (
-                <input
-                  disabled={!editable}
-                  value={String(v ?? "")}
-                  onChange={(e) =>
-                    setParams({ ...params, [k]: e.target.value })
-                  }
-                />
-              )}
-            </Field>
-          );
-        })}
+        {Object.entries(PARAM_LABELS)
+          .filter(
+            ([k]) =>
+              k !== "require_project_on_special_purpose" ||
+              isNgo ||
+              options.use_projects,
+          )
+          .map(([k, [label, choices]]) => {
+            const v = params[k];
+            return (
+              <Field key={k} label={label}>
+                {typeof data.defaults[k] === "boolean" ? (
+                  <input
+                    type="checkbox"
+                    disabled={!editable}
+                    checked={!!v}
+                    onChange={(e) =>
+                      setParams({ ...params, [k]: e.target.checked })
+                    }
+                  />
+                ) : choices ? (
+                  <select
+                    disabled={!editable}
+                    value={String(v)}
+                    onChange={(e) =>
+                      setParams({ ...params, [k]: e.target.value })
+                    }
+                  >
+                    {choices.map(([c, l]) => (
+                      <option key={c} value={c}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                ) : typeof data.defaults[k] === "number" ? (
+                  <input
+                    type="number"
+                    disabled={!editable}
+                    value={
+                      Number.isFinite(Number(v ?? data.defaults[k]))
+                        ? Number(v ?? data.defaults[k])
+                        : ""
+                    }
+                    onChange={(e) =>
+                      setParams({ ...params, [k]: Number(e.target.value) })
+                    }
+                  />
+                ) : (
+                  <input
+                    disabled={!editable}
+                    value={String(v ?? "")}
+                    onChange={(e) =>
+                      setParams({ ...params, [k]: e.target.value })
+                    }
+                  />
+                )}
+              </Field>
+            );
+          })}
       </div>
       {editable && (
         <button

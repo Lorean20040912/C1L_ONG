@@ -18,6 +18,7 @@ export function PeriodAdjustments() {
   const [debit, setDebit] = useState("");
   const [credit, setCredit] = useState("");
   const [amount, setAmount] = useState("");
+  const hasGrants = catalogs.grants.length > 0;
   const [grantId, setGrantId] = useState("");
   const [reverse, setReverse] = useState(false);
   const { busy, error, info, run, setError } = useAction();
@@ -130,19 +131,23 @@ export function PeriodAdjustments() {
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
-            <label htmlFor="aj-grant">Grant</label>
-            <select
-              id="aj-grant"
-              value={grantId}
-              onChange={(e) => setGrantId(e.target.value)}
-            >
-              <option value="">— fără grant —</option>
-              {catalogs.grants.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.code} {g.title}
-                </option>
-              ))}
-            </select>
+            {hasGrants && (
+              <>
+                <label htmlFor="aj-grant">Grant</label>
+                <select
+                  id="aj-grant"
+                  value={grantId}
+                  onChange={(e) => setGrantId(e.target.value)}
+                >
+                  <option value="">— fără grant —</option>
+                  {catalogs.grants.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} {g.title}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             <Checkbox
               label="Stornare în luna următoare"
               checked={reverse}
@@ -165,7 +170,7 @@ export function PeriodAdjustments() {
             <th>Dt</th>
             <th>Kt</th>
             <th className="num">Suma</th>
-            <th>Grant</th>
+            {hasGrants && <th>Grant</th>}
             <th>Stornare</th>
             <th>Starea</th>
             <th />
@@ -179,7 +184,7 @@ export function PeriodAdjustments() {
               <td>{a.debit_account}</td>
               <td>{a.credit_account}</td>
               <td className="num">{money(a.amount)}</td>
-              <td>{grantLabel(catalogs.grants, a.grant_id)}</td>
+              {hasGrants && <td>{grantLabel(catalogs.grants, a.grant_id)}</td>}
               <td>{a.reversal_date ? day(a.reversal_date) : ""}</td>
               <td>{a.status === "posted" ? "înregistrată" : "anulată"}</td>
               <td>
@@ -197,7 +202,7 @@ export function PeriodAdjustments() {
           ))}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={9} className="muted">
+              <td colSpan={hasGrants ? 9 : 8} className="muted">
                 Nu sunt ajustări.
               </td>
             </tr>

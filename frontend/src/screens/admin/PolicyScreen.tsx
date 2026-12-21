@@ -326,9 +326,14 @@ export function PolicyScreen() {
         <thead>
           <tr>
             <th>De la</th>
-            <th>Creanțe grant</th>
-            <th>Recunoașterea grantului</th>
-            <th>Stocuri</th>
+            {isNgo && (
+              <>
+                <th>Creanțe grant</th>
+                <th>Recunoașterea grantului</th>
+                <th>Stocuri</th>
+              </>
+            )}
+            <th>Prag MF, lei</th>
             <th>Aprobat de</th>
           </tr>
         </thead>
@@ -339,22 +344,29 @@ export function PolicyScreen() {
                 {day(v.valid_from)}
                 {i === 0 && <span className="tag srv"> în vigoare</span>}
               </td>
-              <td>{accountCode(v.grant_receivable_account_id)}</td>
-              <td>
-                {RECOGNITION[v.grant_recognition ?? ""] ?? v.grant_recognition}
-              </td>
-              <td>
-                {STOCKS[v.stock_to_deferred_income ?? ""] ??
-                  v.stock_to_deferred_income}
-              </td>
+              {isNgo && (
+                <>
+                  <td>{accountCode(v.grant_receivable_account_id)}</td>
+                  <td>
+                    {RECOGNITION[v.grant_recognition ?? ""] ??
+                      v.grant_recognition}
+                  </td>
+                  <td>
+                    {STOCKS[v.stock_to_deferred_income ?? ""] ??
+                      v.stock_to_deferred_income}
+                  </td>
+                </>
+              )}
+              <td>{String(v.settings?.fa_threshold ?? 12000)}</td>
               <td>{v.approved_by_name}</td>
             </tr>
           ))}
           {versions?.length === 0 && (
             <tr>
-              <td colSpan={5} className="muted">
-                Politica contabilă nu e stabilită — formulele cu creanța de
-                grant nu se pot aplica.
+              <td colSpan={isNgo ? 6 : 3} className="muted">
+                {isNgo
+                  ? "Politica contabilă nu e stabilită — formulele cu creanța de grant nu se pot aplica."
+                  : "Politica contabilă nu e stabilită. Completați mai sus și apăsați „Aprobă versiunea”."}
               </td>
             </tr>
           )}
