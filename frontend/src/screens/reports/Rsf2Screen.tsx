@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, download } from "../../api/client";
 import { useAction } from "../../lib/useAction";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 
@@ -27,6 +28,7 @@ const fmt = (n: number) => n.toLocaleString("ro-RO");
 /** RSF2 — situațiile financiare anuale ale asociației obștești: XML din contabilitate, în formatul fiscului. */
 export function Rsf2Screen({ section }: { section?: string }) {
   const { orgId } = useShell();
+  const isNgo = useIsNgo(orgId);
   const [year, setYear] = useState(new Date().getFullYear() - 1);
   const [variant, setVariant] = useState<"corrected" | "classic">("corrected");
   const { busy, error, info, run } = useAction();
@@ -76,22 +78,26 @@ export function Rsf2Screen({ section }: { section?: string }) {
             value={year}
             onChange={(e) => setYear(Number(e.target.value))}
           />
-          <label htmlFor="rsf2-variant">Varianta</label>
-          <select
-            id="rsf2-variant"
-            value={variant}
-            onChange={(e) =>
-              setVariant(e.target.value as "corrected" | "classic")
-            }
-          >
-            <option value="corrected">
-              Declarația corectată (Anexa 3 doar fondurile, Anexa 2
-              necompletată)
-            </option>
-            <option value="classic">
-              Clasică (granturile în Anexa 3, Anexa 2 completată)
-            </option>
-          </select>
+          {isNgo && (
+            <>
+              <label htmlFor="rsf2-variant">Varianta</label>
+              <select
+                id="rsf2-variant"
+                value={variant}
+                onChange={(e) =>
+                  setVariant(e.target.value as "corrected" | "classic")
+                }
+              >
+                <option value="corrected">
+                  Declarația corectată (Anexa 3 doar fondurile, Anexa 2
+                  necompletată)
+                </option>
+                <option value="classic">
+                  Clasică (granturile în Anexa 3, Anexa 2 completată)
+                </option>
+              </select>
+            </>
+          )}
         </div>
         <div className="bar">
           <button
