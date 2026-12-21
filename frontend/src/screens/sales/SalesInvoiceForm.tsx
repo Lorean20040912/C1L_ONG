@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api/client";
-import type { InvoiceReceipt, SalesInvoice, SalesLine, SalesMeta, Settlements } from "../../api/sales";
+import type {
+  InvoiceReceipt,
+  SalesInvoice,
+  SalesLine,
+  SalesMeta,
+  Settlements,
+} from "../../api/sales";
 import type { TreasuryDoc } from "../../api/treasury";
 import type { Counterparty } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -10,14 +16,35 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { CounterpartyField } from "../CounterpartyField";
 import { Messages } from "../admin/Messages";
+import { Checkbox } from "../../components/Checkbox";
 import { printSalesInvoice } from "./printSalesInvoice";
 
-const emptyLine = (): SalesLine => ({ description: "", unit: null, quantity: null, unit_price: null, amount: "", vat_rate: "0", vat_regime: "taxable", revenue_type: "economic", account_id: null, grant_id: null });
-const num = (v: string | null | undefined) => (v === null || v === undefined || v === "" ? 0 : Number(String(v).replace(",", ".")));
+const emptyLine = (): SalesLine => ({
+  description: "",
+  unit: null,
+  quantity: null,
+  unit_price: null,
+  amount: "",
+  vat_rate: "0",
+  vat_regime: "taxable",
+  revenue_type: "economic",
+  account_id: null,
+  grant_id: null,
+});
+const num = (v: string | null | undefined) =>
+  v === null || v === undefined || v === ""
+    ? 0
+    : Number(String(v).replace(",", "."));
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Factura emisă / nota de stornare: rânduri cu cotă TVA, valută cu curs BNM, înregistrare, încasări legate, tipărire. */
-export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: string; documentId?: string }) {
+export function SalesInvoiceForm({
+  tabId,
+  documentId: initialId,
+}: {
+  tabId: string;
+  documentId?: string;
+}) {
   const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const base = `/organizations/${orgId}/sales`;
@@ -34,11 +61,27 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
   const [rate, setRate] = useState("");
   const [notes, setNotes] = useState("");
   const [rows, setRows] = useState<SalesLine[]>([emptyLine()]);
+  const [showAdv, setShowAdv] = useState(false);
+  const adv =
+    showAdv ||
+    rows.some(
+      (r) =>
+        r.account_id ||
+        r.grant_id ||
+        (r.vat_regime ?? "taxable") !== "taxable" ||
+        r.revenue_type !== "economic",
+    );
   const [version, setVersion] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [extraCp, setExtraCp] = useState<Counterparty[]>([]);
   const [receipts, setReceipts] = useState<InvoiceReceipt[]>([]);
-  const [rcpt, setRcpt] = useState<{ kind: "bank_receipt" | "cash_receipt"; bank: string; date: string; amount: string; rate: string } | null>(null);
+  const [rcpt, setRcpt] = useState<{
+    kind: "bank_receipt" | "cash_receipt";
+    bank: string;
+    date: string;
+    amount: string;
+    rate: string;
+  } | null>(null);
   const [existing, setExisting] = useState<TreasuryDoc[]>([]);
   const { busy, error, info, run, setError } = useAction();
   const editable = can(role, POSTING_ROLES);
@@ -58,19 +101,33 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     setCurrency(i.currency ?? "MDL");
     setRate(i.exchange_rate ?? "");
     setNotes(i.notes ?? "");
-    setRows(i.lines.map((l) => ({ ...l, quantity: l.quantity, unit_price: l.unit_price })));
+    setRows(
+      i.lines.map((l) => ({
+        ...l,
+        quantity: l.quantity,
+        unit_price: l.unit_price,
+      })),
+    );
     setVersion(i.version);
     setDirty(false);
   }, []);
 
   const loadReceipts = useCallback(
-    (id: string) => api<InvoiceReceipt[]>(`${base}/invoices/${id}/receipts`).then(setReceipts, () => {}),
+    (id: string) =>
+      api<InvoiceReceipt[]>(`${base}/invoices/${id}/receipts`).then(
+        setReceipts,
+        () => {},
+      ),
     [base],
   );
 
-  const [stockItems, setStockItems] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [stockItems, setStockItems] = useState<
+    { id: string; code: string; name: string }[]
+  >([]);
   useEffect(() => {
-    api<{ id: string; code: string; name: string; is_active: boolean }[]>(`/organizations/${orgId}/stocks/items`).then(
+    api<{ id: string; code: string; name: string; is_active: boolean }[]>(
+      `/organizations/${orgId}/stocks/items`,
+    ).then(
       (items) => setStockItems(items.filter((it) => it.is_active)),
       () => setStockItems([]),
     );
@@ -80,17 +137,24 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
   }, [base, docDate]);
   useEffect(() => {
     if (!initialId) return;
-    api<SalesInvoice>(`${base}/invoices/${initialId}`).then((i) => {
-      fill(i);
-      loadReceipts(initialId);
-    }, (e: Error) => setError(e.message));
+    api<SalesInvoice>(`${base}/invoices/${initialId}`).then(
+      (i) => {
+        fill(i);
+        loadReceipts(initialId);
+      },
+      (e: Error) => setError(e.message),
+    );
   }, [base, initialId, fill, loadReceipts, setError]);
 
   const totals = useMemo(() => {
     let net = 0;
     let vat = 0;
     for (const r of rows) {
-      const a = num(r.amount) || (r.quantity && r.unit_price ? round2(num(r.quantity) * num(r.unit_price)) : 0);
+      const a =
+        num(r.amount) ||
+        (r.quantity && r.unit_price
+          ? round2(num(r.quantity) * num(r.unit_price))
+          : 0);
       net += a;
       vat += round2((a * num(r.vat_rate)) / 100);
     }
@@ -103,7 +167,14 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
       rs.map((r, k) => {
         if (k !== i) return r;
         const next = { ...r, ...patch };
-        if (("quantity" in patch || "unit_price" in patch) && next.quantity && next.unit_price) next.amount = round2(num(next.quantity) * num(next.unit_price)).toFixed(2);
+        if (
+          ("quantity" in patch || "unit_price" in patch) &&
+          next.quantity &&
+          next.unit_price
+        )
+          next.amount = round2(
+            num(next.quantity) * num(next.unit_price),
+          ).toFixed(2);
         return next;
       }),
     );
@@ -121,8 +192,12 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     version,
     lines: rows.map((r, i) => {
       const amount = r.amount ? parseAmount(String(r.amount)) : null;
-      if (!r.description.trim()) throw new Error(`Rândul ${i + 1}: completați denumirea`);
-      if (!amount && !(r.quantity && r.unit_price)) throw new Error(`Rândul ${i + 1}: indicați suma sau cantitatea și prețul`);
+      if (!r.description.trim())
+        throw new Error(`Rândul ${i + 1}: completați denumirea`);
+      if (!amount && !(r.quantity && r.unit_price))
+        throw new Error(
+          `Rândul ${i + 1}: indicați suma sau cantitatea și prețul`,
+        );
       return {
         description: r.description.trim(),
         unit: r.unit || null,
@@ -143,8 +218,14 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     if (!clientId) throw new Error("Alegeți clientul");
     const payload = body();
     const saved = documentId
-      ? await api<SalesInvoice>(`${base}/invoices/${documentId}`, { method: "PUT", body: payload })
-      : await api<SalesInvoice>(`${base}/invoices`, { method: "POST", body: payload });
+      ? await api<SalesInvoice>(`${base}/invoices/${documentId}`, {
+          method: "PUT",
+          body: payload,
+        })
+      : await api<SalesInvoice>(`${base}/invoices`, {
+          method: "POST",
+          body: payload,
+        });
     fill(saved);
     const id = `sales:${saved.document_id}`;
     if (!documentId) {
@@ -152,7 +233,12 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
       setCurrentTab(id);
       setDocumentId(saved.document_id);
     }
-    updateTab(documentId ? currentTab : id, { title: `${saved.kind_label} ${saved.series} ${saved.number}`.replace("  ", " ") });
+    updateTab(documentId ? currentTab : id, {
+      title: `${saved.kind_label} ${saved.series} ${saved.number}`.replace(
+        "  ",
+        " ",
+      ),
+    });
     notifyDocumentsChanged("sales");
     return saved.document_id;
   }
@@ -180,9 +266,16 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     });
   const onCancel = () =>
     run(async () => {
-      const reason = window.prompt("Motivul anulării facturii (rămâne în registru, numărul nu se reutilizează):");
+      const reason = window.prompt(
+        "Motivul anulării facturii (rămâne în registru, numărul nu se reutilizează):",
+      );
       if (!reason || reason.trim().length < 3) return;
-      fill(await api<SalesInvoice>(`${base}/invoices/${documentId}/cancel`, { method: "POST", body: { reason: reason.trim() } }));
+      fill(
+        await api<SalesInvoice>(`${base}/invoices/${documentId}/cancel`, {
+          method: "POST",
+          body: { reason: reason.trim() },
+        }),
+      );
       notifyDocumentsChanged("sales");
       return "Factura a fost anulată.";
     });
@@ -190,25 +283,44 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     run(async () => {
       const d = window.prompt("Data notei de stornare (AAAA-LL-ZZ):", today());
       if (!d) return;
-      const note = await api<SalesInvoice>(`${base}/invoices/${documentId}/credit-note`, { method: "POST", body: { doc_date: d } });
+      const note = await api<SalesInvoice>(
+        `${base}/invoices/${documentId}/credit-note`,
+        { method: "POST", body: { doc_date: d } },
+      );
       notifyDocumentsChanged("sales");
-      openTab({ id: `sales:${note.document_id}`, title: `Notă de stornare ${note.series} ${note.number}`.replace("  ", " "), kind: "sales-invoice", params: { documentId: note.document_id } });
+      openTab({
+        id: `sales:${note.document_id}`,
+        title: `Notă de stornare ${note.series} ${note.number}`.replace(
+          "  ",
+          " ",
+        ),
+        kind: "sales-invoice",
+        params: { documentId: note.document_id },
+      });
       return "Nota de stornare a fost creată (neînregistrată).";
     });
   const onDtKt = () =>
     run(async () => {
       const id = dirty || !documentId ? await save() : documentId;
-      openTab({ id: `dtkt:${id}`, title: `Dt/Kt: ${number}`, kind: "dtkt", params: { route: "sales/invoices", documentId: id } });
+      openTab({
+        id: `dtkt:${id}`,
+        title: `Dt/Kt: ${number}`,
+        kind: "dtkt",
+        params: { route: "sales/invoices", documentId: id },
+      });
     });
   const onPrint = () =>
     run(async () => {
       if (!inv) throw new Error("Salvați întâi factura");
-      if (!printSalesInvoice(inv)) throw new Error("Fereastra de tipărire a fost blocată de browser");
+      if (!printSalesInvoice(inv))
+        throw new Error("Fereastra de tipărire a fost blocată de browser");
     });
   const fetchRate = () =>
     run(async () => {
       if (currency === "MDL") return;
-      const r = await api<{ rate: string }>(`/organizations/${orgId}/exchange-rates/on?currency=${currency}&on=${docDate}`);
+      const r = await api<{ rate: string }>(
+        `/organizations/${orgId}/exchange-rates/on?currency=${currency}&on=${docDate}`,
+      );
       setRate(r.rate);
       touch();
     });
@@ -216,9 +328,22 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
   // ── încasări ──
   const balance = inv ? num(inv.balance) : 0;
   const startReceipt = () => {
-    setRcpt({ kind: "bank_receipt", bank: "", date: today(), amount: balance.toFixed(2), rate: "" });
-    api<TreasuryDoc[]>(`/organizations/${orgId}/treasury/docs?kind=bank_receipt&posted=false${clientId ? `&counterparty_id=${clientId}` : ""}`).then(
-      (a) => api<TreasuryDoc[]>(`/organizations/${orgId}/treasury/docs?kind=cash_receipt&posted=false&counterparty_id=${clientId}`).then((b) => setExisting([...a, ...b].filter((d) => d.operation === "customer"))),
+    setRcpt({
+      kind: "bank_receipt",
+      bank: "",
+      date: today(),
+      amount: balance.toFixed(2),
+      rate: "",
+    });
+    api<TreasuryDoc[]>(
+      `/organizations/${orgId}/treasury/docs?kind=bank_receipt&posted=false${clientId ? `&counterparty_id=${clientId}` : ""}`,
+    ).then(
+      (a) =>
+        api<TreasuryDoc[]>(
+          `/organizations/${orgId}/treasury/docs?kind=cash_receipt&posted=false&counterparty_id=${clientId}`,
+        ).then((b) =>
+          setExisting([...a, ...b].filter((d) => d.operation === "customer")),
+        ),
       () => {},
     );
   };
@@ -228,24 +353,41 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
       if (!rcpt || !inv) return;
       const amount = parseAmount(rcpt.amount);
       if (!amount) throw new Error("Suma încasării nu e validă");
-      if (num(amount) > balance + 0.0001) throw new Error(`Se poate încasa cel mult ${money(balance)}`);
-      if (rcpt.kind === "bank_receipt" && !rcpt.bank) throw new Error("Alegeți contul bancar");
+      if (num(amount) > balance + 0.0001)
+        throw new Error(`Se poate încasa cel mult ${money(balance)}`);
+      if (rcpt.kind === "bank_receipt" && !rcpt.bank)
+        throw new Error("Alegeți contul bancar");
       const bank = banks.find((b) => b.id === rcpt.bank);
-      const doc = await api<TreasuryDoc>(`/organizations/${orgId}/treasury/docs`, {
-        method: "POST",
-        body: {
-          kind: rcpt.kind,
-          operation: "customer",
-          doc_date: rcpt.date,
-          amount,
-          bank_account_id: rcpt.kind === "bank_receipt" ? rcpt.bank : null,
-          exchange_rate: bank && bank.currency !== "MDL" ? rcpt.rate || inv.exchange_rate : null,
-          counterparty_id: inv.counterparty_id,
-          purpose: `Plata facturii ${inv.series} ${inv.number}`.replace("  ", " "),
+      const doc = await api<TreasuryDoc>(
+        `/organizations/${orgId}/treasury/docs`,
+        {
+          method: "POST",
+          body: {
+            kind: rcpt.kind,
+            operation: "customer",
+            doc_date: rcpt.date,
+            amount,
+            bank_account_id: rcpt.kind === "bank_receipt" ? rcpt.bank : null,
+            exchange_rate:
+              bank && bank.currency !== "MDL"
+                ? rcpt.rate || inv.exchange_rate
+                : null,
+            counterparty_id: inv.counterparty_id,
+            purpose: `Plata facturii ${inv.series} ${inv.number}`.replace(
+              "  ",
+              " ",
+            ),
+          },
         },
+      );
+      await api(`${base}/receipts/${doc.document_id}/settlements`, {
+        method: "PUT",
+        body: { items: [{ invoice_id: inv.id, amount }] },
       });
-      await api(`${base}/receipts/${doc.document_id}/settlements`, { method: "PUT", body: { items: [{ invoice_id: inv.id, amount }] } });
-      await api(`/organizations/${orgId}/treasury/docs/${doc.document_id}/post`, { method: "POST" });
+      await api(
+        `/organizations/${orgId}/treasury/docs/${doc.document_id}/post`,
+        { method: "POST" },
+      );
       notifyDocumentsChanged("treasury");
       setRcpt(null);
       await reload(documentId!);
@@ -254,13 +396,26 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
   const linkExisting = (d: TreasuryDoc) =>
     run(async () => {
       if (!inv) return;
-      const cur = await api<Settlements>(`${base}/receipts/${d.document_id}/settlements`);
+      const cur = await api<Settlements>(
+        `${base}/receipts/${d.document_id}/settlements`,
+      );
       const free = num(cur.unallocated);
       const amount = Math.min(free, balance);
       if (amount <= 0) throw new Error("Încasarea nu are sumă nelegată");
-      const items = [...cur.items.map((x) => ({ invoice_id: x.invoice_id, amount: x.amount })), { invoice_id: inv.id, amount: amount.toFixed(2) }];
-      await api(`${base}/receipts/${d.document_id}/settlements`, { method: "PUT", body: { items } });
-      await api(`/organizations/${orgId}/treasury/docs/${d.document_id}/post`, { method: "POST" });
+      const items = [
+        ...cur.items.map((x) => ({
+          invoice_id: x.invoice_id,
+          amount: x.amount,
+        })),
+        { invoice_id: inv.id, amount: amount.toFixed(2) },
+      ];
+      await api(`${base}/receipts/${d.document_id}/settlements`, {
+        method: "PUT",
+        body: { items },
+      });
+      await api(`/organizations/${orgId}/treasury/docs/${d.document_id}/post`, {
+        method: "POST",
+      });
       notifyDocumentsChanged("treasury");
       setRcpt(null);
       await reload(documentId!);
@@ -268,7 +423,9 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
     });
 
   const counterparties = [...catalogs.counterparties, ...extraCp];
-  const revenueAccounts = catalogs.accounts.filter((a) => !a.is_group && a.code.startsWith("6"));
+  const revenueAccounts = catalogs.accounts.filter(
+    (a) => !a.is_group && a.code.startsWith("6"),
+  );
   const client = counterparties.find((c) => c.id === clientId);
   const vatRates = meta?.vat_rates ?? ["0.00"];
   const title = credit ? "Notă de stornare" : "Factură emisă";
@@ -286,14 +443,19 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
       }}
     >
       <h1>
-        {title} {documentId ? `${series} ${number} din ${day(docDate)}` : "(nouă)"}
+        {title}{" "}
+        {documentId ? `${series} ${number} din ${day(docDate)}` : "(nouă)"}
         {posted && <span className="badge ok">înregistrată</span>}
         {cancelled && <span className="badge">anulată</span>}
       </h1>
       <div className="bar">
         {editable && !posted && !cancelled && (
           <>
-            <button className="b primary" onClick={() => onPost(true)} disabled={busy}>
+            <button
+              className="b primary"
+              onClick={() => onPost(true)}
+              disabled={busy}
+            >
               Înregistrează și închide
             </button>
             <button className="b" onClick={() => onPost(false)} disabled={busy}>
@@ -327,20 +489,58 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
         </button>
       </div>
       <Messages error={error} info={info} />
-      {cancelled && <div className="hint warn">Factura este anulată{inv?.cancel_reason ? `: ${inv.cancel_reason}` : ""}. Numărul rămâne în registru.</div>}
-      {credit && inv?.storno_number && <div className="hint">Stornează factura {inv.storno_number}.</div>}
-      {meta && !meta.vat_payer && <div className="hint">Organizația nu este plătitoare de TVA la data facturii: se poate folosi doar cota 0%.</div>}
+      {cancelled && (
+        <div className="hint warn">
+          Factura este anulată
+          {inv?.cancel_reason ? `: ${inv.cancel_reason}` : ""}. Numărul rămâne
+          în registru.
+        </div>
+      )}
+      {credit && inv?.storno_number && (
+        <div className="hint">Stornează factura {inv.storno_number}.</div>
+      )}
+      {meta && !meta.vat_payer && (
+        <div className="hint">
+          Organizația nu este plătitoare de TVA la data facturii: se poate
+          folosi doar cota 0%.
+        </div>
+      )}
 
       <div className="form">
         <label htmlFor={`${tabId}-nr`}>Număr</label>
         <div className="pair">
-          <input aria-label="Seria" placeholder="Seria" value={series} disabled={ro || !!posted} onChange={(e) => (touch(), setSeries(e.target.value))} style={{ width: 70 }} />
-          <input id={`${tabId}-nr`} placeholder={meta ? `automat: ${meta.next_number}` : ""} value={number} disabled={ro} onChange={(e) => (touch(), setNumber(e.target.value))} />
+          <input
+            aria-label="Seria"
+            placeholder="Seria"
+            value={series}
+            disabled={ro || !!posted}
+            onChange={(e) => (touch(), setSeries(e.target.value))}
+            style={{ width: 70 }}
+          />
+          <input
+            id={`${tabId}-nr`}
+            placeholder={meta ? `automat: ${meta.next_number}` : ""}
+            value={number}
+            disabled={ro}
+            onChange={(e) => (touch(), setNumber(e.target.value))}
+          />
         </div>
         <label htmlFor={`${tabId}-date`}>Data</label>
-        <input id={`${tabId}-date`} type="date" value={docDate} disabled={ro} onChange={(e) => (touch(), setDocDate(e.target.value))} />
+        <input
+          id={`${tabId}-date`}
+          type="date"
+          value={docDate}
+          disabled={ro}
+          onChange={(e) => (touch(), setDocDate(e.target.value))}
+        />
         <label htmlFor={`${tabId}-due`}>Scadența</label>
-        <input id={`${tabId}-due`} type="date" value={dueDate} disabled={ro} onChange={(e) => (touch(), setDueDate(e.target.value))} />
+        <input
+          id={`${tabId}-due`}
+          type="date"
+          value={dueDate}
+          disabled={ro}
+          onChange={(e) => (touch(), setDueDate(e.target.value))}
+        />
         <label htmlFor={`${tabId}-cp`}>Client</label>
         <div>
           <CounterpartyField
@@ -349,21 +549,41 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
             options={counterparties}
             disabled={ro || credit}
             onChange={(id) => (touch(), setClientId(id))}
-            onCreated={(cp) => (setExtraCp((x) => [...x, cp]), touch(), setClientId(cp.id))}
+            onCreated={(cp) => (
+              setExtraCp((x) => [...x, cp]),
+              touch(),
+              setClientId(cp.id)
+            )}
             newLabel="Cumpărător nou"
           />
-          {client && !client.idno && <span className="error">Clientul nu are IDNO — completați-l în Contrapartide.</span>}
+          {client && !client.idno && (
+            <span className="error">
+              Clientul nu are IDNO — completați-l în Contrapartide.
+            </span>
+          )}
         </div>
         <label htmlFor={`${tabId}-cur`}>Valuta și cursul</label>
         <div className="pair">
-          <select id={`${tabId}-cur`} value={currency} disabled={ro || credit} onChange={(e) => (touch(), setCurrency(e.target.value))}>
+          <select
+            id={`${tabId}-cur`}
+            value={currency}
+            disabled={ro || credit}
+            onChange={(e) => (touch(), setCurrency(e.target.value))}
+          >
             {["MDL", "EUR", "USD", "RON"].map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
           {currency !== "MDL" && (
             <>
-              <input aria-label="Curs BNM" placeholder="curs BNM" value={rate} disabled={ro || credit} onChange={(e) => (touch(), setRate(e.target.value))} style={{ width: 100 }} />
+              <input
+                aria-label="Curs BNM"
+                placeholder="curs BNM"
+                value={rate}
+                disabled={ro || credit}
+                onChange={(e) => (touch(), setRate(e.target.value))}
+                style={{ width: 100 }}
+              />
               {!ro && !credit && (
                 <button className="b" type="button" onClick={fetchRate}>
                   Curs BNM
@@ -373,7 +593,12 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
           )}
         </div>
         <label htmlFor={`${tabId}-notes`}>Mențiuni</label>
-        <input id={`${tabId}-notes`} value={notes} disabled={ro} onChange={(e) => (touch(), setNotes(e.target.value))} />
+        <input
+          id={`${tabId}-notes`}
+          value={notes}
+          disabled={ro}
+          onChange={(e) => (touch(), setNotes(e.target.value))}
+        />
       </div>
 
       <div className="inner-tabs">
@@ -381,9 +606,17 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
       </div>
       {!ro && (
         <div className="bar">
-          <button className="b" onClick={() => (touch(), setRows((r) => [...r, emptyLine()]))}>
+          <button
+            className="b"
+            onClick={() => (touch(), setRows((r) => [...r, emptyLine()]))}
+          >
             Adaugă
           </button>
+          <Checkbox
+            label="arată regimul TVA, contul și proiectul (avansat)"
+            checked={adv}
+            onChange={(e) => setShowAdv(e.target.checked)}
+          />
         </div>
       )}
       <div className="table-scroll">
@@ -398,11 +631,19 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
               <th className="num">Suma fără TVA</th>
               <th>Cota TVA</th>
               <th className="num">TVA</th>
-              <th>Regim TVA</th>
-              <th>Tip venit</th>
-              <th>Cont venit</th>
-              <th>Proiect</th>
-              {stockItems.length > 0 && <th title="Marfa din stoc: la înregistrare costul mediu ponderat trece pe 711 (cantitatea e obligatorie)">Articol stoc</th>}
+              {adv && (
+                <>
+                  <th>Regim TVA</th>
+                  <th>Tip venit</th>
+                  <th>Cont venit</th>
+                  <th>Proiect</th>
+                </>
+              )}
+              {stockItems.length > 0 && (
+                <th title="Marfa din stoc: la înregistrare costul mediu ponderat trece pe 711 (cantitatea e obligatorie)">
+                  Articol stoc
+                </th>
+              )}
               {!ro && <th />}
             </tr>
           </thead>
@@ -413,22 +654,66 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                 <tr key={i}>
                   <td>{i + 1}</td>
                   <td>
-                    <input aria-label={`Denumirea, rândul ${i + 1}`} value={r.description} disabled={ro} onChange={(e) => setRow(i, { description: e.target.value })} />
+                    <input
+                      aria-label={`Denumirea, rândul ${i + 1}`}
+                      value={r.description}
+                      disabled={ro}
+                      onChange={(e) =>
+                        setRow(i, { description: e.target.value })
+                      }
+                    />
                   </td>
                   <td>
-                    <input aria-label="U.M." value={r.unit ?? ""} disabled={ro} onChange={(e) => setRow(i, { unit: e.target.value })} style={{ width: 54 }} />
+                    <input
+                      aria-label="U.M."
+                      value={r.unit ?? ""}
+                      disabled={ro}
+                      onChange={(e) => setRow(i, { unit: e.target.value })}
+                      style={{ width: 54 }}
+                    />
                   </td>
                   <td>
-                    <input className="num" aria-label="Cantitatea" value={r.quantity ?? ""} disabled={ro} onChange={(e) => setRow(i, { quantity: e.target.value || null })} style={{ width: 80 }} />
+                    <input
+                      className="num"
+                      aria-label="Cantitatea"
+                      value={r.quantity ?? ""}
+                      disabled={ro}
+                      onChange={(e) =>
+                        setRow(i, { quantity: e.target.value || null })
+                      }
+                      style={{ width: 80 }}
+                    />
                   </td>
                   <td>
-                    <input className="num" aria-label="Prețul" value={r.unit_price ?? ""} disabled={ro} onChange={(e) => setRow(i, { unit_price: e.target.value || null })} style={{ width: 90 }} />
+                    <input
+                      className="num"
+                      aria-label="Prețul"
+                      value={r.unit_price ?? ""}
+                      disabled={ro}
+                      onChange={(e) =>
+                        setRow(i, { unit_price: e.target.value || null })
+                      }
+                      style={{ width: 90 }}
+                    />
                   </td>
                   <td>
-                    <input className="num" aria-label="Suma fără TVA" value={r.amount} disabled={ro} onChange={(e) => setRow(i, { amount: e.target.value })} style={{ width: 110 }} />
+                    <input
+                      className="num"
+                      aria-label="Suma fără TVA"
+                      value={r.amount}
+                      disabled={ro}
+                      onChange={(e) => setRow(i, { amount: e.target.value })}
+                      style={{ width: 110 }}
+                    />
                   </td>
                   <td>
-                    <select aria-label="Cota TVA" value={Number(r.vat_rate).toFixed(2)} disabled={ro} onChange={(e) => setRow(i, { vat_rate: e.target.value })}>
+                    <select
+                      aria-label="Cota TVA"
+                      style={{ minWidth: 70 }}
+                      value={Number(r.vat_rate).toFixed(2)}
+                      disabled={ro}
+                      onChange={(e) => setRow(i, { vat_rate: e.target.value })}
+                    >
                       {vatRates.map((v) => (
                         <option key={v} value={Number(v).toFixed(2)}>
                           {Number(v)}%
@@ -436,46 +721,100 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                       ))}
                     </select>
                   </td>
-                  <td className="num">{money(round2((a * num(r.vat_rate)) / 100))}</td>
-                  <td>
-                    <select aria-label="Regim TVA" value={r.vat_regime ?? "taxable"} disabled={ro} onChange={(e) => setRow(i, { vat_regime: e.target.value as SalesLine["vat_regime"], ...(e.target.value !== "taxable" ? { vat_rate: "0" } : {}) })}>
-                      <option value="taxable">Impozabilă</option>
-                      <option value="zero">Cota 0% (cu drept de deducere)</option>
-                      <option value="exempt">Fără drept de deducere</option>
-                    </select>
+                  <td className="num">
+                    {money(round2((a * num(r.vat_rate)) / 100))}
                   </td>
-                  <td>
-                    <select aria-label="Tip venit" value={r.revenue_type} disabled={ro} onChange={(e) => setRow(i, { revenue_type: e.target.value })}>
-                      {Object.entries(meta?.revenue_types ?? { economic: "Activitate economică (618)", organization: "Venituri ale organizației (617)" }).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <select aria-label="Cont venit" value={r.account_id ?? ""} disabled={ro} onChange={(e) => setRow(i, { account_id: e.target.value || null })}>
-                      <option value="">din regulă</option>
-                      {revenueAccounts.map((ac) => (
-                        <option key={ac.id} value={ac.id}>
-                          {ac.code} {ac.name}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <select aria-label="Proiect" value={r.grant_id ?? ""} disabled={ro} onChange={(e) => setRow(i, { grant_id: e.target.value || null })}>
-                      <option value="">—</option>
-                      {catalogs.grants.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.code}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
+                  {adv && (
+                    <>
+                      <td>
+                        <select
+                          aria-label="Regim TVA"
+                          value={r.vat_regime ?? "taxable"}
+                          disabled={ro}
+                          onChange={(e) =>
+                            setRow(i, {
+                              vat_regime: e.target
+                                .value as SalesLine["vat_regime"],
+                              ...(e.target.value !== "taxable"
+                                ? { vat_rate: "0" }
+                                : {}),
+                            })
+                          }
+                        >
+                          <option value="taxable">Impozabilă</option>
+                          <option value="zero">
+                            Cota 0% (cu drept de deducere)
+                          </option>
+                          <option value="exempt">Fără drept de deducere</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label="Tip venit"
+                          value={r.revenue_type}
+                          disabled={ro}
+                          onChange={(e) =>
+                            setRow(i, { revenue_type: e.target.value })
+                          }
+                        >
+                          {Object.entries(
+                            meta?.revenue_types ?? {
+                              economic: "Activitate economică (618)",
+                              organization: "Venituri ale organizației (617)",
+                            },
+                          ).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label="Cont venit"
+                          value={r.account_id ?? ""}
+                          disabled={ro}
+                          onChange={(e) =>
+                            setRow(i, { account_id: e.target.value || null })
+                          }
+                        >
+                          <option value="">din regulă</option>
+                          {revenueAccounts.map((ac) => (
+                            <option key={ac.id} value={ac.id}>
+                              {ac.code} {ac.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label="Proiect"
+                          value={r.grant_id ?? ""}
+                          disabled={ro}
+                          onChange={(e) =>
+                            setRow(i, { grant_id: e.target.value || null })
+                          }
+                        >
+                          <option value="">—</option>
+                          {catalogs.grants.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.code}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </>
+                  )}
                   {stockItems.length > 0 && (
                     <td>
-                      <select aria-label="Articol stoc" value={r.stock_item_id ?? ""} disabled={ro} onChange={(e) => setRow(i, { stock_item_id: e.target.value || null })}>
+                      <select
+                        aria-label="Articol stoc"
+                        value={r.stock_item_id ?? ""}
+                        disabled={ro}
+                        onChange={(e) =>
+                          setRow(i, { stock_item_id: e.target.value || null })
+                        }
+                      >
                         <option value="">—</option>
                         {stockItems.map((it) => (
                           <option key={it.id} value={it.id}>
@@ -487,7 +826,16 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                   )}
                   {!ro && (
                     <td>
-                      <button className="b" aria-label={`Șterge rândul ${i + 1}`} onClick={() => (touch(), setRows((rs) => (rs.length > 1 ? rs.filter((_, k) => k !== i) : rs)))}>
+                      <button
+                        className="b"
+                        aria-label={`Șterge rândul ${i + 1}`}
+                        onClick={() => (
+                          touch(),
+                          setRows((rs) =>
+                            rs.length > 1 ? rs.filter((_, k) => k !== i) : rs,
+                          )
+                        )}
+                      >
                         ✕
                       </button>
                     </td>
@@ -508,7 +856,7 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
               <td className="num">
                 <b>{money(totals.vat)}</b>
               </td>
-              <td colSpan={4}>
+              <td colSpan={adv ? 4 : 1}>
                 <b>De plată: {money(totals.gross)}</b>
               </td>
             </tr>
@@ -522,7 +870,9 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
             <span className="on">Încasări</span>
           </div>
           <p>
-            Total {money(inv?.gross)} · stornat {money(inv?.credited)} · încasat {money(inv?.paid)} · <b>de încasat {money(inv?.balance)}</b> {inv?.currency}
+            Total {money(inv?.gross)} · stornat {money(inv?.credited)} · încasat{" "}
+            {money(inv?.paid)} · <b>de încasat {money(inv?.balance)}</b>{" "}
+            {inv?.currency}
           </p>
           {receipts.length > 0 && (
             <table className="grid">
@@ -553,12 +903,27 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
           )}
           {rcpt && (
             <div className="card inline-form">
-              <select aria-label="Felul încasării" value={rcpt.kind} onChange={(e) => setRcpt({ ...rcpt, kind: e.target.value as "bank_receipt" | "cash_receipt" })}>
+              <select
+                aria-label="Felul încasării"
+                value={rcpt.kind}
+                onChange={(e) =>
+                  setRcpt({
+                    ...rcpt,
+                    kind: e.target.value as "bank_receipt" | "cash_receipt",
+                  })
+                }
+              >
                 <option value="bank_receipt">Pe cont bancar</option>
-                {currency === "MDL" && <option value="cash_receipt">În numerar (casă)</option>}
+                {currency === "MDL" && (
+                  <option value="cash_receipt">În numerar (casă)</option>
+                )}
               </select>
               {rcpt.kind === "bank_receipt" && (
-                <select aria-label="Contul bancar" value={rcpt.bank} onChange={(e) => setRcpt({ ...rcpt, bank: e.target.value })}>
+                <select
+                  aria-label="Contul bancar"
+                  value={rcpt.bank}
+                  onChange={(e) => setRcpt({ ...rcpt, bank: e.target.value })}
+                >
                   <option value="">— cont bancar ({currency}) —</option>
                   {banks.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -567,10 +932,32 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
                   ))}
                 </select>
               )}
-              <input type="date" aria-label="Data încasării" value={rcpt.date} onChange={(e) => setRcpt({ ...rcpt, date: e.target.value })} />
-              <input aria-label="Suma încasată" value={rcpt.amount} onChange={(e) => setRcpt({ ...rcpt, amount: e.target.value })} style={{ width: 110 }} />
-              {currency !== "MDL" && <input aria-label="Cursul BNM la încasare" placeholder="curs BNM" value={rcpt.rate} onChange={(e) => setRcpt({ ...rcpt, rate: e.target.value })} style={{ width: 90 }} />}
-              <button className="b primary" onClick={registerReceipt} disabled={busy}>
+              <input
+                type="date"
+                aria-label="Data încasării"
+                value={rcpt.date}
+                onChange={(e) => setRcpt({ ...rcpt, date: e.target.value })}
+              />
+              <input
+                aria-label="Suma încasată"
+                value={rcpt.amount}
+                onChange={(e) => setRcpt({ ...rcpt, amount: e.target.value })}
+                style={{ width: 110 }}
+              />
+              {currency !== "MDL" && (
+                <input
+                  aria-label="Cursul BNM la încasare"
+                  placeholder="curs BNM"
+                  value={rcpt.rate}
+                  onChange={(e) => setRcpt({ ...rcpt, rate: e.target.value })}
+                  style={{ width: 90 }}
+                />
+              )}
+              <button
+                className="b primary"
+                onClick={registerReceipt}
+                disabled={busy}
+              >
                 Creează și înregistrează
               </button>
               <button className="b" onClick={() => setRcpt(null)}>
@@ -578,9 +965,16 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
               </button>
               {existing.length > 0 && (
                 <div>
-                  <span className="muted">Sau legați o încasare existentă a clientului:</span>
+                  <span className="muted">
+                    Sau legați o încasare existentă a clientului:
+                  </span>
                   {existing.map((d) => (
-                    <button key={d.document_id} className="b" onClick={() => linkExisting(d)} disabled={busy}>
+                    <button
+                      key={d.document_id}
+                      className="b"
+                      onClick={() => linkExisting(d)}
+                      disabled={busy}
+                    >
                       {d.doc_number} · {money(d.amount)}
                     </button>
                   ))}
@@ -591,7 +985,8 @@ export function SalesInvoiceForm({ tabId, documentId: initialId }: { tabId: stri
         </>
       )}
       <p className="footer-note">
-        <span className="kbd">Ctrl+Enter</span> înregistrează · <span className="kbd">Ctrl+S</span> salvează
+        <span className="kbd">Ctrl+Enter</span> înregistrează ·{" "}
+        <span className="kbd">Ctrl+S</span> salvează
       </p>
     </div>
   );
