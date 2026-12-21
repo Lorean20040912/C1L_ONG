@@ -18,7 +18,15 @@ interface Row {
   description: string;
 }
 let n = 0;
-const empty = (): Row => ({ key: ++n, debit: "", credit: "", amount: "", grant: "", kind: "", description: "" });
+const empty = (): Row => ({
+  key: ++n,
+  debit: "",
+  credit: "",
+  amount: "",
+  grant: "",
+  kind: "",
+  description: "",
+});
 
 /** Operațiune contabilă manuală: rânduri Dt/Kt scrise direct (corecții, solduri, cazuri fără document dedicat). */
 export function ManualOperation({ tabId }: { tabId: string }) {
@@ -32,18 +40,33 @@ export function ManualOperation({ tabId }: { tabId: string }) {
   const { kinds } = useActivityKinds(orgId);
   const defaultKind = kinds.find((k) => k.is_default)?.id ?? "";
   const accounts = catalogs.accounts.filter((a) => !a.is_group);
-  const set = (k: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)));
-  const total = rows.reduce((s, r) => s + Number(parseAmount(r.amount) ?? 0), 0);
+  const set = (k: number, patch: Partial<Row>) =>
+    setRows((rs) => rs.map((r) => (r.key === k ? { ...r, ...patch } : r)));
+  const total = rows.reduce(
+    (s, r) => s + Number(parseAmount(r.amount) ?? 0),
+    0,
+  );
 
   const post = (close: boolean) =>
     run(async () => {
       const lines = rows.map((r, i) => {
         const amount = parseAmount(r.amount);
-        if (!r.debit || !r.credit || !amount) throw new Error(`Rândul ${i + 1}: completați Dt, Kt și suma`);
-        return { debit_account_id: r.debit, credit_account_id: r.credit, amount, grant_id: r.grant || null, activity_kind_id: r.kind || defaultKind || null, description: r.description || null };
+        if (!r.debit || !r.credit || !amount)
+          throw new Error(`Rândul ${i + 1}: completați Dt, Kt și suma`);
+        return {
+          debit_account_id: r.debit,
+          credit_account_id: r.credit,
+          amount,
+          grant_id: r.grant || null,
+          activity_kind_id: r.kind || defaultKind || null,
+          description: r.description || null,
+        };
       });
       const base = `/organizations/${orgId}/documents`;
-      const doc = await api<{ id: string }>(base, { method: "POST", body: { type: "other", doc_number: number || null, doc_date: date } });
+      const doc = await api<{ id: string }>(base, {
+        method: "POST",
+        body: { type: "other", doc_number: number || null, doc_date: date },
+      });
       // dacă înregistrarea e refuzată, documentul rămâne neînregistrat și apare în verificările lunii
       await api(`${base}/${doc.id}/post`, { method: "POST", body: { lines } });
       setPosted(true);
@@ -54,22 +77,52 @@ export function ManualOperation({ tabId }: { tabId: string }) {
 
   return (
     <>
-      <h1>Operațiune manuală {posted && <span className="badge ok">înregistrată</span>}</h1>
+      <h1>
+        Operațiune manuală{" "}
+        {posted && <span className="badge ok">înregistrată</span>}
+      </h1>
       <div className="bar">
-        <button className="b primary" disabled={busy || posted} onClick={() => post(true)}>
+        <button
+          className="b primary"
+          disabled={busy || posted}
+          onClick={() => post(true)}
+        >
           Înregistrează și închide
         </button>
-        <button className="b" disabled={busy || posted} onClick={() => post(false)}>
+        <button
+          className="b"
+          disabled={busy || posted}
+          onClick={() => post(false)}
+        >
           Înregistrează
         </button>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
-      {info && <div className="hint" role="status">{info}</div>}
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      {info && (
+        <div className="hint" role="status">
+          {info}
+        </div>
+      )}
       <div className="form">
         <label htmlFor={`${tabId}-nr`}>Număr</label>
-        <input id={`${tabId}-nr`} value={number} disabled={posted} onChange={(e) => setNumber(e.target.value)} />
+        <input
+          id={`${tabId}-nr`}
+          value={number}
+          disabled={posted}
+          onChange={(e) => setNumber(e.target.value)}
+        />
         <label htmlFor={`${tabId}-d`}>Data</label>
-        <input id={`${tabId}-d`} type="date" value={date} disabled={posted} onChange={(e) => setDate(e.target.value)} />
+        <input
+          id={`${tabId}-d`}
+          type="date"
+          value={date}
+          disabled={posted}
+          onChange={(e) => setDate(e.target.value)}
+        />
       </div>
       <table className="grid edit">
         <thead>
@@ -78,7 +131,7 @@ export function ManualOperation({ tabId }: { tabId: string }) {
             <th>Dt</th>
             <th>Kt</th>
             <th className="num">Suma</th>
-            <th>Grant</th>
+            {catalogs.grants.length > 0 && <th>Grant</th>}
             <th>Gen de activitate</th>
             <th>Conținut</th>
             <th />
@@ -90,34 +143,75 @@ export function ManualOperation({ tabId }: { tabId: string }) {
               <td>{i + 1}</td>
               {(["debit", "credit"] as const).map((side) => (
                 <td key={side}>
-                  <select aria-label={`${side === "debit" ? "Dt" : "Kt"} rând ${i + 1}`} value={r[side]} disabled={posted} onChange={(e) => set(r.key, { [side]: e.target.value })}>
+                  <select
+                    aria-label={`${side === "debit" ? "Dt" : "Kt"} rând ${i + 1}`}
+                    value={r[side]}
+                    disabled={posted}
+                    onChange={(e) => set(r.key, { [side]: e.target.value })}
+                  >
                     <option value="">—</option>
                     {accounts.map((a) => (
-                      <option key={a.id} value={a.id} title={a.name}>{a.code}</option>
+                      <option key={a.id} value={a.id} title={a.name}>
+                        {a.code}
+                      </option>
                     ))}
                   </select>
                 </td>
               ))}
               <td className="num">
-                <input aria-label={`Suma rând ${i + 1}`} className="num" value={r.amount} disabled={posted} onChange={(e) => set(r.key, { amount: e.target.value })} />
+                <input
+                  aria-label={`Suma rând ${i + 1}`}
+                  className="num"
+                  value={r.amount}
+                  disabled={posted}
+                  onChange={(e) => set(r.key, { amount: e.target.value })}
+                />
+              </td>
+              {catalogs.grants.length > 0 && (
+                <td>
+                  <select
+                    aria-label={`Grant rând ${i + 1}`}
+                    value={r.grant}
+                    disabled={posted}
+                    onChange={(e) => set(r.key, { grant: e.target.value })}
+                  >
+                    <option value="">—</option>
+                    {catalogs.grants.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.code}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              )}
+              <td>
+                <ActivityKindSelect
+                  label={`Gen de activitate rând ${i + 1}`}
+                  kinds={kinds}
+                  value={r.kind || defaultKind}
+                  disabled={posted}
+                  onChange={(v) => set(r.key, { kind: v })}
+                />
               </td>
               <td>
-                <select aria-label={`Grant rând ${i + 1}`} value={r.grant} disabled={posted} onChange={(e) => set(r.key, { grant: e.target.value })}>
-                  <option value="">—</option>
-                  {catalogs.grants.map((g) => (
-                    <option key={g.id} value={g.id}>{g.code}</option>
-                  ))}
-                </select>
-              </td>
-              <td>
-                <ActivityKindSelect label={`Gen de activitate rând ${i + 1}`} kinds={kinds} value={r.kind || defaultKind} disabled={posted} onChange={(v) => set(r.key, { kind: v })} />
-              </td>
-              <td>
-                <input aria-label={`Conținut rând ${i + 1}`} value={r.description} disabled={posted} onChange={(e) => set(r.key, { description: e.target.value })} />
+                <input
+                  aria-label={`Conținut rând ${i + 1}`}
+                  value={r.description}
+                  disabled={posted}
+                  onChange={(e) => set(r.key, { description: e.target.value })}
+                />
               </td>
               <td>
                 {!posted && rows.length > 1 && (
-                  <button className="x-btn" aria-label={`Șterge rândul ${i + 1}`} onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
+                  <button
+                    className="x-btn"
+                    aria-label={`Șterge rândul ${i + 1}`}
+                    onClick={() =>
+                      setRows((rs) => rs.filter((x) => x.key !== r.key))
+                    }
+                  >
+                    ×
+                  </button>
                 )}
               </td>
             </tr>
@@ -126,10 +220,19 @@ export function ManualOperation({ tabId }: { tabId: string }) {
       </table>
       {!posted && (
         <div className="bar" style={{ marginTop: 8 }}>
-          <button className="b" onClick={() => setRows((rs) => [...rs, empty()])}>Adaugă rând</button>
+          <button
+            className="b"
+            onClick={() => setRows((rs) => [...rs, empty()])}
+          >
+            Adaugă rând
+          </button>
         </div>
       )}
-      <div className="totals"><span>Total Dt = Kt: <b>{money(total)}</b></span></div>
+      <div className="totals">
+        <span>
+          Total Dt = Kt: <b>{money(total)}</b>
+        </span>
+      </div>
     </>
   );
 }

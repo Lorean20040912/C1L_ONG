@@ -20,14 +20,23 @@ export function IndividualPayments() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [kinds, setKinds] = useState<PaymentKind[]>([]);
   const [editing, setEditing] = useState<IndividualPayment | null>(null);
-  const [form, setForm] = useState({ doc_number: "", person_id: "", payment_kind: "rent", accrual_date: today(), gross: "", budget_line_id: "" });
+  const [form, setForm] = useState({
+    doc_number: "",
+    person_id: "",
+    payment_kind: "rent",
+    accrual_date: today(),
+    gross: "",
+    budget_line_id: "",
+  });
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}/${ROUTE}`;
 
   const load = useCallback(() => {
     api<IndividualPayment[]>(base).then(setRows, () => setRows([]));
-    api<Person[]>(`/organizations/${orgId}/persons`).then(setPersons, () => setPersons([]));
+    api<Person[]>(`/organizations/${orgId}/persons`).then(setPersons, () =>
+      setPersons([]),
+    );
     api<PaymentKind[]>(`${base}/kinds`).then(setKinds, () => setKinds([]));
   }, [base, orgId]);
   useEffect(load, [load]);
@@ -37,8 +46,22 @@ export function IndividualPayments() {
     setEditing(p);
     setForm(
       p
-        ? { doc_number: p.doc_number ?? "", person_id: p.person_id, payment_kind: p.payment_kind, accrual_date: p.accrual_date, gross: p.gross, budget_line_id: p.budget_line_id ?? "" }
-        : { doc_number: "", person_id: "", payment_kind: "rent", accrual_date: today(), gross: "", budget_line_id: "" },
+        ? {
+            doc_number: p.doc_number ?? "",
+            person_id: p.person_id,
+            payment_kind: p.payment_kind,
+            accrual_date: p.accrual_date,
+            gross: p.gross,
+            budget_line_id: p.budget_line_id ?? "",
+          }
+        : {
+            doc_number: "",
+            person_id: "",
+            payment_kind: "rent",
+            accrual_date: today(),
+            gross: "",
+            budget_line_id: "",
+          },
     );
   };
 
@@ -47,8 +70,12 @@ export function IndividualPayments() {
       const gross = parseAmount(form.gross);
       if (!gross) throw new Error("Indicați suma brută");
       const body = { ...form, gross, version: editing?.version ?? null };
-      const saved = await api<IndividualPayment>(editing ? `${base}/${editing.document_id}` : base, { method: editing ? "PUT" : "POST", body });
-      if (andPost) await api(`${base}/${saved.document_id}/post`, { method: "POST" });
+      const saved = await api<IndividualPayment>(
+        editing ? `${base}/${editing.document_id}` : base,
+        { method: editing ? "PUT" : "POST", body },
+      );
+      if (andPost)
+        await api(`${base}/${saved.document_id}/post`, { method: "POST" });
       notifyDocumentsChanged(ROUTE);
       edit(null);
       return andPost ? "Plata a fost înregistrată." : "Plata a fost salvată.";
@@ -56,12 +83,19 @@ export function IndividualPayments() {
 
   const toggle = (p: IndividualPayment) =>
     run(async () => {
-      await api(`${base}/${p.document_id}/${p.is_posted ? "unpost" : "post"}`, { method: "POST" });
+      await api(`${base}/${p.document_id}/${p.is_posted ? "unpost" : "post"}`, {
+        method: "POST",
+      });
       notifyDocumentsChanged(ROUTE);
     });
 
   const dtkt = (p: IndividualPayment) =>
-    openTab({ id: `dtkt:${p.document_id}`, title: `Dt/Kt: plata ${p.doc_number ?? ""}`, kind: "dtkt", params: { route: ROUTE, documentId: p.document_id } });
+    openTab({
+      id: `dtkt:${p.document_id}`,
+      title: `Dt/Kt: plata ${p.doc_number ?? ""}`,
+      kind: "dtkt",
+      params: { route: ROUTE, documentId: p.document_id },
+    });
   const kindTitle = (k: string) => kinds.find((x) => x.kind === k)?.title ?? k;
 
   return (
@@ -87,7 +121,12 @@ export function IndividualPayments() {
         </thead>
         <tbody>
           {rows?.map((p) => (
-            <tr key={p.document_id} data-doc={p.document_id} className={editing?.document_id === p.document_id ? "sel" : ""} onDoubleClick={() => editable && !p.is_posted && edit(p)}>
+            <tr
+              key={p.document_id}
+              data-doc={p.document_id}
+              className={editing?.document_id === p.document_id ? "sel" : ""}
+              onDoubleClick={() => editable && !p.is_posted && edit(p)}
+            >
               <td>
                 <StatusIcon posted={!!p.is_posted} />
               </td>
@@ -105,7 +144,11 @@ export function IndividualPayments() {
                   Dt/Kt
                 </button>{" "}
                 {editable && (
-                  <button className="b" onClick={() => toggle(p)} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() => toggle(p)}
+                    disabled={busy}
+                  >
                     {p.is_posted ? "Anulează" : "Înregistrează"}
                   </button>
                 )}
@@ -123,13 +166,23 @@ export function IndividualPayments() {
       </table>
 
       {editable && (
-        <section>
-          <h2>{editing ? `Plata ${editing.doc_number ?? ""}` : "Plată nouă"}</h2>
+        <details className="add" open={Boolean(editing)}>
+          <summary>
+            {editing ? `Plata ${editing.doc_number ?? ""}` : "+ Plată nouă"}
+          </summary>
           <div className="form">
             <label htmlFor="ip-no">Numărul</label>
-            <input id="ip-no" value={form.doc_number} onChange={(e) => setForm({ ...form, doc_number: e.target.value })} />
+            <input
+              id="ip-no"
+              value={form.doc_number}
+              onChange={(e) => setForm({ ...form, doc_number: e.target.value })}
+            />
             <label htmlFor="ip-person">Persoana</label>
-            <select id="ip-person" value={form.person_id} onChange={(e) => setForm({ ...form, person_id: e.target.value })}>
+            <select
+              id="ip-person"
+              value={form.person_id}
+              onChange={(e) => setForm({ ...form, person_id: e.target.value })}
+            >
               <option value="">— alegeți —</option>
               {persons.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -138,7 +191,13 @@ export function IndividualPayments() {
               ))}
             </select>
             <label htmlFor="ip-kind">Tipul plății</label>
-            <select id="ip-kind" value={form.payment_kind} onChange={(e) => setForm({ ...form, payment_kind: e.target.value })}>
+            <select
+              id="ip-kind"
+              value={form.payment_kind}
+              onChange={(e) =>
+                setForm({ ...form, payment_kind: e.target.value })
+              }
+            >
               {kinds.map((k) => (
                 <option key={k.kind} value={k.kind}>
                   {k.title} — {k.income_code}
@@ -146,18 +205,55 @@ export function IndividualPayments() {
               ))}
             </select>
             <label htmlFor="ip-date">Data calculării</label>
-            <input id="ip-date" type="date" value={form.accrual_date} onChange={(e) => setForm({ ...form, accrual_date: e.target.value })} />
+            <input
+              id="ip-date"
+              type="date"
+              value={form.accrual_date}
+              onChange={(e) =>
+                setForm({ ...form, accrual_date: e.target.value })
+              }
+            />
             <label htmlFor="ip-gross">Suma brută</label>
-            <input id="ip-gross" value={form.gross} onChange={(e) => setForm({ ...form, gross: e.target.value })} />
+            <input
+              id="ip-gross"
+              value={form.gross}
+              onChange={(e) => setForm({ ...form, gross: e.target.value })}
+            />
             <label>Linia de buget</label>
-            <BudgetLineSelect grants={catalogs.grants} value={form.budget_line_id} onChange={(id) => setForm({ ...form, budget_line_id: id })} label="Linia de buget" />
+            <BudgetLineSelect
+              grants={catalogs.grants}
+              value={form.budget_line_id}
+              onChange={(id) => setForm({ ...form, budget_line_id: id })}
+              label="Linia de buget"
+            />
           </div>
-          <div className="hint">Cota de reținere se ia din cotele în vigoare la data calculării; suma și impozitul apar automat în IPC21 la codul tipului.</div>
+          <div className="hint">
+            Cota de reținere se ia din cotele în vigoare la data calculării;
+            suma și impozitul apar automat în IPC21 la codul tipului.
+          </div>
           <div className="bar">
-            <button className="b" onClick={() => save(false)} disabled={busy || !form.person_id || !form.budget_line_id || !form.doc_number}>
+            <button
+              className="b"
+              onClick={() => save(false)}
+              disabled={
+                busy ||
+                !form.person_id ||
+                !form.budget_line_id ||
+                !form.doc_number
+              }
+            >
               Salvează
             </button>
-            <button className="b primary" onClick={() => save(true)} disabled={busy || !form.person_id || !form.budget_line_id || !form.doc_number}>
+            <button
+              className="b primary"
+              onClick={() => save(true)}
+              disabled={
+                busy ||
+                !form.person_id ||
+                !form.budget_line_id ||
+                !form.doc_number
+              }
+            >
               Salvează și înregistrează
             </button>
             {editing && (
@@ -166,7 +262,7 @@ export function IndividualPayments() {
               </button>
             )}
           </div>
-        </section>
+        </details>
       )}
     </>
   );

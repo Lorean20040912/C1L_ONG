@@ -8,7 +8,11 @@ import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { DocumentsTable, EntriesTable, FunderSelect, decimal } from "./common";
 
-type AssetRow = FixedAsset & { depreciation_rate: string | null; fund_managed: boolean | null; funder_id: string | null };
+type AssetRow = FixedAsset & {
+  depreciation_rate: string | null;
+  fund_managed: boolean | null;
+  funder_id: string | null;
+};
 
 function useAssets(reload: number) {
   const { orgId } = useShell();
@@ -25,7 +29,10 @@ function useAssets(reload: number) {
 export function CommissioningAct() {
   const { orgId, role } = useShell();
   const [reload, setReload] = useState(0);
-  const assets = useAssets(reload).filter((a) => a.status === "suspended" || (a.status === "in_use" && !a.fund_managed));
+  const assets = useAssets(reload).filter(
+    (a) =>
+      a.status === "suspended" || (a.status === "in_use" && !a.fund_managed),
+  );
   const [assetId, setAssetId] = useState("");
   const [funder, setFunder] = useState("");
   const [date, setDate] = useState(today());
@@ -39,13 +46,25 @@ export function CommissioningAct() {
   const save = () =>
     run(async () => {
       if (!assetId) throw new Error("Alegeți mijlocul fix");
-      if (!funder) throw new Error("Alegeți finanțatorul (fondul de imobilizări se formează pe el)");
+      if (!funder)
+        throw new Error(
+          "Alegeți finanțatorul (fondul de imobilizări se formează pe el)",
+        );
       const norm = rate.trim() ? decimal(rate) : selected?.depreciation_rate;
       if (!norm) throw new Error("Stabiliți norma anuală de amortizare (%)");
-      const doc = await api<FfxDocument>(`/organizations/${orgId}/ffx/commissioning-acts`, {
-        method: "POST",
-        body: { fixed_asset_id: assetId, act_date: date, funder_id: funder, depreciation_rate: norm, source_account: source },
-      });
+      const doc = await api<FfxDocument>(
+        `/organizations/${orgId}/ffx/commissioning-acts`,
+        {
+          method: "POST",
+          body: {
+            fixed_asset_id: assetId,
+            act_date: date,
+            funder_id: funder,
+            depreciation_rate: norm,
+            source_account: source,
+          },
+        },
+      );
       setLast(doc);
       setAssetId("");
       setRate("");
@@ -56,13 +75,20 @@ export function CommissioningAct() {
   return (
     <>
       <h1>Act de dare în exploatare</h1>
-      <ReadOnlyNote show={!editable} what="actul îl întocmește contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="actul îl întocmește contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
         <section>
           <div className="form">
             <label htmlFor="a-asset">Mijlocul fix (din 121.3)</label>
-            <select id="a-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+            <select
+              id="a-asset"
+              value={assetId}
+              onChange={(e) => setAssetId(e.target.value)}
+            >
               <option value="">— alegeți —</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -71,7 +97,13 @@ export function CommissioningAct() {
               ))}
             </select>
             <label htmlFor="a-date">Data actului</label>
-            <input id="a-date" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="a-date"
+              type="date"
+              value={date}
+              max={today()}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="a-funder">Finanțator (fond de imobilizări)</label>
             <FunderSelect id="a-funder" value={funder} onChange={setFunder} />
             <label htmlFor="a-rate">Norma de amortizare, % pe an</label>
@@ -80,29 +112,51 @@ export function CommissioningAct() {
               className="num"
               inputMode="decimal"
               value={rate}
-              placeholder={selected?.depreciation_rate ? String(Number(selected.depreciation_rate)) : "ex. 20"}
+              placeholder={
+                selected?.depreciation_rate
+                  ? String(Number(selected.depreciation_rate))
+                  : "ex. 20"
+              }
               onChange={(e) => setRate(e.target.value)}
             />
             <label htmlFor="a-source">Sursa fondului</label>
-            <select id="a-source" value={source} onChange={(e) => setSource(e.target.value)}>
+            <select
+              id="a-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+            >
               <option value="537">537 — curentă</option>
               <option value="425">425 — pe termen lung</option>
             </select>
           </div>
           <div className="hint">
-            Se înregistrează împreună: Dt 123.5 — Kt 121.3 (analitica pe obiect) și Dt {source} (finanțator) — Kt 341, aceeași sumă. Norma se
-            păstrează în fișa mijlocului fix. Amortizarea începe din luna următoare.
+            Se înregistrează împreună: Dt 123.5 — Kt 121.3 (analitica pe obiect)
+            și Dt {source} (finanțator) — Kt 341, aceeași sumă. Norma se
+            păstrează în fișa mijlocului fix. Amortizarea începe din luna
+            următoare.
           </div>
-          {assets.length === 0 && <div className="hint">Nu sunt mijloace fixe intrate în 121.3 în așteptarea actului.</div>}
+          {assets.length === 0 && (
+            <div className="hint">
+              Nu sunt mijloace fixe intrate în 121.3 în așteptarea actului.
+            </div>
+          )}
           <div className="bar">
-            <button className="b primary" onClick={save} disabled={busy || !assetId}>
+            <button
+              className="b primary"
+              onClick={save}
+              disabled={busy || !assetId}
+            >
               Întocmește actul
             </button>
           </div>
           {last && <EntriesTable entries={last.entries} />}
         </section>
       )}
-      <DocumentsTable kind="commissioning_act" reloadKey={reload} columns="asset" />
+      <DocumentsTable
+        kind="commissioning_act"
+        reloadKey={reload}
+        columns="asset"
+      />
     </>
   );
 }
@@ -111,7 +165,9 @@ export function CommissioningAct() {
 export function FundFormation() {
   const { orgId, role } = useShell();
   const [reload, setReload] = useState(0);
-  const assets = useAssets(reload).filter((a) => a.fund_managed && a.status !== "written_off");
+  const assets = useAssets(reload).filter(
+    (a) => a.fund_managed && a.status !== "written_off",
+  );
   const [assetId, setAssetId] = useState("");
   const [funder, setFunder] = useState("");
   const [date, setDate] = useState(today());
@@ -122,11 +178,20 @@ export function FundFormation() {
 
   const save = () =>
     run(async () => {
-      if (!assetId || !funder) throw new Error("Alegeți mijlocul fix și finanțatorul");
-      const doc = await api<FfxDocument>(`/organizations/${orgId}/ffx/fund-formations`, {
-        method: "POST",
-        body: { fixed_asset_id: assetId, doc_date: date, funder_id: funder, amount: amount.trim() ? decimal(amount) : null },
-      });
+      if (!assetId || !funder)
+        throw new Error("Alegeți mijlocul fix și finanțatorul");
+      const doc = await api<FfxDocument>(
+        `/organizations/${orgId}/ffx/fund-formations`,
+        {
+          method: "POST",
+          body: {
+            fixed_asset_id: assetId,
+            doc_date: date,
+            funder_id: funder,
+            amount: amount.trim() ? decimal(amount) : null,
+          },
+        },
+      );
       setLast(doc);
       setAmount("");
       setReload((n) => n + 1);
@@ -136,13 +201,20 @@ export function FundFormation() {
   return (
     <>
       <h1>Formare fond de imobilizări</h1>
-      <ReadOnlyNote show={!editable} what="documentele le întocmește contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="documentele le întocmește contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
         <section>
           <div className="form">
             <label htmlFor="ff-asset">Mijlocul fix</label>
-            <select id="ff-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+            <select
+              id="ff-asset"
+              value={assetId}
+              onChange={(e) => setAssetId(e.target.value)}
+            >
               <option value="">— alegeți —</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -151,11 +223,22 @@ export function FundFormation() {
               ))}
             </select>
             <label htmlFor="ff-date">Data</label>
-            <input id="ff-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="ff-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="ff-funder">Finanțator</label>
             <FunderSelect id="ff-funder" value={funder} onChange={setFunder} />
             <label htmlFor="ff-amount">Suma (gol = cât lipsește)</label>
-            <input id="ff-amount" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              id="ff-amount"
+              className="num"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
           </div>
           <div className="bar">
             <button className="b primary" onClick={save} disabled={busy}>
@@ -165,7 +248,11 @@ export function FundFormation() {
           {last && <EntriesTable entries={last.entries} />}
         </section>
       )}
-      <DocumentsTable kind="fund_formation" reloadKey={reload} columns="asset" />
+      <DocumentsTable
+        kind="fund_formation"
+        reloadKey={reload}
+        columns="asset"
+      />
     </>
   );
 }
@@ -184,7 +271,9 @@ export function MonthlyAmortization() {
 
   const load = useCallback(() => {
     setError(null);
-    api<AmortizationPlan>(`${base}/amortizations/plan?year=${year}&month=${month}`)
+    api<AmortizationPlan>(
+      `${base}/amortizations/plan?year=${year}&month=${month}`,
+    )
       .then(setPlan)
       .catch((e: Error) => setError(e.message));
   }, [base, year, month, setError]);
@@ -192,7 +281,10 @@ export function MonthlyAmortization() {
 
   const post = () =>
     run(async () => {
-      await api(`${base}/amortizations`, { method: "POST", body: { year, month } });
+      await api(`${base}/amortizations`, {
+        method: "POST",
+        body: { year, month },
+      });
       setReload((n) => n + 1);
       return "Documentul de amortizare a fost înregistrat.";
     });
@@ -200,13 +292,28 @@ export function MonthlyAmortization() {
   return (
     <>
       <h1>Amortizare lunară</h1>
-      <ReadOnlyNote show={!editable} what="documentul îl întocmește contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="documentul îl întocmește contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       <div className="form">
         <label htmlFor="m-year">Anul</label>
-        <input id="m-year" type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
+        <input
+          id="m-year"
+          type="number"
+          value={year}
+          onChange={(e) => setYear(Number(e.target.value))}
+        />
         <label htmlFor="m-month">Luna</label>
-        <input id="m-month" type="number" min={1} max={12} value={month} onChange={(e) => setMonth(Number(e.target.value))} />
+        <input
+          id="m-month"
+          type="number"
+          min={1}
+          max={12}
+          value={month}
+          onChange={(e) => setMonth(Number(e.target.value))}
+        />
       </div>
       {plan && (
         <>
@@ -232,23 +339,46 @@ export function MonthlyAmortization() {
                   <td>{r.inventory_no}</td>
                   <td>{r.name}</td>
                   <td className="num">{money(r.initial_cost)}</td>
-                  <td className="num">{r.depreciation_rate ? Number(r.depreciation_rate) : ""}</td>
+                  <td className="num">
+                    {r.depreciation_rate ? Number(r.depreciation_rate) : ""}
+                  </td>
                   <td className="num">{money(r.accumulated_before)}</td>
                   <td className="num">{r.error ?? money(r.amount)}</td>
                 </tr>
               ))}
-              <tr>
-                <th colSpan={5}>Total la {day(plan.entry_date)}</th>
-                <th className="num">{money(plan.total)}</th>
-              </tr>
+              {plan.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    Nu sunt mijloace fixe de amortizat în această lună.
+                  </td>
+                </tr>
+              ) : (
+                <tr>
+                  <th colSpan={5}>Total la {day(plan.entry_date)}</th>
+                  <th className="num">{money(plan.total)}</th>
+                </tr>
+              )}
             </tbody>
           </table>
-          {editable && (
+          {editable && plan.rows.length > 0 && (
             <div className="bar">
-              <button className="b primary" onClick={post} disabled={busy || plan.rows.length === 0 || plan.existing_document_id !== null}>
+              <button
+                className="b primary"
+                onClick={post}
+                disabled={
+                  busy ||
+                  plan.rows.length === 0 ||
+                  plan.existing_document_id !== null
+                }
+              >
                 Înregistrează amortizarea (Dt 341 — Kt 124)
               </button>
-              {plan.existing_document_id && <span className="muted"> Documentul lunii există; anulați-l mai jos pentru a-l reface.</span>}
+              {plan.existing_document_id && (
+                <span className="muted">
+                  {" "}
+                  Documentul lunii există; anulați-l mai jos pentru a-l reface.
+                </span>
+              )}
             </div>
           )}
         </>

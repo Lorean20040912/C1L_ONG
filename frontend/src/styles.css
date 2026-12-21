@@ -111,6 +111,14 @@ h3 {
 .bar .sp {
   flex: 1;
 }
+.bar > select,
+.bar > input:not([type="checkbox"]):not([type="file"]) {
+  font: inherit;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: #fff;
+}
 
 /* ───── formulare ───── */
 .field {
@@ -396,7 +404,8 @@ table.grid {
 .form .wide {
   grid-column: span 3;
 }
-.form > .check {
+.form > .check,
+.form > .full {
   grid-column: 2 / -1;
 }
 .form .pair {
@@ -1196,4 +1205,48 @@ details.add > summary::-webkit-details-marker {
 details.add[open] > summary {
   margin-bottom: 6px;
   font-weight: 600;
+}
+
+/* acțiuni alăturate în celule: separate vizibil */
+td > .link + .link,
+td > a + a,
+td > .link + a,
+td > a + .link {
+  margin-left: 12px;
+}
+
+/* câmpuri și butoane fără clasă din ecrane: același aspect ca restul (specificitate zero, nu suprascrie regulile existente) */
+:where(.main) :where(select, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea) {
+  font: inherit;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: #fff;
+}
+:where(.main) :where(button:not([class])) {
+  font: inherit;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+}
+:where(.main) :where(button:not([class]):hover) {
+  background: #f6f6f6;
+}
+:where(.main) :where(button:not([class]):disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+:where(.main) :where(:not(.form, .bar, .pair, .ref, .field, .check)) > :where(label + select, label + input, select + label, input + label, input + button, select + button, select + input, input + input, label + button) {
+  margin-left: 6px;
+}
+:where(.main) :where(:not(.form, .bar, .field, .check, td) > label) > :where(input:not([type="checkbox"]):not([type="radio"]), select) {
+  margin: 0 12px 0 6px;
+}
+:where(.main) :where(:not(.form, .bar, .field, .check, td) > label) > input[type="number"] {
+  width: 90px;
+}
+.form > button {
+  justify-self: start;
 }

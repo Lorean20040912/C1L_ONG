@@ -239,45 +239,35 @@ export function BankImportScreen() {
               </option>
             ))}
           </select>
-          <label htmlFor="i-file">Fișier</label>
+          <label htmlFor="i-file">Fișier (unul sau mai multe)</label>
           <input
             id="i-file"
             type="file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            multiple
+            onChange={(e) => {
+              const fs = Array.from(e.target.files ?? []);
+              setFile(fs.length === 1 ? fs[0] : null);
+              setBatchFiles(fs.length > 1 ? fs : []);
+            }}
           />
-          <div className="bar">
-            <button className="b" disabled={busy} onClick={() => send(true)}>
+          <div className="bar full">
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() =>
+                batchFiles.length > 1 ? sendBatch(true) : send(true)
+              }
+            >
               Previzualizare
             </button>
             <button
               className="b primary"
               disabled={busy}
-              onClick={() => send(false)}
+              onClick={() =>
+                batchFiles.length > 1 ? sendBatch(false) : send(false)
+              }
             >
               Importă
-            </button>
-          </div>
-          <label htmlFor="i-files">Lot de fișiere (mai multe luni)</label>
-          <input
-            id="i-files"
-            type="file"
-            multiple
-            onChange={(e) => setBatchFiles(Array.from(e.target.files ?? []))}
-          />
-          <div className="bar">
-            <button
-              className="b"
-              disabled={busy}
-              onClick={() => sendBatch(true)}
-            >
-              Previzualizare lot
-            </button>
-            <button
-              className="b primary"
-              disabled={busy}
-              onClick={() => sendBatch(false)}
-            >
-              Importă lotul
             </button>
           </div>
         </div>

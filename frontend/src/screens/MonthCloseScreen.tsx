@@ -109,6 +109,28 @@ export function MonthCloseScreen() {
       );
     });
 
+  // toți pașii rămași, în ordine; se oprește la primul pas cu probleme
+  const runAll = () =>
+    run(async () => {
+      setPreview(null);
+      setStepPreview(null);
+      let st = state;
+      for (const s of st?.steps ?? []) {
+        if (s.not_applicable || !s.implemented || s.status === "done") continue;
+        const url =
+          s.step === "depreciation"
+            ? `${base}/depreciation/run`
+            : `${base}/steps/${s.step}/run`;
+        st = await api<MonthClose>(url, { method: "POST" });
+        setState(st);
+        if (st.steps.find((x) => x.step === s.step)?.status === "error") break;
+      }
+    });
+  const pending =
+    state?.steps.filter(
+      (s) => !s.not_applicable && s.implemented && s.status !== "done",
+    ).length ?? 0;
+
   const openDtKt = () =>
     state?.document_id &&
     openTab({
@@ -134,6 +156,14 @@ export function MonthCloseScreen() {
           value={period}
           onChange={(e) => e.target.value && setPeriod(e.target.value)}
         />
+        <button
+          className="b primary"
+          onClick={runAll}
+          disabled={busy || pending === 0}
+          title="Execută în ordine toți pașii nefăcuți; se oprește la primul pas cu probleme"
+        >
+          Execută toți pașii{pending ? ` (${pending})` : ""}
+        </button>
         <span className="sp" />
         <button className="b" onClick={openDtKt} disabled={!state?.document_id}>
           Dt/Kt al închiderii
@@ -186,7 +216,8 @@ export function MonthCloseScreen() {
                             ? "Repetă"
                             : "Execută"}
                         </button>
-                        {((s.status === "done" && (s.entries ?? 0) > 0) || s.status === "error") && (
+                        {((s.status === "done" && (s.entries ?? 0) > 0) ||
+                          s.status === "error") && (
                           <button
                             className="b"
                             onClick={() => stepAction(s.step, "revert")}
@@ -248,7 +279,8 @@ export function MonthCloseScreen() {
       )}
 
       {state?.steps.some(
-        (s) => s.step === "grant_allocation" && s.implemented && !s.not_applicable,
+        (s) =>
+          s.step === "grant_allocation" && s.implemented && !s.not_applicable,
       ) && (
         <AllocationPanel
           base={base}

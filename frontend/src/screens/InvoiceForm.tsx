@@ -353,6 +353,7 @@ export function InvoiceForm({
       r.fixed_asset_id,
   );
   const supplier = counterparties.find((c) => c.id === counterpartyId);
+  const hasGrants = catalogs.grants.length > 0;
   const supplierPaysVat = Boolean(
     supplier?.vat_code?.trim() || supplier?.vat_payer,
   );
@@ -551,9 +552,11 @@ export function InvoiceForm({
               <th className="num">Cant.</th>
               <th className="num">Preț</th>
               <th className="num">Suma</th>
-              <th title="Grantul și linia de buget din care se acoperă cheltuiala">
-                Linie de buget
-              </th>
+              {hasGrants && (
+                <th title="Grantul și linia de buget din care se acoperă cheltuiala">
+                  Linie de buget
+                </th>
+              )}
               {advanced && (
                 <th title="Articolul de cheltuieli (rândul din 5-CON); gol = cel din linia de buget">
                   Articol
@@ -661,15 +664,17 @@ export function InvoiceForm({
                     style={{ width: 100 }}
                   />
                 </td>
-                <td>
-                  <BudgetLineSelect
-                    label={`Linie de buget rând ${i + 1}`}
-                    grants={catalogs.grants}
-                    value={r.budget_line_id}
-                    disabled={ro}
-                    onChange={(v) => setRow(r.key, { budget_line_id: v })}
-                  />
-                </td>
+                {hasGrants && (
+                  <td>
+                    <BudgetLineSelect
+                      label={`Linie de buget rând ${i + 1}`}
+                      grants={catalogs.grants}
+                      value={r.budget_line_id}
+                      disabled={ro}
+                      onChange={(v) => setRow(r.key, { budget_line_id: v })}
+                    />
+                  </td>
+                )}
                 {advanced && (
                   <td>
                     <select
