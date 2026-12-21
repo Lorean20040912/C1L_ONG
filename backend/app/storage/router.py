@@ -253,13 +253,12 @@ def attach_original(document_id: uuid.UUID, body: OriginalIn, ctx: OrgContext = 
     return FileOut.model_validate(sf, from_attributes=True)
 
 
-@router.get("/documents/{document_id}/original", response_model=FileOut)
+@router.get("/documents/{document_id}/original", response_model=FileOut | None)
 def document_original(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Originalul documentului; `null` dacă nu are (cazul obișnuit — nu e o eroare)."""
     _doc(db, ctx, document_id)
     sf = db.scalar(select(StoredFile).where(StoredFile.document_id == document_id, StoredFile.organization_id == ctx.organization_id))
-    if sf is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu are original în stocarea externă")
-    return FileOut.model_validate(sf, from_attributes=True)
+    return FileOut.model_validate(sf, from_attributes=True) if sf else None
 
 
 @router.get("/files/{file_id}/content")

@@ -13,7 +13,7 @@ export function OriginalButton({ orgId, documentId, canAttach = false }: { orgId
   const load = useCallback(async () => {
     if (!documentId) return setFile(null);
     try {
-      setFile(await api<StoredFile>(`${base}/documents/${documentId}/original`));
+      setFile(await api<StoredFile | null>(`${base}/documents/${documentId}/original`));
     } catch (e) {
       setFile(null);
       if (!(e instanceof ApiError && e.status === 404)) setError((e as Error).message);

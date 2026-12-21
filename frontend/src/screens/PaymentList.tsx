@@ -170,6 +170,34 @@ export function PaymentList({ direction: preset }: { direction?: Direction }) {
     load();
   };
 
+  // document greșit: se anulează înregistrarea, apoi se șterge (marcaj de ștergere; dispare din listă)
+  const remove = async () => {
+    if (!sel || sel.is_posted) return;
+    if (!window.confirm(`Ștergeți documentul ${sel.doc_number ?? ""}?`)) return;
+    setError(null);
+    setInfo(null);
+    try {
+      if (sel.source === "order")
+        await api(
+          `/organizations/${orgId}/documents/${sel.document_id}/deletion-mark`,
+          {
+            method: "POST",
+            body: { mark: true },
+          },
+        );
+      else
+        await api(`/organizations/${orgId}/treasury/docs/${sel.document_id}`, {
+          method: "DELETE",
+        });
+      setSelected(null);
+      setInfo(`Documentul ${sel.doc_number ?? ""} a fost șters.`);
+      notifyDocumentsChanged("payment-orders");
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const allChecked =
     rows.length > 0 && rows.every((r) => checked.has(r.document_id));
   const toggle = (id: string) =>
@@ -230,6 +258,14 @@ export function PaymentList({ direction: preset }: { direction?: Direction }) {
               disabled={busy || (!sel && !checked.size)}
             >
               Anulează înregistrarea
+            </button>
+            <button
+              className="b"
+              onClick={remove}
+              disabled={busy || !sel || !!sel.is_posted}
+              title="Doar documentele neînregistrate"
+            >
+              Șterge
             </button>
           </>
         )}
@@ -302,7 +338,11 @@ export function PaymentList({ direction: preset }: { direction?: Direction }) {
           {error}
         </div>
       )}
-      {info && <div className="hint" role="status">{info}</div>}
+      {info && (
+        <div className="hint" role="status">
+          {info}
+        </div>
+      )}
       {!data && !error && <p className="muted">Se încarcă…</p>}
       {data && (
         <table className="grid">

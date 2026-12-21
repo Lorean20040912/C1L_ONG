@@ -312,7 +312,7 @@ def journal(
     query = (
         select(Document, PaymentOrder)
         .join(PaymentOrder, PaymentOrder.document_id == Document.id)
-        .where(Document.organization_id == org)
+        .where(Document.organization_id == org, Document.deletion_mark.is_not(True))
     )
     if date_from:
         query = query.where(Document.doc_date >= date_from)
@@ -373,7 +373,8 @@ def journal(
     tq = (
         select(Document, TreasuryDoc)
         .join(TreasuryDoc, TreasuryDoc.document_id == Document.id)
-        .where(Document.organization_id == org, TreasuryDoc.kind.in_(("bank_receipt", "bank_payment", "bank_transfer")))
+        .where(Document.organization_id == org, Document.deletion_mark.is_not(True),
+               TreasuryDoc.kind.in_(("bank_receipt", "bank_payment", "bank_transfer")))
     )
     if date_from:
         tq = tq.where(Document.doc_date >= date_from)

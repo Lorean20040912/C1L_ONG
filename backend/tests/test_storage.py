@@ -193,7 +193,8 @@ def test_atasare_duplicata_si_validari(client, env, mem):
     user, org, grant, line, h, base = env
     doc = client.post(f"{base}/scanned-documents", headers=h, json={"file_name": "s.pdf", "mime_type": "application/pdf", "content_base64": b64()})  # fără stocare: fără legătură
     doc_id = doc.json()["id"]
-    assert client.get(f"{base}/storage/documents/{doc_id}/original", headers=h).status_code == 404
+    r = client.get(f"{base}/storage/documents/{doc_id}/original", headers=h)
+    assert r.status_code == 200 and r.json() is None
     r = client.post(f"{base}/storage/documents/{doc_id}/original", headers=h, json={"file_name": "x.pdf", "content_base64": b64()})
     assert r.status_code == 409  # stocare neconfigurată
     configure(client, base, h)
