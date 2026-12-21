@@ -202,7 +202,7 @@ export function ContractsScreen() {
             <th>Nr.</th>
             <th>Perioada</th>
             <th className="num">Lunar</th>
-            <th>Finanțare</th>
+            {catalogs.grants.length > 0 && <th>Finanțare</th>}
             <th>Scutiri</th>
           </tr>
         </thead>
@@ -233,14 +233,16 @@ export function ContractsScreen() {
                 {money(c.gross_amount)}
                 {c.amount_basis === "total" ? " (total)" : ""}
               </td>
-              <td>
-                {c.funding
-                  .map(
-                    (f) =>
-                      `${grantCode(f.grant_id)} ${Number(f.share_percent)}%`,
-                  )
-                  .join(", ")}
-              </td>
+              {catalogs.grants.length > 0 && (
+                <td>
+                  {c.funding
+                    .map(
+                      (f) =>
+                        `${grantCode(f.grant_id)} ${Number(f.share_percent)}%`,
+                    )
+                    .join(", ")}
+                </td>
+              )}
               <td>
                 {c.exemptions
                   .map((e) => EXEMPTION_LABELS[e.kind] ?? e.kind)
@@ -259,35 +261,43 @@ export function ContractsScreen() {
       </table>
 
       {editable && (
-        <section>
-          <h2>
-            {editId ? "Modificarea contractului" : "Contract nou"}{" "}
-            {editId && form.type === "cim" && (
-              <button
-                className="b"
-                onClick={print}
-                title="Formularul ordinului de angajare, ca în 1C"
-              >
-                Tipar: ordin de angajare (T-1)
-              </button>
-            )}{" "}
-            {editId && form.type === "cim" && (
-              <button
-                className="b"
-                onClick={() =>
-                  run(() =>
-                    downloadFile(
-                      `${base}/print/hr-docx/contract/${editId}`,
-                      "ordin-angajare.docx",
-                    ),
-                  )
-                }
-                title="Ordinul de angajare în Word (.docx)"
-              >
-                Word
-              </button>
-            )}
-          </h2>
+        <details
+          className="add"
+          key={editId ?? "new"}
+          open={!!editId || rows?.length === 0}
+        >
+          <summary>
+            {editId ? "Modificarea contractului" : "+ Contract nou"}
+          </summary>
+          {editId && form.type === "cim" && (
+            <div className="bar">
+              {editId && form.type === "cim" && (
+                <button
+                  className="b"
+                  onClick={print}
+                  title="Formularul ordinului de angajare, ca în 1C"
+                >
+                  Tipar: ordin de angajare (T-1)
+                </button>
+              )}{" "}
+              {editId && form.type === "cim" && (
+                <button
+                  className="b"
+                  onClick={() =>
+                    run(() =>
+                      downloadFile(
+                        `${base}/print/hr-docx/contract/${editId}`,
+                        "ordin-angajare.docx",
+                      ),
+                    )
+                  }
+                  title="Ordinul de angajare în Word (.docx)"
+                >
+                  Word
+                </button>
+              )}
+            </div>
+          )}
           <div className="form">
             <label htmlFor="c-person">Angajatul / prestatorul</label>
             <select
@@ -868,7 +878,7 @@ export function ContractsScreen() {
             Modificările se aplică lunilor necalculate; lunile calculate rămân
             înghețate în statul de plată.
           </div>
-        </section>
+        </details>
       )}
     </>
   );

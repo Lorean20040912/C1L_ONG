@@ -33,9 +33,18 @@ export function SalaryParams() {
   const { people } = usePeople(base);
   const [rows, setRows] = useState<{ id: string; scope: string; ref_key: string; valid_from: string; expense_account: string; method: string }[]>([]);
   const [f, setF] = useState({ scope: "organization", ref_key: "", valid_from: today(), expense_account: "713" });
+  const [depts, setDepts] = useState<{ id: string; name: string }[]>([]);
   const { busy, error, info, run } = useAction();
   const load = useCallback(async () => setRows(await api(`${base}/l5/accounting-params`)), [base]);
-  useEffect(() => { load().catch(() => undefined); }, [load]);
+  useEffect(() => {
+    load().catch(() => undefined);
+    api<{ id: string; name: string }[]>(`${base}/departments`).then(setDepts).catch(() => undefined);
+  }, [load, base]);
+  const keyLabel = (scope: string, key: string) =>
+    !key ? "—"
+      : scope === "person" ? people.find((p) => p.id === key)?.full_name ?? key
+      : scope === "department" ? depts.find((d) => d.id === key)?.name ?? key
+      : key;
   const save = () => run(async () => {
     await api(`${base}/l5/accounting-params`, { method: "PUT", body: { ...f, method: "accrual" } });
     await load();
@@ -60,18 +69,21 @@ export function SalaryParams() {
               </select></>
           )}
           {f.scope === "person" && (<><label htmlFor="sp-p">Angajat</label>{PERSON_SELECT("sp-p", f.ref_key, (v) => setF({ ...f, ref_key: v }), people)}</>)}
-          {f.scope === "department" && (<><label htmlFor="sp-d">Subdiviziune (ID)</label><input id="sp-d" value={f.ref_key} onChange={(e) => setF({ ...f, ref_key: e.target.value })} /></>)}
+          {f.scope === "department" && (<><label htmlFor="sp-d">Subdiviziune</label>
+            <select id="sp-d" value={f.ref_key} onChange={(e) => setF({ ...f, ref_key: e.target.value })}>
+              <option value="">— alegeți —</option>{depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select></>)}
           <label htmlFor="sp-from">De la data</label>
           <input id="sp-from" type="date" value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} />
           <label htmlFor="sp-acc">Cont de cheltuială</label>
           <input id="sp-acc" value={f.expense_account} onChange={(e) => setF({ ...f, expense_account: e.target.value })} />
-          <button type="button" disabled={busy} onClick={save}>Salvează</button>
+          <button type="button" disabled={busy || (f.scope !== "organization" && !f.ref_key)} onClick={save}>Salvează</button>
         </div>
       )}
       <table>
-        <thead><tr><th>Aplicare</th><th>Cheie</th><th>De la</th><th>Cont cheltuială</th><th>Metoda</th></tr></thead>
+        <thead><tr><th>Se aplică la</th><th>Pentru</th><th>De la</th><th>Cont cheltuială</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.id}><td>{SCOPES[r.scope]}</td><td>{r.ref_key || "—"}</td><td>{day(r.valid_from)}</td><td>{r.expense_account}</td><td>la calcul</td></tr>
+          <tr key={r.id}><td>{SCOPES[r.scope]}</td><td>{keyLabel(r.scope, r.ref_key)}</td><td>{day(r.valid_from)}</td><td>{r.expense_account}</td></tr>
         ))}</tbody>
       </table>
     </>
@@ -275,6 +287,7 @@ export function Garnishments() {
       <h1>Foi executive (popriri)</h1>
       <Messages error={error} info={info} />
       {can(role, POSTING_ROLES) && (
+        <details className="add" open={rows.length === 0}><summary>+ Foaie executivă nouă</summary>
         <div className="form">
           <label htmlFor="g-p">Angajat</label>{PERSON_SELECT("g-p", f.person_id, (v) => setF({ ...f, person_id: v }), people)}
           <label htmlFor="g-n">Nr. foii</label><input id="g-n" value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} />
@@ -291,6 +304,7 @@ export function Garnishments() {
           <label htmlFor="g-d">De la data</label><input id="g-d" type="date" value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} />
           <button type="button" disabled={busy || !f.person_id || !f.value} onClick={save}>Înregistrează</button>
         </div>
+        </details>
       )}
       <table>
         <thead><tr><th>Angajat</th><th>Nr.</th><th>Emitent</th><th>Felul</th><th>Reținere</th><th>Plafon</th><th>Datorie totală</th><th>Reținut</th></tr></thead>
@@ -323,12 +337,16 @@ export function SalaryProjects() {
     api<typeof banks>(`${base}/bank-accounts`).then(setBanks).catch(() => undefined);
   }, [base, load]);
   const nm = (id: string) => people.find((p) => p.id === id)?.full_name ?? id.slice(0, 8);
+  const mdl = banks.filter((b) => b.currency === "MDL");
+  useEffect(() => { if (!a.project_id && projects.length === 1) setA((x) => ({ ...x, project_id: projects[0].id })); }, [a.project_id, projects]);
+  useEffect(() => { if (!f.bank_account_id && mdl.length === 1) setF((x) => ({ ...x, bank_account_id: mdl[0].id })); }, [f.bank_account_id, mdl]);
   const editable = can(role, POSTING_ROLES);
   return (
     <>
       <h1>Proiect salarial și conturi personale</h1>
       <Messages error={error} info={info} />
       {editable && (<>
+        <details className="add"><summary>+ Proiect salarial nou</summary>
         <div className="form">
           <label htmlFor="pr-n">Denumirea proiectului</label><input id="pr-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           <label htmlFor="pr-b">Cont curent (MDL)</label>
@@ -342,6 +360,8 @@ export function SalaryProjects() {
             await load(); return "Proiectul salarial a fost creat";
           })}>Creează proiect</button>
         </div>
+        </details>
+        <details className="add" open={projects.length > 0 && accounts.length === 0}><summary>+ Cont personal al angajatului</summary>
         <div className="form">
           <label htmlFor="pa-p">Proiect</label>
           <select id="pa-p" value={a.project_id} onChange={(e) => setA({ ...a, project_id: e.target.value })}><option value="">—</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
@@ -353,6 +373,7 @@ export function SalaryProjects() {
             await load(); return "Contul personal a fost salvat";
           })}>Salvează cont personal</button>
         </div>
+        </details>
       </>)}
       <h2>Proiecte</h2>
       <table><thead><tr><th>Denumire</th><th>Acord</th><th>Format</th></tr></thead>
@@ -634,9 +655,11 @@ export function PdConsents() {
         ))}</tbody>
       </table>
       <h2>Rapoarte</h2>
-      <div className="form">
-        <label htmlFor="pd-on">Valabile la data</label><input id="pd-on" type="date" value={q.on} onChange={(e) => setQ({ ...q, on: e.target.value })} />
+      <div className="bar">
+        <label htmlFor="pd-on">Valabile la</label><input id="pd-on" type="date" value={q.on} onChange={(e) => setQ({ ...q, on: e.target.value })} />
         <button type="button" disabled={busy} onClick={() => report("Acorduri valabile", `active?on=${q.on}`)}>Acorduri valabile</button>
+      </div>
+      <div className="bar">
         <label htmlFor="pd-s">Expiră de la</label><input id="pd-s" type="date" value={q.start} onChange={(e) => setQ({ ...q, start: e.target.value })} />
         <label htmlFor="pd-e">până la</label><input id="pd-e" type="date" value={q.end} onChange={(e) => setQ({ ...q, end: e.target.value })} />
         <button type="button" disabled={busy} onClick={() => report("Acorduri care expiră", `expiring?start=${q.start}&end=${q.end}`)}>Acorduri care expiră</button>

@@ -18,7 +18,8 @@ from app.posting.models import EntryLine, EntryLineAnalytics
 from app.stocks import service as stock_service
 from app.stocks.models import StockDoc
 from app.treasury.models import InvoiceSettlement
-from app.verifications.settings import Config, account_ids, code_filter
+from app.verifications.settings import Config, account_ids
+from app.workspaces.models import Organization
 
 MAX_ITEMS = 200
 ZERO = Decimal(0)
@@ -424,6 +425,9 @@ def check_vat_register(ctx: Ctx) -> Check:
 
 def run_all(db: Session, org: uuid.UUID, cfg: Config, date_from: date, date_to: date) -> Report:
     ctx = Ctx(db, org, cfg, date_from, date_to)
+    entity = db.scalar(select(Organization.entity_type).where(Organization.id == org))
+    # proiectele / finanțatorii / fondul 341 sunt doar la ONG; la SRL, ÎI, GȚ verificările acestea nu au sens
+    ngo = [check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx)] if entity is not None and entity.value.startswith("ngo") else []
     checks = [check_stock_account(ctx), check_fixed_asset_threshold(ctx), check_stock_without_act(ctx), check_old_receivables(ctx),
-              check_cross_project_payments(ctx), check_bank_vs_sources(ctx), check_controls(ctx), check_cash_and_bank(ctx), check_vat_register(ctx)]  # fmt: skip
+              *ngo, check_cash_and_bank(ctx), check_vat_register(ctx)]  # fmt: skip
     return Report(date_from=date_from, date_to=date_to, ok=all(c.severity in ("ok", "info") for c in checks), checks=checks)

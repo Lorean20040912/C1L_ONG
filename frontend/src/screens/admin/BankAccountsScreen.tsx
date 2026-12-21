@@ -17,6 +17,7 @@ const fits = (code: string, currency: string) =>
 export function BankAccountsScreen() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
+  const hasGrants = catalogs.grants.length > 0;
   const [iban, setIban] = useState("");
   const [bankName, setBankName] = useState("");
   const [currency, setCurrency] = useState("MDL");
@@ -78,7 +79,7 @@ export function BankAccountsScreen() {
             <th>Banca</th>
             <th>Valuta</th>
             <th>Cont contabil</th>
-            <th>Grant dedicat</th>
+            {hasGrants && <th>Grant dedicat</th>}
           </tr>
         </thead>
         <tbody>
@@ -88,7 +89,7 @@ export function BankAccountsScreen() {
               <td>{b.bank_name}</td>
               <td>{b.currency}</td>
               <td>{code(b.account_id)}</td>
-              <td>{grant(b.grant_id)}</td>
+              {hasGrants && <td>{grant(b.grant_id)}</td>}
             </tr>
           ))}
           {catalogs.bankAccounts.length === 0 && (
@@ -140,19 +141,23 @@ export function BankAccountsScreen() {
                 </option>
               ))}
             </select>
-            <label htmlFor="b-grant">Grant dedicat</label>
-            <select
-              id="b-grant"
-              value={grantId}
-              onChange={(e) => setGrantId(e.target.value)}
-            >
-              <option value="">— nu —</option>
-              {catalogs.grants.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.code} {g.title}
-                </option>
-              ))}
-            </select>
+            {hasGrants && (
+              <>
+                <label htmlFor="b-grant">Grant dedicat</label>
+                <select
+                  id="b-grant"
+                  value={grantId}
+                  onChange={(e) => setGrantId(e.target.value)}
+                >
+                  <option value="">— nu —</option>
+                  {catalogs.grants.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} {g.title}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
           <div className="hint">
             Banca se recunoaște din IBAN (literele 5–6: AG — maib, ML —

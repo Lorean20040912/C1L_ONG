@@ -22,6 +22,50 @@ const PAGE = 50;
 const ALLOWED = ["admin", "chief_accountant", "auditor"];
 
 /** Jurnalul de audit: cine, ce și când a modificat (administrator, contabil-șef, auditor). */
+const ACTIONS: Record<string, string> = {
+  create: "creare",
+  update: "modificare",
+  delete: "ștergere",
+  post: "înregistrare",
+  login: "intrare",
+  session_start: "intrare în program",
+  export: "export",
+  generate: "generare",
+  validate: "validare",
+  payroll_calculated: "calcul salariu",
+};
+const ENTITIES: Record<string, string> = {
+  documents: "documente",
+  counterparties: "contrapartide",
+  counterparty_bank_accounts: "conturi ale contrapartidelor",
+  budget_lines: "linii de buget",
+  users: "utilizatori",
+  sessions: "sesiuni",
+  exchange_rates: "cursuri valutare",
+  l5_pay_sheets: "borderouri de plată",
+  persons: "persoane fizice",
+  contracts: "contracte",
+  tax_reports: "dări de seamă",
+  l5_hr_orders: "ordine de personal",
+  payroll_periods: "calculul salariului",
+  timesheets: "pontaje",
+  bank_accounts: "conturi bancare",
+  workspaces: "spații de lucru",
+  departments: "subdiviziuni",
+  grants: "granturi",
+  work_schedules: "grafice de lucru",
+  stock_items: "nomenclator",
+  accounting_policies: "politica contabilă",
+  organization_info: "date despre organizație",
+  manual_operations: "operațiuni manuale",
+  l5_absences: "absențe",
+  fixed_assets: "mijloace fixe",
+  stock_docs: "acte de stoc",
+  dep_docs: "acte de depozit",
+  payment_batches: "pachete de plăți",
+};
+const label = (m: Record<string, string>, k: string) => m[k] ?? k;
+
 export function AuditScreen() {
   const { orgId, role } = useShell();
   const [entities, setEntities] = useState<string[]>([]);
@@ -37,7 +81,10 @@ export function AuditScreen() {
   const load = useCallback(
     () =>
       run(async () => {
-        const q = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+        const q = new URLSearchParams({
+          limit: String(PAGE),
+          offset: String(offset),
+        });
         if (entity) q.set("entity", entity);
         if (from) q.set("date_from", from);
         if (to) q.set("date_to", to);
@@ -47,7 +94,10 @@ export function AuditScreen() {
   );
 
   useEffect(() => {
-    if (allowed) api<string[]>(`${base}/entities`).then(setEntities).catch(() => undefined);
+    if (allowed)
+      api<string[]>(`${base}/entities`)
+        .then(setEntities)
+        .catch(() => undefined);
   }, [allowed, base]);
   useEffect(() => {
     if (allowed) load();
@@ -57,7 +107,9 @@ export function AuditScreen() {
     return (
       <>
         <h1>Jurnal de audit</h1>
-        <div className="hint">Jurnalul este vizibil pentru administrator, contabilul-șef și auditor.</div>
+        <div className="hint">
+          Jurnalul este vizibil pentru administrator, contabilul-șef și auditor.
+        </div>
       </>
     );
   }
@@ -67,14 +119,39 @@ export function AuditScreen() {
       <h1>Jurnal de audit</h1>
       <Messages error={error} info={info} />
       <div className="bar">
-        <select value={entity} onChange={(e) => { setOffset(0); setEntity(e.target.value); }} aria-label="Obiect">
+        <select
+          value={entity}
+          onChange={(e) => {
+            setOffset(0);
+            setEntity(e.target.value);
+          }}
+          aria-label="Obiect"
+        >
           <option value="">Toate obiectele</option>
           {entities.map((e) => (
-            <option key={e} value={e}>{e}</option>
+            <option key={e} value={e}>
+              {label(ENTITIES, e)}
+            </option>
           ))}
         </select>
-        <input type="date" value={from} onChange={(e) => { setOffset(0); setFrom(e.target.value); }} aria-label="De la" />
-        <input type="date" value={to} onChange={(e) => { setOffset(0); setTo(e.target.value); }} aria-label="Până la" />
+        <input
+          type="date"
+          value={from}
+          onChange={(e) => {
+            setOffset(0);
+            setFrom(e.target.value);
+          }}
+          aria-label="De la"
+        />
+        <input
+          type="date"
+          value={to}
+          onChange={(e) => {
+            setOffset(0);
+            setTo(e.target.value);
+          }}
+          aria-label="Până la"
+        />
       </div>
       <table className="grid">
         <thead>
@@ -89,11 +166,17 @@ export function AuditScreen() {
         <tbody>
           {page?.items.map((i) => (
             <tr key={i.id}>
-              <td>{i.created_at ? i.created_at.replace("T", " ").slice(0, 16) : ""}</td>
+              <td>
+                {i.created_at
+                  ? i.created_at.replace("T", " ").slice(0, 16)
+                  : ""}
+              </td>
               <td>{i.user_email ?? "—"}</td>
-              <td>{i.action}</td>
-              <td>{i.entity}</td>
-              <td>{i.new_values ? JSON.stringify(i.new_values).slice(0, 120) : ""}</td>
+              <td>{label(ACTIONS, i.action)}</td>
+              <td>{label(ENTITIES, i.entity)}</td>
+              <td>
+                {i.new_values ? JSON.stringify(i.new_values).slice(0, 120) : ""}
+              </td>
             </tr>
           ))}
           {page && page.items.length === 0 && (
@@ -104,10 +187,18 @@ export function AuditScreen() {
         </tbody>
       </table>
       <div className="bar">
-        <button className="b" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
+        <button
+          className="b"
+          disabled={offset === 0}
+          onClick={() => setOffset(Math.max(0, offset - PAGE))}
+        >
           ← Mai noi
         </button>
-        <button className="b" disabled={!page?.has_more} onClick={() => setOffset(offset + PAGE)}>
+        <button
+          className="b"
+          disabled={!page?.has_more}
+          onClick={() => setOffset(offset + PAGE)}
+        >
           Mai vechi →
         </button>
       </div>

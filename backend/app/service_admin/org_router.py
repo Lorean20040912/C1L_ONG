@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -586,6 +586,8 @@ def list_directories(ctx: OrgContext = Depends(get_org_context), db: Session = D
     out = []
     for code, (model, label) in CATALOGS.items():
         n = db.scalar(select(func.count()).select_from(model).where(model.organization_id == ctx.organization_id))
+        if code == "grants" and not n and not _is_ngo(db.get(Organization, ctx.organization_id)):
+            continue  # proiectele / granturile sunt pentru ONG; la SRL fără granturi nu se arată
         out.append({"code": code, "name": label, "count": n, "editable": False})
     for code, (label, _) in SIMPLE_DIRECTORIES.items():
         n = db.scalar(select(func.count()).select_from(DirectoryItem).where(DirectoryItem.organization_id == ctx.organization_id, DirectoryItem.directory == code))

@@ -48,11 +48,34 @@ function target(item: Item): Tab | null {
   if (item.document_id) {
     const id = item.document_id;
     const label = item.doc_number ?? "";
-    if (item.doc_type === "invoice") return { id: `invoice:${id}`, title: `Factură primită ${label}`, kind: "invoice", params: { documentId: id } };
-    if (item.doc_type === "payment_order") return { id: `payment:${id}`, title: `Ordin de plată ${label}`, kind: "payment", params: { documentId: id } };
-    return { id: `dtkt:${id}`, title: `Dt/Kt: ${label}`, kind: "dtkt", params: { route: "documents", documentId: id } };
+    if (item.doc_type === "invoice")
+      return {
+        id: `invoice:${id}`,
+        title: `Factură primită ${label}`,
+        kind: "invoice",
+        params: { documentId: id },
+      };
+    if (item.doc_type === "payment_order")
+      return {
+        id: `payment:${id}`,
+        title: `Ordin de plată ${label}`,
+        kind: "payment",
+        params: { documentId: id },
+      };
+    return {
+      id: `dtkt:${id}`,
+      title: `Dt/Kt: ${label}`,
+      kind: "dtkt",
+      params: { route: "documents", documentId: id },
+    };
   }
-  if (item.account_id) return { id: `account-card:${item.account_id}`, title: "Fișa contului", kind: "account-card", params: { accountId: item.account_id } };
+  if (item.account_id)
+    return {
+      id: `account-card:${item.account_id}`,
+      title: "Fișa contului",
+      kind: "account-card",
+      params: { accountId: item.account_id },
+    };
   return null;
 }
 
@@ -68,19 +91,26 @@ export function VerificationsScreen() {
   const base = `/organizations/${orgId}/verifications`;
 
   const load = useCallback(() => {
-    run(async () => setData(await api<Report>(`${base}?date_from=${from}&date_to=${to}`)));
+    run(async () =>
+      setData(await api<Report>(`${base}?date_from=${from}&date_to=${to}`)),
+    );
   }, [base, from, to, run]);
   useEffect(load, [load]);
 
   const fix = (a: Action) =>
     run(async () => {
-      await api(`${base}/actions/fix-stock-account`, { method: "POST", body: { document_id: a.document_id } });
+      await api(`${base}/actions/fix-stock-account`, {
+        method: "POST",
+        body: { document_id: a.document_id },
+      });
       setData(await api<Report>(`${base}?date_from=${from}&date_to=${to}`));
       return "Contul a fost corectat în act, iar actul a fost repostat.";
     });
   const showBook = () =>
     run(async () => {
-      const res = await api<{ rows: BookRow[] }>(`${base}/payables-book?date_from=${from}&date_to=${to}`);
+      const res = await api<{ rows: BookRow[] }>(
+        `${base}/payables-book?date_from=${from}&date_to=${to}`,
+      );
       setBook(res.rows);
     });
 
@@ -88,21 +118,48 @@ export function VerificationsScreen() {
     <>
       <h1>Verificări contabile</h1>
       <div className="bar">
-        <input className="b" type="date" aria-label="De la" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+        <input
+          className="b"
+          type="date"
+          aria-label="De la"
+          value={from}
+          onChange={(e) => e.target.value && setFrom(e.target.value)}
+        />
         <span className="muted">—</span>
-        <input className="b" type="date" aria-label="Până la" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
+        <input
+          className="b"
+          type="date"
+          aria-label="Până la"
+          value={to}
+          onChange={(e) => e.target.value && setTo(e.target.value)}
+        />
         <button className="b primary" onClick={load} disabled={busy}>
           Verifică
         </button>
         <button className="b" onClick={showBook} disabled={busy}>
-          Cartea contului 521 (contrapartidă + proiect)
+          Cartea contului 521
         </button>
-        <button className="b" onClick={() => openTab({ id: "verification-settings", title: "Setări verificări", kind: "verification-settings" })}>
+        <button
+          className="b"
+          onClick={() =>
+            openTab({
+              id: "verification-settings",
+              title: "Setări verificări",
+              kind: "verification-settings",
+            })
+          }
+        >
           Setări
         </button>
       </div>
       <Messages error={error} info={info} />
-      {data && <p>{data.ok ? "Toate controalele sunt în regulă." : "Există constatări de verificat."}</p>}
+      {data && (
+        <p>
+          {data.ok
+            ? "Toate controalele sunt în regulă."
+            : "Există constatări de verificat."}
+        </p>
+      )}
       {data?.checks.map((c) => (
         <section key={c.code}>
           <h3>
@@ -123,31 +180,42 @@ export function VerificationsScreen() {
                     ) : (
                       it.message
                     )}
-                    {it.doc_number && <span className="muted"> · {it.doc_number}</span>}
+                    {it.doc_number && (
+                      <span className="muted"> · {it.doc_number}</span>
+                    )}
                     {it.action && can(role, POSTING_ROLES) && (
                       <>
                         {" "}
-                        <button className="b" disabled={busy} onClick={() => fix(it.action!)}>
+                        <button
+                          className="b"
+                          disabled={busy}
+                          onClick={() => fix(it.action!)}
+                        >
                           {it.action.label}
                         </button>
                       </>
                     )}
-                    {it.suggestion?.document === "Regularizare între proiecte" && (
+                    {it.suggestion?.document ===
+                      "Regularizare între proiecte" && (
                       <div className="hint">
-                        Propunere: Dt {String(it.suggestion.debit)} (proiectul facturii) — Kt {String(it.suggestion.credit)} (proiectul plății), {money(String(it.suggestion.amount))} lei
+                        Propunere: Dt {String(it.suggestion.debit)} (proiectul
+                        facturii) — Kt {String(it.suggestion.credit)} (proiectul
+                        plății), {money(String(it.suggestion.amount))} lei
                       </div>
                     )}
                   </li>
                 );
               })}
-              {c.count > c.items.length && <li className="muted">… și încă {c.count - c.items.length}</li>}
+              {c.count > c.items.length && (
+                <li className="muted">… și încă {c.count - c.items.length}</li>
+              )}
             </ul>
           )}
         </section>
       ))}
       {book && (
         <section>
-          <h2>Cartea contului 521 pe contrapartidă și proiect</h2>
+          <h2>Cartea contului 521 pe furnizori</h2>
           <table className="grid">
             <thead>
               <tr>

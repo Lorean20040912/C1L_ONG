@@ -4,6 +4,7 @@ import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
 import { POSTING_ROLES, ADMIN_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 
 interface Op {
   id: string;
@@ -30,6 +31,7 @@ interface Template {
 /** Operațiuni introduse manual, stornare, operațiuni tipizate (șabloane), certificate-decontări (1C 10.1, 10.3.12). */
 export function ManualOperations() {
   const { orgId, role } = useShell();
+  const isNgo = useIsNgo(orgId);
   const base = `/organizations/${orgId}`;
   const [ops, setOps] = useState<Op[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -138,80 +140,83 @@ export function ManualOperations() {
       <h1>Operațiuni manuale, șabloane și certificate-decontări</h1>
       <Messages error={error} info={info} />
       {editable && (
-        <div className="form">
-          <label htmlFor="mo-kind">Tipul</label>
-          <select
-            id="mo-kind"
-            value={form.kind}
-            onChange={(e) => setForm({ ...form, kind: e.target.value })}
-          >
-            <option value="manual">Operațiune manuală</option>
-            <option value="vat">Operațiune manuală TVA</option>
-            <option value="certificate">Certificat-decontare</option>
-          </select>
-          <label htmlFor="mo-date">Data</label>
-          <input
-            id="mo-date"
-            type="date"
-            value={form.doc_date}
-            onChange={(e) => setForm({ ...form, doc_date: e.target.value })}
-          />
-          <label htmlFor="mo-d">Debit (cont)</label>
-          <input
-            id="mo-d"
-            value={form.debit}
-            onChange={(e) => setForm({ ...form, debit: e.target.value })}
-          />
-          <label htmlFor="mo-k">Credit (cont)</label>
-          <input
-            id="mo-k"
-            value={form.credit}
-            onChange={(e) => setForm({ ...form, credit: e.target.value })}
-          />
-          <label htmlFor="mo-a">Suma</label>
-          <input
-            id="mo-a"
-            value={form.amount}
-            onChange={(e) => setForm({ ...form, amount: e.target.value })}
-          />
-          {departments.length > 0 && (
-            <>
-              <label
-                htmlFor="mo-dep"
-                title="Locul de cost (secția / comanda) pentru 811, 812, 821"
-              >
-                Subdiviziune / comandă
-              </label>
-              <select
-                id="mo-dep"
-                value={form.department_id}
-                onChange={(e) =>
-                  setForm({ ...form, department_id: e.target.value })
-                }
-              >
-                <option value="">—</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <label htmlFor="mo-b">Temei (certificat)</label>
-          <input
-            id="mo-b"
-            value={form.basis}
-            onChange={(e) => setForm({ ...form, basis: e.target.value })}
-          />
-          <button
-            type="button"
-            disabled={busy || !form.debit || !form.credit || !form.amount}
-            onClick={create}
-          >
-            Înregistrează
-          </button>
-        </div>
+        <details className="add">
+          <summary>+ Operațiune nouă</summary>
+          <div className="form">
+            <label htmlFor="mo-kind">Tipul</label>
+            <select
+              id="mo-kind"
+              value={form.kind}
+              onChange={(e) => setForm({ ...form, kind: e.target.value })}
+            >
+              <option value="manual">Operațiune manuală</option>
+              <option value="vat">Operațiune manuală TVA</option>
+              <option value="certificate">Certificat-decontare</option>
+            </select>
+            <label htmlFor="mo-date">Data</label>
+            <input
+              id="mo-date"
+              type="date"
+              value={form.doc_date}
+              onChange={(e) => setForm({ ...form, doc_date: e.target.value })}
+            />
+            <label htmlFor="mo-d">Debit (cont)</label>
+            <input
+              id="mo-d"
+              value={form.debit}
+              onChange={(e) => setForm({ ...form, debit: e.target.value })}
+            />
+            <label htmlFor="mo-k">Credit (cont)</label>
+            <input
+              id="mo-k"
+              value={form.credit}
+              onChange={(e) => setForm({ ...form, credit: e.target.value })}
+            />
+            <label htmlFor="mo-a">Suma</label>
+            <input
+              id="mo-a"
+              value={form.amount}
+              onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            />
+            {departments.length > 0 && (
+              <>
+                <label
+                  htmlFor="mo-dep"
+                  title="Locul de cost (secția / comanda) pentru 811, 812, 821"
+                >
+                  Subdiviziune / comandă
+                </label>
+                <select
+                  id="mo-dep"
+                  value={form.department_id}
+                  onChange={(e) =>
+                    setForm({ ...form, department_id: e.target.value })
+                  }
+                >
+                  <option value="">—</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            <label htmlFor="mo-b">Temei (certificat)</label>
+            <input
+              id="mo-b"
+              value={form.basis}
+              onChange={(e) => setForm({ ...form, basis: e.target.value })}
+            />
+            <button
+              type="button"
+              disabled={busy || !form.debit || !form.credit || !form.amount}
+              onClick={create}
+            >
+              Înregistrează
+            </button>
+          </div>
+        </details>
       )}
       <table>
         <thead>
@@ -260,54 +265,59 @@ export function ManualOperations() {
       </table>
       <h2>Operațiuni tipizate (șabloane)</h2>
       {editable && (
-        <div className="form">
-          <label htmlFor="tp-n">Denumire</label>
-          <input
-            id="tp-n"
-            value={tpl.name}
-            onChange={(e) => setTpl({ ...tpl, name: e.target.value })}
-          />
-          <label htmlFor="tp-d">Debit</label>
-          <input
-            id="tp-d"
-            value={tpl.debit}
-            onChange={(e) => setTpl({ ...tpl, debit: e.target.value })}
-          />
-          <label htmlFor="tp-k">Credit</label>
-          <input
-            id="tp-k"
-            value={tpl.credit}
-            onChange={(e) => setTpl({ ...tpl, credit: e.target.value })}
-          />
-          <label htmlFor="tp-a">Suma fixă (opțional)</label>
-          <input
-            id="tp-a"
-            value={tpl.amount}
-            onChange={(e) => setTpl({ ...tpl, amount: e.target.value })}
-          />
-          <button
-            type="button"
-            disabled={busy || !tpl.name || !tpl.debit || !tpl.credit}
-            onClick={saveTemplate}
-          >
-            Salvează șablonul
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await api(`${base}/operation-templates/load-ong`, {
-                  method: "POST",
-                });
-                await load();
-                return "Șabloanele ONG au fost adăugate";
-              })
-            }
-          >
-            Încarcă șabloanele ONG (neutilizate, dobânzi, curs)
-          </button>
-        </div>
+        <details className="add">
+          <summary>+ Șablon nou</summary>
+          <div className="form">
+            <label htmlFor="tp-n">Denumire</label>
+            <input
+              id="tp-n"
+              value={tpl.name}
+              onChange={(e) => setTpl({ ...tpl, name: e.target.value })}
+            />
+            <label htmlFor="tp-d">Debit</label>
+            <input
+              id="tp-d"
+              value={tpl.debit}
+              onChange={(e) => setTpl({ ...tpl, debit: e.target.value })}
+            />
+            <label htmlFor="tp-k">Credit</label>
+            <input
+              id="tp-k"
+              value={tpl.credit}
+              onChange={(e) => setTpl({ ...tpl, credit: e.target.value })}
+            />
+            <label htmlFor="tp-a">Suma fixă (opțional)</label>
+            <input
+              id="tp-a"
+              value={tpl.amount}
+              onChange={(e) => setTpl({ ...tpl, amount: e.target.value })}
+            />
+            <button
+              type="button"
+              disabled={busy || !tpl.name || !tpl.debit || !tpl.credit}
+              onClick={saveTemplate}
+            >
+              Salvează șablonul
+            </button>
+            {isNgo && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await api(`${base}/operation-templates/load-ong`, {
+                      method: "POST",
+                    });
+                    await load();
+                    return "Șabloanele ONG au fost adăugate";
+                  })
+                }
+              >
+                Încarcă șabloanele ONG (neutilizate, dobânzi, curs)
+              </button>
+            )}
+          </div>
+        </details>
       )}
       <ul>
         {templates
