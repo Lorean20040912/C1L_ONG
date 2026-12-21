@@ -465,7 +465,15 @@ export function InvoiceForm({
           onChange={(id) => (
             touch(),
             setCounterpartyId(id),
-            setRows((rs) => rs.map((r) => ({ ...r, vat_rate: "" })))
+            setRows((rs) => {
+              // furnizor plătitor de TVA: cota standard implicită; altfel fără TVA
+              const c = counterparties.find((x) => x.id === id);
+              const pays = Boolean(c?.vat_code?.trim() || c?.vat_payer);
+              const std = vatRates.length
+                ? String(Math.max(...vatRates.map(Number)).toFixed(2))
+                : "";
+              return rs.map((r) => ({ ...r, vat_rate: pays ? std : "" }));
+            })
           )}
           onCreated={(cp) => {
             setExtraCounterparties((x) => [...x, cp]);
@@ -529,7 +537,19 @@ export function InvoiceForm({
         <div className="bar">
           <button
             className="b"
-            onClick={() => (touch(), setRows((r) => [...r, emptyRow()]))}
+            onClick={() => (
+              touch(),
+              setRows((r) => [
+                ...r,
+                {
+                  ...emptyRow(),
+                  vat_rate:
+                    supplierPaysVat && vatRates.length
+                      ? Math.max(...vatRates.map(Number)).toFixed(2)
+                      : "",
+                },
+              ])
+            )}
           >
             Adaugă
           </button>
