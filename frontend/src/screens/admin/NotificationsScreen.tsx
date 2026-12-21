@@ -114,7 +114,7 @@ export function NotificationsScreen() {
       </div>
       <div className="check-group">
         <Checkbox label="sarcini cu termen apropiat sau depășit" checked={pref.notify_tasks} onChange={(e) => set("notify_tasks", e.target.checked)} />
-        <Checkbox label="termene de raportare (ONG17, 5-CON, IPC21, TVA12…)" checked={pref.notify_calendar} onChange={(e) => set("notify_calendar", e.target.checked)} />
+        <Checkbox label="termene de raportare (IPC21, TVA12 și celelalte din calendar)" checked={pref.notify_calendar} onChange={(e) => set("notify_calendar", e.target.checked)} />
         <Checkbox label="sarcini care îmi sunt atribuite" checked={pref.notify_assignment} onChange={(e) => set("notify_assignment", e.target.checked)} />
         <Checkbox label="amintește-mi lunar să îmi iau salariul de la această firmă" checked={pref.salary_reminder} onChange={(e) => set("salary_reminder", e.target.checked)} />
         {pref.salary_reminder && (
