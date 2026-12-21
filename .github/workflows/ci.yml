@@ -4,9 +4,16 @@ on:
   push:
   pull_request:
 
+# Un singur rezultat pe commit: pentru ramurile din acest depozit rulează doar push (pull_request
+# dubla fiecare rulare și e-mailurile). Rulările vechi ale aceleiași ramuri se opresc.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Teste backend
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -43,6 +50,7 @@ jobs:
 
   frontend:
     name: Build frontend
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     defaults:
       run:
