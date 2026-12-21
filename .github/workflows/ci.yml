@@ -5,10 +5,10 @@ on:
   pull_request:
 
 # Un singur rezultat pe commit: pentru ramurile din acest depozit rulează doar push (pull_request
-# dubla fiecare rulare și e-mailurile). Rulările vechi ale aceleiași ramuri se opresc.
+# dubla fiecare rulare și e-mailurile). Rulările aceleiași ramuri așteaptă una după alta.
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   backend:
