@@ -14,6 +14,21 @@ from tests.conftest import auth_headers, make_org, make_user
 from tests.test_notifications import smtp  # noqa: F401  (fixture)
 
 
+def _cu_toate_obligatiile(db, org):
+    """Organizație cu salariați, plătitoare de TVA și cu bunuri impozabile: îi privesc toate termenele."""
+    from decimal import Decimal
+
+    from app.features.models import OrganizationFeature
+    from app.localtax.models import LocalTaxObject
+
+    o = db.get(Organization, org.id)
+    o.vat_payer_from = date(2020, 1, 1)
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="payroll", enabled_from=date(2020, 1, 1)))
+    db.add(LocalTaxObject(organization_id=org.id, kind="building", name="Sediu", taxable_value=Decimal("100000"),
+                          rate_pct=Decimal("0.3"), owned_from=date(2020, 1, 1)))  # fmt: skip
+    db.flush()
+
+
 def test_termenul_se_muta_in_prima_zi_lucratoare(db):
     u = make_user(db, "cal1@x.md")
     org = make_org(db, u, "Org C1")
@@ -53,6 +68,7 @@ def test_zile_proprii_si_anulare_a_unei_zile_standard(client, db):
 def test_tipuri_de_evenimente_si_generare(client, db):
     u = make_user(db, "cal3@x.md")
     org = make_org(db, u, "Org C3")
+    _cu_toate_obligatiile(db, org)
     o = db.get(Organization, org.id)
     h, base = auth_headers(u), f"/organizations/{org.id}/calendar"
     codes = {t["code"]: t for t in client.get(f"{base}/event-types", headers=h).json()}
@@ -88,6 +104,7 @@ def test_tipuri_de_evenimente_si_generare(client, db):
 def test_aminteste_mi_pe_eveniment(client, db, smtp):  # noqa: F811
     boss, other = make_user(db, "cal4@x.md"), make_user(db, "cal4b@x.md")
     org = make_org(db, boss, "Org C4")
+    _cu_toate_obligatiile(db, org)
     db.add(OrganizationMember(organization_id=org.id, user_id=other.id, role=UserRole.accountant))
     o = db.get(Organization, org.id)
     o.created_at = o.created_at.replace(year=o.created_at.year - 1)
@@ -141,6 +158,7 @@ def test_termene_pe_regim_fiscal_mutare_inapoi_si_ce_lipseste(db):
 
     u = make_user(db, "cal9@x.md")
     org = make_org(db, u, "Org C9")
+    _cu_toate_obligatiile(db, org)
     o = db.get(Organization, org.id)
     o.created_at = datetime(2025, 1, 1)
     pol = AccountingPolicy(organization_id=org.id, valid_from=date(2025, 1, 1), settings={"it_park_resident": True})
@@ -164,3 +182,25 @@ def test_termene_pe_regim_fiscal_mutare_inapoi_si_ce_lipseste(db):
     miss = cs.missing_for(db, org.id, "IPC21", date(2026, 11, 1), date(2026, 11, 30), {})
     assert any("salariile necalculate: 11.2026" in m for m in miss)
     assert cs.missing_for(db, org.id, "TVA12", date(2026, 11, 1), date(2026, 11, 30), {}) == []
+
+
+def test_termene_doar_cele_care_privesc_organizatia(db):
+    """Fără salariați, neplătitor de TVA, fără bunuri: fără IPC21, plăți salariale, TVA12, TL13; UNIF25 doar ÎI / GȚ."""
+    from datetime import datetime
+
+    from app.core.enums import EntityType
+
+    u = make_user(db, "cal10@x.md")
+    org = make_org(db, u, "Org C10")
+    o = db.get(Organization, org.id)
+    o.created_at = datetime(2025, 1, 1)
+    db.flush()
+    today = date(2026, 12, 8)
+    skip = cs.not_applicable(db, o, today)
+    assert {"IPC21", "PLATA_CNAS", "TVA12", "TL13", "BIJ17", "UNIF25"} <= skip
+    cs.sync_events(db, o, today)
+    codes = set(db.scalars(select(CalendarEvent.type_code).where(CalendarEvent.organization_id == org.id)))
+    assert not codes & skip
+    o.entity_type = EntityType.ii
+    db.flush()
+    assert "UNIF25" not in cs.not_applicable(db, o, today)

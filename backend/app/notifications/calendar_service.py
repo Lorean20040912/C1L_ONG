@@ -9,12 +9,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.holidays import is_holiday
 from app.notifications.models import CalendarEvent, CalendarEventType, Holiday
+from app.posting.models import EntryLine
 from app.regulated.models import ReportForm, ReportingCalendar, TaxReport
 from app.regulated.service import _periods, period_bounds, sync_calendar
 from app.workspaces.models import Organization
@@ -79,13 +80,51 @@ def rule_due_date(t: CalendarEventType, period_to: date) -> date:
     return date(year, month, min(max(t.due_day, 1), cal.monthrange(year, month)[1]))
 
 
+_PAYROLL_TYPES = {"IPC21", "PLATA_IMPOZIT_VENIT", "PLATA_CNAS", "PLATA_CNAM", "IALS21", "NOTA_VENIT"}
+_DOUBLE_ENTRY_TYPES = {"RSF2", "SITUATII_FIN"}
+_LOCAL_TAX_TYPES = {"BIJ17", "TL13"}
+_ENTITY_TYPES = {"UNIF25": ("ii", "gt")}
+
+
+def not_applicable(db: Session, org: Organization, today: date) -> set[str]:
+    """Tipurile care nu privesc organizația: fără salariați — fără IPC21 și plăți salariale; neplătitor — fără TVA12;
+    partidă simplă — fără situații financiare; fără bunuri impozabile — fără BIJ17 / TL13; UNIF25 doar ÎI / GȚ."""
+    from app.features.service import active_features, has_payroll
+    from app.localtax.models import LocalTaxObject
+
+    codes = {f.code for f in active_features(db, org.id, today)}
+    skip: set[str] = set()
+    if not has_payroll(db, org.id, today):
+        skip |= _PAYROLL_TYPES
+    if not ("vat" in codes or (org.vat_payer_from and org.vat_payer_from <= today)):
+        skip.add("TVA12")
+    if "single_entry" in codes:
+        skip |= _DOUBLE_ENTRY_TYPES
+    has_local_tax = db.scalar(
+        select(LocalTaxObject.id).where(LocalTaxObject.organization_id == org.id, LocalTaxObject.is_active.is_(True)).limit(1)
+    )
+    if has_local_tax is None:
+        skip |= _LOCAL_TAX_TYPES
+    skip |= {c for c, ents in _ENTITY_TYPES.items() if org.entity_type.value not in ents}
+    return skip
+
+
 def sync_events(db: Session, org: Organization, today: date) -> None:
     """Materializează evenimentele din fereastra apropiată (o dată pe tip și perioadă)."""
     sync_calendar(db, org, today)
+    skip = not_applicable(db, org, today)
+    # cele rămase dintr-o stare veche (ex. salariile oprite) și nefăcute dispar
+    db.execute(
+        delete(CalendarEvent).where(
+            CalendarEvent.organization_id == org.id, CalendarEvent.type_code.in_(skip), CalendarEvent.done_at.is_(None)
+        )
+    )
     lo, hi = today - timedelta(days=WINDOW_PAST), today + timedelta(days=WINDOW_FUTURE)
     form_codes = set(db.scalars(select(ReportForm.code).distinct()).all())
-    first_entry_or_created = org.created_at.date() if org.created_at else today
-    since = min(first_entry_or_created, today)
+    # ca în calendarul raportărilor: de la crearea organizației sau de la prima înregistrare (istoricul importat)
+    first_entry = db.scalar(select(func.min(EntryLine.entry_date)).where(EntryLine.organization_id == org.id))
+    created = org.created_at.date() if org.created_at else today
+    since = min(d for d in (created, first_entry, today) if d is not None)
     rows_by_form: dict[str, list[tuple[ReportingCalendar, ReportForm]]] = {}
     for row, form in db.execute(
         select(ReportingCalendar, ReportForm)
@@ -109,6 +148,8 @@ def sync_events(db: Session, org: Organization, today: date) -> None:
 
     regimes = org_regimes(db, org.id, today)
     for t in resolve_types(db, org.id):
+        if t.code in skip:
+            continue
         if t.regimes and not (set(t.regimes.split(",")) & regimes):
             continue
         if t.form_code and t.form_code in form_codes:
