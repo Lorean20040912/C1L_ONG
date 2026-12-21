@@ -77,7 +77,7 @@ def _hire(db: Session, ctx: OrgContext, c: Contract, number: str | None, doc_dat
     job = _job(db, c)
     conditions = [job["cumul"]]
     if Decimal(job["work_rate"]) != 1:
-        conditions.append(f"{Decimal(job['work_rate']).normalize()} normă")
+        conditions.append(f"{Decimal(job['work_rate']).normalize():f} normă")
     conditions.append("pe durată determinată" if c.end_date else "pe durată nedeterminată")
     if c.parent_contract_id:
         parent = db.get(Contract, c.parent_contract_id)
@@ -119,7 +119,7 @@ def hr_order(order_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db
                 "salary": _money(o.gross_amount if o.gross_amount is not None else new.gross_amount), "allowance": ""}  # fmt: skip
     job = _job(db, old)
     return {**base, "form": "T-8", **job, "dismissal_date": o.order_date.isoformat(),
-            "unused_leave_days": f"{Decimal(o.unused_leave_days or 0).normalize()}" if o.unused_leave_days else "0"}  # fmt: skip
+            "unused_leave_days": f"{Decimal(o.unused_leave_days or 0).normalize():f}" if o.unused_leave_days else "0"}  # fmt: skip
 
 
 @router.get("/leave/{absence_id}")

@@ -97,7 +97,14 @@ def fmt_cell(col: Col, v: Any) -> str:
     if col.kind == "num":
         d = Decimal(str(v))
         return f"{d.normalize():f}".replace(".", ",") if d == d.to_integral() or True else str(v)
+    if isinstance(v, Decimal):
+        return f"{v:f}"  # niciodată „2E+1”
     return str(v)
+
+
+def plain(d: Decimal | None) -> Decimal | None:
+    """Decimal fără zerouri inutile și fără notație științifică: 20.00 → 20, 8.50 → 8.5 (nu „2E+1”)."""
+    return None if d is None else Decimal(f"{Decimal(d).normalize():f}")
 
 
 def _xl(col: Col, v: Any) -> Any:

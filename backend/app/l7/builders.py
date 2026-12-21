@@ -20,7 +20,7 @@ from app.catalogs.models import Account, Counterparty
 from app.core.enums import SubcontoType
 from app.documents.models import Document
 from app.grants.models import BudgetLine, Grant
-from app.l7.tabular import Col, Row, Table
+from app.l7.tabular import Col, Row, Table, plain
 from app.posting.models import AccountTurnover, EntryLine, EntryLineAnalytics
 
 ZERO = Decimal(0)
@@ -621,7 +621,7 @@ def _book(code: str, title: str, who: str, rows, d1, d2, q: dict) -> Table:
     by_rate: dict[Decimal, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     for i, r in enumerate(rows, start=1):
         t.rows.append(Row({"no": i, "date": r.entry_date, "doc": r.doc_number or "", "cp": r.counterparty or "", "idno": r.counterparty_idno or "",
-                           "vat_code": r.vat_code or "", "rate": r.rate.normalize(), "base": r.base, "vat": r.vat, "total": r.total},
+                           "vat_code": r.vat_code or "", "rate": plain(r.rate), "base": r.base, "vat": r.vat, "total": r.total},
                           drill={"kind": "document", "document_id": str(r.document_id)}))  # fmt: skip
         base += r.base
         vat += r.vat
@@ -629,7 +629,7 @@ def _book(code: str, title: str, who: str, rows, d1, d2, q: dict) -> Table:
         by_rate[r.rate][1] += r.vat
     for rate in sorted(by_rate):
         b, v = by_rate[rate]
-        t.rows.append(Row({"cp": f"Total cota {rate.normalize()}%", "base": b, "vat": v, "total": b + v}, bold=True, subtotal=True))
+        t.rows.append(Row({"cp": f"Total cota {plain(rate)}%", "base": b, "vat": v, "total": b + v}, bold=True, subtotal=True))
     t.totals = {"base": base, "vat": vat, "total": base + vat}
     t.checks = [{"label": "Total pe cote = total registru", "ok": sum((v[1] for v in by_rate.values()), ZERO) == vat, "expected": vat, "actual": sum((v[1] for v in by_rate.values()), ZERO)}]
     return t
@@ -652,12 +652,12 @@ def build_vat_return(db: Session, ctx: OrgContext, q: dict) -> Table:
     t = Table("vat-return", "Decont TVA", period_text(d1, d2), cols, params={k: v for k, v in q.items() if v})
     t.rows.append(Row({"item": "I. Livrări impozabile (TVA colectată)"}, bold=True, subtotal=True))
     for r in rep.sales_by_rate:
-        t.rows.append(Row({"item": "Livrări", "rate": r.rate.normalize(), "base": r.base, "vat": r.vat}, level=1,
+        t.rows.append(Row({"item": "Livrări", "rate": plain(r.rate), "base": r.base, "vat": r.vat}, level=1,
                           drill={"kind": "report", "code": "vat-sales", "params": {"date_from": d1.isoformat(), "date_to": d2.isoformat(), "rate": str(r.rate)}}))  # fmt: skip
     t.rows.append(Row({"item": "Total TVA colectată", "base": rep.sales_base_total, "vat": rep.collected_vat_total}, bold=True, subtotal=True))
     t.rows.append(Row({"item": "II. Achiziții (TVA dedusă)"}, bold=True, subtotal=True))
     for r in rep.by_rate:
-        t.rows.append(Row({"item": "Achiziții", "rate": r.rate.normalize(), "base": r.base, "vat": r.vat}, level=1,
+        t.rows.append(Row({"item": "Achiziții", "rate": plain(r.rate), "base": r.base, "vat": r.vat}, level=1,
                           drill={"kind": "report", "code": "vat-purchases", "params": {"date_from": d1.isoformat(), "date_to": d2.isoformat(), "rate": str(r.rate)}}))  # fmt: skip
     t.rows.append(Row({"item": "Total TVA dedusă", "base": rep.base_total, "vat": rep.deductible_vat_total}, bold=True, subtotal=True))
     label = "III. TVA de plată la buget" if rep.net_vat >= 0 else "III. TVA de recuperat / de reportat"
@@ -667,7 +667,7 @@ def build_vat_return(db: Session, ctx: OrgContext, q: dict) -> Table:
         {"label": "TVA de plată = colectată − dedusă", "ok": rep.net_vat == rep.collected_vat_total - rep.deductible_vat_total, "expected": rep.collected_vat_total - rep.deductible_vat_total, "actual": rep.net_vat},
         {"label": "TVA calculată din facturi = TVA înregistrată în contabilitate (net)", "ok": rep.net_vat == rep.posted_net_vat, "expected": rep.net_vat, "actual": rep.posted_net_vat},
     ]  # fmt: skip
-    t.notes.append("Formatul XML oficial TVA12 nu este disponibil în aplicație; decontul se folosește pentru completarea declarației.")
+    t.notes.append("Fișierul XML pentru e-Cabinet se descarcă din ecranul „TVA12”; decontul de aici servește la verificare.")
     if not rep.vat_payer:
         t.notes.append("Organizația nu este marcată ca plătitoare de TVA (setări organizație).")
     return t

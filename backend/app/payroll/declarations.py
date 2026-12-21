@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import OrgContext
 from app.l7.builders import MONTHS_RO, bad
-from app.l7.tabular import Col, Row, Table
+from app.l7.tabular import Col, Row, Table, plain
 from app.payroll import ipc21
 from app.payroll.service import period_entries
 
@@ -42,12 +42,12 @@ def build_bass(db: Session, ctx: OrgContext, q: dict) -> Table:
     by_tariff: dict[Decimal, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     for n in rep.nominal:
         t.rows.append(Row({"no": n.no, "name": n.full_name, "idnp": n.idnp, "cpas": n.cpas or "", "from": n.period_start, "to": n.period_end,
-                           "cat": n.insured_category or "", "tariff": n.tariff.normalize(), "base": n.base, "sick": n.sick_benefit, "contrib": n.contribution},
+                           "cat": n.insured_category or "", "tariff": plain(n.tariff), "base": n.base, "sick": n.sick_benefit, "contrib": n.contribution},
                           drill={"kind": "screen", "screen": "ipc21", "title": f"IPC21 {month:02d}.{year}", "params": {"year": str(year), "month": str(month)}}))  # fmt: skip
         by_tariff[n.tariff][0] += n.base
         by_tariff[n.tariff][1] += n.contribution
     for tariff, (base, contrib) in sorted(by_tariff.items()):
-        t.rows.append(Row({"name": f"Total la cota {tariff.normalize()}%", "base": base, "contrib": contrib}, bold=True, subtotal=True))
+        t.rows.append(Row({"name": f"Total la cota {plain(tariff)}%", "base": base, "contrib": contrib}, bold=True, subtotal=True))
     total_base = sum((n.base for n in rep.nominal), ZERO)
     total_contrib = sum((n.contribution for n in rep.nominal), ZERO)
     t.totals = {"base": total_base, "sick": sum((n.sick_benefit for n in rep.nominal), ZERO), "contrib": total_contrib}

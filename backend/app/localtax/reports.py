@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import OrgContext
 from app.l7.builders import bad
-from app.l7.tabular import Col, Row, Table
+from app.l7.tabular import Col, Row, Table, plain
 from app.localtax import service as svc
 
 ZERO = Decimal(0)
@@ -35,7 +35,7 @@ def build_local_tax(db: Session, ctx: OrgContext, q: dict) -> Table:
         o = ln.obj
         note = (o.exemption_note or "scutit") if o.exempt else ""
         t.rows.append(Row({"kind": svc.KIND_LABELS[o.kind], "name": o.name, "cadastral": o.cadastral_no or "", "area": o.area_m2, "value": o.taxable_value,
-                           "rate": o.rate_pct.normalize(), "months": ln.months, "annual": ln.annual_tax, "tax": ln.tax, "note": note},
+                           "rate": plain(o.rate_pct), "months": ln.months, "annual": ln.annual_tax, "tax": ln.tax, "note": note},
                           drill={"kind": "screen", "screen": "local-tax-objects", "title": "Taxe locale — obiecte"}))  # fmt: skip
         tot_value += o.taxable_value
         tot_tax += ln.tax
