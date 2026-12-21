@@ -6,7 +6,7 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
-const EMPTY = { full_name: "", idnp: "", birth_date: "", cpas: "", tab_number: "" };
+const EMPTY = { full_name: "", idnp: "", birth_date: "", cpas: "", tab_number: "", gender: "" };
 
 /** Catalogul „Persoane fizice”: angajați, prestatori, locatori (IDNP criptat în BD). */
 export function PersonsScreen() {
@@ -30,7 +30,7 @@ export function PersonsScreen() {
     // IDNP-ul complet se cere doar pentru formularul de editare
     run(async () => {
       const full = await api<Person>(`${base}/${p.id}`);
-      setForm({ full_name: full.full_name, idnp: full.idnp ?? "", birth_date: full.birth_date ?? "", cpas: full.cpas ?? "", tab_number: full.tab_number ?? "" });
+      setForm({ full_name: full.full_name, idnp: full.idnp ?? "", birth_date: full.birth_date ?? "", cpas: full.cpas ?? "", tab_number: full.tab_number ?? "", gender: full.gender ?? "" });
     });
   };
 
@@ -41,6 +41,7 @@ export function PersonsScreen() {
         idnp: form.idnp.trim(),
         birth_date: form.birth_date || null,
         cpas: form.cpas.trim() || null,
+        gender: form.gender || null,
         tab_number: form.tab_number.trim() || null,
       };
       await api(editId ? `${base}/${editId}` : base, { method: editId ? "PUT" : "POST", body });
@@ -114,6 +115,12 @@ export function PersonsScreen() {
             <input id="p-tab" value={form.tab_number} onChange={(e) => setForm({ ...form, tab_number: e.target.value })} placeholder="se pune singur (următorul liber)" />
             <label htmlFor="p-cpas">CPAS</label>
             <input id="p-cpas" value={form.cpas} onChange={(e) => setForm({ ...form, cpas: e.target.value })} />
+            <label htmlFor="p-gender">Sexul</label>
+            <select id="p-gender" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+              <option value="">—</option>
+              <option value="F">feminin</option>
+              <option value="M">masculin</option>
+            </select>
             <label htmlFor="p-birth">Data nașterii</label>
             <input id="p-birth" type="date" value={form.birth_date} onChange={(e) => setForm({ ...form, birth_date: e.target.value })} />
           </div>

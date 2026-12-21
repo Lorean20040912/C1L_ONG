@@ -60,26 +60,46 @@ const CATS: [string, string][] = [
 /** UNIF25: Tabelul 1 (impozitul pe venit), Tabelul 3 (salariile) și Tabelul 7 (taxele locale), ca în formular. */
 export function Unif25Screen() {
   const { orgId } = useShell();
-  const [year, setYear] = useState(new Date().getFullYear() - (new Date().getMonth() < 3 ? 1 : 0));
+  const [year, setYear] = useState(
+    new Date().getFullYear() - (new Date().getMonth() < 3 ? 1 : 0),
+  );
   const key = `unif25.${orgId}.${year}`;
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  useEffect(() => setInputs(JSON.parse(localStorage.getItem(key) ?? "{}")), [key]);
+  useEffect(
+    () => setInputs(JSON.parse(localStorage.getItem(key) ?? "{}")),
+    [key],
+  );
   const [data, setData] = useState<Unif25 | null>(null);
   const { busy, error, run } = useAction();
 
   const load = useCallback(
     (vals: Record<string, string>) => {
       const q = new URLSearchParams();
-      for (const [k, v] of Object.entries(vals)) if (v.trim()) q.set(`r${k}`, v.trim());
+      for (const [k, v] of Object.entries(vals))
+        if (v.trim()) q.set(`r${k}`, v.trim());
       localStorage.setItem(`unif25.${orgId}.${year}`, JSON.stringify(vals));
-      run(async () => setData(await api<Unif25>(`/organizations/${orgId}/reports/unif25/${year}?${q}`)));
+      run(async () =>
+        setData(
+          await api<Unif25>(
+            `/organizations/${orgId}/reports/unif25/${year}?${q}`,
+          ),
+        ),
+      );
     },
     [orgId, year, run],
   );
-  useEffect(() => load(JSON.parse(localStorage.getItem(`unif25.${orgId}.${year}`) ?? "{}")), [load, orgId, year]);
+  useEffect(
+    () =>
+      load(JSON.parse(localStorage.getItem(`unif25.${orgId}.${year}`) ?? "{}")),
+    [load, orgId, year],
+  );
 
   const h = data?.header ?? {};
-  const box: React.CSSProperties = { border: "1px solid #bbb", padding: "6px 10px", borderRadius: 4 };
+  const box: React.CSSProperties = {
+    border: "1px solid #bbb",
+    padding: "6px 10px",
+    borderRadius: 4,
+  };
   const num: React.CSSProperties = { textAlign: "right", whiteSpace: "nowrap" };
 
   return (
@@ -91,8 +111,19 @@ export function Unif25Screen() {
         <label htmlFor="unif-year" className="muted">
           Anul
         </label>
-        <input id="unif-year" className="b" type="number" style={{ width: 90 }} value={year} onChange={(e) => setYear(Number(e.target.value) || year)} />
-        <button className="b primary" onClick={() => load(inputs)} disabled={busy}>
+        <input
+          id="unif-year"
+          className="b"
+          type="number"
+          style={{ width: 90 }}
+          value={year}
+          onChange={(e) => setYear(Number(e.target.value) || year)}
+        />
+        <button
+          className="b primary"
+          onClick={() => load(inputs)}
+          disabled={busy}
+        >
           Calculează
         </button>
       </div>
@@ -106,16 +137,35 @@ export function Unif25Screen() {
       )}
       {data && (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 1fr) 2fr", gap: 10, margin: "10px 0", maxWidth: 1100 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(240px, 1fr) 2fr",
+              gap: 10,
+              margin: "10px 0",
+              maxWidth: 1100,
+            }}
+          >
             <div style={box}>
               <div className="muted small">Categoria contribuabilului</div>
               {CATS.map(([l, t]) => (
-                <div key={l} style={{ fontWeight: h.category === l ? 600 : 400 }}>
+                <div
+                  key={l}
+                  style={{ fontWeight: h.category === l ? 600 : 400 }}
+                >
                   {h.category === l ? "☑" : "☐"} {l}. {t}
                 </div>
               ))}
             </div>
-            <div style={{ ...box, display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", alignContent: "start" }}>
+            <div
+              style={{
+                ...box,
+                display: "grid",
+                gridTemplateColumns: "auto 1fr",
+                gap: "4px 12px",
+                alignContent: "start",
+              }}
+            >
               <span className="muted">Perioada fiscală</span>
               <b>{h.year}</b>
               <span className="muted">Denumirea</span>
@@ -124,7 +174,8 @@ export function Unif25Screen() {
               <span>{h.idno}</span>
               <span className="muted">CUATM / CAEM</span>
               <span>
-                {h.cuatm || <span className="bad">necompletat</span>} / {h.caem || <span className="bad">necompletat</span>}
+                {h.cuatm || <span className="bad">necompletat</span>} /{" "}
+                {h.caem || <span className="bad">necompletat</span>}
               </span>
             </div>
           </div>
@@ -141,7 +192,16 @@ export function Unif25Screen() {
             <tbody>
               {data.table1.map((r) => (
                 <tr key={r.code}>
-                  <td style={{ paddingLeft: 8 + r.indent * 20, fontWeight: ["090", "120", "190"].includes(r.code) ? 600 : 400 }}>{r.label}</td>
+                  <td
+                    style={{
+                      paddingLeft: 8 + r.indent * 20,
+                      fontWeight: ["090", "120", "190"].includes(r.code)
+                        ? 600
+                        : 400,
+                    }}
+                  >
+                    {r.label}
+                  </td>
                   <td>{r.code}</td>
                   <td style={num}>
                     {r.input ? (
@@ -151,7 +211,9 @@ export function Unif25Screen() {
                         aria-label={`Rândul ${r.code}`}
                         placeholder={money(r.value)}
                         value={inputs[r.code] ?? ""}
-                        onChange={(e) => setInputs({ ...inputs, [r.code]: e.target.value })}
+                        onChange={(e) =>
+                          setInputs({ ...inputs, [r.code]: e.target.value })
+                        }
                         onBlur={() => load(inputs)}
                         onKeyDown={(e) => e.key === "Enter" && load(inputs)}
                       />
@@ -164,7 +226,8 @@ export function Unif25Screen() {
             </tbody>
           </table>
           <p className="muted small">
-            Anexa 1, rândul {data.annex1.code}: {money(data.annex1.base)} × {data.annex1.rate}% = <b>{money(data.annex1.tax)}</b>
+            Anexa 1, rândul {data.annex1.code}: {money(data.annex1.base)} ×{" "}
+            {data.annex1.rate}% = <b>{money(data.annex1.tax)}</b>
           </p>
 
           <h2>Tabelul nr.3 — plățile salariale și impozitul reținut</h2>
@@ -241,8 +304,9 @@ export function Unif25Screen() {
             </tbody>
           </table>
           <p className="muted small">
-            Aici nu se calculează: anexele 2–9 la Tabelul nr.1 (inclusiv Anexa 3 — plata în rate), Tabelul nr.4 (nerezidenți) și Tabelul nr.6
-            (pe localități); acestea se completează în e-Cabinet.
+            Aici nu se calculează: anexele 2–9 la Tabelul nr.1 (inclusiv Anexa 3
+            — plata în rate), Tabelul nr.4 (nerezidenți) și Tabelul nr.6 (pe
+            localități); acestea se completează în e-Cabinet.
           </p>
           <div className="bar no-print" style={{ marginTop: 16 }}>
             <button className="b" onClick={() => window.print()}>

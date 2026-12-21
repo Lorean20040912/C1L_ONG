@@ -60,6 +60,7 @@ class PersonIn(BaseModel):
     idnp: str
     birth_date: date | None = None
     cpas: str | None = None
+    gender: str | None = Field(default=None, pattern="^[FM]$")
     tab_number: str | None = Field(default=None, max_length=20)  # gol = următorul număr liber
 
     @field_validator("idnp")
@@ -78,6 +79,7 @@ class PersonOut(BaseModel):
     idnp_masked: str
     birth_date: date | None
     cpas: str | None
+    gender: str | None = None
     tab_number: str | None = None
 
 
@@ -90,6 +92,7 @@ def _person_out(p: Person, full: bool = False) -> PersonOut:
         idnp_masked=crypto.mask(idnp),
         birth_date=p.birth_date,
         cpas=p.cpas,
+        gender=p.gender,
         tab_number=p.tab_number,
     )
 
@@ -148,6 +151,7 @@ def create_person(body: PersonIn, ctx: OrgContext = Depends(get_org_context), db
         idnp_enc=crypto.encrypt(body.idnp),
         birth_date=body.birth_date,
         cpas=body.cpas,
+        gender=body.gender,
         tab_number=_tab_number(db, ctx, body.tab_number),
     )
     db.add(person)
@@ -177,6 +181,7 @@ def update_person(
     person.idnp_enc = crypto.encrypt(body.idnp)
     person.birth_date = body.birth_date
     person.cpas = body.cpas
+    person.gender = body.gender
     person.tab_number = _tab_number(db, ctx, body.tab_number or person.tab_number, person.id)
     write_audit(
         db,

@@ -4,7 +4,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -658,20 +658,33 @@ def vacation_reserve(body: ReserveIn, ctx: OrgContext = Depends(get_org_context)
 
 
 @router.get("/reports/m1/{year}/{quarter}")
-def r_m1(year: int, quarter: int, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+def r_m1(year: int, quarter: int, vacancies: int = 0, overtime_hours: Decimal = Decimal(0),
+         ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """M1 (BNS, Ordinul nr.26/2026): capitolul I din salarii și absențe; capitolul II pentru trimestrul III."""
     from app.l5 import m1
 
     if quarter not in (1, 2, 3, 4):
         raise HTTPException(422, "Trimestrul trebuie să fie 1–4")
-    return m1.build(db, ctx.organization_id, year, quarter)
+    return m1.build(db, ctx.organization_id, year, quarter, max(vacancies, 0), max(overtime_hours, Decimal(0)))
 
 
 @router.get("/reports/m3/{year}")
-def r_m3(year: int, training: Decimal = Decimal(0), other_costs: Decimal = Decimal(0), ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
-    """Raportul statistic M3 „Salariu” (BNS): capitolele I, II și V din calculul salariilor și absențe."""
+def r_m3(request: Request, year: int, training: Decimal = Decimal(0), other_costs: Decimal = Decimal(0),
+         ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """M3 (BNS, Ordinul nr.135/2025): capitolele I, II, III și V din salarii și absențe; sumele fără sursă în aplicație
+    (în natură, concedieri, cheltuielile din Cap. V rd.6–11) vin ca parametri."""
     from app.l5 import m3
 
-    return m3.build(db, ctx.organization_id, year, training, other_costs)
+    keys = ("in_kind", "dismissal", "other_social", "r6", "r7", "r8", "r9", "r10", "r11")
+    inputs = {}
+    for k in keys:
+        raw = request.query_params.get(k)
+        if raw:
+            try:
+                inputs[k] = Decimal(raw.replace(",", "."))
+            except ArithmeticError as exc:
+                raise HTTPException(422, f"Suma greșită: {k}") from exc
+    return m3.build(db, ctx.organization_id, year, training, other_costs, inputs)
 
 
 @router.get("/reports/salary-certificate/{person_id}")

@@ -1,96 +1,116 @@
-"""Raportul statistic trimestrial M1 „Câștigul salarial și numărul salariaților” (1C Reports.ЗаработнаяПлата_М1).
+"""Raportul statistic trimestrial M1 „Câștigurile salariale și locurile de muncă vacante” (BNS, Ordinul nr.26 din 31.03.2026).
 
-Rândurile ca în 1C: 10 — salariați la sfârșitul trimestrului (fără cei aflați în stare nelucrătoare), 20 — în stare
-nelucrătoare (concediu neplătit), 30 — numărul mediu (fără cumularzii externi), 40 — numărul mediu al cumularzilor
-externi, 51/52 — ore lucrate / plătite nelucrate (mii), 50 = 51 + 52, 70 — fondul de salarizare (mii lei),
-71 — premii și plăți pentru timp nelucrat, 72 — în natură, 73 — fondul cumularzilor externi,
-120 — câștigul mediu lunar = Окр(((Окр(r70,1) − Окр(r73,1)) / Окр(r30,1)) / 3 × 1000, 1).
+Cap. I: 10 — efectivul la sfârșitul trimestrului (fără contractele suspendate și cumularzii externi); 20 — cu contract suspendat
+(concediu fără plată, medical) în ultima zi; 30 — numărul mediu în echivalent timp complet = Σ mediile lunare / 3; 31 — din care
+cadre didactice/medici; 40 — numărul mediu al cumularzilor externi; 50 = 51 + 52 — timpul efectiv lucrat (inclusiv cumularzii
+externi), în program normal / suplimentar, mii ore-om; 70 — sumele brute calculate (fără indemnizațiile de boală plătite de
+angajator și ajutorul material), mii lei; 71 — pentru timpul nelucrat (concedii, staționare); 72 — în natură; 73 — cumularzilor
+externi; 74 — cadrelor didactice/medicilor; 120 = ((70 − 73) / 30) / 3 × 1000; 200 — locurile de muncă vacante.
+Cap. II (doar trimestrul III): salariații în timp complet care au lucrat întreaga lună septembrie, pe tranșe ale salariului calculat.
 """
 
 import calendar
 import uuid
-from datetime import date, timedelta
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.l5.m3 import HOURS, Z, _cim
+from app.l5.m3 import HOURS, Z, _cim, monthly_avg, rate, suspended_days
 from app.l5.models import Absence, AbsenceMonth
-from app.payroll.models import Contract, PayrollEntry, PayrollPeriod
+from app.payroll.models import PayrollEntry, PayrollPeriod
 
 K = Decimal(1000)
+# Cap. II: (rândul, denumirea, limita de jos exclusivă, limita de sus inclusivă)
+BANDS = [
+    ("20", "până la 6300,00 lei", None, Decimal("6299.99")),
+    ("30", "6300,00", Decimal("6299.99"), Decimal("6300.00")),
+    ("40", "6300,01 – 7000,00", Decimal("6300.00"), Decimal("7000.00")),
+    ("50", "7000,01 – 8000,00", Decimal("7000.00"), Decimal("8000.00")),
+    ("60", "8000,01 – 10000,00", Decimal("8000.00"), Decimal("10000.00")),
+    ("70", "10000,01 – 15000,00", Decimal("10000.00"), Decimal("15000.00")),
+    ("80", "15000,01 – 20000,00", Decimal("15000.00"), Decimal("20000.00")),
+    ("90", "20000,01 – 25000,00", Decimal("20000.00"), Decimal("25000.00")),
+    ("100", "25000,01 – 30000,00", Decimal("25000.00"), Decimal("30000.00")),
+    ("110", "peste 30000,01", Decimal("30000.00"), None),
+]
 
 
 def _r(v: Decimal, q: str = "0.1") -> Decimal:
     return Decimal(v).quantize(Decimal(q), ROUND_HALF_UP)
 
 
-def _avg(contracts: list[Contract], year: int, months: list[int]) -> Decimal:
-    total = Z
-    for m in months:
-        days = calendar.monthrange(year, m)[1]
-        ms, me = date(year, m, 1), date(year, m, days)
-        pd = 0
-        for pid in {c.person_id for c in contracts}:
-            cov = set()
-            for c in (x for x in contracts if x.person_id == pid):
-                d, e = max(ms, c.start_date), min(me, c.end_date or me)
-                while d <= e:
-                    cov.add(d)
-                    d += timedelta(days=1)
-            pd += len(cov)
-        total += Decimal(pd) / days
-    return total / len(months)
-
-
-def build(db: Session, org: uuid.UUID, year: int, quarter: int) -> dict:
+def build(db: Session, org: uuid.UUID, year: int, quarter: int, vacancies: int = 0, overtime_hours: Decimal = Z) -> dict:
     months = [3 * (quarter - 1) + i for i in (1, 2, 3)]
     a, b = date(year, months[0], 1), date(year, months[-1], calendar.monthrange(year, months[-1])[1])
     allc = _cim(db, org, a, b)
-    own = [c for c in allc if c.is_main_job and c.cumul_kind != "extern"]
+    own = [c for c in allc if c.cumul_kind != "extern"]
     ext = [c for c in allc if c.cumul_kind == "extern"]
-    active_end = {c.id: c.person_id for c in own if c.start_date <= b and (c.end_date is None or c.end_date >= b)}
-    idle = set(db.scalars(select(Absence.contract_id).where(Absence.organization_id == org, Absence.kind == "unpaid",
-                                                            Absence.start_date <= b, Absence.end_date >= b)))
-    r20 = len({p for cid, p in active_end.items() if cid in idle})
-    r10 = len(set(active_end.values())) - r20
+    susp = suspended_days(db, org, a, b)
+    at_end = [c for c in own if c.start_date <= b and (c.end_date is None or c.end_date >= b)]
+    suspended = {c.person_id for c in at_end if b in susp.get(c.id, ())}
+    r10 = len({c.person_id for c in at_end} - suspended)
+    r20 = len(suspended)
+    r30 = sum((monthly_avg(own, susp, year, m) for m in months), Z) / 3
+    r40 = sum((monthly_avg(ext, susp, year, m) for m in months), Z) / 3
+
+    by_id = {c.id: c for c in allc}
     ext_ids = {c.id for c in ext}
-    entries = db.execute(select(PayrollEntry).join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
-                         .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year,
-                                PayrollPeriod.month.in_(months), PayrollEntry.contract_id.in_([c.id for c in allc] or [uuid.uuid4()]))).scalars().all()
-    # ca în 1C: media trimestrului se împarte la numărul lunilor cu date (МассивМесяцев.Количество())
-    data_months = sorted({m for m in db.scalars(select(PayrollPeriod.month).join(PayrollEntry, PayrollEntry.period_id == PayrollPeriod.id)
-                          .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year, PayrollPeriod.month.in_(months)))}) or months
-    r30, r40 = _avg(own, year, data_months), _avg(ext, year, data_months)
-    ab = db.execute(select(Absence.kind, Absence.contract_id, AbsenceMonth.working_days, AbsenceMonth.extra_gross)
+    entries = db.execute(select(PayrollEntry, PayrollPeriod.month).join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+                         .where(PayrollPeriod.organization_id == org, PayrollPeriod.year == year, PayrollPeriod.month.in_(months),
+                                PayrollEntry.contract_id.in_(list(by_id) or [uuid.uuid4()]))).all()  # fmt: skip
+    ab = db.execute(select(Absence.kind, Absence.contract_id, AbsenceMonth.month, AbsenceMonth.extra_gross)
                     .join(Absence, Absence.id == AbsenceMonth.absence_id)
-                    .where(Absence.organization_id == org, AbsenceMonth.year == year, AbsenceMonth.month.in_(months))).all()
-    own_ids = {c.id for c in own}
-    worked_days = sum(int(((e.calc_details or {}).get("working_days") or {}).get("worked") or 0) for e in entries if e.contract_id in own_ids)
-    unworked_days = sum(d for k, cid, d, _ in ab if k in ("vacation", "idle") and cid in own_ids)
-    unworked = sum((Decimal(x) for k, _, _, x in ab if k in ("vacation", "idle", "bonus")), Z)  # rândul 71: premii și timp nelucrat
-    excluded = sum((Decimal(x) for k, _, _, x in ab if k in ("material_aid", "sick")), Z)
-    fund = sum((Decimal(e.gross) for e in entries), Z) - excluded
-    fund_ext = sum((Decimal(e.gross) for e in entries if e.contract_id in ext_ids), Z)
-    r51, r52 = Decimal(worked_days * HOURS) / K, Decimal(unworked_days * HOURS) / K
+                    .where(Absence.organization_id == org, AbsenceMonth.year == year, AbsenceMonth.month.in_(months))).all()  # fmt: skip
+    excl: dict[uuid.UUID, Decimal] = {}  # boala plătită de angajator și ajutorul material, pe contract și lună
+    unworked = Z
+    for kind, cid, m, x in ab:
+        if cid not in by_id:
+            continue
+        if kind in ("sick", "material_aid"):
+            excl[(cid, m)] = excl.get((cid, m), Z) + Decimal(x or 0)
+        elif kind in ("vacation", "idle"):
+            unworked += Decimal(x or 0)
+    worked_h = sum((Decimal(int(((e.calc_details or {}).get("working_days") or {}).get("worked") or 0) * HOURS) * rate(by_id[e.contract_id])
+                    for e, _ in entries), Z)  # fmt: skip
+    pay = {(e.contract_id, m): Decimal(e.gross) - excl.get((e.contract_id, m), Z) for e, m in entries}
+    fund = sum(pay.values(), Z)
+    fund_ext = sum((v for (cid, _), v in pay.items() if cid in ext_ids), Z)
+    r51, r52 = worked_h / K, Decimal(overtime_hours) / K
     r70, r71, r73 = fund / K, unworked / K, fund_ext / K
     r30r = _r(r30)
     r120 = _r(((_r(r70) - _r(r73)) / r30r) / 3 * K) if r30r else Z
-    s = lambda v, q="0.1": str(_r(v, q))  # noqa: E731
-    return {"year": year, "quarter": quarter, "rows": [
-        {"row": "10", "name": "Numărul salariaților la sfârșitul trimestrului", "value": str(r10)},
-        {"row": "20", "name": "Salariați în stare nelucrătoare (concediu neplătit)", "value": str(r20)},
-        {"row": "30", "name": "Numărul mediu al salariaților", "value": s(r30)},
-        {"row": "31", "name": "inclusiv medici", "value": "0.0"},
-        {"row": "40", "name": "Numărul mediu al cumularzilor externi", "value": s(r40)},
-        {"row": "50", "name": "Ore-om plătite, mii", "value": s(r51 + r52, "0.001")},
-        {"row": "51", "name": "ore-om lucrate, mii", "value": s(r51, "0.001")},
-        {"row": "52", "name": "ore-om nelucrate plătite, mii", "value": s(r52, "0.001")},
-        {"row": "70", "name": "Fondul de salarizare, mii lei", "value": s(r70)},
-        {"row": "71", "name": "premii și plăți pentru timp nelucrat, mii lei", "value": s(r71)},
-        {"row": "72", "name": "în natură, mii lei", "value": "0.0"},
-        {"row": "73", "name": "fondul cumularzilor externi, mii lei", "value": s(r73)},
-        {"row": "74", "name": "fondul medicilor, mii lei", "value": "0.0"},
-        {"row": "120", "name": "Câștigul salarial mediu lunar, lei", "value": str(r120)},
-    ]}
+    s = lambda v: str(_r(v))  # noqa: E731
+    rows = [
+        {"row": "10", "unit": "persoane", "name": "Efectivul salariaților la sfârșitul trimestrului (exclusiv salariații cu contract individual de muncă/raport de serviciu suspendat și cumularzi externi)", "value": str(r10)},
+        {"row": "20", "unit": "persoane", "name": "Efectivul salariaților la sfârșitul trimestrului cu contract individual de muncă / raport de serviciu suspendat", "value": str(r20)},
+        {"row": "30", "unit": "persoane", "name": "Numărul mediu al salariaților (în echivalent timp complet), exclusiv salariații cu contract individual de muncă/raport de serviciu suspendat și cumularzi externi", "value": s(r30)},
+        {"row": "31", "unit": "persoane", "name": "din rândul 30 cadre didactice/medici", "value": "0.0"},
+        {"row": "40", "unit": "persoane", "name": "Numărul mediu al cumularzilor externi (în echivalent timp complet)", "value": s(r40)},
+        {"row": "50", "unit": "mii ore-om", "name": "Timpul efectiv lucrat de salariați, inclusiv cumularzi externi (51+52)", "value": s(_r(r51) + _r(r52))},
+        {"row": "51", "unit": "mii ore-om", "name": "În timp normal", "value": s(r51)},
+        {"row": "52", "unit": "mii ore-om", "name": "În timp suplimentar", "value": s(r52)},
+        {"row": "70", "unit": "mii lei", "name": "Sume brute calculate salariaților, total, din care:", "value": s(r70)},
+        {"row": "71", "unit": "mii lei", "name": "Sume calculate pentru timpul nelucrat", "value": s(r71)},
+        {"row": "72", "unit": "mii lei", "name": "Drepturi în natură", "value": "0.0"},
+        {"row": "73", "unit": "mii lei", "name": "Sume calculate cumularzilor externi", "value": s(r73)},
+        {"row": "74", "unit": "mii lei", "name": "Sume calculate cadrelor didactice/medicilor", "value": "0.0"},
+        {"row": "120", "unit": "lei", "name": "Câștigul salarial mediu lunar brut [((rd.70 − rd.73) : rd.30) : 3] × 1000", "value": str(r120)},
+        {"row": "200", "unit": "unități", "name": "Locurile de muncă vacante la sfârșitul trimestrului", "value": str(vacancies)},
+    ]  # fmt: skip
+    cap2 = None
+    if quarter == 3:
+        sa, sb = date(year, 9, 1), date(year, 9, 30)
+        whole = {c.id for c in own if rate(c) >= 1 and c.start_date <= sa and (c.end_date is None or c.end_date >= sb) and not any(sa <= d <= sb for d in susp.get(c.id, ()))}
+        sal: dict[uuid.UUID, Decimal] = {}
+        for (cid, m), v in pay.items():
+            if m == 9 and cid in whole:
+                sal[by_id[cid].person_id] = sal.get(by_id[cid].person_id, Z) + v
+        cap2 = [{"row": "10", "name": "Efectivul de salariați care a lucrat luna septembrie în întregime și ziua deplină", "unit": "persoane", "value": str(len(sal))}]
+        for row, name, lo, hi in BANDS:
+            n = sum(1 for v in sal.values() if (lo is None or v > lo) and (hi is None or v <= hi))
+            cap2.append({"row": row, "name": name, "unit": "persoane", "value": str(n)})
+        cap2.append({"row": "160", "name": "Remunerații calculate salariaților indicați pe rândul 10 pentru luna septembrie", "unit": "mii lei",
+                     "value": s(sum(sal.values(), Z) / K)})  # fmt: skip
+    return {"year": year, "quarter": quarter, "rows": rows, "cap2": cap2}

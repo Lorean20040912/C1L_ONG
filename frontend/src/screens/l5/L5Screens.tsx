@@ -581,34 +581,6 @@ export function VacationReserve() {
   );
 }
 
-/** M3 „Salariu” (BNS, anual): capitolele I, II, V calculate din salarii și absențe (structura formularului 1C). */
-export function M3Report() {
-  const { orgId } = useShell();
-  const [year, setYear] = useState(new Date().getFullYear() - 1);
-  const [extra, setExtra] = useState({ training: "", other_costs: "" });
-  const [r, setR] = useState<{ cap1: Record<string, string | number>; cap2: Record<string, string>; cap5: Record<string, string> } | null>(null);
-  const { busy, error, run } = useAction();
-  const load = () => run(async () => setR(await api(`/organizations/${orgId}/l5/reports/m3/${year}?training=${extra.training || 0}&other_costs=${extra.other_costs || 0}`)));
-  const L1: [string, string][] = [["c1_headcount_end", "(1) Efectivul salariaților la sfârșitul anului"], ["c2_average", "Numărul mediu al salariaților"], ["c3_avg_full", "(3) în timp complet"], ["c4_avg_part", "(4) în timp parțial"], ["c5_part_fte", "(5) timp parțial în echivalent timp complet"], ["c6_hours_worked_full", "(6) Timpul efectiv lucrat, ore — timp complet"], ["c7_hours_worked_part", "(7) — timp parțial"], ["c8_hours_paid_unworked_full", "(8) Timpul plătit nelucrat, ore — timp complet"], ["c9_hours_paid_unworked_part", "(9) — timp parțial"]];
-  const L2: [string, string][] = [["r2_worked", "(2) Sume calculate pentru timpul lucrat"], ["r4_unworked", "(4) Sume calculate pentru timpul nelucrat"], ["r5_in_kind", "(5) Drepturi în natură"], ["r6_social", "(6) Contribuția individuală — asigurări sociale"], ["r6_medical", "(6) Prima individuală — asistență medicală"], ["r7_income_tax", "(7) Impozitul pe venit reținut"], ["r9_from_bass", "(9) Sume din bugetul asigurărilor sociale"]];
-  const L5: [string, string][] = [["r1_total", "1. Total cheltuieli"], ["r2_employer_cnas", "2. Contribuția angajatorului (asigurări sociale)"], ["r3_1_sick_dismissal", "3.1. Plăți în caz de boală, concediere"], ["r3_2_other_social", "3.2. Alte prestații sociale (ajutor material)"], ["r4_training", "4. Formarea profesională"], ["r5_other", "5. Alte cheltuieli cu forța de muncă"]];
-  const tbl = (title: string, rows: [string, string][], data: Record<string, string | number>, num: boolean) => (
-    <><h2>{title}</h2><table><tbody>{rows.map(([k, t]) => <tr key={k}><td>{t}</td><td className="num">{num ? money(String(data[k])) : data[k]}</td></tr>)}</tbody></table></>);
-  return (
-    <>
-      <h1>M3 — raport statistic „Salariu”</h1>
-      <Messages error={error} info={null} />
-      <div className="form">
-        <label htmlFor="m3-y">Anul</label><input id="m3-y" type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
-        <label htmlFor="m3-t">Formare profesională (lei)</label><input id="m3-t" inputMode="decimal" value={extra.training} onChange={(e) => setExtra({ ...extra, training: e.target.value })} />
-        <label htmlFor="m3-o">Alte cheltuieli cu forța de muncă (lei)</label><input id="m3-o" inputMode="decimal" value={extra.other_costs} onChange={(e) => setExtra({ ...extra, other_costs: e.target.value })} />
-        <button type="button" disabled={busy} onClick={load}>Generează</button>
-      </div>
-      {r && (<>{tbl("Cap. I. Numărul salariaților și timpul de lucru", L1, r.cap1, false)}{tbl("Cap. II. Sume calculate", L2, r.cap2, true)}{tbl("Cap. V. Cheltuieli cu forța de muncă", L5, r.cap5, true)}</>)}
-    </>
-  );
-}
-
 /** Acorduri la prelucrarea datelor personale (1C СогласиеНаОбработкуПерсональныхДанных, retragerea, rapoarte valabile / care expiră). */
 export function PdConsents() {
   const { orgId, role } = useShell();
@@ -671,28 +643,6 @@ export function PdConsents() {
       </div>
       {rep && <><h2>{rep.title}</h2><table><thead><tr><th>Subiect</th><th>Nr.</th><th>Primit</th><th>Valabil până</th><th>Responsabil</th></tr></thead>
         <tbody>{rep.rows.map((r, i) => <tr key={i}><td>{r.person_name}</td><td>{r.number}</td><td>{day(r.received_date)}</td><td>{r.valid_until === "nelimitat" ? r.valid_until : day(r.valid_until)}</td><td>{r.responsible}</td></tr>)}</tbody></table></>}
-    </>
-  );
-}
-
-/** Raportul statistic trimestrial M1 (1C „Заработная плата М1”). */
-export function M1Report() {
-  const { orgId } = useShell();
-  const now = new Date();
-  const [p, setP] = useState({ year: now.getFullYear(), quarter: Math.floor(now.getMonth() / 3) + 1 });
-  const [rows, setRows] = useState<{ row: string; name: string; value: string }[] | null>(null);
-  const { busy, error, run } = useAction();
-  return (
-    <>
-      <h1>M1 — câștigul salarial și numărul salariaților</h1>
-      <Messages error={error} info={null} />
-      <div className="form">
-        <label htmlFor="m1-y">Anul</label><input id="m1-y" type="number" value={p.year} onChange={(e) => setP({ ...p, year: Number(e.target.value) })} />
-        <label htmlFor="m1-q">Trimestrul</label>
-        <select id="m1-q" value={p.quarter} onChange={(e) => setP({ ...p, quarter: Number(e.target.value) })}>{[1, 2, 3, 4].map((q) => <option key={q} value={q}>{q}</option>)}</select>
-        <button type="button" disabled={busy} onClick={() => run(async () => setRows((await api<{ rows: { row: string; name: string; value: string }[] }>(`/organizations/${orgId}/l5/reports/m1/${p.year}/${p.quarter}`)).rows))}>Generează</button>
-      </div>
-      {rows && <table><thead><tr><th>Rând</th><th>Indicator</th><th className="num">Valoare</th></tr></thead><tbody>{rows.map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.name}</td><td className="num">{r.value}</td></tr>)}</tbody></table>}
     </>
   );
 }

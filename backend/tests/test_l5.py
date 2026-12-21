@@ -357,13 +357,20 @@ def test_m3_raport_statistic_salariu(db, ong):
     org, c, *_ = staff(db, ong)
     service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
     _calc_month(db, org, user)
-    r = m3.build(db, org.id, 2026, training=D("100"))
-    assert r["cap1"]["c1_headcount_end"] == 1 and r["cap1"]["c2_average"] == "1.0"
-    assert r["cap1"]["c8_hours_paid_unworked_full"] == 5 * 8 and r["cap1"]["c6_hours_worked_full"] == 16 * 8
+    c.person.gender = "F"
+    db.flush()
+    r = m3.build(db, org.id, 2026, training=D("100"), inputs={"r6": "50"})
+    t1, w1 = r["cap1"]["total"], r["cap1"]["women"]
+    k = lambda v: (D(v) / 1000).quantize(D("0.1"), ROUND_HALF_UP)  # noqa: E731
+    assert t1["c1"] == "1" and w1["c1"] == "1" and t1["c3"] is not None and w1["c3"] is None  # „X” la femei
+    assert D(t1["c2"]) == D(t1["c3"]) + D(t1["c5"]) and D(t1["c4"]) == 0
+    assert D(t1["c8"]) == k(5 * 8) and D(t1["c6"]) == k(16 * 8)  # mii ore-om
     e = db.scalar(select(PayrollEntry))
-    assert D(r["cap2"]["r2_worked"]) + D(r["cap2"]["r4_unworked"]) == e.gross
-    assert D(r["cap2"]["r7_income_tax"]) == e.income_tax and D(r["cap5"]["r2_employer_cnas"]) == e.cnas_employer
-    assert D(r["cap5"]["r1_total"]) == e.cnas_employer + D(100)
+    t2 = r["cap2"]["total"]
+    assert D(t2["c1"]) == k(e.gross) and D(t2["c7"]) == k(e.income_tax) and D(t2["c6"]) == k(e.cnam_employee)
+    cap5 = {x["row"]: D(x["value"]) for x in r["cap5"]}
+    assert cap5["2"] == k(e.cnas_employer) and cap5["5"] == k(50) and cap5["4"] == k(100)
+    assert cap5["1"] == k(e.cnas_employer + 100 + 50)
 
 
 def test_certificat_privind_salariul(db, ong):
@@ -401,8 +408,9 @@ def test_m1_raport_trimestrial(db, ong):
     _calc_month(db, org, user)
     r = {x["row"]: x["value"] for x in m1.build(db, org.id, Y, (M - 1) // 3 + 1)["rows"]}
     e = db.scalar(select(PayrollEntry))
-    assert r["10"] == "1" and r["20"] == "0"
+    assert r["10"] == "1" and r["20"] == "0" and r["200"] == "0"
     assert D(r["70"]) == (e.gross / 1000).quantize(D("0.1"))
+    assert D(r["50"]) == D(r["51"]) + D(r["52"])
     r30 = D(r["30"])
     assert r30 > 0 and D(r["120"]) == (((D(r["70"]) - D(r["73"])) / r30) / 3 * 1000).quantize(D("0.1"), ROUND_HALF_UP)
 
@@ -686,3 +694,19 @@ def test_premiu_ajutor_material_ordine_si_numar_tabelar(client, db, ong):
         assert title in text and "Arama Dan" in text
     assert "00077" in "".join(c.text for t in Document(io.BytesIO(client.get(f"{wd}/bonus/{ids[0]}", headers=h).content)).tables for row in t.rows for c in row.cells)
     assert client.get(f"{wd}/nimic/{ids[0]}", headers=h).status_code == 404
+
+
+def test_numar_mediu_bns_timp_partial_si_suspendare():
+    """Numărul mediu ca în precizările BNS: norma parțială proporțional, zilele suspendate nu intră, o persoană = cel mult 1."""
+    from app.l5.m3 import monthly_avg
+    from app.payroll.models import Contract as C
+
+    p1, p2 = uuid.uuid4(), uuid.uuid4()
+    half = C(id=uuid.uuid4(), person_id=p1, start_date=date(2026, 1, 1), end_date=None, work_rate=D("0.5"))
+    full = C(id=uuid.uuid4(), person_id=p2, start_date=date(2026, 1, 1), end_date=None, work_rate=D("1"))
+    extra = C(id=uuid.uuid4(), person_id=p2, start_date=date(2026, 1, 1), end_date=None, work_rate=D("0.5"))
+    susp = {full.id: {date(2026, 4, d) for d in range(1, 16)}}  # 15 zile fără plată în aprilie
+    assert monthly_avg([half, full, extra], {}, 2026, 4) == D("1.5")
+    got = monthly_avg([half, full], susp, 2026, 4)
+    assert got == D("0.5") + D(15) / 30
+    assert monthly_avg([half], {}, 2026, 4, fte=False) == 1
