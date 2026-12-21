@@ -151,9 +151,18 @@ export function SimpleJournal() {
             <label htmlFor="sj-cat">Categoria</label>
             <input
               id="sj-cat"
+              list="sj-cats"
+              placeholder="ex. Vânzări, Chirie, Materiale"
               value={form.category}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
             />
+            <datalist id="sj-cats">
+              {[...new Set(data?.entries.map((x) => x.category) ?? [])].map(
+                (c) => (
+                  <option key={c} value={c} />
+                ),
+              )}
+            </datalist>
             <label htmlFor="sj-amt">Suma</label>
             <input
               id="sj-amt"

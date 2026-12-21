@@ -93,10 +93,38 @@ def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date
         own = overrides.get(line.id)
         out.append(EntryOut(
             id=-line.id, document_id=line.document_id, entry_date=line.entry_date, kind="income" if income else "expense",
-            category=(own.category if own and own.category else f"{other.code} {other.name}"), amount=line.amount,
+            category=(own.category if own and own.category else _category(other.code, other.name)), amount=line.amount,
             is_deductible=own.is_deductible if own else _default_deductible(other.code), description=line.description, auto=True,
         ))  # fmt: skip
     return out
+
+
+# denumiri pe înțelesul titularului în locul codului de cont (prefixul cel mai lung câștigă)
+CATEGORY_NAMES = {
+    "221": "Încasări de la clienți",
+    "22": "Încasări de la clienți",
+    "23": "Alte încasări",
+    "6": "Alte venituri",
+    "61": "Vânzări",
+    "521": "Plăți către furnizori",
+    "52": "Plăți către furnizori",
+    "531": "Salarii",
+    "533": "Contribuții (CNAS, CNAM)",
+    "534": "Impozite",
+    "53": "Impozite și contribuții",
+    "21": "Mărfuri și materiale",
+    "12": "Mijloace fixe",
+    "11": "Imobilizări necorporale",
+    "714": "Comisioane bancare și alte cheltuieli",
+    "7": "Alte cheltuieli",
+}
+
+
+def _category(code: str, name: str) -> str:
+    for n in range(len(code), 0, -1):
+        if code[:n] in CATEGORY_NAMES:
+            return CATEGORY_NAMES[code[:n]]
+    return name
 
 
 def _default_deductible(code: str) -> bool:
