@@ -155,6 +155,8 @@ def sync_events(db: Session, org: Organization, today: date) -> None:
         if t.form_code and t.form_code in form_codes:
             # termenele formularelor reglementate vin din calendarul raportărilor
             for row, _form in rows_by_form.get(t.form_code, []):
+                if row.period_to < since:
+                    continue  # perioada s-a încheiat înainte de începutul activității în program
                 upsert(t, row.period_from, row.period_to, row.due_date, row.id)
             continue
         if t.periodicity not in ("month", "quarter", "half", "year"):

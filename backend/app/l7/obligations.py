@@ -134,8 +134,11 @@ def obligations(
     active_codes = {f.code for f in active_features(db, ctx.organization_id, today)}
     single_entry = "single_entry" in active_codes
     has_payroll = has_payroll_fn(db, ctx.organization_id, today)
-    # activitatea începe cu primul document înregistrat: lunile dinainte nu au obligații (fără documente — fără filtru)
-    first = db.scalar(select(func.min(Document.doc_date)).where(Document.organization_id == ctx.organization_id, Document.is_posted.is_(True)))
+    # activitatea începe cu primul document înregistrat (istoricul introdus sau importat) sau, fără documente, cu data
+    # creării bazei: perioadele încheiate înainte nu au obligații (o bază nouă nu pornește cu „restanțe”)
+    first_doc = db.scalar(select(func.min(Document.doc_date)).where(Document.organization_id == ctx.organization_id, Document.is_posted.is_(True)))
+    created = org.created_at.date() if org.created_at else None
+    first = min((d for d in (first_doc, created) if d is not None), default=None)
     out: list[ObligationOut] = []
     for o in CATALOG:
         if o.vat_only and not (org and org.vat_payer_from):

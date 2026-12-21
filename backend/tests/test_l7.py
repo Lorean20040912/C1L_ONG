@@ -183,7 +183,11 @@ def test_variante_per_utilizator(client, db):
 
 
 def test_obligatii_si_marcaj(client, db):
+    from datetime import datetime, timezone
+
     user, org, h = _setup(db)
+    org.created_at = datetime(2025, 1, 1, tzinfo=timezone.utc)  # baza lucrează în program din 2025
+    db.flush()
     base = f"/organizations/{org.id}/accountant"
     r = client.get(f"{base}/obligations", params={"date_from": "2026-01-01", "date_to": "2026-12-31"}, headers=h)
     assert r.status_code == 200
@@ -278,3 +282,16 @@ def test_xlsx_titlu_cu_caractere_interzise_in_foaie():
     t = Table(code="x", title="Contribuții CNAS/CNAM: [test]?", columns=[Col(key="a", label="A")])
     wb = load_workbook(io.BytesIO(to_xlsx(t)))
     assert "/" not in wb.active.title and len(wb.active.title) <= 31
+
+
+def test_baza_noua_fara_restante_dinainte_de_creare(client, db):
+    """O bază creată azi, fără documente, nu are termene pentru perioadele încheiate înainte de creare."""
+    from app.models import OrganizationFeature
+
+    user, org, h = _setup(db)
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="payroll", enabled_from=date(2025, 1, 1)))
+    db.flush()
+    created = org.created_at.date()
+    items = client.get(f"/organizations/{org.id}/accountant/obligations", params={"date_from": "2026-01-01", "date_to": "2027-12-31"},
+                       headers=h).json()  # fmt: skip
+    assert items and all(date.fromisoformat(i["period_to"]) >= created for i in items if i["kind"] != "task")
