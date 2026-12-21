@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Date, ForeignKey, Numeric, String, text
+from sqlalchemy import Date, ForeignKey, Index, Numeric, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,6 +13,7 @@ class GtMember(Base):
     """Membrul gospodăriei țărănești (de fermier), cu cota-parte la venit (Legea 171/2016)."""
 
     __tablename__ = "gt_members"
+    __table_args__ = (Index("ix_gt_members_org", "organization_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
@@ -29,6 +30,7 @@ class GtHarvest(Base):
     """Recolta / producția obținută (cultura, parcela, cantitatea)."""
 
     __tablename__ = "gt_harvests"
+    __table_args__ = (Index("ix_gt_harvests_org_date", "organization_id", "harvest_date"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
