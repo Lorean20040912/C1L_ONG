@@ -31,7 +31,27 @@ export function SimpleJournal() {
   const [data, setData] = useState<Journal | null>(null);
   const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`);
   const [to, setTo] = useState(today());
-  const [form, setForm] = useState({ document_id: "", entry_date: today(), kind: "income", category: "", amount: "", is_deductible: true });
+  const [docs, setDocs] = useState<
+    {
+      id: string;
+      doc_number: string | null;
+      doc_date: string | null;
+      total_amount: string | null;
+    }[]
+  >([]);
+  useEffect(() => {
+    api<typeof docs>(`/organizations/${orgId}/documents`)
+      .then(setDocs)
+      .catch(() => setDocs([]));
+  }, [orgId]);
+  const [form, setForm] = useState({
+    document_id: "",
+    entry_date: today(),
+    kind: "income",
+    category: "",
+    amount: "",
+    is_deductible: true,
+  });
   const { busy, error, run } = useAction();
   const base = `/organizations/${orgId}/simple-ledger`;
   const editable = can(role, POSTING_ROLES);
@@ -55,7 +75,10 @@ export function SimpleJournal() {
     });
   const setAuto = (e: Entry, is_deductible: boolean, category: string) =>
     run(async () => {
-      await api(`${base}/auto/${e.id}`, { method: "PUT", body: { category, is_deductible } });
+      await api(`${base}/auto/${e.id}`, {
+        method: "PUT",
+        body: { category, is_deductible },
+      });
       await load();
     });
   const remove = (id: number) =>
@@ -68,34 +91,94 @@ export function SimpleJournal() {
     <>
       <h1>Registru-jurnal de venituri și cheltuieli</h1>
       <p className="muted">
-        Venitul se înregistrează la încasare, cheltuiala la plată: rândurile vin singure din documentele de casă și bancă (încasări de la
-        clienți, plăți către furnizori, salarii, impozite). Mai jos se adaugă doar operațiunile fără document în program.
+        Venitul se înregistrează la încasare, cheltuiala la plată: rândurile vin
+        singure din documentele de casă și bancă (încasări de la clienți, plăți
+        către furnizori, salarii, impozite). Mai jos se adaugă doar operațiunile
+        fără document în program.
       </p>
       <Messages error={error} info={null} />
       <div className="bar">
-        <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="De la" />
-        <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Până la" />
+        <input
+          type="date"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+          aria-label="De la"
+        />
+        <input
+          type="date"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          aria-label="Până la"
+        />
       </div>
       {editable && (
-        <div className="form">
-          <label htmlFor="sj-doc">Id document</label>
-          <input id="sj-doc" value={form.document_id} onChange={(e) => setForm({ ...form, document_id: e.target.value })} />
-          <label htmlFor="sj-date">Data</label>
-          <input id="sj-date" type="date" value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} />
-          <label htmlFor="sj-kind">Tipul</label>
-          <select id="sj-kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="income">Venit (încasare)</option>
-            <option value="expense">Cheltuială (plată)</option>
-          </select>
-          <label htmlFor="sj-cat">Categoria</label>
-          <input id="sj-cat" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-          <label htmlFor="sj-amt">Suma</label>
-          <input id="sj-amt" value={form.amount} inputMode="decimal" onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <Checkbox label="Deductibilă" checked={form.is_deductible} onChange={(e) => setForm({ ...form, is_deductible: e.target.checked })} />
-          <button className="b primary" disabled={busy || !form.document_id || !form.category || !form.amount} onClick={add}>
-            Adaugă
-          </button>
-        </div>
+        <details className="add">
+          <summary>+ Operațiune fără încasare / plată în program</summary>
+          <div className="form">
+            <label htmlFor="sj-doc">Documentul</label>
+            <select
+              id="sj-doc"
+              value={form.document_id}
+              onChange={(e) =>
+                setForm({ ...form, document_id: e.target.value })
+              }
+            >
+              <option value="">— alegeți —</option>
+              {docs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.doc_number ?? "fără nr."} din{" "}
+                  {d.doc_date ? day(d.doc_date) : "—"}
+                  {d.total_amount ? ` · ${money(d.total_amount)}` : ""}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="sj-date">Data</label>
+            <input
+              id="sj-date"
+              type="date"
+              value={form.entry_date}
+              onChange={(e) => setForm({ ...form, entry_date: e.target.value })}
+            />
+            <label htmlFor="sj-kind">Tipul</label>
+            <select
+              id="sj-kind"
+              value={form.kind}
+              onChange={(e) => setForm({ ...form, kind: e.target.value })}
+            >
+              <option value="income">Venit (încasare)</option>
+              <option value="expense">Cheltuială (plată)</option>
+            </select>
+            <label htmlFor="sj-cat">Categoria</label>
+            <input
+              id="sj-cat"
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+            />
+            <label htmlFor="sj-amt">Suma</label>
+            <input
+              id="sj-amt"
+              value={form.amount}
+              inputMode="decimal"
+              onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            />
+            <Checkbox
+              label="Deductibilă"
+              checked={form.is_deductible}
+              onChange={(e) =>
+                setForm({ ...form, is_deductible: e.target.checked })
+              }
+            />
+            <button
+              className="b primary"
+              disabled={
+                busy || !form.document_id || !form.category || !form.amount
+              }
+              onClick={add}
+            >
+              Adaugă
+            </button>
+          </div>
+        </details>
       )}
       <table className="grid">
         <thead>
@@ -114,10 +197,16 @@ export function SimpleJournal() {
               <td>{day(e.entry_date)}</td>
               <td>
                 {e.category}
-                {e.description ? <div className="muted">{e.description}</div> : null}
+                {e.description ? (
+                  <div className="muted">{e.description}</div>
+                ) : null}
               </td>
-              <td className="num">{e.kind === "income" ? money(e.amount) : ""}</td>
-              <td className="num">{e.kind === "expense" ? money(e.amount) : ""}</td>
+              <td className="num">
+                {e.kind === "income" ? money(e.amount) : ""}
+              </td>
+              <td className="num">
+                {e.kind === "expense" ? money(e.amount) : ""}
+              </td>
               <td>
                 {e.kind !== "expense" ? (
                   ""
@@ -143,14 +232,21 @@ export function SimpleJournal() {
                       disabled={busy}
                       title="Rândul vine din documentul de încasare / plată; aici se schimbă doar categoria și deductibilitatea"
                       onClick={() => {
-                        const c = window.prompt("Categoria rândului", e.category);
+                        const c = window.prompt(
+                          "Categoria rândului",
+                          e.category,
+                        );
                         if (c !== null) setAuto(e, e.is_deductible, c);
                       }}
                     >
                       Categoria
                     </button>
                   ) : (
-                    <button className="b" disabled={busy} onClick={() => remove(e.id)}>
+                    <button
+                      className="b"
+                      disabled={busy}
+                      onClick={() => remove(e.id)}
+                    >
                       Șterge
                     </button>
                   )}
@@ -166,7 +262,8 @@ export function SimpleJournal() {
               <th className="num">{money(data.income)}</th>
               <th className="num">{money(data.expense)}</th>
               <th colSpan={editable ? 2 : 1}>
-                Deductibile: {money(data.deductible_expense)} · Rezultat: {money(data.result)}
+                Deductibile: {money(data.deductible_expense)} · Rezultat:{" "}
+                {money(data.result)}
               </th>
             </tr>
           </tfoot>
