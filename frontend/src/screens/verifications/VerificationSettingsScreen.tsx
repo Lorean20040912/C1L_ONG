@@ -3,6 +3,19 @@ import { api } from "../../api/client";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { useIsNgo } from "../../lib/useIsNgo";
+
+/** Conturi folosite doar de verificările pentru ONG (proiecte, surse, fondul 341). */
+const NGO_KEYS = new Set([
+  "deferred_income",
+  "special_funds",
+  "income",
+  "expense",
+  "unrestricted_expense",
+  "economic_expense",
+  "fixed_assets_fund",
+  "spent_from_sources",
+]);
 
 interface Settings {
   fixed_asset_threshold: string;
@@ -14,7 +27,8 @@ interface Settings {
   labels: Record<string, string>;
 }
 
-const show = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
+const show = (v: string | string[] | undefined) =>
+  Array.isArray(v) ? v.join(", ") : (v ?? "");
 
 /** Setări → Verificări: pragurile și conturile folosite de „Verificări contabile” și de actele de stoc. */
 export function VerificationSettingsScreen() {
@@ -24,10 +38,15 @@ export function VerificationSettingsScreen() {
   const { error, info, busy, run } = useAction();
   const base = `/organizations/${orgId}/verifications/settings`;
   const editable = can(role, ADMIN_ROLES);
+  const isNgo = useIsNgo(orgId);
 
   const apply = (res: Settings) => {
     setS(res);
-    setText(Object.fromEntries(Object.entries(res.accounts).map(([k, v]) => [k, show(v)])));
+    setText(
+      Object.fromEntries(
+        Object.entries(res.accounts).map(([k, v]) => [k, show(v)]),
+      ),
+    );
   };
   useEffect(() => {
     run(async () => apply(await api<Settings>(base)));
@@ -37,7 +56,15 @@ export function VerificationSettingsScreen() {
     run(async () => {
       if (!s) return;
       const accounts = Object.fromEntries(
-        Object.entries(text).map(([k, v]) => [k, Array.isArray(s.defaults[k]) ? v.split(",").map((x) => x.trim()).filter(Boolean) : v.trim()]),
+        Object.entries(text).map(([k, v]) => [
+          k,
+          Array.isArray(s.defaults[k])
+            ? v
+                .split(",")
+                .map((x) => x.trim())
+                .filter(Boolean)
+            : v.trim(),
+        ]),
       );
       apply(
         await api<Settings>(base, {
@@ -61,22 +88,69 @@ export function VerificationSettingsScreen() {
       <ReadOnlyNote show={!editable} what="setările nu se pot modifica" />
       {s && (
         <div className="form">
-          <label htmlFor="v-thr">Prag mijloc fix (lei, art. 261 Cod fiscal)</label>
-          <input id="v-thr" disabled={!editable} value={s.fixed_asset_threshold} onChange={(e) => setS({ ...s, fixed_asset_threshold: e.target.value })} />
+          <label htmlFor="v-thr">
+            Prag mijloc fix (lei, art. 261 Cod fiscal)
+          </label>
+          <input
+            id="v-thr"
+            disabled={!editable}
+            value={s.fixed_asset_threshold}
+            onChange={(e) =>
+              setS({ ...s, fixed_asset_threshold: e.target.value })
+            }
+          />
           <label htmlFor="v-rec">Creanțe / avansuri vechi după (zile)</label>
-          <input id="v-rec" type="number" disabled={!editable} value={s.stale_receivable_days} onChange={(e) => setS({ ...s, stale_receivable_days: Number(e.target.value) })} />
+          <input
+            id="v-rec"
+            type="number"
+            disabled={!editable}
+            value={s.stale_receivable_days}
+            onChange={(e) =>
+              setS({ ...s, stale_receivable_days: Number(e.target.value) })
+            }
+          />
           <label htmlFor="v-stk">Bunuri fără act după (zile)</label>
-          <input id="v-stk" type="number" disabled={!editable} value={s.stale_stock_days} onChange={(e) => setS({ ...s, stale_stock_days: Number(e.target.value) })} />
+          <input
+            id="v-stk"
+            type="number"
+            disabled={!editable}
+            value={s.stale_stock_days}
+            onChange={(e) =>
+              setS({ ...s, stale_stock_days: Number(e.target.value) })
+            }
+          />
           <label htmlFor="v-tol">Toleranță la diferențe (lei)</label>
-          <input id="v-tol" disabled={!editable} value={s.tolerance} onChange={(e) => setS({ ...s, tolerance: e.target.value })} />
-          {Object.keys(s.defaults).map((k) => (
-            <div key={k} style={{ display: "contents" }}>
-              <label htmlFor={`v-${k}`}>
-                {s.labels[k] ?? k} <span className="muted">(implicit {show(s.defaults[k])})</span>
-              </label>
-              <input id={`v-${k}`} disabled={!editable} value={text[k] ?? ""} onChange={(e) => setText({ ...text, [k]: e.target.value })} />
+          <input
+            id="v-tol"
+            disabled={!editable}
+            value={s.tolerance}
+            onChange={(e) => setS({ ...s, tolerance: e.target.value })}
+          />
+          <details className="full">
+            <summary>Conturile verificate (avansat)</summary>
+            <div className="form">
+              {Object.keys(s.defaults)
+                .filter((k) => isNgo || !NGO_KEYS.has(k))
+                .map((k) => (
+                  <div key={k} style={{ display: "contents" }}>
+                    <label htmlFor={`v-${k}`}>
+                      {s.labels[k] ?? k}{" "}
+                      <span className="muted">
+                        (implicit {show(s.defaults[k])})
+                      </span>
+                    </label>
+                    <input
+                      id={`v-${k}`}
+                      disabled={!editable}
+                      value={text[k] ?? ""}
+                      onChange={(e) =>
+                        setText({ ...text, [k]: e.target.value })
+                      }
+                    />
+                  </div>
+                ))}
             </div>
-          ))}
+          </details>
           {editable && (
             <div className="bar">
               <button className="b primary" disabled={busy} onClick={save}>

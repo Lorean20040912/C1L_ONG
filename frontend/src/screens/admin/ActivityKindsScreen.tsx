@@ -27,7 +27,13 @@ interface Form {
   is_active: boolean;
   is_default: boolean;
 }
-const EMPTY: Form = { code: "", name: "", report_activity_type: "", is_active: true, is_default: false };
+const EMPTY: Form = {
+  code: "",
+  name: "",
+  report_activity_type: "",
+  is_active: true,
+  is_default: false,
+};
 
 /** Administrare → Setări → Genuri de activitate: nomenclatorul organizației (implicit setul formei organizatorice). */
 export function ActivityKindsScreen() {
@@ -45,9 +51,18 @@ export function ActivityKindsScreen() {
   const editable = can(role, ADMIN_ROLES);
   const base = `/organizations/${orgId}`;
 
-  const load = useCallback(() => api<ActivityKind[]>(`${base}/activity-kinds`).then(setRows, () => setRows([])), [base]);
+  const load = useCallback(
+    () =>
+      api<ActivityKind[]>(`${base}/activity-kinds`).then(setRows, () =>
+        setRows([]),
+      ),
+    [base],
+  );
   const loadTotals = useCallback(
-    () => api<Totals[]>(`${base}/reports/activity-kinds?date_from=${from}&date_to=${to}`).then(setTotals, () => setTotals([])),
+    () =>
+      api<Totals[]>(
+        `${base}/reports/activity-kinds?date_from=${from}&date_to=${to}`,
+      ).then(setTotals, () => setTotals([])),
     [base, from, to],
   );
   useEffect(() => {
@@ -65,15 +80,30 @@ export function ActivityKindsScreen() {
     setEditId(k?.id ?? null);
     setForm(
       k
-        ? { code: k.code, name: k.name, report_activity_type: k.report_activity_type ?? "", is_active: k.is_active, is_default: k.is_default }
+        ? {
+            code: k.code,
+            name: k.name,
+            report_activity_type: k.report_activity_type ?? "",
+            is_active: k.is_active,
+            is_default: k.is_default,
+          }
         : EMPTY,
     );
   };
 
   const save = () =>
     run(async () => {
-      const body = { ...form, report_activity_type: form.report_activity_type || null, sort_order: rows?.find((r) => r.id === editId)?.sort_order ?? (rows?.length ?? 0) + 1 };
-      await api(editId ? `${base}/activity-kinds/${editId}` : `${base}/activity-kinds`, { method: editId ? "PUT" : "POST", body });
+      const body = {
+        ...form,
+        report_activity_type: form.report_activity_type || null,
+        sort_order:
+          rows?.find((r) => r.id === editId)?.sort_order ??
+          (rows?.length ?? 0) + 1,
+      };
+      await api(
+        editId ? `${base}/activity-kinds/${editId}` : `${base}/activity-kinds`,
+        { method: editId ? "PUT" : "POST", body },
+      );
       edit(null);
       await load();
       return "Genul de activitate a fost salvat.";
@@ -87,7 +117,10 @@ export function ActivityKindsScreen() {
     });
   const loadTemplate = () =>
     run(async () => {
-      await api(`${base}/activity-kinds/load-template`, { method: "POST", body: { template } });
+      await api(`${base}/activity-kinds/load-template`, {
+        method: "POST",
+        body: { template },
+      });
       await load();
       return "Genurile lipsă din set au fost adăugate.";
     });
@@ -95,10 +128,14 @@ export function ActivityKindsScreen() {
   return (
     <>
       <h1>Genuri de activitate</h1>
-      <ReadOnlyNote show={!editable} what="nomenclatorul îl gestionează contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="nomenclatorul îl gestionează contabilul-șef"
+      />
       <Messages error={error} info={info} />
       <div className="hint">
-        Genul de activitate se alege pe documente și pe rândurile operațiunilor manuale. Tipul din rapoarte (ONG17 / 5-CON) se deduce din gen:
+        Genul de activitate se alege pe documente și pe rândurile operațiunilor
+        manuale. Tipul din rapoarte (ONG17 / 5-CON) se deduce din gen:
         destinație specială, activitate economică sau alte mijloace.
       </div>
       <table className="grid">
@@ -112,28 +149,57 @@ export function ActivityKindsScreen() {
         </thead>
         <tbody>
           {rows?.map((k) => (
-            <tr key={k.id} className={editId === k.id ? "sel" : ""} onClick={() => editable && edit(k)}>
+            <tr
+              key={k.id}
+              className={editId === k.id ? "sel" : ""}
+              onClick={() => editable && edit(k)}
+            >
               <td>{k.code}</td>
               <td>
-                {k.name} {k.is_default && <span className="badge ok">implicit</span>}
+                {k.name}{" "}
+                {k.is_default && <span className="badge ok">implicit</span>}
               </td>
-              <td>{k.report_activity_type ? REPORT_TYPE_LABELS[k.report_activity_type] : "—"}</td>
-              <td>{k.is_active ? "activ" : <span className="muted">dezactivat</span>}</td>
+              <td>
+                {k.report_activity_type
+                  ? REPORT_TYPE_LABELS[k.report_activity_type]
+                  : "—"}
+              </td>
+              <td>
+                {k.is_active ? (
+                  "activ"
+                ) : (
+                  <span className="muted">dezactivat</span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
 
       {editable && (
-        <>
-          <h2>{editId ? "Modificarea genului" : "Gen nou"}</h2>
+        <details className="add" key={editId ?? "new"} open={!!editId}>
+          <summary>{editId ? "Modificarea genului" : "+ Gen nou"}</summary>
           <div className="form">
             <label htmlFor="ak-code">Cod</label>
-            <input id="ak-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+            <input
+              id="ak-code"
+              value={form.code}
+              onChange={(e) => setForm({ ...form, code: e.target.value })}
+            />
             <label htmlFor="ak-name">Denumire</label>
-            <input id="ak-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input
+              id="ak-name"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
             <label htmlFor="ak-type">Tipul în rapoarte</label>
-            <select id="ak-type" value={form.report_activity_type} onChange={(e) => setForm({ ...form, report_activity_type: e.target.value })}>
+            <select
+              id="ak-type"
+              value={form.report_activity_type}
+              onChange={(e) =>
+                setForm({ ...form, report_activity_type: e.target.value })
+              }
+            >
               <option value="">— fără (entitate comercială) —</option>
               {Object.entries(REPORT_TYPE_LABELS).map(([v, l]) => (
                 <option key={v} value={v}>
@@ -141,11 +207,27 @@ export function ActivityKindsScreen() {
                 </option>
               ))}
             </select>
-            <Checkbox label="Activ" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
-            <Checkbox label="Implicit la documentele noi" checked={form.is_default} onChange={(e) => setForm({ ...form, is_default: e.target.checked })} />
+            <Checkbox
+              label="Activ"
+              checked={form.is_active}
+              onChange={(e) =>
+                setForm({ ...form, is_active: e.target.checked })
+              }
+            />
+            <Checkbox
+              label="Implicit la documentele noi"
+              checked={form.is_default}
+              onChange={(e) =>
+                setForm({ ...form, is_default: e.target.checked })
+              }
+            />
           </div>
           <div className="bar">
-            <button className="b primary" onClick={save} disabled={busy || !form.code.trim() || !form.name.trim()}>
+            <button
+              className="b primary"
+              onClick={save}
+              disabled={busy || !form.code.trim() || !form.name.trim()}
+            >
               Salvează
             </button>
             {editId && (
@@ -153,13 +235,21 @@ export function ActivityKindsScreen() {
                 <button className="b" onClick={() => edit(null)}>
                   Gen nou
                 </button>
-                <button className="b" onClick={() => remove(rows!.find((r) => r.id === editId)!)} disabled={busy || rows?.find((r) => r.id === editId)?.in_use}>
+                <button
+                  className="b"
+                  onClick={() => remove(rows!.find((r) => r.id === editId)!)}
+                  disabled={busy || rows?.find((r) => r.id === editId)?.in_use}
+                >
                   Șterge
                 </button>
               </>
             )}
             <span className="sp" />
-            <select aria-label="Set de genuri" value={template} onChange={(e) => setTemplate(e.target.value)}>
+            <select
+              aria-label="Set de genuri"
+              value={template}
+              onChange={(e) => setTemplate(e.target.value)}
+            >
               {templates.map((t) => (
                 <option key={t.code} value={t.code}>
                   {t.name}
@@ -170,13 +260,25 @@ export function ActivityKindsScreen() {
               Adaugă genurile setului
             </button>
           </div>
-        </>
+        </details>
       )}
 
       <h2>Rezultat pe genuri de activitate</h2>
       <div className="bar">
-        <input className="b" type="date" aria-label="De la" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <input className="b" type="date" aria-label="Până la" value={to} onChange={(e) => setTo(e.target.value)} />
+        <input
+          className="b"
+          type="date"
+          aria-label="De la"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+        <input
+          className="b"
+          type="date"
+          aria-label="Până la"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
       </div>
       <table className="grid">
         <thead>

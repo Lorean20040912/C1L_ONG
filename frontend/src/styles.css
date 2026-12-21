@@ -1232,6 +1232,9 @@ td > a + .link {
   border-radius: 3px;
   background: #fff;
 }
+:where(.main) :where(select) {
+  min-width: 8em;
+}
 :where(.main) :where(button:not([class])) {
   font: inherit;
   padding: 5px 12px;
