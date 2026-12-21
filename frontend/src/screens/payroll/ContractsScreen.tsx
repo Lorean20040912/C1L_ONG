@@ -161,12 +161,15 @@ export function ContractsScreen() {
           form.type === "cim" &&
           form.cumul_kind === "intern" &&
           form.exemption_carrier,
-        funding: form.funding.map((f) => ({
-          ...f,
-          budget_line_id: f.budget_line_id || null,
-          cnas_budget_line_id: f.cnas_budget_line_id || null,
-          valid_to: f.valid_to || null,
-        })),
+        // rândurile de finanțare lăsate fără proiect nu se trimit
+        funding: form.funding
+          .filter((f) => f.grant_id)
+          .map((f) => ({
+            ...f,
+            budget_line_id: f.budget_line_id || null,
+            cnas_budget_line_id: f.cnas_budget_line_id || null,
+            valid_to: f.valid_to || null,
+          })),
         exemptions: exemptionsAllowed
           ? form.exemptions.map((e) => ({ ...e, valid_to: e.valid_to || null }))
           : [],

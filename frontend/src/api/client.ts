@@ -51,24 +51,129 @@ interface ValidationItem {
   ctx?: Record<string, unknown>;
 }
 
+/** Denumirile câmpurilor în română (numele tehnice nu se arată utilizatorului). */
+const FIELD: Record<string, string> = {
+  amount: "Suma",
+  doc_date: "Data",
+  entry_date: "Data",
+  doc_number: "Numărul",
+  number: "Numărul",
+  code: "Codul",
+  name: "Denumirea",
+  title: "Denumirea",
+  full_name: "Numele",
+  grant_id: "Proiectul",
+  kind: "Tipul",
+  year: "Anul",
+  month: "Luna",
+  currency: "Valuta",
+  status: "Starea",
+  date_from: "Data de început",
+  date_to: "Data de sfârșit",
+  period_from: "Data de început",
+  period_to: "Data de sfârșit",
+  start_date: "Data începerii",
+  end_date: "Data încheierii",
+  account_id: "Contul",
+  account: "Contul",
+  debit_account: "Contul debitor",
+  credit_account: "Contul creditor",
+  debit: "Debit",
+  credit: "Credit",
+  person_id: "Persoana",
+  employee_id: "Angajatul",
+  counterparty_id: "Partenerul",
+  counterparty: "Partenerul",
+  description: "Conținutul",
+  budget_line_id: "Linia de buget",
+  bank_account_id: "Contul bancar",
+  valid_from: "Valabil de la",
+  label: "Denumirea",
+  note: "Nota",
+  funder_id: "Finanțatorul",
+  vat: "TVA",
+  vat_rate: "Cota TVA",
+  rate: "Cota",
+  idno: "IDNO",
+  idnp: "IDNP",
+  fixed_asset_id: "Mijlocul fix",
+  asset_id: "Mijlocul fix",
+  purpose: "Destinația plății",
+  series: "Seria",
+  unit: "Unitatea de măsură",
+  quantity: "Cantitatea",
+  qty: "Cantitatea",
+  price: "Prețul",
+  unit_price: "Prețul",
+  method: "Metoda",
+  inventory_no: "Numărul de inventar",
+  due_date: "Scadența",
+  issue_date: "Data emiterii",
+  cost_item_id: "Articolul de cheltuieli",
+  contract_id: "Contractul",
+  address: "Adresa",
+  iban: "IBAN",
+  department_id: "Subdiviziunea",
+  item_id: "Articolul",
+  warehouse_id: "Depozitul",
+  lines: "Rândurile",
+  rows: "Rândurile",
+  email: "E-mailul",
+  password: "Parola",
+  operation: "Operațiunea",
+  operation_type: "Tipul operațiunii",
+  gross: "Suma brută",
+  net: "Suma netă",
+  base: "Baza",
+  funding: "Finanțarea",
+  share_percent: "Cota, %",
+  valid_until: "Valabil până la",
+  person_name: "Persoana",
+  period: "Perioada",
+  salary: "Salariul",
+  position: "Funcția",
+  hire_date: "Data angajării",
+};
+
+const fieldName = (x: string) =>
+  FIELD[x] ?? x.replace(/_id$/, "").replace(/_/g, " ");
+
 /** Mesaj de validare FastAPI/pydantic în română, cu numele câmpului (fără prefixul „body”). */
 function validationMessage(d: ValidationItem): string {
-  const where = (d.loc ?? []).filter((x) => x !== "body" && x !== "query").map((x) => (typeof x === "number" ? `rândul ${x + 1}` : x)).join(" · ");
+  const where = (d.loc ?? [])
+    .filter((x) => x !== "body" && x !== "query")
+    .map((x) => (typeof x === "number" ? `rândul ${x + 1}` : fieldName(x)))
+    .join(" · ");
   const c = d.ctx ?? {};
   const t = d.type ?? "";
   let what: string;
   if (t === "missing") what = "este obligatoriu";
   else if (t === "greater_than") what = `trebuie să fie mai mare ca ${c.gt}`;
-  else if (t === "greater_than_equal") what = `trebuie să fie cel puțin ${c.ge}`;
+  else if (t === "greater_than_equal")
+    what = `trebuie să fie cel puțin ${c.ge}`;
   else if (t === "less_than") what = `trebuie să fie mai mic ca ${c.lt}`;
   else if (t === "less_than_equal") what = `trebuie să fie cel mult ${c.le}`;
-  else if (t === "string_too_short") what = Number(c.min_length) <= 1 ? "nu poate fi gol" : `trebuie să aibă cel puțin ${c.min_length} caractere`;
-  else if (t === "string_too_long") what = `trebuie să aibă cel mult ${c.max_length} caractere`;
+  else if (t === "string_too_short")
+    what =
+      Number(c.min_length) <= 1
+        ? "nu poate fi gol"
+        : `trebuie să aibă cel puțin ${c.min_length} caractere`;
+  else if (t === "string_too_long")
+    what = `trebuie să aibă cel mult ${c.max_length} caractere`;
   else if (t === "too_short") what = "trebuie să conțină cel puțin un element";
-  else if (t === "uuid_parsing") what = "are o valoare nevalidă (alegeți din listă)";
-  else if (t.startsWith("date") || t.includes("datetime")) what = "nu este o dată validă";
-  else if (t === "enum" || t === "literal_error") what = "are o valoare nepermisă";
-  else if (t.startsWith("int") || t.startsWith("float") || t.startsWith("decimal") || t.includes("number")) what = "nu este un număr valid";
+  else if (t === "uuid_parsing")
+    what = "are o valoare nevalidă (alegeți din listă)";
+  else if (t.startsWith("date") || t.includes("datetime"))
+    what = "nu este o dată validă";
+  else if (t === "enum" || t === "literal_error")
+    what = "are o valoare nepermisă";
+  else if (
+    t.startsWith("int") ||
+    t.startsWith("float") ||
+    t.startsWith("decimal") ||
+    t.includes("number")
+  )
+    what = "nu este un număr valid";
   else if (t === "string_pattern_mismatch") what = "are un format nevalid";
   else what = "este nevalid";
   return where ? `${where}: ${what}` : what[0].toUpperCase() + what.slice(1);
@@ -78,10 +183,16 @@ async function errorMessage(res: Response): Promise<string> {
   try {
     const body = await res.json();
     if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) return body.detail.map(validationMessage).join("; ");
+    if (Array.isArray(body.detail))
+      return body.detail.map(validationMessage).join("; ");
   } catch {
     // răspuns fără JSON
   }
+  if (res.status >= 500)
+    return `Eroare internă a serverului (${res.status}). Încercați din nou; dacă se repetă, trimiteți administratorului ce ați făcut.`;
+  if (res.status === 403) return "Nu aveți drept pentru această operațiune.";
+  if (res.status === 404)
+    return "Înregistrarea nu a fost găsită (poate a fost ștearsă).";
   return `Eroare ${res.status}`;
 }
 
@@ -103,16 +214,21 @@ async function refreshTokens(): Promise<boolean> {
   return true;
 }
 
-export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
   const send = () => {
     const headers: Record<string, string> = {};
     const token = read(ACCESS);
     if (token) headers.Authorization = `Bearer ${token}`;
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.body !== undefined)
+      headers["Content-Type"] = "application/json";
     return fetch(`${BASE}${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
     });
   };
 
@@ -127,10 +243,17 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 }
 
 /** Descarcă un fișier generat de API (ex. XML-ul IPC21), cu jetonul de acces. */
-export async function apiDownload(path: string, fileName: string, method = "GET"): Promise<void> {
+export async function apiDownload(
+  path: string,
+  fileName: string,
+  method = "GET",
+): Promise<void> {
   const send = () => {
     const token = read(ACCESS);
-    return fetch(`${BASE}${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return fetch(`${BASE}${path}`, {
+      method,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
   };
   let res = await send();
   if (res.status === 401) {
@@ -158,12 +281,16 @@ export async function downloadFile(
 ): Promise<void> {
   const send = () => {
     const token = read(ACCESS);
-    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    const headers: Record<string, string> = token
+      ? { Authorization: `Bearer ${token}` }
+      : {};
+    if (options.body !== undefined)
+      headers["Content-Type"] = "application/json";
     return fetch(`${BASE}${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
     });
   };
   let res = await send();
@@ -172,7 +299,9 @@ export async function downloadFile(
     if (await refreshing) res = await send();
   }
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
-  const match = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") ?? "");
+  const match = /filename="?([^";]+)"?/.exec(
+    res.headers.get("Content-Disposition") ?? "",
+  );
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;
@@ -187,7 +316,9 @@ export async function downloadFile(
 export async function openFile(path: string): Promise<void> {
   const send = () => {
     const token = read(ACCESS);
-    return fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return fetch(`${BASE}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
   };
   let res = await send();
   if (res.status === 401) {

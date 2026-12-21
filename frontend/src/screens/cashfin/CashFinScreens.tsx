@@ -182,7 +182,11 @@ export function CurrenciesScreen() {
             onChange={(e) => setName(e.target.value)}
           />
           <div className="bar">
-            <button className="b" disabled={busy} onClick={add}>
+            <button
+              className="b"
+              disabled={busy || code.trim().length !== 3 || !name.trim()}
+              onClick={add}
+            >
               Adaugă valuta
             </button>
           </div>

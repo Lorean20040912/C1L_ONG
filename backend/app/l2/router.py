@@ -506,7 +506,7 @@ def _validate(db: Session, ctx: OrgContext, kind: str, body: DocIn) -> None:
     if kind in ("intake_adjustment", "sales_adjustment") and not body.related_document_id:
         raise _422("Ajustarea cere documentul de bază (factura)")
     if kind == "power_of_attorney" and not (body.payload.get("person_name") and body.payload.get("valid_until")):
-        raise _422("Procura cere persoana împuternicită (person_name) și termenul (valid_until)")
+        raise _422("Completați persoana împuternicită și termenul de valabilitate al procurii")
     if kind in ("commission_purchase", "commission_sale"):
         pid = body.payload.get("principal_id")
         try:
