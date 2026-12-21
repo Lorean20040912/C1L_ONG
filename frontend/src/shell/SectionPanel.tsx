@@ -91,13 +91,15 @@ export function SectionPanel({ section }: { section: Section }) {
       <div className="navgroups small">
         {groups.map(([group, links]) => {
           const id = `${section.id}:${group}`;
+          const shown = links.filter((title) => profile.screenVisible(title) && !main.includes(title));
+          if (links.length > 0 && shown.length === 0) return null;
           return (
             <details key={group} open={!closed.includes(id)} onToggle={(e) => toggle(id, (e.currentTarget as HTMLDetailsElement).open)}>
               <summary>{group}</summary>
               {links.length === 0 ? (
                 <p className="muted">Niciun raport încă.</p>
               ) : (
-                <ul>{links.filter((title) => profile.screenVisible(title) && !main.includes(title)).map(link)}</ul>
+                <ul>{shown.map(link)}</ul>
               )}
             </details>
           );
