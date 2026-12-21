@@ -92,8 +92,13 @@ def sync_calendar_tasks(db: Session, org: Organization, owner_id: uuid.UUID, tod
         .where(ReportingCalendar.organization_id == org.id)
     ).all()
     linked = {t.calendar_id: t for t in db.scalars(select(Task).where(Task.organization_id == org.id, Task.calendar_id.is_not(None)))}
+    from app.features.service import PAYROLL_FORMS, has_payroll
+
+    payroll = has_payroll(db, org.id, today)
     created = []
     for row, form, report_status in rows:
+        if form.code in PAYROLL_FORMS and not payroll:
+            continue  # fără salariați — fără IPC21 / IRM19
         state = calendar_status(row, report_status, today)
         task = linked.get(row.id)
         if task is not None:
