@@ -1373,3 +1373,12 @@ td > a + .link {
 .boss-todo li b {
   margin-right: 6px;
 }
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.quick .b {
+  padding: 8px 14px;
+}

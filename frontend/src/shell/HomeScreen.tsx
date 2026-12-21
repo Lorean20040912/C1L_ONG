@@ -9,7 +9,21 @@ import {
 import { onDocumentsChanged } from "../lib/events";
 import { day } from "../lib/format";
 import { Meter, percent } from "../screens/BudgetExecution";
-import { tabForLink, useShell, type Tab } from "./tabs";
+import { countOpen, stars, usage } from "./menuPrefs";
+import { useProfile } from "./profile";
+import { SECTIONS } from "./sections";
+import { SCREEN_LINKS, tabForLink, useShell, type Tab } from "./tabs";
+
+/** Ce face zilnic un contabil, până când stelele și ecranele deschise des iau locul lor. */
+const DEFAULT_QUICK = [
+  "Bancă: încasări și plăți",
+  "Facturi emise",
+  "Facturi primite",
+  "Plăți numerar",
+  "Registru-jurnal (partidă simplă)",
+  "Calcul salariu",
+  "Închiderea lunii",
+];
 
 const STATUS_CLASS: Record<CalendarItem["status"], string> = {
   overdue: "late",
@@ -65,6 +79,37 @@ function summarize(rows: BudgetLineExecution[]): GrantSummary[] {
 
 export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
   const { orgId, openTab } = useShell();
+  const profile = useProfile();
+  const used = usage();
+  const quick = [
+    ...new Set([
+      ...stars(),
+      ...Object.entries(used)
+        .sort((a, b) => b[1] - a[1])
+        .map(([t]) => t)
+        .slice(0, 6),
+      ...DEFAULT_QUICK,
+    ]),
+  ]
+    .filter(
+      (t) =>
+        SCREEN_LINKS[t] &&
+        profile.screenVisible(t) &&
+        // ecranul trebuie să fie într-o secțiune vizibilă a meniului (ÎI fără salarii nu vede „Calcul salariu”)
+        SECTIONS.some(
+          (sec) =>
+            profile.sectionVisible(sec.id) &&
+            [
+              ...(sec.top ?? []),
+              ...Object.values(sec.groups ?? {}).flat(),
+            ].includes(t),
+        ),
+    )
+    .slice(0, 8);
+  const go = (t: string) => {
+    countOpen(t);
+    openTab(tabForLink(t));
+  };
   const [budgets, setBudgets] = useState<GrantSummary[] | null>(null);
   const [calendar, setCalendar] = useState<CalendarItem[] | null>(null);
   const today = new Date().toLocaleDateString("ro-RO", {
@@ -108,6 +153,14 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
               </div>
             </div>
           )}
+          <h2>Lucrez des cu</h2>
+          <div className="quick">
+            {quick.map((t) => (
+              <button key={t} className="b" onClick={() => go(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
           <h2>Calendarul raportărilor</h2>
           {calendar?.length === 0 && (
             <p className="muted">Nu sunt termene de raportare.</p>
