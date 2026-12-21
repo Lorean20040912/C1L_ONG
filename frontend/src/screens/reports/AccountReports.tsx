@@ -47,7 +47,15 @@ function balance(value: string) {
 }
 
 /** Fișa contului și analiza contului (ToR F1.6): același filtru, două prezentări. */
-export function AccountReports({ mode, accountId: initialAccount, preset }: { mode: "card" | "analysis"; accountId?: string; preset?: Record<string, string> }) {
+export function AccountReports({
+  mode,
+  accountId: initialAccount,
+  preset,
+}: {
+  mode: "card" | "analysis";
+  accountId?: string;
+  preset?: Record<string, string>;
+}) {
   const shell = useShell();
   const { orgId, openTab } = shell;
   const { catalogs } = useCatalogs(orgId);
@@ -56,13 +64,19 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
   const [from, setFrom] = useState(preset?.from ?? `${year}-01-01`);
   const [to, setTo] = useState(preset?.to ?? `${year}-12-31`);
   const [grantId, setGrantId] = useState(preset?.grantId ?? "");
-  const [counterpartyId, setCounterpartyId] = useState(preset?.counterpartyId ?? "");
+  const [counterpartyId, setCounterpartyId] = useState(
+    preset?.counterpartyId ?? "",
+  );
   const [card, setCard] = useState<Result<CardRow> | null>(null);
   const [analysis, setAnalysis] = useState<Result<AnalysisRow> | null>(null);
   const { error, run } = useAction();
 
   const params = useCallback(() => {
-    const p = new URLSearchParams({ account_id: accountId, date_from: from, date_to: to });
+    const p = new URLSearchParams({
+      account_id: accountId,
+      date_from: from,
+      date_to: to,
+    });
     if (grantId) p.set("grant_id", grantId);
     if (counterpartyId) p.set("counterparty_id", counterpartyId);
     return p;
@@ -87,7 +101,12 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
     <>
       <h1>{mode === "card" ? "Fișa contului" : "Analiza contului"}</h1>
       <div className="bar">
-        <select className="b" aria-label="Contul" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+        <select
+          className="b"
+          aria-label="Contul"
+          value={accountId}
+          onChange={(e) => setAccountId(e.target.value)}
+        >
           <option value="">— contul —</option>
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>
@@ -95,18 +114,42 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
             </option>
           ))}
         </select>
-        <input className="b" type="date" aria-label="De la" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+        <input
+          className="b"
+          type="date"
+          aria-label="De la"
+          value={from}
+          onChange={(e) => e.target.value && setFrom(e.target.value)}
+        />
         <span className="muted">—</span>
-        <input className="b" type="date" aria-label="Până la" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
-        <select className="b" aria-label="Grantul" value={grantId} onChange={(e) => setGrantId(e.target.value)}>
-          <option value="">Toate granturile</option>
-          {catalogs.grants.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.code}
-            </option>
-          ))}
-        </select>
-        <select className="b" aria-label="Contrapartida" value={counterpartyId} onChange={(e) => setCounterpartyId(e.target.value)}>
+        <input
+          className="b"
+          type="date"
+          aria-label="Până la"
+          value={to}
+          onChange={(e) => e.target.value && setTo(e.target.value)}
+        />
+        {catalogs.grants.length > 0 && (
+          <select
+            className="b"
+            aria-label="Grantul"
+            value={grantId}
+            onChange={(e) => setGrantId(e.target.value)}
+          >
+            <option value="">Toate granturile</option>
+            {catalogs.grants.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.code}
+              </option>
+            ))}
+          </select>
+        )}
+        <select
+          className="b"
+          aria-label="Contrapartida"
+          value={counterpartyId}
+          onChange={(e) => setCounterpartyId(e.target.value)}
+        >
           <option value="">Toate contrapartidele</option>
           {catalogs.counterparties.map((c) => (
             <option key={c.id} value={c.id}>
@@ -119,10 +162,30 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
         </button>
         {data && (
           <>
-            <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/rpt/${mode === "card" ? "account-card" : "account-analysis"}.xlsx?${params()}`, `${mode === "card" ? "fisa" : "analiza"}-${data.code}.xlsx`))}>
+            <button
+              className="b"
+              onClick={() =>
+                run(() =>
+                  download(
+                    `/organizations/${orgId}/rpt/${mode === "card" ? "account-card" : "account-analysis"}.xlsx?${params()}`,
+                    `${mode === "card" ? "fisa" : "analiza"}-${data.code}.xlsx`,
+                  ),
+                )
+              }
+            >
               Excel
             </button>
-            <button className="b" onClick={() => run(() => download(`/organizations/${orgId}/rpt/${mode === "card" ? "account-card" : "account-analysis"}.pdf?${params()}`, `${mode === "card" ? "fisa" : "analiza"}-${data.code}.pdf`))}>
+            <button
+              className="b"
+              onClick={() =>
+                run(() =>
+                  download(
+                    `/organizations/${orgId}/rpt/${mode === "card" ? "account-card" : "account-analysis"}.pdf?${params()}`,
+                    `${mode === "card" ? "fisa" : "analiza"}-${data.code}.pdf`,
+                  ),
+                )
+              }
+            >
               PDF
             </button>
           </>
@@ -166,7 +229,16 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
                   <tr key={`${r.entry_line_id}-${i}`}>
                     <td>{day(r.entry_date)}</td>
                     <td>
-                      <button className="link" title="Decriptare: înregistrările documentului" onClick={() => openDrill(shell, { kind: "document", document_id: r.document_id })}>
+                      <button
+                        className="link"
+                        title="Decriptare: înregistrările documentului"
+                        onClick={() =>
+                          openDrill(shell, {
+                            kind: "document",
+                            document_id: r.document_id,
+                          })
+                        }
+                      >
                         {r.doc_number || "document"}
                       </button>
                     </td>
@@ -174,8 +246,12 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
                     <td>{r.grant_code}</td>
                     <td>{r.account}</td>
                     <td>{r.corresponding_account}</td>
-                    <td className="num">{Number(r.debit) ? money(r.debit) : ""}</td>
-                    <td className="num">{Number(r.credit) ? money(r.credit) : ""}</td>
+                    <td className="num">
+                      {Number(r.debit) ? money(r.debit) : ""}
+                    </td>
+                    <td className="num">
+                      {Number(r.credit) ? money(r.credit) : ""}
+                    </td>
                     <td className="num">{balance(r.balance)}</td>
                   </tr>
                 ))
@@ -185,14 +261,25 @@ export function AccountReports({ mode, accountId: initialAccount, preset }: { mo
                       <button
                         className="link"
                         title="Fișa contului corespondent"
-                        onClick={() => openTab({ id: `account-card:${r.account_id}`, title: `Fișa contului ${r.code}`, kind: "account-card", params: { accountId: r.account_id } })}
+                        onClick={() =>
+                          openTab({
+                            id: `account-card:${r.account_id}`,
+                            title: `Fișa contului ${r.code}`,
+                            kind: "account-card",
+                            params: { accountId: r.account_id },
+                          })
+                        }
                       >
                         {r.code}
                       </button>
                     </td>
                     <td>{r.name}</td>
-                    <td className="num">{Number(r.debit) ? money(r.debit) : ""}</td>
-                    <td className="num">{Number(r.credit) ? money(r.credit) : ""}</td>
+                    <td className="num">
+                      {Number(r.debit) ? money(r.debit) : ""}
+                    </td>
+                    <td className="num">
+                      {Number(r.credit) ? money(r.credit) : ""}
+                    </td>
                   </tr>
                 ))}
             {data.rows.length === 0 && (

@@ -437,7 +437,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
           </>
         )}
 
-        {wants("grant") && (
+        {wants("grant") && (catalogs.grants.length > 0 || needs("grant")) && (
           <>
             <label htmlFor={id("grant")}>Grant{needs("grant") ? " *" : ""}</label>
             <select id={id("grant")} className="wide" value={grantId} disabled={ro} onChange={(e) => (touch(), setGrantId(e.target.value), setBudgetLineId(""))}>
@@ -485,7 +485,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
                 <th className="num">Cant.</th>
                 <th className="num">Suma</th>
                 <th>Cont cheltuieli</th>
-                <th>Linia de buget</th>
+                {catalogs.grants.length > 0 && <th>Linia de buget</th>}
                 <th>Articol</th>
                 <th />
               </tr>
@@ -521,9 +521,11 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
                       ))}
                     </select>
                   </td>
-                  <td>
-                    <BudgetLineSelect grants={catalogs.grants} value={l.budget_line_id ?? ""} disabled={ro} label="Linia de buget" onChange={(v) => setLine(i, { budget_line_id: v || null })} />
-                  </td>
+                  {catalogs.grants.length > 0 && (
+                    <td>
+                      <BudgetLineSelect grants={catalogs.grants} value={l.budget_line_id ?? ""} disabled={ro} label="Linia de buget" onChange={(v) => setLine(i, { budget_line_id: v || null })} />
+                    </td>
+                  )}
                   <td>
                     <select aria-label="Articol de cheltuieli" value={l.cost_item_id ?? ""} disabled={ro} onChange={(e) => setLine(i, { cost_item_id: e.target.value || null })}>
                       <option value="">—</option>
@@ -552,7 +554,7 @@ export function TreasuryForm({ tabId, kind, documentId: initialId }: { tabId: st
                 <td className="num">
                   <b>{money(linesTotal)}</b>
                 </td>
-                <td colSpan={4} />
+                <td colSpan={catalogs.grants.length > 0 ? 4 : 3} />
               </tr>
             </tfoot>
           </table>

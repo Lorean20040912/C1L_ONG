@@ -12,12 +12,13 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
+from app.documents.models import Document
 from app.l7.models import ObligationMark
 from app.localtax.models import LocalTaxObject
 from app.regulated.models import ReportForm, ReportStatus, TaxReport
@@ -44,8 +45,6 @@ CATALOG = [
     Obligation("IPC21", "Declarația IPC21 (impozit pe venit, CNAS, CNAM)", "report", "month", "day:25", "IPC21"),
     Obligation("IRM19", "IRM19 — angajările lunii", "report", "month", "day:25", "IRM19"),
     Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată"),
-    Obligation("BASS", "Declarația BASS — evidența nominală CNAS (în IPC21, Tabelul 2)", "report", "month", "day:25", "Declarația BASS (CNAS)"),
-    Obligation("CNAM", "Declarația CNAM — primele de asigurare medicală (în IPC21, Tabelul 1)", "report", "month", "day:25", "Declarația CNAM"),
     Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
@@ -125,6 +124,8 @@ def obligations(
         ).all()
     )
     has_local_tax = db.scalar(select(LocalTaxObject.id).where(LocalTaxObject.organization_id == ctx.organization_id, LocalTaxObject.is_active.is_(True)).limit(1)) is not None
+    # activitatea începe cu primul document înregistrat: lunile dinainte nu au obligații (fără documente — fără filtru)
+    first = db.scalar(select(func.min(Document.doc_date)).where(Document.organization_id == ctx.organization_id, Document.is_posted.is_(True)))
     out: list[ObligationOut] = []
     for o in CATALOG:
         if o.vat_only and not (org and org.vat_payer_from):
@@ -134,6 +135,8 @@ def obligations(
         if o.local_tax_only and not has_local_tax:
             continue
         for p_from, p_to, due in _periods(o, lo, hi):
+            if first is not None and p_to < first:
+                continue
             mark = marks.get((o.code, p_from))
             done = mark is not None or (o.code in FORM_CODES and (o.code, p_from) in submitted)
             state = "done" if done else "overdue" if today > due else "due_soon" if (due - today).days <= 7 else "upcoming"

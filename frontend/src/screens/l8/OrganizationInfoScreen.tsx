@@ -4,6 +4,7 @@ import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Field, Tabs, useOrgApi } from "./ui";
+import { Checkbox } from "../../components/Checkbox";
 import { type RegistryCompany, registryText } from "../../lib/registry";
 
 type Info = Record<string, string | string[] | null>;
@@ -425,18 +426,49 @@ interface Params {
   option_labels: Record<string, string>;
   defaults: Record<string, unknown>;
 }
-const PARAM_LABELS: Record<string, [string, string[] | null]> = {
+const PARAM_LABELS: Record<string, [string, [string, string][] | null]> = {
   amount_decimals: ["Zecimale la sume", null],
   quantity_decimals: ["Zecimale la cantități", null],
   rate_decimals: ["Zecimale la cursuri", null],
-  currency_rate_source: ["Sursa cursurilor", ["bnm", "manual"]],
-  stock_valuation: ["Evaluarea stocurilor", ["fifo", "average", "specific"]],
+  currency_rate_source: [
+    "Sursa cursurilor",
+    [
+      ["bnm", "BNM (automat)"],
+      ["manual", "manual"],
+    ],
+  ],
+  stock_valuation: [
+    "Evaluarea stocurilor",
+    [
+      ["fifo", "FIFO"],
+      ["average", "cost mediu ponderat"],
+      ["specific", "identificare specifică"],
+    ],
+  ],
   depreciation_method: [
     "Metoda de amortizare",
-    ["linear", "declining", "production"],
+    [
+      ["linear", "liniară"],
+      ["declining", "degresivă"],
+      ["production", "pe unități de producție"],
+    ],
   ],
-  numbering_reset: ["Numerotarea documentelor", ["year", "month", "never"]],
-  rounding: ["Rotunjirea", ["commercial", "down", "up"]],
+  numbering_reset: [
+    "Numerotarea documentelor",
+    [
+      ["year", "de la 1 în fiecare an"],
+      ["month", "de la 1 în fiecare lună"],
+      ["never", "continuă"],
+    ],
+  ],
+  rounding: [
+    "Rotunjirea",
+    [
+      ["commercial", "matematică"],
+      ["down", "în jos"],
+      ["up", "în sus"],
+    ],
+  ],
   default_vat_rate: ["Cota TVA implicită (%)", null],
   document_number_prefix: ["Prefix numere documente", null],
   post_on_save: ["Înregistrare automată la salvare", null],
@@ -456,6 +488,12 @@ function ParamsTab({ orgId, editable }: { orgId: string; editable: boolean }) {
   } = useOrgApi<Params>("/accounting-params");
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [options, setOptions] = useState<Record<string, boolean>>({});
+  const [isNgo, setIsNgo] = useState(true);
+  useEffect(() => {
+    api<Info>(`/organizations/${orgId}/info`).then((i) =>
+      setIsNgo(String(i.entity_type).startsWith("ngo")),
+    );
+  }, [orgId]);
   const { busy, error, info, run } = useAction();
   useEffect(() => {
     if (data) {
@@ -472,17 +510,20 @@ function ParamsTab({ orgId, editable }: { orgId: string; editable: boolean }) {
         Implicit se pornesc opțiunile potrivite tipului organizației (pentru
         ONG: proiecte, valută; fără TVA).
       </p>
-      {Object.entries(data.option_labels).map(([k, label]) => (
-        <label key={k} style={{ display: "block" }}>
-          <input
-            type="checkbox"
-            disabled={!editable}
-            checked={!!options[k]}
-            onChange={(e) => setOptions({ ...options, [k]: e.target.checked })}
-          />{" "}
-          {label}
-        </label>
-      ))}
+      {Object.entries(data.option_labels)
+        .filter(([k]) => isNgo || k !== "use_economic_activity")
+        .map(([k, label]) => (
+          <div key={k}>
+            <Checkbox
+              label={label}
+              disabled={!editable}
+              checked={!!options[k]}
+              onChange={(e) =>
+                setOptions({ ...options, [k]: e.target.checked })
+              }
+            />
+          </div>
+        ))}
       <h3>Parametri de contabilizare</h3>
       <div
         className="form"
@@ -513,8 +554,10 @@ function ParamsTab({ orgId, editable }: { orgId: string; editable: boolean }) {
                     setParams({ ...params, [k]: e.target.value })
                   }
                 >
-                  {choices.map((c) => (
-                    <option key={c}>{c}</option>
+                  {choices.map(([c, l]) => (
+                    <option key={c} value={c}>
+                      {l}
+                    </option>
                   ))}
                 </select>
               ) : typeof data.defaults[k] === "number" ? (

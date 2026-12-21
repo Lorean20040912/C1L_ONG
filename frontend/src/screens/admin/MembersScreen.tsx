@@ -112,8 +112,8 @@ export function MembersScreen() {
         </tbody>
       </table>
 
-      <section>
-        <h2>Adaugă un utilizator</h2>
+      <details className="add">
+        <summary>+ Adaugă un utilizator</summary>
         <div className="form">
           <label htmlFor="m-email">E-mail</label>
           <input id="m-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -140,7 +140,7 @@ export function MembersScreen() {
             Adaugă
           </button>
         </div>
-      </section>
+      </details>
     </>
   );
 }

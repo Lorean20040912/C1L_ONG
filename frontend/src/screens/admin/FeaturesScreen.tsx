@@ -95,7 +95,7 @@ export function FeaturesScreen() {
                           Oprește
                         </button>
                       ) : (
-                        <button className="b primary" disabled={busy} onClick={() => enable(f.code)}>
+                        <button className="b" disabled={busy} onClick={() => enable(f.code)}>
                           Pornește
                         </button>
                       ))}

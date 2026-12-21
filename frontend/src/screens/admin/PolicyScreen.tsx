@@ -29,14 +29,24 @@ const FFX_ACCOUNTS: [string, string, string][] = [
   ["acc_omvsd", "Obiecte de mică valoare (213)", "213"],
 ];
 
-function withoutFfx(settings: Record<string, unknown>): Record<string, unknown> {
+function withoutFfx(
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   const skip = new Set(["fa_threshold", ...FFX_ACCOUNTS.map(([k]) => k)]);
-  return Object.fromEntries(Object.entries(settings).filter(([k]) => !skip.has(k)));
+  return Object.fromEntries(
+    Object.entries(settings).filter(([k]) => !skip.has(k)),
+  );
 }
 
 /** Politica contabilă pe versiuni (docs/11 §6 p.2): o schimbare = o versiune nouă de la o dată. */
 export function PolicyScreen() {
   const { orgId, role } = useShell();
+  const [isNgo, setIsNgo] = useState(true);
+  useEffect(() => {
+    api<{ entity_type: string }>(`/organizations/${orgId}/info`).then((i) =>
+      setIsNgo(String(i.entity_type).startsWith("ngo")),
+    );
+  }, [orgId]);
   const { catalogs } = useCatalogs(orgId);
   const [versions, setVersions] = useState<AccountingPolicy[] | null>(null);
   const [validFrom, setValidFrom] = useState(today());
@@ -75,9 +85,19 @@ export function PolicyScreen() {
           setItPark(Boolean(current.settings?.it_park_resident));
           setItAvg(String(current.settings?.it_park_avg_salary ?? ""));
           setRegime(String(current.settings?.tax_regime ?? "general"));
-          setTotalRound(String(current.settings?.total_gross_rounding ?? "bani"));
+          setTotalRound(
+            String(current.settings?.total_gross_rounding ?? "bani"),
+          );
           setAccs(
-            Object.fromEntries(FFX_ACCOUNTS.map(([key]) => [key, String((current.settings as Record<string, unknown> | null)?.[key] ?? "")])),
+            Object.fromEntries(
+              FFX_ACCOUNTS.map(([key]) => [
+                key,
+                String(
+                  (current.settings as Record<string, unknown> | null)?.[key] ??
+                    "",
+                ),
+              ]),
+            ),
           );
         }
       }),
@@ -88,7 +108,8 @@ export function PolicyScreen() {
     load();
   }, [load]);
 
-  const accountCode = (id: string | null) => catalogs.accounts.find((a) => a.id === id)?.code ?? "—";
+  const accountCode = (id: string | null) =>
+    catalogs.accounts.find((a) => a.id === id)?.code ?? "—";
 
   const save = () =>
     run(async () => {
@@ -102,14 +123,25 @@ export function PolicyScreen() {
           fa_valuation_method: faMethod.trim() || null,
           settings: {
             ...withoutFfx(settings),
-            max_rate_age_days: Number.isInteger(Number(rateAge)) && rateAge.trim() !== "" ? Number(rateAge) : 5,
-            fa_threshold: threshold.trim() ? threshold.trim().replace(",", ".") : "12000",
+            max_rate_age_days:
+              Number.isInteger(Number(rateAge)) && rateAge.trim() !== ""
+                ? Number(rateAge)
+                : 5,
+            fa_threshold: threshold.trim()
+              ? threshold.trim().replace(",", ".")
+              : "12000",
             vacation_from_reserve: vacReserve,
             it_park_resident: itPark,
             tax_regime: regime,
             total_gross_rounding: totalRound,
-            ...(itAvg.trim() ? { it_park_avg_salary: itAvg.trim().replace(",", ".") } : {}),
-            ...Object.fromEntries(Object.entries(accs).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()])),
+            ...(itAvg.trim()
+              ? { it_park_avg_salary: itAvg.trim().replace(",", ".") }
+              : {}),
+            ...Object.fromEntries(
+              Object.entries(accs)
+                .filter(([, v]) => v.trim() !== "")
+                .map(([k, v]) => [k, v.trim()]),
+            ),
           },
         },
       });
@@ -127,73 +159,159 @@ export function PolicyScreen() {
           <h2>Versiune nouă</h2>
           <div className="form">
             <label htmlFor="p-from">Se aplică de la</label>
-            <input id="p-from" type="date" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
-            <label htmlFor="p-acc">Contul creanțelor de grant</label>
-            <select id="p-acc" value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">— nestabilit —</option>
-              {catalogs.accounts
-                .filter((a) => !a.is_group)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} {a.name}
-                  </option>
-                ))}
-            </select>
+            <input
+              id="p-from"
+              type="date"
+              value={validFrom}
+              onChange={(e) => setValidFrom(e.target.value)}
+            />
             <label htmlFor="p-age">Vechimea maximă a cursului BNM (zile)</label>
-            <input id="p-age" type="number" min={0} max={60} value={rateAge} onChange={(e) => setRateAge(e.target.value)} />
-            <label htmlFor="p-thr">Pragul mijlocului fix, lei (Cod fiscal art. 261 alin. 2)</label>
-            <input id="p-thr" className="num" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <input
+              id="p-age"
+              type="number"
+              min={0}
+              max={60}
+              value={rateAge}
+              onChange={(e) => setRateAge(e.target.value)}
+            />
+            <label htmlFor="p-thr">
+              Pragul mijlocului fix, lei (Cod fiscal art. 261 alin. 2)
+            </label>
+            <input
+              id="p-thr"
+              className="num"
+              inputMode="decimal"
+              value={threshold}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
             <span />
-            <Checkbox checked={vacReserve} onChange={(e) => setVacReserve(e.target.checked)}
-              label="Concediile și compensațiile se plătesc din rezerva de concedii (Dt 538.1.1 / 538.1.2), ca în 1C" />
-            <label htmlFor="p-tround">Brutul din „suma totală” (brut + CNAS)</label>
-            <select id="p-tround" value={totalRound} onChange={(e) => setTotalRound(e.target.value)}>
+            <Checkbox
+              checked={vacReserve}
+              onChange={(e) => setVacReserve(e.target.checked)}
+              label="Concediile și compensațiile se plătesc din rezerva de concedii (Dt 538.1.1 / 538.1.2), ca în 1C"
+            />
+            <label htmlFor="p-tround">
+              Brutul din „suma totală” (brut + CNAS)
+            </label>
+            <select
+              id="p-tround"
+              value={totalRound}
+              onChange={(e) => setTotalRound(e.target.value)}
+            >
               <option value="bani">cu bani (ex. 15600 → 12580,64)</option>
-              <option value="lei">în lei întregi, în jos (ex. 15600 → 12580)</option>
+              <option value="lei">
+                în lei întregi, în jos (ex. 15600 → 12580)
+              </option>
             </select>
-            <label htmlFor="p-regime">Regimul fiscal (pentru calendarul termenelor)</label>
-            <select id="p-regime" value={regime} onChange={(e) => setRegime(e.target.value)}>
+            <label htmlFor="p-regime">
+              Regimul fiscal (pentru calendarul termenelor)
+            </label>
+            <select
+              id="p-regime"
+              value={regime}
+              onChange={(e) => setRegime(e.target.value)}
+            >
               <option value="general">general</option>
               <option value="imm4">IMM — impozit 4%</option>
             </select>
             <span />
-            <Checkbox checked={itPark} onChange={(e) => setItPark(e.target.checked)}
-              label="Rezident IT Park: impozit unic 7% (minim 30% din salariul mediu × angajați), salarii fără impozit/CNAS/CNAM" />
-            <label htmlFor="p-itavg">Salariul mediu lunar prognozat pe economie, lei (IT Park)</label>
-            <input id="p-itavg" className="num" inputMode="decimal" value={itAvg} onChange={(e) => setItAvg(e.target.value)} />
-            {FFX_ACCOUNTS.map(([key, label, def]) => (
-              <Fragment key={key}>
-                <label htmlFor={`p-${key}`}>{label}</label>
-                <input
-                  id={`p-${key}`}
-                  className="num short"
-                  value={accs[key] ?? ""}
-                  placeholder={def}
-                  onChange={(e) => setAccs((x) => ({ ...x, [key]: e.target.value }))}
-                />
-              </Fragment>
-            ))}
-            <label htmlFor="p-rec">Recunoașterea grantului</label>
-            <select id="p-rec" className="wide" value={recognition} onChange={(e) => setRecognition(e.target.value)}>
-              {Object.entries(RECOGNITION).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-            <label htmlFor="p-stock">Stocuri și avansuri din grant</label>
-            <select id="p-stock" className="wide" value={stocks} onChange={(e) => setStocks(e.target.value)}>
-              {Object.entries(STOCKS).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
+            <Checkbox
+              checked={itPark}
+              onChange={(e) => setItPark(e.target.checked)}
+              label="Rezident IT Park: impozit unic 7% (minim 30% din salariul mediu × angajați), salarii fără impozit/CNAS/CNAM"
+            />
+            <label htmlFor="p-itavg">
+              Salariul mediu lunar prognozat pe economie, lei (IT Park)
+            </label>
+            <input
+              id="p-itavg"
+              className="num"
+              inputMode="decimal"
+              value={itAvg}
+              onChange={(e) => setItAvg(e.target.value)}
+            />
             <label htmlFor="p-fa">Evaluarea mijloacelor fixe</label>
-            <input id="p-fa" className="wide" value={faMethod} placeholder="ex. costul de intrare" onChange={(e) => setFaMethod(e.target.value)} />
+            <input
+              id="p-fa"
+              className="wide"
+              value={faMethod}
+              placeholder="ex. costul de intrare"
+              onChange={(e) => setFaMethod(e.target.value)}
+            />
           </div>
+          <details className="add">
+            <summary>Conturile folosite automat (avansat)</summary>
+            <div className="form">
+              {FFX_ACCOUNTS.map(([key, label, def]) => (
+                <Fragment key={key}>
+                  <label htmlFor={`p-${key}`}>{label}</label>
+                  <input
+                    id={`p-${key}`}
+                    className="num short"
+                    value={accs[key] ?? ""}
+                    placeholder={def}
+                    onChange={(e) =>
+                      setAccs((x) => ({ ...x, [key]: e.target.value }))
+                    }
+                  />
+                </Fragment>
+              ))}
+            </div>
+          </details>
+          {isNgo && (
+            <>
+              <h3>Granturi</h3>
+              <div className="hint">
+                Contul creanțelor: 234.4 (subcont, după [SEM]) sau 235 (cont
+                nou, după [ART]). Formulele rămân aceleași — se schimbă doar
+                contul.
+              </div>
+              <div className="form">
+                <label htmlFor="p-acc">Contul creanțelor de grant</label>
+                <select
+                  id="p-acc"
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                >
+                  <option value="">— nestabilit —</option>
+                  {catalogs.accounts
+                    .filter((a) => !a.is_group)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.code} {a.name}
+                      </option>
+                    ))}
+                </select>
+                <label htmlFor="p-rec">Recunoașterea grantului</label>
+                <select
+                  id="p-rec"
+                  className="wide"
+                  value={recognition}
+                  onChange={(e) => setRecognition(e.target.value)}
+                >
+                  {Object.entries(RECOGNITION).map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="p-stock">Stocuri și avansuri din grant</label>
+                <select
+                  id="p-stock"
+                  className="wide"
+                  value={stocks}
+                  onChange={(e) => setStocks(e.target.value)}
+                >
+                  {Object.entries(STOCKS).map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
           <div className="hint">
-            Contul creanțelor: 234.4 (subcont, după [SEM]) sau 235 (cont nou, după [ART]). Formulele rămân aceleași — se schimbă doar contul.
             Versiunile vechi rămân pentru operațiunile anterioare.
           </div>
           <div className="bar">
@@ -222,15 +340,21 @@ export function PolicyScreen() {
                 {i === 0 && <span className="tag srv"> în vigoare</span>}
               </td>
               <td>{accountCode(v.grant_receivable_account_id)}</td>
-              <td>{RECOGNITION[v.grant_recognition ?? ""] ?? v.grant_recognition}</td>
-              <td>{STOCKS[v.stock_to_deferred_income ?? ""] ?? v.stock_to_deferred_income}</td>
+              <td>
+                {RECOGNITION[v.grant_recognition ?? ""] ?? v.grant_recognition}
+              </td>
+              <td>
+                {STOCKS[v.stock_to_deferred_income ?? ""] ??
+                  v.stock_to_deferred_income}
+              </td>
               <td>{v.approved_by_name}</td>
             </tr>
           ))}
           {versions?.length === 0 && (
             <tr>
               <td colSpan={5} className="muted">
-                Politica contabilă nu e stabilită — formulele cu creanța de grant nu se pot aplica.
+                Politica contabilă nu e stabilită — formulele cu creanța de
+                grant nu se pot aplica.
               </td>
             </tr>
           )}

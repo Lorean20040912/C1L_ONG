@@ -112,7 +112,7 @@ export function NotificationsScreen() {
           <input type="number" min={0} max={60} value={pref.days_before} onChange={(e) => set("days_before", Math.max(0, Math.min(60, Number(e.target.value) || 0)))} style={{ width: 70 }} />
         </label>
       </div>
-      <div className="bar">
+      <div className="check-group">
         <Checkbox label="sarcini cu termen apropiat sau depășit" checked={pref.notify_tasks} onChange={(e) => set("notify_tasks", e.target.checked)} />
         <Checkbox label="termene de raportare (ONG17, 5-CON, IPC21, TVA12…)" checked={pref.notify_calendar} onChange={(e) => set("notify_calendar", e.target.checked)} />
         <Checkbox label="sarcini care îmi sunt atribuite" checked={pref.notify_assignment} onChange={(e) => set("notify_assignment", e.target.checked)} />
