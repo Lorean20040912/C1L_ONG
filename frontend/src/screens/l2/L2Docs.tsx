@@ -5,6 +5,7 @@ import { Checkbox } from "../../components/Checkbox";
 import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { useIsNgo } from "../../lib/useIsNgo";
+import { useVatPayer } from "../../lib/useVatPayer";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
@@ -89,6 +90,7 @@ export function L2Docs({ kind }: { kind: string }) {
   const base = `/organizations/${orgId}/l2`;
   const editable = can(role, POSTING_ROLES);
   const isNgo = useIsNgo(orgId);
+  const vatPayer = useVatPayer(orgId);
   const { busy, error, info, run, setError } = useAction();
   const [rows, setRows] = useState<Doc[]>([]);
   // fără TVA în niciun document (neplătitor): fără coloanele TVA
@@ -100,6 +102,30 @@ export function L2Docs({ kind }: { kind: string }) {
   const [currency, setCurrency] = useState("MDL");
   const [rate, setRate] = useState("");
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
+  // vânzările plătitorului de TVA: rândul nou vine cu cota standard
+  const [stdRate, setStdRate] = useState("0");
+  useEffect(() => {
+    if (!vatPayer || PURCHASE.has(kind)) return;
+    api<{ rates: string[] }>(`/organizations/${orgId}/invoices/vat-rates`)
+      .then((r) => {
+        const std = r.rates.length
+          ? String(Math.max(...r.rates.map(Number)))
+          : "0";
+        setStdRate(std);
+        setLines((ls) =>
+          ls.map((l) =>
+            !l.amount && Number(l.vat_rate) === 0 ? { ...l, vat_rate: std } : l,
+          ),
+        );
+      })
+      .catch(() => undefined);
+  }, [orgId, kind, vatPayer]);
+  const newLine = (): Line => ({ ...emptyLine(), vat_rate: stdRate });
+  // neplătitor de TVA (vânzări): fără cota TVA, dacă nu e deja pusă pe un rând
+  const showVat =
+    PURCHASE.has(kind) ||
+    vatPayer !== false ||
+    lines.some((l) => Number(l.vat_rate) > 0);
   const [payload, setPayload] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview[] | null>(null);
   const [label, setLabel] = useState(kind);
@@ -131,7 +157,7 @@ export function L2Docs({ kind }: { kind: string }) {
     setCp("");
     setCurrency("MDL");
     setRate("");
-    setLines([emptyLine()]);
+    setLines([newLine()]);
     setPayload({});
     setPreview(null);
   };
@@ -484,14 +510,18 @@ export function L2Docs({ kind }: { kind: string }) {
                 )}
                 <th className="num">
                   {kind === "retail_sale"
-                    ? "Suma (cu TVA)"
+                    ? showVat
+                      ? "Suma (cu TVA)"
+                      : "Suma"
                     : SIGNED.has(kind)
                       ? "Suma (±)"
-                      : "Suma fără TVA"}
+                      : showVat
+                        ? "Suma fără TVA"
+                        : "Suma"}
                 </th>
-                <th className="num">TVA %</th>
+                {showVat && <th className="num">TVA %</th>}
                 {PURCHASE.has(kind) && <th>TVA deductibil</th>}
-                {SALES.has(kind) && <th>Regim TVA</th>}
+                {SALES.has(kind) && showVat && <th>Regim TVA</th>}
                 <th />
               </tr>
             </thead>
@@ -552,15 +582,19 @@ export function L2Docs({ kind }: { kind: string }) {
                       onChange={(e) => setLine(i, { amount: e.target.value })}
                     />
                   </td>
-                  <td>
-                    <input
-                      aria-label="TVA"
-                      className="num"
-                      value={l.vat_rate}
-                      onChange={(e) => setLine(i, { vat_rate: e.target.value })}
-                    />
-                  </td>
-                  {SALES.has(kind) && (
+                  {showVat && (
+                    <td>
+                      <input
+                        aria-label="TVA"
+                        className="num"
+                        value={l.vat_rate}
+                        onChange={(e) =>
+                          setLine(i, { vat_rate: e.target.value })
+                        }
+                      />
+                    </td>
+                  )}
+                  {SALES.has(kind) && showVat && (
                     <td>
                       <select
                         aria-label="Regim TVA"
@@ -612,7 +646,7 @@ export function L2Docs({ kind }: { kind: string }) {
           <div className="bar">
             <button
               className="b"
-              onClick={() => setLines((ls) => [...ls, emptyLine()])}
+              onClick={() => setLines((ls) => [...ls, newLine()])}
             >
               + Rând
             </button>
