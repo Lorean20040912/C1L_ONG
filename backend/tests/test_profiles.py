@@ -74,7 +74,7 @@ def test_baza_ii_fara_plan_de_conturi_si_ecrane_ascunse(client, db):
     p = client.get(f"/organizations/{org_id}/ui-profile", headers=auth_headers(u)).json()
     hidden_screens = set(p["gated_screens"]) - set(p["visible_screens"])
     hidden_sections = set(p["gated_sections"]) - set(p["visible_sections"])
-    assert {"Planul de conturi", "Operațiune manuală", "ONG17", "Act de dare în exploatare", "Pachet pentru donator"} <= hidden_screens
+    assert {"Planul de conturi", "Operațiune manuală", "ONG17", "Act de dare în exploatare", "Pachet pentru donator", "Distribuirea stocurilor"} <= hidden_screens
     assert "ngo" in hidden_sections
     assert "Registru-jurnal (partidă simplă)" in p["visible_screens"]
 

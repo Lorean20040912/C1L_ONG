@@ -4,6 +4,7 @@ import { useCatalogs } from "../../catalog/useCatalogs";
 import { Checkbox } from "../../components/Checkbox";
 import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
@@ -87,6 +88,7 @@ export function L2Docs({ kind }: { kind: string }) {
   const { catalogs } = useCatalogs(orgId);
   const base = `/organizations/${orgId}/l2`;
   const editable = can(role, POSTING_ROLES);
+  const isNgo = useIsNgo(orgId);
   const { busy, error, info, run, setError } = useAction();
   const [rows, setRows] = useState<Doc[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -296,7 +298,7 @@ export function L2Docs({ kind }: { kind: string }) {
         </div>
       )}
       {editable && open && (
-        <details className="add" open={Boolean(editing)}>
+        <details className="add" open>
           <summary>{editing ? "Modificare" : "+ Document nou"}</summary>
           <div className="form">
             <label htmlFor="l2-date">Data</label>
@@ -527,10 +529,14 @@ export function L2Docs({ kind }: { kind: string }) {
                         }
                       >
                         <option value="economic">
-                          Activitate economică (618)
+                          {isNgo
+                            ? "Activitate economică (618)"
+                            : "Venituri din vânzări (611)"}
                         </option>
                         <option value="organization">
-                          Venituri ale organizației (617)
+                          {isNgo
+                            ? "Venituri ale organizației (617)"
+                            : "Alte venituri operaționale (612)"}
                         </option>
                       </select>
                     </td>

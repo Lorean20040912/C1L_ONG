@@ -25,25 +25,31 @@ export function FundingReceipt() {
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
   const foreign = currency.trim().toUpperCase() !== "MDL";
-  const banks = catalogs.bankAccounts.filter((b) => b.currency === currency.trim().toUpperCase());
+  const banks = catalogs.bankAccounts.filter(
+    (b) => b.currency === currency.trim().toUpperCase(),
+  );
 
   const save = () =>
     run(async () => {
       if (!funder) throw new Error("Alegeți finanțatorul");
-      if (!decimal(amount) || Number(decimal(amount)) <= 0) throw new Error("Indicați suma");
-      const doc = await api<FfxDocument>(`/organizations/${orgId}/ffx/funding-receipts`, {
-        method: "POST",
-        body: {
-          funder_id: funder,
-          doc_date: date,
-          currency: currency.trim().toUpperCase(),
-          amount: decimal(amount),
-          rate: foreign && rate.trim() ? decimal(rate) : null,
-          bank_account_id: bank || null,
-          grant_id: grant || null,
-          source_account: source,
+      if (!decimal(amount) || Number(decimal(amount)) <= 0)
+        throw new Error("Indicați suma");
+      const doc = await api<FfxDocument>(
+        `/organizations/${orgId}/ffx/funding-receipts`,
+        {
+          method: "POST",
+          body: {
+            funder_id: funder,
+            doc_date: date,
+            currency: currency.trim().toUpperCase(),
+            amount: decimal(amount),
+            rate: foreign && rate.trim() ? decimal(rate) : null,
+            bank_account_id: bank || null,
+            grant_id: grant || null,
+            source_account: source,
+          },
         },
-      });
+      );
       setLast(doc);
       setReload((n) => n + 1);
       setAmount("");
@@ -53,7 +59,10 @@ export function FundingReceipt() {
   return (
     <>
       <h1>Intrare de finanțare</h1>
-      <ReadOnlyNote show={!editable} what="documentele le înregistrează contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="documentele le înregistrează contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
         <section>
@@ -61,20 +70,50 @@ export function FundingReceipt() {
             <label htmlFor="r-funder">Finanțator</label>
             <FunderSelect id="r-funder" value={funder} onChange={setFunder} />
             <label htmlFor="r-date">Data</label>
-            <input id="r-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="r-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="r-cur">Valuta</label>
-            <input id="r-cur" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+            <input
+              id="r-cur"
+              value={currency}
+              maxLength={3}
+              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+            />
             <label htmlFor="r-amount">Suma în {currency || "valută"}</label>
-            <input id="r-amount" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              id="r-amount"
+              className="num"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
             {foreign && (
               <>
-                <label htmlFor="r-rate">Cursul BNM (gol = cursul din „Curs BNM”)</label>
-                <input id="r-rate" className="num" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+                <label htmlFor="r-rate">
+                  Cursul BNM (gol = cursul din „Curs BNM”)
+                </label>
+                <input
+                  id="r-rate"
+                  className="num"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                />
               </>
             )}
             <label htmlFor="r-bank">Contul bancar</label>
-            <select id="r-bank" value={bank} onChange={(e) => setBank(e.target.value)}>
-              <option value="">{foreign ? "— 243 implicit —" : "— 242 implicit —"}</option>
+            <select
+              id="r-bank"
+              value={bank}
+              onChange={(e) => setBank(e.target.value)}
+            >
+              <option value="">
+                {foreign ? "— 243 implicit —" : "— 242 implicit —"}
+              </option>
               {banks.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.bank_name} {b.iban}
@@ -82,7 +121,11 @@ export function FundingReceipt() {
               ))}
             </select>
             <label htmlFor="r-grant">Proiect (opțional)</label>
-            <select id="r-grant" value={grant} onChange={(e) => setGrant(e.target.value)}>
+            <select
+              id="r-grant"
+              value={grant}
+              onChange={(e) => setGrant(e.target.value)}
+            >
               <option value="">—</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -91,7 +134,11 @@ export function FundingReceipt() {
               ))}
             </select>
             <label htmlFor="r-source">Sursa</label>
-            <select id="r-source" value={source} onChange={(e) => setSource(e.target.value)}>
+            <select
+              id="r-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+            >
               <option value="537">537 — curentă</option>
               <option value="425">425 — pe termen lung</option>
             </select>
@@ -104,7 +151,11 @@ export function FundingReceipt() {
           {last && <EntriesTable entries={last.entries} />}
         </section>
       )}
-      <DocumentsTable kind="funding_receipt" reloadKey={reload} columns="funding" />
+      <DocumentsTable
+        kind="funding_receipt"
+        reloadKey={reload}
+        columns="funding"
+      />
     </>
   );
 }
@@ -128,17 +179,20 @@ export function CurrencySale() {
   const save = () =>
     run(async () => {
       if (!funder) throw new Error("Alegeți finanțatorul");
-      const doc = await api<FfxDocument>(`/organizations/${orgId}/ffx/currency-sales`, {
-        method: "POST",
-        body: {
-          funder_id: funder,
-          doc_date: date,
-          currency: currency.trim().toUpperCase(),
-          currency_amount: decimal(amount),
-          received_amount: decimal(received),
-          bank_account_id: bank || null,
+      const doc = await api<FfxDocument>(
+        `/organizations/${orgId}/ffx/currency-sales`,
+        {
+          method: "POST",
+          body: {
+            funder_id: funder,
+            doc_date: date,
+            currency: currency.trim().toUpperCase(),
+            currency_amount: decimal(amount),
+            received_amount: decimal(received),
+            bank_account_id: bank || null,
+          },
         },
-      });
+      );
       setLast(doc);
       setReload((n) => n + 1);
       const diff = Number(doc.received_amount) - Number(doc.book_amount);
@@ -150,7 +204,10 @@ export function CurrencySale() {
   return (
     <>
       <h1>Trecere / vânzare valută</h1>
-      <ReadOnlyNote show={!editable} what="documentele le înregistrează contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="documentele le înregistrează contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
         <section>
@@ -158,15 +215,41 @@ export function CurrencySale() {
             <label htmlFor="s-funder">Finanțator</label>
             <FunderSelect id="s-funder" value={funder} onChange={setFunder} />
             <label htmlFor="s-date">Data</label>
-            <input id="s-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="s-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="s-cur">Valuta vândută</label>
-            <input id="s-cur" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+            <input
+              id="s-cur"
+              value={currency}
+              maxLength={3}
+              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+            />
             <label htmlFor="s-amount">Suma în valută</label>
-            <input id="s-amount" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              id="s-amount"
+              className="num"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
             <label htmlFor="s-received">Lei încasați în cont</label>
-            <input id="s-received" className="num" inputMode="decimal" value={received} onChange={(e) => setReceived(e.target.value)} />
+            <input
+              id="s-received"
+              className="num"
+              inputMode="decimal"
+              value={received}
+              onChange={(e) => setReceived(e.target.value)}
+            />
             <label htmlFor="s-bank">Contul în lei</label>
-            <select id="s-bank" value={bank} onChange={(e) => setBank(e.target.value)}>
+            <select
+              id="s-bank"
+              value={bank}
+              onChange={(e) => setBank(e.target.value)}
+            >
               <option value="">— 242 implicit —</option>
               {banks.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -176,7 +259,8 @@ export function CurrencySale() {
             </select>
           </div>
           <div className="hint">
-            Valoarea contabilă a valutei se ia din soldul finanțatorului pe 243. Dacă încasați mai puțin — pierdere Dt 537 — Kt 243; mai mult —
+            Valoarea contabilă a valutei se ia din soldul finanțatorului pe 243.
+            Dacă încasați mai puțin — pierdere Dt 537 — Kt 243; mai mult —
             câștig Dt 242 — Kt 537.
           </div>
           <div className="bar">
@@ -206,7 +290,9 @@ export function Revaluation() {
 
   const load = useCallback(() => {
     setError(null);
-    api<RevaluationPlan>(`${base}/revaluations/plan?year=${year}&month=${month}`)
+    api<RevaluationPlan>(
+      `${base}/revaluations/plan?year=${year}&month=${month}`,
+    )
       .then(setPlan)
       .catch((e: Error) => setError(e.message));
   }, [base, year, month, setError]);
@@ -214,7 +300,10 @@ export function Revaluation() {
 
   const post = () =>
     run(async () => {
-      await api(`${base}/revaluations`, { method: "POST", body: { year, month } });
+      await api(`${base}/revaluations`, {
+        method: "POST",
+        body: { year, month },
+      });
       setReload((n) => n + 1);
       return "Reevaluarea a fost înregistrată.";
     });
@@ -222,13 +311,28 @@ export function Revaluation() {
   return (
     <>
       <h1>Reevaluarea lunară a valutei</h1>
-      <ReadOnlyNote show={!editable} what="documentele le înregistrează contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="documentele le înregistrează contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       <div className="form">
         <label htmlFor="v-year">Anul</label>
-        <input id="v-year" type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
+        <input
+          id="v-year"
+          type="number"
+          value={year}
+          onChange={(e) => setYear(Number(e.target.value))}
+        />
         <label htmlFor="v-month">Luna</label>
-        <input id="v-month" type="number" min={1} max={12} value={month} onChange={(e) => setMonth(Number(e.target.value))} />
+        <input
+          id="v-month"
+          type="number"
+          min={1}
+          max={12}
+          value={month}
+          onChange={(e) => setMonth(Number(e.target.value))}
+        />
       </div>
       {plan && (
         <>
@@ -240,7 +344,7 @@ export function Revaluation() {
           <table className="grid">
             <thead>
               <tr>
-                <th>Finanțator</th>
+                {plan.rows.some((r) => r.funder_code) && <th>Finanțator</th>}
                 <th>Valuta</th>
                 <th className="num">Sold valută</th>
                 <th className="num">Curs BNM</th>
@@ -253,7 +357,9 @@ export function Revaluation() {
             <tbody>
               {plan.rows.map((r) => (
                 <tr key={r.funder_id + r.currency}>
-                  <td>{r.funder_code}</td>
+                  {plan.rows.some((x) => x.funder_code) && (
+                    <td>{r.funder_code}</td>
+                  )}
                   <td>{r.currency}</td>
                   <td className="num">{money(r.currency_balance)}</td>
                   <td className="num">{r.rate}</td>
@@ -276,10 +382,23 @@ export function Revaluation() {
           </table>
           {editable && (
             <div className="bar">
-              <button className="b primary" onClick={post} disabled={busy || plan.rows.length === 0 || plan.existing_document_id !== null}>
+              <button
+                className="b primary"
+                onClick={post}
+                disabled={
+                  busy ||
+                  plan.rows.length === 0 ||
+                  plan.existing_document_id !== null
+                }
+              >
                 Înregistrează reevaluarea
               </button>
-              {plan.existing_document_id && <span className="muted"> Documentul lunii există; anulați-l mai jos pentru a-l reface.</span>}
+              {plan.existing_document_id && (
+                <span className="muted">
+                  {" "}
+                  Documentul lunii există; anulați-l mai jos pentru a-l reface.
+                </span>
+              )}
             </div>
           )}
         </>

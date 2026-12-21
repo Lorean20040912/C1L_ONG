@@ -333,19 +333,23 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               value={date}
               onChange={(e) => e.target.value && setDate(e.target.value)}
             />
-            <label htmlFor="d-grant">Proiect (finanțator)</label>
-            <select
-              id="d-grant"
-              value={grantId}
-              onChange={(e) => setGrantId(e.target.value)}
-            >
-              <option value="" />
-              {catalogs.grants.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.code} {g.title}
-                </option>
-              ))}
-            </select>
+            {catalogs.grants.length > 0 && (
+              <>
+                <label htmlFor="d-grant">Proiect (finanțator)</label>
+                <select
+                  id="d-grant"
+                  value={grantId}
+                  onChange={(e) => setGrantId(e.target.value)}
+                >
+                  <option value="" />
+                  {catalogs.grants.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} {g.title}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             <label htmlFor="d-cp">Contrapartidă</label>
             <select
               id="d-cp"

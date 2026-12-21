@@ -16,7 +16,15 @@ export function useFunders(activeOnly = true): Funder[] {
   return funders;
 }
 
-export function FunderSelect({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+export function FunderSelect({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
   const funders = useFunders();
   return (
     <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -51,7 +59,11 @@ export function EntriesTable({ entries }: { entries: FfxEntry[] }) {
             <td>{e.debit_account}</td>
             <td>{e.credit_account}</td>
             <td className="num">{money(e.amount)}</td>
-            <td className="num">{e.currency && e.currency_amount ? `${money(e.currency_amount)} ${e.currency}` : ""}</td>
+            <td className="num">
+              {e.currency && e.currency_amount
+                ? `${money(e.currency_amount)} ${e.currency}`
+                : ""}
+            </td>
             <td>{e.description}</td>
           </tr>
         ))}
@@ -61,7 +73,15 @@ export function EntriesTable({ entries }: { entries: FfxEntry[] }) {
 }
 
 /** Lista documentelor unui tip, cu Dt/Kt la cerere și anulare; `reloadKey` o reîncarcă după un document nou. */
-export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; reloadKey: number; columns: "funding" | "sale" | "asset" | "period" }) {
+export function DocumentsTable({
+  kind,
+  reloadKey,
+  columns,
+}: {
+  kind: string;
+  reloadKey: number;
+  columns: "funding" | "sale" | "asset" | "period";
+}) {
   const { orgId, role } = useShell();
   const base = `/organizations/${orgId}/ffx/documents`;
   const [docs, setDocs] = useState<FfxDocument[]>([]);
@@ -77,7 +97,11 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
   useEffect(load, [load, reloadKey]);
 
   const show = (d: FfxDocument) =>
-    open?.id === d.id ? setOpen(null) : api<FfxDocument>(`${base}/${d.id}`).then(setOpen).catch((e: Error) => setError(e.message));
+    open?.id === d.id
+      ? setOpen(null)
+      : api<FfxDocument>(`${base}/${d.id}`)
+          .then(setOpen)
+          .catch((e: Error) => setError(e.message));
 
   const cancel = (d: FfxDocument) =>
     api(`${base}/${d.id}/cancel`, { method: "POST" })
@@ -97,6 +121,9 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
           ? `${money(d.currency_amount)} ${d.currency}${d.rate ? ` × ${d.rate}` : ""}`
           : "";
 
+  const hasFunder = docs.some((d) => d.funder_code);
+  const cols = hasFunder ? 7 : 6;
+
   return (
     <>
       <h2>Documente</h2>
@@ -110,8 +137,14 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
           <tr>
             <th>Data</th>
             <th>Nr.</th>
-            <th>Finanțator</th>
-            <th>{columns === "asset" ? "Mijlocul fix" : columns === "period" ? "Luna" : "Valuta"}</th>
+            {hasFunder && <th>Finanțator</th>}
+            <th>
+              {columns === "asset"
+                ? "Mijlocul fix"
+                : columns === "period"
+                  ? "Luna"
+                  : "Valuta"}
+            </th>
             <th className="num">Suma, lei</th>
             <th>Starea</th>
             <th />
@@ -123,7 +156,7 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
               <tr>
                 <td>{day(d.doc_date)}</td>
                 <td>{d.doc_number}</td>
-                <td>{d.funder_code}</td>
+                {hasFunder && <td>{d.funder_code}</td>}
                 <td>{what(d)}</td>
                 <td className="num">{money(d.amount)}</td>
                 <td>{d.status === "posted" ? "înregistrat" : "anulat"}</td>
@@ -140,7 +173,7 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
               </tr>
               {open?.id === d.id && (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={cols}>
                     <EntriesTable entries={open.entries} />
                     {open.lines.length > 0 && (
                       <ul className="muted">
@@ -158,7 +191,7 @@ export function DocumentsTable({ kind, reloadKey, columns }: { kind: string; rel
           ))}
           {docs.length === 0 && (
             <tr>
-              <td colSpan={7} className="muted">
+              <td colSpan={cols} className="muted">
                 Nu sunt documente.
               </td>
             </tr>
