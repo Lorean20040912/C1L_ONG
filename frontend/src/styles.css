@@ -1262,3 +1262,16 @@ td > a + .link {
 .form > h3 {
   grid-column: 1 / -1;
 }
+
+/* tabele de listă (cu antet) pe toată lățimea, ca restul listelor */
+.main table:not([class]):has(> thead),
+.main table.t:has(> thead) {
+  width: 100%;
+}
+/* listă fără rânduri: mesaj în loc de tabel gol */
+.main table:has(> thead) > tbody:empty::before {
+  content: "Nu sunt înregistrări.";
+  display: block;
+  padding: 6px 8px;
+  color: #888;
+}

@@ -737,6 +737,13 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             </tr>
           </thead>
           <tbody>
+            {docs.length === 0 && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  Nu sunt acte. Apăsați „+ Act nou”.
+                </td>
+              </tr>
+            )}
             {docs.map((d) => (
               <tr key={d.id}>
                 <td>{d.doc_number}</td>
