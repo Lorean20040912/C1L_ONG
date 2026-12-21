@@ -265,3 +265,16 @@ def test_obligatii_dupa_forma_juridica(client, db):
     items = client.get(f"/organizations/{org.id}/accountant/obligations", params={"date_from": "2027-01-01", "date_to": "2027-12-31"}, headers=h).json()
     codes = {i["code"] for i in items}
     assert "UNIF25" in codes and "RSF2" not in codes and "ONG17" not in codes and "IPC21" not in codes
+
+
+def test_xlsx_titlu_cu_caractere_interzise_in_foaie():
+    """Titlul raportului poate conține „/” (ex. CNAS/CNAM): foaia Excel se generează totuși."""
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.l7.tabular import Col, Table, to_xlsx
+
+    t = Table(code="x", title="Contribuții CNAS/CNAM: [test]?", columns=[Col(key="a", label="A")])
+    wb = load_workbook(io.BytesIO(to_xlsx(t)))
+    assert "/" not in wb.active.title and len(wb.active.title) <= 31

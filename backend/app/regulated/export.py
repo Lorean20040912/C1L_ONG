@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from app.core import fisc_xml as fx
+from app.core.xlsx import sheet_title
 
 HEADER_FILL = PatternFill("solid", fgColor="F7E7A6")
 BOLD = Font(bold=True)
@@ -199,7 +200,7 @@ def table_xlsx(title: str, subtitle: str, columns: list[str], rows: list[list], 
     """Un tabel simplu (fișa contului, analiza contului)."""
     wb = Workbook()
     ws = wb.active
-    ws.title = title[:31]
+    ws.title = sheet_title(title)
     ws.append([title])
     ws["A1"].font = Font(bold=True, size=12)
     ws.append([subtitle])

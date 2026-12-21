@@ -17,6 +17,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from app.core.xlsx import sheet_title
+
 BOLD = Font(bold=True)
 HEADER_FILL = PatternFill("solid", fgColor="DDE6F0")
 SUB_FILL = PatternFill("solid", fgColor="F1F4F8")
@@ -120,7 +122,7 @@ def _xl(col: Col, v: Any) -> Any:
 def to_xlsx(t: Table) -> bytes:
     wb = Workbook()
     ws = wb.active
-    ws.title = t.title[:31] or "Raport"
+    ws.title = sheet_title(t.title).strip() or "Raport"
     ws.append([t.title])
     ws["A1"].font = Font(bold=True, size=12)
     ws.append([t.subtitle])
@@ -189,7 +191,8 @@ def to_pdf(t: Table, org_name: str = "") -> bytes:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table as PdfTable, TableStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, TableStyle
+    from reportlab.platypus import Table as PdfTable
 
     font, bold = _register_fonts()
     small = ParagraphStyle("s", fontName=font, fontSize=7, leading=9)
