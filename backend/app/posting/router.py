@@ -236,7 +236,7 @@ def _generate(
 ) -> list[GeneratedLine]:
     doc_type = document_type or (doc.type.value if doc.type else None)
     if doc_type is None:
-        raise PostingError("Documentul nu are tip; indicați document_type")
+        raise PostingError("Documentul nu are tip; alegeți tipul documentului")
     return build_lines(
         db,
         organization_id=ctx.organization_id,

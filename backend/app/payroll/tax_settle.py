@@ -209,7 +209,7 @@ def reclassify(db: Session, org: uuid.UUID, document_id: uuid.UUID, tax_kind: st
     from app.documents.posting import post_payment
 
     if tax_kind not in KINDS:
-        raise PostingError("Tipul: income_tax, cnas sau cnam")
+        raise PostingError("Alegeți tipul: impozit pe venit, CNAS sau CNAM")
     row = db.execute(
         select(Document, PaymentOrder).join(PaymentOrder, PaymentOrder.document_id == Document.id)
         .where(Document.id == document_id, Document.organization_id == org).with_for_update(of=Document)

@@ -357,7 +357,7 @@ def grouped_tax_operations(doc: Document, order: PaymentOrder, bank: BankAccount
     """Plata cumulată (docs/09 §3): un singur ordin, dar înregistrarea stinge datoria
     fiecărei persoane pe fiecare grant (un rând Dt 533/534/531 — Kt 242 pe rândul plății)."""
     if order.tax_kind not in ("income_tax", "cnas", "cnam", "net_salary"):
-        raise PostingError("Plata cumulată: tipul obligației lipsește (income_tax / cnas / cnam / net_salary)")
+        raise PostingError("Plata cumulată: alegeți obligația (impozit pe venit, CNAS, CNAM sau salariu net)")
     if not order.lines:
         raise PostingError("Plata cumulată nu are rânduri pe persoane")
     if doc.currency and doc.currency != BASE_CURRENCY:

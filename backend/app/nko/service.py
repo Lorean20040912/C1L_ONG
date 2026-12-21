@@ -16,7 +16,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.bank.models import ExchangeRate
 from app.bank.rates import rate_on
 from app.catalogs.models import Account
 from app.core.enums import DocumentType, PaymentDirection
@@ -771,7 +770,7 @@ def project_statement(
 ) -> list[dict]:
     """„Fișa pe proiecte” (încasări și cheltuieli) sau pe linii bugetare (doar cheltuieli)."""
     if group_by not in ("project", "budget_line"):
-        raise PostingError("Gruparea poate fi „project” sau „budget_line”")
+        raise PostingError("Gruparea poate fi pe proiect sau pe linie de buget")
     columns = [c for c in (columns or COLUMNS) if c in COLUMNS]
     grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.organization_id == organization_id))}
     lines = {

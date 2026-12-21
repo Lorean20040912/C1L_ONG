@@ -42,25 +42,25 @@ class PolicyIn(BaseModel):
     def _check_settings(cls, value: dict) -> dict:
         age = value.get("max_rate_age_days")
         if age is not None and (isinstance(age, bool) or not isinstance(age, int) or not 0 <= age <= 60):
-            raise ValueError("max_rate_age_days: număr întreg de zile între 0 și 60")
+            raise ValueError("Vechimea maximă a cursului: număr întreg de zile între 0 și 60")
         account = value.get("closing_account")
         if account is not None and not (isinstance(account, str) and re.fullmatch(r"33\d*(\.\d+)?", account)):
-            raise ValueError("closing_account: cod de cont 33x")
+            raise ValueError("Contul de închidere a anului: cod de cont 33x")
         for key in ("acc_nko_pool", "acc_nko_debt_fx"):
             code = value.get(key)
             if code is not None and not (isinstance(code, str) and re.fullmatch(r"\d{3}(\.\d{1,2}){0,2}", code)):
                 raise ValueError(f"{key}: cod de cont de forma 824.2 sau 234.4.1")
         method = value.get("nko_expense_method")
         if method is not None and method not in ("cash", "accrual"):
-            raise ValueError("nko_expense_method: „cash” (de casă) sau „accrual” (angajamente)")
+            raise ValueError("Metoda cheltuielilor ONG: de casă sau de angajamente")
         if "vacation_from_reserve" in value and not isinstance(value["vacation_from_reserve"], bool):
-            raise ValueError("vacation_from_reserve: da sau nu (plata concediilor din rezerva 538)")
+            raise ValueError("Plata concediilor din rezerva 538: da sau nu")
         if value.get("total_gross_rounding") not in (None, "bani", "lei"):
-            raise ValueError("total_gross_rounding: bani sau lei")
+            raise ValueError("Rotunjirea salariului: bani sau lei")
         if value.get("tax_regime") not in (None, "general", "imm4"):
-            raise ValueError("tax_regime: general sau imm4")
+            raise ValueError("Regimul fiscal: general sau IMM 4%")
         if "it_park_resident" in value and not isinstance(value["it_park_resident"], bool):
-            raise ValueError("it_park_resident: da sau nu (rezident IT Park)")
+            raise ValueError("Rezident IT Park: da sau nu")
         avg = value.get("it_park_avg_salary")
         if avg is not None:
             try:
@@ -68,7 +68,7 @@ class PolicyIn(BaseModel):
             except ArithmeticError:
                 ok = False
             if not ok:
-                raise ValueError("it_park_avg_salary: salariul mediu prognozat, număr pozitiv (lei)")
+                raise ValueError("Salariul mediu prognozat IT Park: număr pozitiv (lei)")
         for key in ("it_park_expense_account", "it_park_tax_account"):
             code = value.get(key)
             if code is not None and not (isinstance(code, str) and re.fullmatch(r"\d{3}(\.\d{1,2}){0,2}", code)):
@@ -80,7 +80,7 @@ class PolicyIn(BaseModel):
             except ArithmeticError:
                 ok = False
             if not ok:
-                raise ValueError("fa_threshold: pragul mijlocului fix trebuie să fie un număr pozitiv (lei)")
+                raise ValueError("Pragul mijlocului fix trebuie să fie un număr pozitiv (lei)")
         for key in ("acc_source", "acc_bank_mdl", "acc_bank_fx", "acc_fa_invest", "acc_fa_in_use", "acc_fa_fund",
                     "acc_fa_depr", "acc_omvsd"):  # fmt: skip
             code = value.get(key)

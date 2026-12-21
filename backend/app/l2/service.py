@@ -325,7 +325,7 @@ def _b_receivable_adjustment(c: Ctx) -> list[LineInput]:
                 raise PostingError("Reclasificarea cere contul debitor și contul creditor, diferite")
             out.append(c.line(uuid.UUID(d), uuid.UUID(k), amount, ln, cp_d=cp.id, cp_k=cp.id, label=ln.description))
         else:
-            raise PostingError("Tipul ajustării: write_off (scoatere), offset (compensare) sau reclass (reclasificare)")
+            raise PostingError("Alegeți tipul ajustării: scoatere din evidență, compensare sau reclasificare")
     return out
 
 
@@ -349,7 +349,7 @@ def _b_import_goods(c: Ctx) -> list[LineInput]:
     duty, imp_vat = money(Decimal(str(p.get("customs_duty") or 0))), money(Decimal(str(p.get("import_vat") or 0)))
     customs_acc = p.get("customs_account_id")
     if (duty or imp_vat) and not customs_acc:
-        raise PostingError("Alegeți contul de plată pentru taxa vamală / TVA la import (customs_account_id)")
+        raise PostingError("Alegeți contul de plată pentru taxa vamală / TVA la import")
     goods_total = sum((Decimal(ln.amount) for ln in c.l2.lines), ZERO)
     out: list[LineInput] = []
     left = duty
@@ -459,7 +459,7 @@ def _b_commission_sale(c: Ctx) -> list[LineInput]:
     principal = _require_counterparty(c, uuid.UUID(str(pid)) if pid else None, "comitentul")
     rate = Decimal(str((c.l2.payload or {}).get("commission_rate") or 0))
     if rate <= 0:
-        raise PostingError("Indicați procentul comisionului (commission_rate)")
+        raise PostingError("Indicați procentul comisionului")
     vat_rate = Decimal(str((c.l2.payload or {}).get("commission_vat_rate") or 0))
     if vat_rate and not c.vat_payer:
         raise PostingError("Organizația nu este plătitoare de TVA: TVA pe comision trebuie să fie 0%")

@@ -148,6 +148,10 @@ export function TasksScreen() {
   return (
     <>
       <h1>Sarcini și termene</h1>
+      <p className="muted">
+        Sarcinile proprii ale echipei (cine, ce, până când) și cele repetate
+        lunar. Termenele legale sunt în „Sarcinile contabilului”.
+      </p>
       <Messages error={error} info={info} />
       <div className="bar">
         {canEdit && (

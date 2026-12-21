@@ -191,7 +191,7 @@ def create_grouped_payment(
     db: Session, organization_id: uuid.UUID, data: GroupedPaymentInput, user_id: uuid.UUID | None
 ) -> tuple[Document, PaymentOrder]:
     if data.tax_kind not in TAX_KINDS:
-        raise PostingError("Tipul plății: income_tax, cnas, cnam sau net_salary")
+        raise PostingError("Alegeți tipul plății: impozit pe venit, CNAS, CNAM sau salariu net")
     label, component = TAX_KINDS[data.tax_kind]
     bank = db.get(BankAccount, data.bank_account_id)
     if bank is None or bank.organization_id != organization_id:

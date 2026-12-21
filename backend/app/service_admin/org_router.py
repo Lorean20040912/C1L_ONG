@@ -465,7 +465,7 @@ def put_params(body: ParamsIn, ctx: OrgContext = Depends(get_org_context), db: S
             if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
                 raise HTTPException(422, f"{key}: întreg între {lo} și {hi}")
         if key == "document_number_prefix" and (not isinstance(value, str) or len(value) > 10):
-            raise HTTPException(422, "document_number_prefix: cel mult 10 caractere")
+            raise HTTPException(422, "Prefixul numerelor de document: cel mult 10 caractere")
     unknown = set(body.options) - set(OPTION_LABELS)
     if unknown:
         raise HTTPException(422, f"Opțiune necunoscută: {', '.join(sorted(unknown))}")

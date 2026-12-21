@@ -130,6 +130,10 @@ export function DeadlineCalendarScreen() {
   return (
     <>
       <h1>Calendarul termenelor</h1>
+      <p className="muted">
+        Termenele legale mutate pe zilele lucrătoare și „Amintește-mi” pe
+        e-mail. Lista de lucru zilnică e în „Sarcinile contabilului”.
+      </p>
       <Messages error={error} info={info} />
       <div className="bar">
         <Checkbox
