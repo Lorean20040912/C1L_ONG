@@ -203,6 +203,14 @@ export function StockDocsScreen() {
                 {money(r.expense)}
               </span>
             ))}
+          {!control.ok && (
+            <span className="muted">
+              {" "}
+              — rulați „Închiderea lunii” pentru lunile cu diferență: ea
+              recunoaște venitul din grant (Dt 537 Kt 616) pentru cheltuielile
+              rămase.
+            </span>
+          )}
         </p>
       )}
       {editable && (
