@@ -63,6 +63,7 @@ export interface SalesInvoice extends SalesListItem {
 export interface SalesMeta {
   revenue_types: Record<string, string>;
   vat_rates: string[];
+  last_series?: string;
   vat_payer: boolean;
   next_number: string;
   base_currency: string;

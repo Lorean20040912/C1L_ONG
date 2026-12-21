@@ -352,6 +352,7 @@ class MetaOut(BaseModel):
     vat_payer: bool
     next_number: str
     base_currency: str
+    last_series: str = ""  # seria ultimei facturi: implicită pentru factura nouă
 
 
 @router.get("/meta", response_model=MetaOut)
@@ -363,8 +364,10 @@ def meta(series: str = "", on_date: date | None = None, ctx: OrgContext = Depend
     from app.features.service import is_commercial
 
     labels = service.COMMERCIAL_REVENUE_TYPES if is_commercial(db, ctx.organization_id) else service.REVENUE_TYPES
+    last = db.scalar(select(SalesInvoice.series).where(SalesInvoice.organization_id == ctx.organization_id)
+                     .order_by(SalesInvoice.created_at.desc()).limit(1)) or ""
     return MetaOut(revenue_types=labels, vat_rates=rates, vat_payer=payer,
-                   next_number=_next_number(db, ctx.organization_id, series.strip()), base_currency="MDL")
+                   next_number=_next_number(db, ctx.organization_id, series.strip()), base_currency="MDL", last_series=last)
 
 
 @router.get("/invoices", response_model=list[InvoiceListItem])

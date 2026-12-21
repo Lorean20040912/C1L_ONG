@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
   InvoiceReceipt,
@@ -53,6 +53,7 @@ export function SalesInvoiceForm({
   const [inv, setInv] = useState<SalesInvoice | null>(null);
   const [meta, setMeta] = useState<SalesMeta | null>(null);
   const [series, setSeries] = useState("");
+  const seriesSet = useRef(false);
   const [number, setNumber] = useState("");
   const [docDate, setDocDate] = useState(today());
   const [dueDate, setDueDate] = useState("");
@@ -133,8 +134,31 @@ export function SalesInvoiceForm({
     );
   }, [orgId]);
   useEffect(() => {
-    api<SalesMeta>(`${base}/meta?on_date=${docDate}`).then(setMeta, () => {});
-  }, [base, docDate]);
+    const q = new URLSearchParams({ on_date: docDate, series });
+    api<SalesMeta>(`${base}/meta?${q}`).then(setMeta, () => {});
+  }, [base, docDate, series]);
+  // factura nouă continuă seria ultimei facturi (numărul automat se calculează pe serie)
+  useEffect(() => {
+    if (!initialId && !seriesSet.current && meta?.last_series) {
+      seriesSet.current = true;
+      setSeries(meta.last_series);
+    }
+  }, [initialId, series, meta?.last_series]);
+  // plătitorul de TVA: rândurile noi pornesc cu cota standard (cea mai mare din listă), nu cu 0%
+  const defaultRate =
+    meta?.vat_payer && meta.vat_rates.length
+      ? String(Math.max(...meta.vat_rates.map(Number)))
+      : "0";
+  useEffect(() => {
+    if (initialId || defaultRate === "0") return;
+    setRows((rs) =>
+      rs.map((r) =>
+        !r.amount && !r.description && num(r.vat_rate) === 0
+          ? { ...r, vat_rate: defaultRate }
+          : r,
+      ),
+    );
+  }, [defaultRate, initialId]);
   useEffect(() => {
     if (!initialId) return;
     api<SalesInvoice>(`${base}/invoices/${initialId}`).then(
@@ -514,7 +538,11 @@ export function SalesInvoiceForm({
             placeholder="Seria"
             value={series}
             disabled={ro || !!posted}
-            onChange={(e) => (touch(), setSeries(e.target.value))}
+            onChange={(e) => (
+              touch(),
+              (seriesSet.current = true),
+              setSeries(e.target.value)
+            )}
             style={{ width: 70 }}
           />
           <input
@@ -608,12 +636,19 @@ export function SalesInvoiceForm({
         <div className="bar">
           <button
             className="b"
-            onClick={() => (touch(), setRows((r) => [...r, emptyLine()]))}
+            onClick={() => (
+              touch(),
+              setRows((r) => [...r, { ...emptyLine(), vat_rate: defaultRate }])
+            )}
           >
             Adaugă
           </button>
           <Checkbox
-            label="arată regimul TVA, contul și proiectul (avansat)"
+            label={
+              catalogs.grants.length > 0
+                ? "arată regimul TVA, contul și proiectul (avansat)"
+                : "arată regimul TVA și contul (avansat)"
+            }
             checked={adv}
             onChange={(e) => setShowAdv(e.target.checked)}
           />
