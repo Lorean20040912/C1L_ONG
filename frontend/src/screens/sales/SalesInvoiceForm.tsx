@@ -13,7 +13,7 @@ import { useCatalogs } from "../../catalog/useCatalogs";
 import { notifyDocumentsChanged } from "../../lib/events";
 import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
-import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
 import { CounterpartyField } from "../CounterpartyField";
 import { Messages } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
@@ -52,6 +52,22 @@ export function SalesInvoiceForm({
   const [currentTab, setCurrentTab] = useState(tabId);
   const [inv, setInv] = useState<SalesInvoice | null>(null);
   const [meta, setMeta] = useState<SalesMeta | null>(null);
+  // datele furnizorului de pe factură: fără ele factura fiscală nu e completă
+  const [sellerGaps, setSellerGaps] = useState<string[]>([]);
+  useEffect(() => {
+    api<{
+      vat_code?: string | null;
+      legal_address?: string | null;
+      vat_payer_from?: string | null;
+    }>(`/organizations/${orgId}/info`).then(
+      (i) =>
+        setSellerGaps([
+          ...(i.vat_payer_from && !i.vat_code ? ["codul TVA"] : []),
+          ...(!i.legal_address ? ["adresa juridică"] : []),
+        ]),
+      () => {},
+    );
+  }, [orgId]);
   const [series, setSeries] = useState("");
   const seriesSet = useRef(false);
   const [number, setNumber] = useState("");
@@ -527,6 +543,19 @@ export function SalesInvoiceForm({
       )}
       {credit && inv?.storno_number && (
         <div className="hint">Stornează factura {inv.storno_number}.</div>
+      )}
+      {sellerGaps.length > 0 && !ro && (
+        <div className="hint warn">
+          Pe factură lipsesc datele organizației: {sellerGaps.join(" și ")}.{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => openTab(tabForLink("Informații despre organizație"))}
+          >
+            Completați-le în „Informații despre organizație”
+          </button>
+          .
+        </div>
       )}
       {meta && !meta.vat_payer && (
         <div className="hint">
