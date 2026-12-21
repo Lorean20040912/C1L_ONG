@@ -60,8 +60,9 @@ def _out(e: SimpleLedgerEntry) -> EntryOut:
 
 
 CASH = "24"  # casa și conturile bancare (241, 242, 243 și subconturile)
-# nu sunt venituri / cheltuieli: aportul și retragerile titularului (clasa 3), împrumuturile primite / rambursate
-NOT_INCOME_EXPENSE = ("3", "41", "51")
+# nu sunt venituri / cheltuieli: aportul și retragerile titularului (clasa 3), împrumuturile primite / rambursate,
+# soldurile inițiale (contrapartida tehnică 000)
+NOT_INCOME_EXPENSE = ("0", "3", "41", "51")
 
 
 def _from_documents(db: Session, org_id: uuid.UUID, date_from: date | None, date_to: date | None) -> list[EntryOut]:

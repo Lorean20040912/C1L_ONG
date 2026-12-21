@@ -53,6 +53,7 @@ class Spec:
     partners: dict[str, Partner]
     employees: tuple[tuple[str, ...], ...] = ()  # nume, IDNP (bază), CPAS, funcția, salariul[, contul de cheltuieli]
     tax_regime: str | None = None
+    opening_bank: str = "20000"  # soldul inițial al contului bancar la 30.09
     notes: list[str] = field(default_factory=list)
 
 
@@ -68,6 +69,7 @@ SPECS: dict[str, Spec] = {
          "rent": _p("„Hala Industrială Nord” SRL", "70000202", "ML", "mun. Chișinău, str. Industrială 10"),
          "client": _p("„Cafenea La Fântână” SRL", "70000303", "VI", "or. Orhei, str. Vasile Lupu 21")},
         (("Ceban Ion", "209900005551", "005678901", "Tâmplar", "9500", "811"),),  # salariul de producție pe 811
+        opening_bank="30000",
     ),  # fmt: skip
     "srl_tva": Spec(
         "srl_tva", "„Agro-Distribuție Nord” SRL", "srl", True, idno("109963000002"), "46.39", ("Bejan Aurel", "Director"),
@@ -77,6 +79,7 @@ SPECS: dict[str, Spec] = {
          "shop": _p("„Market Familia” SRL", "70000606", "EX", "or. Fălești, str. Independenței 5", "0600606"),
          "shop2": _p("„Magazin Mixt Râșcani” SRL", "70000707", "VI", "or. Râșcani, str. Alexandru cel Bun 9", "0700707")},
         (("Sârbu Natalia", "209900006662", "006789012", "Manager vânzări", "12500"),),
+        opening_bank="60000",
     ),  # fmt: skip
     "ii": Spec(
         "ii", "Întreprinderea Individuală „Service Electro Vlad”", "ii", False, idno("109963000003"), "95.22",
@@ -128,6 +131,12 @@ class EntityDemo(Demo):
         bank = self.post("/bank-accounts", {"iban": iban("AG", "0000000225" + s.org_idno[4:12]), "currency": "MDL",
                                             "account_id": self.acc("242")})  # fmt: skip
         self.ids["bank"] = bank["id"]
+        # soldul inițial al băncii la începutul lucrului în program (30.09): fără el contul 242 ar intra pe minus
+        # la primele plăți; contrapartida e rezultatul anilor precedenți (la partida simplă — 351)
+        equity = "351" if s.entity_type in ("ii", "gt") else "332"
+        self.put("/opening-balance-entry?post=true", {"balance_date": f"{YEAR}-09-30", "rows": [
+            {"account_id": self.acc("242"), "debit": s.opening_bank, "subconto": {"bank_account_id": bank["id"]}},
+            {"account_id": self.acc(equity), "credit": s.opening_bank}]})  # fmt: skip
         method = "partidă simplă" if s.entity_type in ("ii", "gt") else "partidă dublă"
         self.log(f"✓ {s.title} (IDNO {s.org_idno}, {method}{', plătitor TVA' if s.vat else ''}), "
                  f"{r['accounts_created']} conturi, {', '.join(r['features'])}")  # fmt: skip

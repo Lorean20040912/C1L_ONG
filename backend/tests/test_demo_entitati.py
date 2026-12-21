@@ -168,3 +168,29 @@ def test_productie_cost_automat_cu_cheltuieli_811(client, db):
         {"stock_item_id": items["CANT2"], "quantity": "50", "extra": {"role": "material"}}]})  # fmt: skip
     r = client.post(f"{demo.o}/depozit/docs/{too_much['id']}/post", headers=demo.h)
     assert r.status_code == 422 and "Stoc insuficient" in r.text
+
+
+def test_banca_nu_intra_pe_minus_si_soldul_initial_nu_e_venit(client, db):
+    """Soldul inițial al băncii (30.09) acoperă plățile; la partida simplă el nu apare ca venit în registru."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import aliased
+
+    from app.catalogs.models import Account
+    from app.posting.models import EntryLine
+
+    for key in ("srl_tva", "ii"):
+        demo = _run(client, db, key)
+        org = demo.ids["org"]
+        dt, kt = aliased(Account), aliased(Account)
+        rows = db.execute(
+            select(EntryLine.amount, dt.code, kt.code).join(dt, dt.id == EntryLine.debit_account_id)
+            .join(kt, kt.id == EntryLine.credit_account_id)
+            .where(EntryLine.organization_id == org).order_by(EntryLine.entry_date, EntryLine.id)
+        ).all()  # fmt: skip
+        bal, low = Decimal(0), Decimal(0)
+        for amount, d, k in rows:
+            bal += amount if d == "242" else -amount if k == "242" else 0
+            low = min(low, bal)
+        assert low >= 0, (key, low)
+    journal = demo.get("/simple-ledger")  # fără filtru de dată: include și 30.09
+    assert Decimal(journal["income"]) == Decimal("5600.00")  # fără soldul inițial de 20 000
