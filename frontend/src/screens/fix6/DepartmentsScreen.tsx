@@ -18,7 +18,9 @@ export function DepartmentsScreen() {
   const base = `/organizations/${orgId}/departments`;
 
   const load = useCallback(() => {
-    api<Department[]>(base).then(setRows).catch((e: Error) => setError(e.message));
+    api<Department[]>(base)
+      .then(setRows)
+      .catch((e: Error) => setError(e.message));
   }, [base, setError]);
   useEffect(load, [load]);
 
@@ -35,17 +37,23 @@ export function DepartmentsScreen() {
     };
     const ids = new Set(rows.map((r) => r.id));
     walk(null, 0, new Set());
-    for (const r of rows) if (r.parent_id && !ids.has(r.parent_id)) out.push({ d: r, depth: 0 });
+    for (const r of rows)
+      if (r.parent_id && !ids.has(r.parent_id)) out.push({ d: r, depth: 0 });
     return out;
   }, [rows]);
 
   const save = () =>
     run(async () => {
       if (form.name.trim().length < 2) throw new Error("Completați denumirea");
-      if (form.cuatm && !/^\d{7}$/.test(form.cuatm)) throw new Error("Codul CUATM are 7 cifre");
+      if (form.cuatm && !/^\d{7}$/.test(form.cuatm))
+        throw new Error("Codul CUATM are 7 cifre");
       await api(editId ? `${base}/${editId}` : base, {
         method: editId ? "PUT" : "POST",
-        body: { name: form.name.trim(), parent_id: form.parent_id || null, cuatm: form.cuatm || null },
+        body: {
+          name: form.name.trim(),
+          parent_id: form.parent_id || null,
+          cuatm: form.cuatm || null,
+        },
       });
       setForm(EMPTY);
       setEditId(null);
@@ -63,7 +71,10 @@ export function DepartmentsScreen() {
   return (
     <>
       <h1>Subdiviziuni</h1>
-      <ReadOnlyNote show={!editable} what="subdiviziunile le modifică contabilul" />
+      <ReadOnlyNote
+        show={!editable}
+        what="subdiviziunile le modifică contabilul"
+      />
       <Messages error={error} info={info} />
       <table className="grid">
         <thead>
@@ -81,10 +92,24 @@ export function DepartmentsScreen() {
               <td>
                 {editable && (
                   <>
-                    <button className="b" onClick={() => { setEditId(d.id); setForm({ name: d.name, parent_id: d.parent_id ?? "", cuatm: d.cuatm ?? "" }); }}>
+                    <button
+                      className="b"
+                      onClick={() => {
+                        setEditId(d.id);
+                        setForm({
+                          name: d.name,
+                          parent_id: d.parent_id ?? "",
+                          cuatm: d.cuatm ?? "",
+                        });
+                      }}
+                    >
                       Modifică
                     </button>{" "}
-                    <button className="b" onClick={() => remove(d)} disabled={busy}>
+                    <button
+                      className="b"
+                      onClick={() => remove(d)}
+                      disabled={busy}
+                    >
                       Șterge
                     </button>
                   </>
@@ -102,34 +127,55 @@ export function DepartmentsScreen() {
         </tbody>
       </table>
       {editable && (
-        <section>
-          <h2>{editId ? "Modificare" : "Subdiviziune nouă"}</h2>
+        <details className="add" open={Boolean(editId)}>
+          <summary>{editId ? "Modificare" : "+ Subdiviziune nouă"}</summary>
           <div className="form">
             <label htmlFor="sd-name">Denumirea</label>
-            <input id="sd-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input
+              id="sd-name"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
             <label htmlFor="sd-parent">Subordonată lui</label>
-            <select id="sd-parent" value={form.parent_id} onChange={(e) => setForm({ ...form, parent_id: e.target.value })}>
+            <select
+              id="sd-parent"
+              value={form.parent_id}
+              onChange={(e) => setForm({ ...form, parent_id: e.target.value })}
+            >
               <option value="">— nivel superior —</option>
-              {rows.filter((r) => r.id !== editId).map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
+              {rows
+                .filter((r) => r.id !== editId)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
             </select>
             <label htmlFor="sd-cuatm">Cod CUATM</label>
-            <input id="sd-cuatm" value={form.cuatm} maxLength={7} onChange={(e) => setForm({ ...form, cuatm: e.target.value })} />
+            <input
+              id="sd-cuatm"
+              value={form.cuatm}
+              maxLength={7}
+              onChange={(e) => setForm({ ...form, cuatm: e.target.value })}
+            />
           </div>
           <div className="bar">
             <button className="b primary" onClick={save} disabled={busy}>
               Salvează
             </button>
             {editId && (
-              <button className="b" onClick={() => { setEditId(null); setForm(EMPTY); }}>
+              <button
+                className="b"
+                onClick={() => {
+                  setEditId(null);
+                  setForm(EMPTY);
+                }}
+              >
                 Renunță
               </button>
             )}
           </div>
-        </section>
+        </details>
       )}
     </>
   );

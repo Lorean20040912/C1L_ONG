@@ -25,7 +25,9 @@ export function PeriodAdjustments() {
   const base = `/organizations/${orgId}/period-adjustments`;
 
   const load = useCallback(() => {
-    api<Adjustment[]>(base).then(setRows).catch((e: Error) => setError(e.message));
+    api<Adjustment[]>(base)
+      .then(setRows)
+      .catch((e: Error) => setError(e.message));
   }, [base, setError]);
   useEffect(load, [load]);
 
@@ -34,14 +36,24 @@ export function PeriodAdjustments() {
     run(async () => {
       const sum = parseAmount(amount);
       if (description.trim().length < 3) throw new Error("Descrieți ajustarea");
-      if (!debit || !credit) throw new Error("Alegeți contul debitor și contul creditor");
-      if (debit === credit) throw new Error("Contul debitor și cel creditor trebuie să fie diferite");
-      if (!sum || Number(sum) <= 0) throw new Error("Suma trebuie să fie pozitivă, cu cel mult 2 zecimale");
+      if (!debit || !credit)
+        throw new Error("Alegeți contul debitor și contul creditor");
+      if (debit === credit)
+        throw new Error(
+          "Contul debitor și cel creditor trebuie să fie diferite",
+        );
+      if (!sum || Number(sum) <= 0)
+        throw new Error("Suma trebuie să fie pozitivă, cu cel mult 2 zecimale");
       await api(base, {
         method: "POST",
         body: {
-          adjustment_date: date, description: description.trim(), debit_account_id: debit, credit_account_id: credit,
-          amount: sum, grant_id: grantId || null, reverse_next_month: reverse,
+          adjustment_date: date,
+          description: description.trim(),
+          debit_account_id: debit,
+          credit_account_id: credit,
+          amount: sum,
+          grant_id: grantId || null,
+          reverse_next_month: reverse,
         },
       });
       setDescription("");
@@ -71,28 +83,59 @@ export function PeriodAdjustments() {
   return (
     <>
       <h1>Ajustarea perioadei</h1>
-      <ReadOnlyNote show={!editable} what="ajustările le înregistrează contabilul" />
+      <ReadOnlyNote
+        show={!editable}
+        what="ajustările le înregistrează contabilul"
+      />
       <Messages error={error} info={info} />
       {editable && (
-        <section>
-          <h2>Ajustare nouă</h2>
+        <details className="add">
+          <summary>+ Ajustare nouă</summary>
           <div className="form">
             <label htmlFor="aj-date">Data</label>
-            <input id="aj-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="aj-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="aj-desc">Descrierea</label>
-            <input id="aj-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="ex. cheltuieli angajate, neprimite încă" />
+            <input
+              id="aj-desc"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="ex. cheltuieli angajate, neprimite încă"
+            />
             <label htmlFor="aj-d">Debit (Dt)</label>
-            <select id="aj-d" value={debit} onChange={(e) => setDebit(e.target.value)}>
+            <select
+              id="aj-d"
+              value={debit}
+              onChange={(e) => setDebit(e.target.value)}
+            >
               {opts}
             </select>
             <label htmlFor="aj-k">Credit (Kt)</label>
-            <select id="aj-k" value={credit} onChange={(e) => setCredit(e.target.value)}>
+            <select
+              id="aj-k"
+              value={credit}
+              onChange={(e) => setCredit(e.target.value)}
+            >
               {opts}
             </select>
             <label htmlFor="aj-sum">Suma</label>
-            <input id="aj-sum" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              id="aj-sum"
+              className="num"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
             <label htmlFor="aj-grant">Grant</label>
-            <select id="aj-grant" value={grantId} onChange={(e) => setGrantId(e.target.value)}>
+            <select
+              id="aj-grant"
+              value={grantId}
+              onChange={(e) => setGrantId(e.target.value)}
+            >
               <option value="">— fără grant —</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -100,14 +143,18 @@ export function PeriodAdjustments() {
                 </option>
               ))}
             </select>
-            <Checkbox label="Stornare în luna următoare" checked={reverse} onChange={(e) => setReverse(e.target.checked)} />
+            <Checkbox
+              label="Stornare în luna următoare"
+              checked={reverse}
+              onChange={(e) => setReverse(e.target.checked)}
+            />
           </div>
           <div className="bar">
             <button className="b primary" onClick={save} disabled={busy}>
               Înregistrează
             </button>
           </div>
-        </section>
+        </details>
       )}
       <h2>Ajustări</h2>
       <table className="grid">
@@ -137,7 +184,11 @@ export function PeriodAdjustments() {
               <td>{a.status === "posted" ? "înregistrată" : "anulată"}</td>
               <td>
                 {editable && a.status === "posted" && (
-                  <button className="b" onClick={() => cancel(a)} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() => cancel(a)}
+                    disabled={busy}
+                  >
                     Anulează
                   </button>
                 )}

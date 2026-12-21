@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { DepreciationPreview, MonthClose, StepPreview } from "../api/types";
+import type {
+  DepreciationPreview,
+  MonthClose,
+  StepPreview,
+} from "../api/types";
 import { grantLabel, useCatalogs } from "../catalog/useCatalogs";
 import { day, money } from "../lib/format";
 import { useShell } from "../shell/tabs";
@@ -57,15 +61,32 @@ export function MonthCloseScreen() {
     }
   }
 
-  const showPreview = () => run(async () => setPreview(await api<DepreciationPreview>(`${base}/depreciation/preview`, { method: "POST" })));
+  const showPreview = () =>
+    run(async () =>
+      setPreview(
+        await api<DepreciationPreview>(`${base}/depreciation/preview`, {
+          method: "POST",
+        }),
+      ),
+    );
   const execute = () =>
     run(async () => {
-      setState(await api<MonthClose>(`${base}/depreciation/run`, { method: "POST" }));
-      setPreview(await api<DepreciationPreview>(`${base}/depreciation/preview`, { method: "POST" }));
+      setState(
+        await api<MonthClose>(`${base}/depreciation/run`, { method: "POST" }),
+      );
+      setPreview(
+        await api<DepreciationPreview>(`${base}/depreciation/preview`, {
+          method: "POST",
+        }),
+      );
     });
   const revert = () =>
     run(async () => {
-      setState(await api<MonthClose>(`${base}/depreciation/revert`, { method: "POST" }));
+      setState(
+        await api<MonthClose>(`${base}/depreciation/revert`, {
+          method: "POST",
+        }),
+      );
       setPreview(null);
     });
 
@@ -73,8 +94,19 @@ export function MonthCloseScreen() {
   const stepAction = (step: string, action: "preview" | "run" | "revert") =>
     run(async () => {
       setPreview(null);
-      if (action !== "preview") setState(await api<MonthClose>(`${base}/steps/${step}/${action}`, { method: "POST" }));
-      setStepPreview(action === "revert" ? null : await api<StepPreview>(`${base}/steps/${step}/preview`, { method: "POST" }));
+      if (action !== "preview")
+        setState(
+          await api<MonthClose>(`${base}/steps/${step}/${action}`, {
+            method: "POST",
+          }),
+        );
+      setStepPreview(
+        action === "revert"
+          ? null
+          : await api<StepPreview>(`${base}/steps/${step}/preview`, {
+              method: "POST",
+            }),
+      );
     });
 
   const openDtKt = () =>
@@ -95,7 +127,13 @@ export function MonthCloseScreen() {
         <label htmlFor="close-period" className="muted">
           Luna
         </label>
-        <input id="close-period" className="b" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} />
+        <input
+          id="close-period"
+          className="b"
+          type="month"
+          value={period}
+          onChange={(e) => e.target.value && setPeriod(e.target.value)}
+        />
         <span className="sp" />
         <button className="b" onClick={openDtKt} disabled={!state?.document_id}>
           Dt/Kt al închiderii
@@ -108,69 +146,110 @@ export function MonthCloseScreen() {
       )}
       {state && (
         <ul className="steps">
-          {state.steps.map((s) => {
-            const [icon, cls] = STATUS[s.status] ?? STATUS.pending;
-            return (
-              <li key={s.step} className={s.implemented ? "" : "muted"}>
-                <span className={`ic ${cls}`}>{icon}</span>
-                <span>{s.title}</span>
-                <span className="muted">
-                  {!s.implemented
-                    ? "în lucru"
-                    : s.not_applicable
-                      ? "nu se aplică (nu e ONG)"
-                    : s.status === "error"
-                      ? `${s.issues.length} probleme de corectat`
-                      : s.status === "done"
-                      ? `${s.entries ?? 0} înregistrări · ${money(s.total)}`
-                      : s.status === "reverted"
-                        ? "anulat"
-                        : "de făcut"}
-                </span>
-                <span className="acts">
-                  {s.implemented && s.step !== "depreciation" && (
-                    <>
-                      <button className="b" onClick={() => stepAction(s.step, "preview")} disabled={busy}>
-                        {s.step === "checks" ? "Verifică" : "Previzualizare"}
-                      </button>
-                      <button className="b primary" onClick={() => stepAction(s.step, "run")} disabled={busy}>
-                        {s.status === "done" || s.status === "error" ? "Repetă" : "Execută"}
-                      </button>
-                      {(s.status === "done" || s.status === "error") && (
-                        <button className="b" onClick={() => stepAction(s.step, "revert")} disabled={busy}>
-                          Anulează
+          {state.steps
+            .filter((s) => !s.not_applicable)
+            .map((s) => {
+              const [icon, cls] = STATUS[s.status] ?? STATUS.pending;
+              return (
+                <li key={s.step} className={s.implemented ? "" : "muted"}>
+                  <span className={`ic ${cls}`}>{icon}</span>
+                  <span>{s.title}</span>
+                  <span className="muted">
+                    {!s.implemented
+                      ? "în lucru"
+                      : s.status === "error"
+                        ? `${s.issues.length} probleme de corectat`
+                        : s.status === "done"
+                          ? s.entries
+                            ? `${s.entries} înregistrări · ${money(s.total)}`
+                            : "nimic de înregistrat"
+                          : s.status === "reverted"
+                            ? "anulat"
+                            : "de făcut"}
+                  </span>
+                  <span className="acts">
+                    {s.implemented && s.step !== "depreciation" && (
+                      <>
+                        <button
+                          className="b"
+                          onClick={() => stepAction(s.step, "preview")}
+                          disabled={busy}
+                        >
+                          {s.step === "checks" ? "Verifică" : "Previzualizare"}
                         </button>
-                      )}
-                      {s.step === "payroll" && (
-                        <button className="b" onClick={() => openTab({ id: "payroll", title: "Calcul salariu", kind: "payroll" })}>
-                          Statul de plată
+                        <button
+                          className="b primary"
+                          onClick={() => stepAction(s.step, "run")}
+                          disabled={busy}
+                        >
+                          {s.status === "done" || s.status === "error"
+                            ? "Repetă"
+                            : "Execută"}
                         </button>
-                      )}
-                    </>
-                  )}
-                  {s.step === "depreciation" && (
-                    <>
-                      <button className="b" onClick={showPreview} disabled={busy}>
-                        Previzualizare
-                      </button>
-                      <button className="b primary" onClick={execute} disabled={busy}>
-                        {depreciation?.status === "done" ? "Recalculează" : "Execută"}
-                      </button>
-                      {depreciation?.status === "done" && (
-                        <button className="b" onClick={revert} disabled={busy}>
-                          Anulează
+                        {((s.status === "done" && (s.entries ?? 0) > 0) || s.status === "error") && (
+                          <button
+                            className="b"
+                            onClick={() => stepAction(s.step, "revert")}
+                            disabled={busy}
+                          >
+                            Anulează
+                          </button>
+                        )}
+                        {s.step === "payroll" && (
+                          <button
+                            className="b"
+                            onClick={() =>
+                              openTab({
+                                id: "payroll",
+                                title: "Calcul salariu",
+                                kind: "payroll",
+                              })
+                            }
+                          >
+                            Statul de plată
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {s.step === "depreciation" && (
+                      <>
+                        <button
+                          className="b"
+                          onClick={showPreview}
+                          disabled={busy}
+                        >
+                          Previzualizare
                         </button>
-                      )}
-                    </>
-                  )}
-                </span>
-              </li>
-            );
-          })}
+                        <button
+                          className="b primary"
+                          onClick={execute}
+                          disabled={busy}
+                        >
+                          {depreciation?.status === "done"
+                            ? "Recalculează"
+                            : "Execută"}
+                        </button>
+                        {depreciation?.status === "done" && (
+                          <button
+                            className="b"
+                            onClick={revert}
+                            disabled={busy}
+                          >
+                            Anulează
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
         </ul>
       )}
 
-      {state?.steps.some((s) => s.step === "grant_allocation" && s.implemented) && (
+      {state?.steps.some(
+        (s) => s.step === "grant_allocation" && s.implemented && !s.not_applicable,
+      ) && (
         <AllocationPanel
           base={base}
           busy={busy}
@@ -185,7 +264,9 @@ export function MonthCloseScreen() {
 
       {stepPreview && (
         <section>
-          <h2>{state?.steps.find((x) => x.step === stepPreview.step)?.title}</h2>
+          <h2>
+            {state?.steps.find((x) => x.step === stepPreview.step)?.title}
+          </h2>
           {stepPreview.errors.length > 0 && (
             <div className="hint warn">
               {stepPreview.errors.map((e) => (
@@ -200,7 +281,9 @@ export function MonthCloseScreen() {
               ))}
             </div>
           )}
-          {stepPreview.rows.length === 0 && stepPreview.errors.length === 0 && <p className="muted">Nimic de înregistrat în această lună.</p>}
+          {stepPreview.rows.length === 0 && stepPreview.errors.length === 0 && (
+            <p className="muted">Nimic de înregistrat în această lună.</p>
+          )}
           {stepPreview.rows.length > 0 && (
             <table className="grid">
               <thead>
@@ -216,7 +299,9 @@ export function MonthCloseScreen() {
                 {stepPreview.rows.map((r) => (
                   <tr key={r.label}>
                     <td>{r.label}</td>
-                    <td className="num">{Number(r.amount) ? money(r.amount) : ""}</td>
+                    <td className="num">
+                      {Number(r.amount) ? money(r.amount) : ""}
+                    </td>
                     <td>{r.debit_account}</td>
                     <td>{r.credit_account}</td>
                     <td className="muted">{r.note}</td>
@@ -231,7 +316,8 @@ export function MonthCloseScreen() {
       {preview && (
         <section>
           <h2>
-            Amortizarea pentru {String(month).padStart(2, "0")}.{year} (data înregistrării {day(preview.entry_date)})
+            Amortizarea pentru {String(month).padStart(2, "0")}.{year} (data
+            înregistrării {day(preview.entry_date)})
           </h2>
           {preview.errors.length > 0 && (
             <div className="hint warn">
@@ -243,7 +329,9 @@ export function MonthCloseScreen() {
             </div>
           )}
           {preview.rows.length === 0 ? (
-            <p className="muted">Nu sunt mijloace fixe de amortizat în această lună.</p>
+            <p className="muted">
+              Nu sunt mijloace fixe de amortizat în această lună.
+            </p>
           ) : (
             <table className="grid">
               <thead>
@@ -261,7 +349,10 @@ export function MonthCloseScreen() {
               </thead>
               <tbody>
                 {preview.rows.map((r) => (
-                  <tr key={r.fixed_asset_id} className={r.error ? "over-row" : ""}>
+                  <tr
+                    key={r.fixed_asset_id}
+                    className={r.error ? "over-row" : ""}
+                  >
                     <td>{r.inventory_no}</td>
                     <td>{r.name}</td>
                     <td className="num">{money(r.initial_cost)}</td>
@@ -270,7 +361,9 @@ export function MonthCloseScreen() {
                     <td>{r.debit_account}</td>
                     <td>{r.credit_account}</td>
                     <td>{grantLabel(catalogs.grants, r.grant_id)}</td>
-                    <td className={r.error ? "late" : "muted"}>{r.error ?? r.source_ref}</td>
+                    <td className={r.error ? "late" : "muted"}>
+                      {r.error ?? r.source_ref}
+                    </td>
                   </tr>
                 ))}
               </tbody>

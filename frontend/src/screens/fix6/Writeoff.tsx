@@ -23,7 +23,10 @@ export function Writeoff() {
   const base = `/organizations/${orgId}`;
 
   const load = useCallback(() => {
-    Promise.all([api<FixedAsset[]>(`${base}/fixed-assets`), api<AssetEvent[]>(`${base}/fixed-asset-events?kind=writeoff`)])
+    Promise.all([
+      api<FixedAsset[]>(`${base}/fixed-assets`),
+      api<AssetEvent[]>(`${base}/fixed-asset-events?kind=writeoff`),
+    ])
       .then(([a, e]) => {
         setAssets(a.filter((x) => x.status !== "written_off"));
         setEvents(e);
@@ -39,10 +42,17 @@ export function Writeoff() {
     run(async () => {
       if (!assetId) throw new Error("Alegeți mijlocul fix");
       if (reason.trim().length < 3) throw new Error("Indicați motivul casării");
-      if (needsLoss && !lossAccount) throw new Error("Alegeți contul de cheltuieli pentru valoarea de bilanț rămasă");
+      if (needsLoss && !lossAccount)
+        throw new Error(
+          "Alegeți contul de cheltuieli pentru valoarea de bilanț rămasă",
+        );
       await api(`${base}/fixed-assets/${assetId}/writeoff`, {
         method: "POST",
-        body: { writeoff_date: date, reason: reason.trim(), loss_account_id: lossAccount || null },
+        body: {
+          writeoff_date: date,
+          reason: reason.trim(),
+          loss_account_id: lossAccount || null,
+        },
       });
       setAssetId("");
       setReason("");
@@ -52,7 +62,9 @@ export function Writeoff() {
 
   const cancel = (e: AssetEvent) =>
     run(async () => {
-      await api(`${base}/fixed-asset-events/${e.id}/cancel-writeoff`, { method: "POST" });
+      await api(`${base}/fixed-asset-events/${e.id}/cancel-writeoff`, {
+        method: "POST",
+      });
       load();
       return `Casarea ${e.inventory_no} a fost anulată.`;
     });
@@ -60,14 +72,21 @@ export function Writeoff() {
   return (
     <>
       <h1>Casare</h1>
-      <ReadOnlyNote show={!editable} what="casarea o fac contabilul sau contabilul-șef" />
+      <ReadOnlyNote
+        show={!editable}
+        what="casarea o fac contabilul sau contabilul-șef"
+      />
       <Messages error={error} info={info} />
       {editable && (
-        <section>
-          <h2>Act de casare nou</h2>
+        <details className="add">
+          <summary>+ Act de casare nou</summary>
           <div className="form">
             <label htmlFor="w-asset">Mijlocul fix</label>
-            <select id="w-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+            <select
+              id="w-asset"
+              value={assetId}
+              onChange={(e) => setAssetId(e.target.value)}
+            >
               <option value="">— alegeți —</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -76,21 +95,38 @@ export function Writeoff() {
               ))}
             </select>
             <label htmlFor="w-date">Data casării</label>
-            <input id="w-date" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="w-date"
+              type="date"
+              value={date}
+              max={today()}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="w-reason">Motivul</label>
-            <input id="w-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="uzură, pierdere, deteriorare…" />
+            <input
+              id="w-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="uzură, pierdere, deteriorare…"
+            />
             {selected && (
               <>
                 <span>Valoarea de bilanț</span>
                 <span>
-                  {money(selected.book_value)} (inițială {money(selected.initial_cost)}, amortizare {money(selected.accumulated)})
+                  {money(selected.book_value)} (inițială{" "}
+                  {money(selected.initial_cost)}, amortizare{" "}
+                  {money(selected.accumulated)})
                 </span>
               </>
             )}
             {needsLoss && (
               <>
                 <label htmlFor="w-loss">Cont de cheltuieli</label>
-                <select id="w-loss" value={lossAccount} onChange={(e) => setLossAccount(e.target.value)}>
+                <select
+                  id="w-loss"
+                  value={lossAccount}
+                  onChange={(e) => setLossAccount(e.target.value)}
+                >
                   <option value="">— alegeți —</option>
                   {catalogs.accounts
                     .filter((a) => /^[67]/.test(a.code) && !a.is_group)
@@ -104,11 +140,15 @@ export function Writeoff() {
             )}
           </div>
           <div className="bar">
-            <button className="b primary" onClick={post} disabled={busy || !assetId}>
+            <button
+              className="b primary"
+              onClick={post}
+              disabled={busy || !assetId}
+            >
               Casează și înregistrează
             </button>
           </div>
-        </section>
+        </details>
       )}
       <h2>Acte de casare</h2>
       <table className="grid">
@@ -134,7 +174,11 @@ export function Writeoff() {
               <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
               <td>
                 {editable && e.status === "posted" && (
-                  <button className="b" onClick={() => cancel(e)} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() => cancel(e)}
+                    disabled={busy}
+                  >
                     Anulează
                   </button>
                 )}

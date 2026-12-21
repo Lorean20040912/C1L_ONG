@@ -55,23 +55,88 @@ interface Doc {
 const GROUPS: Record<DepozitGroup, { title: string; kinds: string[] }> = {
   depozit: {
     title: "Acte de depozit",
-    kinds: ["writeoff_req", "movement", "reprice", "kitting", "pack_in", "pack_return_supplier", "pack_to_buyer", "pack_return_buyer", "inventory"],
+    kinds: [
+      "writeoff_req",
+      "movement",
+      "reprice",
+      "kitting",
+      "pack_in",
+      "pack_return_supplier",
+      "pack_to_buyer",
+      "pack_return_buyer",
+      "inventory",
+    ],
   },
-  omvsd: { title: "OMVSD și transport", kinds: ["omvsd_intake", "omvsd_commission", "omvsd_return", "omvsd_retire", "omvsd_amort", "waybill"] },
+  omvsd: {
+    title: "OMVSD și transport",
+    kinds: [
+      "omvsd_intake",
+      "omvsd_commission",
+      "omvsd_return",
+      "omvsd_retire",
+      "omvsd_amort",
+      "waybill",
+    ],
+  },
   productie: {
     title: "Producție",
-    kinds: ["prod_report", "overhead", "service_act", "wip", "client_intake", "client_transfer", "client_output", "client_release", "client_service", "proc_send", "proc_cost", "proc_return"],
+    kinds: [
+      "prod_report",
+      "overhead",
+      "service_act",
+      "wip",
+      "client_intake",
+      "client_transfer",
+      "client_output",
+      "client_release",
+      "client_service",
+      "proc_send",
+      "proc_cost",
+      "proc_return",
+    ],
   },
 };
 const ROLES: Record<string, [string, string][]> = {
-  prod_report: [["output", "Produs emis"], ["material", "Consum de materiale"], ["service", "Serviciu auxiliar"], ["waste", "Deșeu returnabil"], ["wip", "Producție în curs (215)"]],
-  waybill: [["fuel", "Combustibil"], ["wear", "Uzura anvelopei / bateriei (km)"]],
-  service_act: [["revenue", "Venit"], ["cost", "Cost"]],
-  client_service: [["revenue", "Venit"], ["cost", "Cost"]],
+  prod_report: [
+    ["output", "Produs emis"],
+    ["material", "Consum de materiale"],
+    ["service", "Serviciu auxiliar"],
+    ["waste", "Deșeu returnabil"],
+    ["wip", "Producție în curs (215)"],
+  ],
+  waybill: [
+    ["fuel", "Combustibil"],
+    ["wear", "Uzura anvelopei / bateriei (km)"],
+  ],
+  service_act: [
+    ["revenue", "Venit"],
+    ["cost", "Cost"],
+  ],
+  client_service: [
+    ["revenue", "Venit"],
+    ["cost", "Cost"],
+  ],
 };
-const ASSET_KINDS = new Set(["omvsd_intake", "omvsd_commission", "omvsd_return", "omvsd_retire", "omvsd_amort", "waybill"]);
+const ASSET_KINDS = new Set([
+  "omvsd_intake",
+  "omvsd_commission",
+  "omvsd_return",
+  "omvsd_retire",
+  "omvsd_amort",
+  "waybill",
+]);
 const blank = (kind: string): Line => ({
-  stock_item_id: null, asset_id: null, quantity: "", price: "", price2: "", amount: "", role: ROLES[kind]?.[0][0] ?? "", book: "", fact: "", imputed: false, department_id: "",
+  stock_item_id: null,
+  asset_id: null,
+  quantity: "",
+  price: "",
+  price2: "",
+  amount: "",
+  role: ROLES[kind]?.[0][0] ?? "",
+  book: "",
+  fact: "",
+  imputed: false,
+  department_id: "",
 });
 const OVERHEAD_BASES: [string, string][] = [
   ["salary", "salariile directe ale comenzii (Dt 811 — Kt 531)"],
@@ -98,15 +163,24 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   const [department, setDepartment] = useState("");
   const [allocBase, setAllocBase] = useState("salary");
   const [allocFrom, setAllocFrom] = useState("");
-  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  const [departments, setDepartments] = useState<
+    { id: string; name: string }[]
+  >([]);
   useEffect(() => {
-    api<{ id: string; name: string }[]>(`/organizations/${orgId}/departments`).then(setDepartments, () => setDepartments([]));
+    api<{ id: string; name: string }[]>(
+      `/organizations/${orgId}/departments`,
+    ).then(setDepartments, () => setDepartments([]));
   }, [orgId]);
   const [lines, setLines] = useState<Line[]>([blank(GROUPS[group].kinds[0])]);
   const { busy, error, info, run, setError } = useAction();
 
   const load = useCallback(() => {
-    Promise.all([api<Kind[]>(`${base}/kinds`), api<Item[]>(`${base}/items`), api<Asset[]>(`${base}/assets`), api<Doc[]>(`${base}/docs`)])
+    Promise.all([
+      api<Kind[]>(`${base}/kinds`),
+      api<Item[]>(`${base}/items`),
+      api<Asset[]>(`${base}/assets`),
+      api<Doc[]>(`${base}/docs`),
+    ])
       .then(([k, i, a, d]) => {
         setKinds(k);
         setItems(i);
@@ -118,8 +192,10 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   useEffect(load, [load]);
 
   const label = (k: string) => kinds.find((x) => x.kind === k)?.label ?? k;
-  const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
-  const num = (s: string) => (s.trim() ? s.replace(/\s/g, "").replace(",", ".") : null);
+  const setLine = (i: number, patch: Partial<Line>) =>
+    setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const num = (s: string) =>
+    s.trim() ? s.replace(/\s/g, "").replace(",", ".") : null;
   const changeKind = (k: string) => {
     setKind(k);
     setLines([blank(k)]);
@@ -132,7 +208,12 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
     grant_id: grantId || null,
     counterparty_id: counterparty || null,
     department_id: department || null,
-    params: kind === "overhead" ? { base: allocBase, ...(allocFrom ? { date_from: allocFrom } : {}) } : vehicle ? { vehicle } : {},
+    params:
+      kind === "overhead"
+        ? { base: allocBase, ...(allocFrom ? { date_from: allocFrom } : {}) }
+        : vehicle
+          ? { vehicle }
+          : {},
     lines: lines.map((l) => ({
       stock_item_id: l.stock_item_id || null,
       asset_id: l.asset_id || null,
@@ -142,7 +223,11 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
       amount: num(l.amount) ?? "0",
       extra:
         kind === "inventory"
-          ? { book: num(l.book) ?? "0", fact: num(l.fact) ?? "0", imputed: l.imputed }
+          ? {
+              book: num(l.book) ?? "0",
+              fact: num(l.fact) ?? "0",
+              imputed: l.imputed,
+            }
           : kind === "overhead"
             ? { department_id: l.department_id }
             : l.role
@@ -152,37 +237,71 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
   });
   const save = (andPost: boolean) =>
     run(async () => {
-      const doc = await api<Doc>(`${base}/docs`, { method: "POST", body: body() });
+      const doc = await api<Doc>(`${base}/docs`, {
+        method: "POST",
+        body: body(),
+      });
       if (andPost) await api(`${base}/docs/${doc.id}/post`, { method: "POST" });
       setLines([blank(kind)]);
       setPreview(null);
       load();
-      return andPost ? `Actul ${doc.doc_number} a fost înregistrat.` : `Actul ${doc.doc_number} a fost salvat (ciornă).`;
+      return andPost
+        ? `Actul ${doc.doc_number} a fost înregistrat.`
+        : `Actul ${doc.doc_number} a fost salvat (ciornă).`;
     });
   const act = (d: Doc, what: "post" | "unpost" | "delete" | "preview") =>
     run(async () => {
-      if (what === "preview") return void setPreview(await api<PreviewRow[]>(`${base}/docs/${d.id}/preview`, { method: "POST" }));
-      if (what === "delete") await api(`${base}/docs/${d.id}`, { method: "DELETE" });
+      if (what === "preview")
+        return void setPreview(
+          await api<PreviewRow[]>(`${base}/docs/${d.id}/preview`, {
+            method: "POST",
+          }),
+        );
+      if (what === "delete")
+        await api(`${base}/docs/${d.id}`, { method: "DELETE" });
       else await api(`${base}/docs/${d.id}/${what}`, { method: "POST" });
       load();
-      return what === "post" ? "Actul a fost înregistrat." : what === "unpost" ? "Înregistrarea a fost anulată." : "Actul a fost șters.";
+      return what === "post"
+        ? "Actul a fost înregistrat."
+        : what === "unpost"
+          ? "Înregistrarea a fost anulată."
+          : "Actul a fost șters.";
     });
   const fillInventory = () =>
     run(async () => {
-      const rows = await api<{ stock_item_id: string; book: string; fact: string; price: string }[]>(
+      const rows = await api<
+        { stock_item_id: string; book: string; fact: string; price: string }[]
+      >(
         `${base}/inventory/lines?on_date=${date}${grantId ? `&grant_id=${grantId}` : ""}`,
       );
-      setLines(rows.map((r) => ({ ...blank(kind), stock_item_id: r.stock_item_id, book: r.book, fact: r.fact, price: r.price })));
+      setLines(
+        rows.map((r) => ({
+          ...blank(kind),
+          stock_item_id: r.stock_item_id,
+          book: r.book,
+          fact: r.fact,
+          price: r.price,
+        })),
+      );
       return `${rows.length} articole cu sold de carte; completați cantitatea de fapt.`;
     });
   const fillAmortization = () =>
     run(async () => {
-      const rows = await api<{ asset_id: string; amount: string }[]>(`${base}/assets-amortization/lines`);
-      setLines(rows.map((r) => ({ ...blank(kind), asset_id: r.asset_id, amount: r.amount })));
+      const rows = await api<{ asset_id: string; amount: string }[]>(
+        `${base}/assets-amortization/lines`,
+      );
+      setLines(
+        rows.map((r) => ({
+          ...blank(kind),
+          asset_id: r.asset_id,
+          amount: r.amount,
+        })),
+      );
       return `${rows.length} obiecte cu uzură lunară.`;
     });
 
-  const showItem = (!ASSET_KINDS.has(kind) || kind === "waybill") && kind !== "overhead";
+  const showItem =
+    (!ASSET_KINDS.has(kind) || kind === "waybill") && kind !== "overhead";
   const showAsset = ASSET_KINDS.has(kind);
   const roles = ROLES[kind];
 
@@ -192,11 +311,15 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
       <Messages error={error} info={info} />
       <ReadOnlyNote show={!editable} what="actele nu se pot modifica" />
       {editable && (
-        <section>
-          <h2>Act nou</h2>
+        <details className="add">
+          <summary>+ Act nou</summary>
           <div className="form">
             <label htmlFor="d-kind">Tip</label>
-            <select id="d-kind" value={kind} onChange={(e) => changeKind(e.target.value)}>
+            <select
+              id="d-kind"
+              value={kind}
+              onChange={(e) => changeKind(e.target.value)}
+            >
               {GROUPS[group].kinds.map((k) => (
                 <option key={k} value={k}>
                   {label(k)}
@@ -204,9 +327,18 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               ))}
             </select>
             <label htmlFor="d-date">Data</label>
-            <input id="d-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+            <input
+              id="d-date"
+              type="date"
+              value={date}
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+            />
             <label htmlFor="d-grant">Proiect (finanțator)</label>
-            <select id="d-grant" value={grantId} onChange={(e) => setGrantId(e.target.value)}>
+            <select
+              id="d-grant"
+              value={grantId}
+              onChange={(e) => setGrantId(e.target.value)}
+            >
               <option value="" />
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -215,7 +347,11 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               ))}
             </select>
             <label htmlFor="d-cp">Contrapartidă</label>
-            <select id="d-cp" value={counterparty} onChange={(e) => setCounterparty(e.target.value)}>
+            <select
+              id="d-cp"
+              value={counterparty}
+              onChange={(e) => setCounterparty(e.target.value)}
+            >
               <option value="" />
               {catalogs.counterparties.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -226,14 +362,21 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             {kind === "overhead" && (
               <>
                 <label htmlFor="d-base">Baza de repartizare</label>
-                <select id="d-base" value={allocBase} onChange={(e) => setAllocBase(e.target.value)}>
+                <select
+                  id="d-base"
+                  value={allocBase}
+                  onChange={(e) => setAllocBase(e.target.value)}
+                >
                   {OVERHEAD_BASES.map(([v, t]) => (
                     <option key={v} value={v}>
                       {t}
                     </option>
                   ))}
                 </select>
-                <label htmlFor="d-from" title="Perioada din care se ia baza (salariile sau costurile directe): de la această dată până la data actului. Gol = de la începutul lunii actului">
+                <label
+                  htmlFor="d-from"
+                  title="Perioada din care se ia baza (salariile sau costurile directe): de la această dată până la data actului. Gol = de la începutul lunii actului"
+                >
                   Perioada bazei de la
                 </label>
                 <input
@@ -244,44 +387,62 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   disabled={allocBase === "manual"}
                   onChange={(e) => setAllocFrom(e.target.value)}
                 />
-                <span className="muted">până la {date}{allocFrom ? "" : " (gol = de la începutul lunii)"}</span>
+                <span className="muted">
+                  până la {date}
+                  {allocFrom ? "" : " (gol = de la începutul lunii)"}
+                </span>
               </>
             )}
-            {GROUPS[group].kinds.includes("prod_report") && departments.length > 0 && (
-              <>
-                <label
-                  htmlFor="d-dep"
-                  title="Raportul de producție: comanda ale cărei costuri de pe 811 le ia. Repartizarea: secția ale cărei costuri indirecte (821) se împart"
-                >
-                  {kind === "overhead" ? "Secția (sursa 821)" : "Subdiviziune / comandă"}
-                </label>
-                <select id="d-dep" value={department} onChange={(e) => setDepartment(e.target.value)}>
-                  <option value="">toată întreprinderea</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
+            {GROUPS[group].kinds.includes("prod_report") &&
+              departments.length > 0 && (
+                <>
+                  <label
+                    htmlFor="d-dep"
+                    title="Raportul de producție: comanda ale cărei costuri de pe 811 le ia. Repartizarea: secția ale cărei costuri indirecte (821) se împart"
+                  >
+                    {kind === "overhead"
+                      ? "Secția (sursa 821)"
+                      : "Subdiviziune / comandă"}
+                  </label>
+                  <select
+                    id="d-dep"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                  >
+                    <option value="">toată întreprinderea</option>
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             {kind === "waybill" && (
               <>
                 <label htmlFor="d-veh">Autovehicul</label>
-                <input id="d-veh" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
+                <input
+                  id="d-veh"
+                  value={vehicle}
+                  onChange={(e) => setVehicle(e.target.value)}
+                />
               </>
             )}
           </div>
           {kind === "overhead" && (
             <p className="muted">
-              Pe rânduri — comenzile secției. La înregistrare soldul contului 821 al secției se împarte pe comenzi după baza aleasă
-              (Dt 811 comanda — Kt 821); sumele se calculează singure, ultimul rând ia restul din rotunjire.
+              Pe rânduri — comenzile secției. La înregistrare soldul contului
+              821 al secției se împarte pe comenzi după baza aleasă (Dt 811
+              comanda — Kt 821); sumele se calculează singure, ultimul rând ia
+              restul din rotunjire.
             </p>
           )}
           {kind === "prod_report" && (
             <p className="muted">
-              Lăsați suma goală: consumul de materiale se calculează la costul mediu ponderat, iar produsele emise primesc costul
-              efectiv (materialele + serviciile pe 811 + cheltuielile deja adunate pe 811, de ex. salariile de producție).
+              Lăsați suma goală: consumul de materiale se calculează la costul
+              mediu ponderat, iar produsele emise primesc costul efectiv
+              (materialele + serviciile pe 811 + cheltuielile deja adunate pe
+              811, de ex. salariile de producție).
             </p>
           )}
           <table className="grid">
@@ -300,14 +461,27 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   </>
                 ) : (
                   <>
-                    <th className="num">{kind === "waybill" ? "Cantitate / km" : kind === "overhead" ? "Baza (doar manuală)" : "Cantitate"}</th>
+                    <th className="num">
+                      {kind === "waybill"
+                        ? "Cantitate / km"
+                        : kind === "overhead"
+                          ? "Baza (doar manuală)"
+                          : "Cantitate"}
+                    </th>
                     {kind === "reprice" && (
                       <>
                         <th className="num">Preț vechi</th>
                         <th className="num">Preț nou</th>
                       </>
                     )}
-                    {kind === "prod_report" && <th className="num" title="Doar pentru produse: repartizarea costului după cantitate × preț">Preț planificat</th>}
+                    {kind === "prod_report" && (
+                      <th
+                        className="num"
+                        title="Doar pentru produse: repartizarea costului după cantitate × preț"
+                      >
+                        Preț planificat
+                      </th>
+                    )}
                     {kind !== "reprice" && <th className="num">Suma</th>}
                   </>
                 )}
@@ -319,7 +493,11 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                 <tr key={i}>
                   {roles && (
                     <td>
-                      <select aria-label="Rol" value={l.role} onChange={(e) => setLine(i, { role: e.target.value })}>
+                      <select
+                        aria-label="Rol"
+                        value={l.role}
+                        onChange={(e) => setLine(i, { role: e.target.value })}
+                      >
                         {roles.map(([v, t]) => (
                           <option key={v} value={v}>
                             {t}
@@ -330,7 +508,13 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   )}
                   {kind === "overhead" && (
                     <td>
-                      <select aria-label="Comanda" value={l.department_id} onChange={(e) => setLine(i, { department_id: e.target.value })}>
+                      <select
+                        aria-label="Comanda"
+                        value={l.department_id}
+                        onChange={(e) =>
+                          setLine(i, { department_id: e.target.value })
+                        }
+                      >
                         <option value="" />
                         {departments.map((d) => (
                           <option key={d.id} value={d.id}>
@@ -342,7 +526,13 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   )}
                   {showItem && (
                     <td>
-                      <select aria-label="Articol" value={l.stock_item_id ?? ""} onChange={(e) => setLine(i, { stock_item_id: e.target.value || null })}>
+                      <select
+                        aria-label="Articol"
+                        value={l.stock_item_id ?? ""}
+                        onChange={(e) =>
+                          setLine(i, { stock_item_id: e.target.value || null })
+                        }
+                      >
                         <option value="" />
                         {items.map((it) => (
                           <option key={it.id} value={it.id}>
@@ -354,7 +544,13 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   )}
                   {showAsset && (
                     <td>
-                      <select aria-label="Obiect" value={l.asset_id ?? ""} onChange={(e) => setLine(i, { asset_id: e.target.value || null })}>
+                      <select
+                        aria-label="Obiect"
+                        value={l.asset_id ?? ""}
+                        onChange={(e) =>
+                          setLine(i, { asset_id: e.target.value || null })
+                        }
+                      >
                         <option value="" />
                         {assets.map((a) => (
                           <option key={a.id} value={a.id}>
@@ -367,30 +563,75 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   {kind === "inventory" ? (
                     <>
                       <td className="num">
-                        <input aria-label="De carte" size={8} value={l.book} onChange={(e) => setLine(i, { book: e.target.value })} />
+                        <input
+                          aria-label="De carte"
+                          size={8}
+                          value={l.book}
+                          onChange={(e) => setLine(i, { book: e.target.value })}
+                        />
                       </td>
                       <td className="num">
-                        <input aria-label="De fapt" size={8} value={l.fact} onChange={(e) => setLine(i, { fact: e.target.value })} />
+                        <input
+                          aria-label="De fapt"
+                          size={8}
+                          value={l.fact}
+                          onChange={(e) => setLine(i, { fact: e.target.value })}
+                        />
                       </td>
                       <td className="num">
-                        <input aria-label="Preț" size={8} value={l.price} onChange={(e) => setLine(i, { price: e.target.value })} />
+                        <input
+                          aria-label="Preț"
+                          size={8}
+                          value={l.price}
+                          onChange={(e) =>
+                            setLine(i, { price: e.target.value })
+                          }
+                        />
                       </td>
                       <td>
-                        <input aria-label="Imputat" type="checkbox" checked={l.imputed} onChange={(e) => setLine(i, { imputed: e.target.checked })} />
+                        <input
+                          aria-label="Imputat"
+                          type="checkbox"
+                          checked={l.imputed}
+                          onChange={(e) =>
+                            setLine(i, { imputed: e.target.checked })
+                          }
+                        />
                       </td>
                     </>
                   ) : (
                     <>
                       <td className="num">
-                        <input aria-label="Cantitate" size={8} value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                        <input
+                          aria-label="Cantitate"
+                          size={8}
+                          value={l.quantity}
+                          onChange={(e) =>
+                            setLine(i, { quantity: e.target.value })
+                          }
+                        />
                       </td>
                       {kind === "reprice" ? (
                         <>
                           <td className="num">
-                            <input aria-label="Preț vechi" size={8} value={l.price} onChange={(e) => setLine(i, { price: e.target.value })} />
+                            <input
+                              aria-label="Preț vechi"
+                              size={8}
+                              value={l.price}
+                              onChange={(e) =>
+                                setLine(i, { price: e.target.value })
+                              }
+                            />
                           </td>
                           <td className="num">
-                            <input aria-label="Preț nou" size={8} value={l.price2} onChange={(e) => setLine(i, { price2: e.target.value })} />
+                            <input
+                              aria-label="Preț nou"
+                              size={8}
+                              value={l.price2}
+                              onChange={(e) =>
+                                setLine(i, { price2: e.target.value })
+                              }
+                            />
                           </td>
                         </>
                       ) : (
@@ -398,7 +639,14 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                           {kind === "prod_report" && (
                             <td className="num">
                               {l.role === "output" && (
-                                <input aria-label="Preț planificat" size={8} value={l.price} onChange={(e) => setLine(i, { price: e.target.value })} />
+                                <input
+                                  aria-label="Preț planificat"
+                                  size={8}
+                                  value={l.price}
+                                  onChange={(e) =>
+                                    setLine(i, { price: e.target.value })
+                                  }
+                                />
                               )}
                             </td>
                           )}
@@ -407,8 +655,17 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                               aria-label="Suma"
                               size={10}
                               value={l.amount}
-                              placeholder={kind === "overhead" || (kind === "prod_report" && (l.role === "output" || l.role === "material")) ? "automat" : undefined}
-                              onChange={(e) => setLine(i, { amount: e.target.value })}
+                              placeholder={
+                                kind === "overhead" ||
+                                (kind === "prod_report" &&
+                                  (l.role === "output" ||
+                                    l.role === "material"))
+                                  ? "automat"
+                                  : undefined
+                              }
+                              onChange={(e) =>
+                                setLine(i, { amount: e.target.value })
+                              }
                             />
                           </td>
                         </>
@@ -417,7 +674,12 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                   )}
                   <td>
                     {lines.length > 1 && (
-                      <button className="link" onClick={() => setLines(lines.filter((_, k) => k !== i))}>
+                      <button
+                        className="link"
+                        onClick={() =>
+                          setLines(lines.filter((_, k) => k !== i))
+                        }
+                      >
                         Șterge
                       </button>
                     )}
@@ -427,10 +689,15 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             </tbody>
           </table>
           <p className="muted">
-            Sumele se calculează pe server unde e cazul (reevaluare, inventariere, uzura pe km); la OMVSD, suma goală = costul obiectului.
+            Sumele se calculează pe server unde e cazul (reevaluare,
+            inventariere, uzura pe km); la OMVSD, suma goală = costul
+            obiectului.
           </p>
           <div className="bar">
-            <button className="b" onClick={() => setLines([...lines, blank(kind)])}>
+            <button
+              className="b"
+              onClick={() => setLines([...lines, blank(kind)])}
+            >
               + Rând
             </button>
             {kind === "inventory" && (
@@ -446,11 +713,15 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             <button className="b" disabled={busy} onClick={() => save(false)}>
               Salvează ciornă
             </button>
-            <button className="b primary" disabled={busy} onClick={() => save(true)}>
+            <button
+              className="b primary"
+              disabled={busy}
+              onClick={() => save(true)}
+            >
               Salvează și înregistrează
             </button>
           </div>
-        </section>
+        </details>
       )}
       <section>
         <h2>Acte</h2>
@@ -472,22 +743,40 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
                 <td>{day(d.doc_date)}</td>
                 <td>{d.kind_label}</td>
                 <td className="num">{money(d.total_amount)}</td>
-                <td>{d.is_posted ? (d.memo_posted ? "Înregistrat (fără note)" : "Înregistrat") : "Ciornă"}</td>
+                <td>
+                  {d.is_posted
+                    ? d.memo_posted
+                      ? "Înregistrat (fără note)"
+                      : "Înregistrat"
+                    : "Ciornă"}
+                </td>
                 <td>
                   <button className="link" onClick={() => act(d, "preview")}>
                     Previzualizare
                   </button>
                   {editable &&
                     (d.is_posted ? (
-                      <button className="link" disabled={busy} onClick={() => act(d, "unpost")}>
+                      <button
+                        className="link"
+                        disabled={busy}
+                        onClick={() => act(d, "unpost")}
+                      >
                         Anulează înregistrarea
                       </button>
                     ) : (
                       <>
-                        <button className="link" disabled={busy} onClick={() => act(d, "post")}>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => act(d, "post")}
+                        >
                           Înregistrează
                         </button>
-                        <button className="link" disabled={busy} onClick={() => act(d, "delete")}>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => act(d, "delete")}
+                        >
                           Șterge
                         </button>
                       </>
@@ -509,7 +798,10 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
             <tbody>
               {preview.length === 0 && (
                 <tr>
-                  <td colSpan={3}>Actul nu generează note contabile (doar mișcare de cantitate / stare).</td>
+                  <td colSpan={3}>
+                    Actul nu generează note contabile (doar mișcare de cantitate
+                    / stare).
+                  </td>
                 </tr>
               )}
               {preview.map((p, i) => (

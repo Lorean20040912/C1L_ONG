@@ -29,7 +29,10 @@ body,
 }
 
 body {
-  font: 14px "Segoe UI", Arial, sans-serif;
+  font:
+    14px "Segoe UI",
+    Arial,
+    sans-serif;
   color: var(--text);
   background: var(--bg);
 }
@@ -709,13 +712,54 @@ code {
 }
 
 /* contrapartidă: căutare cu autocompletare și fereastra de creare rapidă */
-.cp-search { position: relative; margin-top: 4px; }
-.cp-suggest { list-style: none; margin: 2px 0 0; padding: 4px; border: 1px solid #c9ced6; background: #fff; max-height: 220px; overflow: auto; position: absolute; z-index: 20; min-width: 320px; }
-.cp-suggest button:not(.b) { background: none; border: 0; padding: 4px 6px; text-align: left; width: 100%; cursor: pointer; }
-.cp-suggest button:not(.b):hover { background: #eef3fb; }
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-.modal { background: #fff; padding: 16px 20px; border-radius: 6px; width: min(460px, 94vw); display: flex; flex-direction: column; gap: 6px; }
-.modal h3 { margin: 0 0 4px; }
+.cp-search {
+  position: relative;
+  margin-top: 4px;
+}
+.cp-suggest {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 4px;
+  border: 1px solid #c9ced6;
+  background: #fff;
+  max-height: 220px;
+  overflow: auto;
+  position: absolute;
+  z-index: 20;
+  min-width: 320px;
+}
+.cp-suggest button:not(.b) {
+  background: none;
+  border: 0;
+  padding: 4px 6px;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+.cp-suggest button:not(.b):hover {
+  background: #eef3fb;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.modal {
+  background: #fff;
+  padding: 16px 20px;
+  border-radius: 6px;
+  width: min(460px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.modal h3 {
+  margin: 0 0 4px;
+}
 /* pagina „Rapoarte” și meniul cu grupuri pliabile */
 .navgroups details {
   border-bottom: 1px solid var(--line);
@@ -863,8 +907,13 @@ code {
   border-color: #2d7a3a;
   text-decoration: line-through;
 }
-.checks li.bad{color:#b3261e;font-weight:600}
-.bad{color:#b3261e}
+.checks li.bad {
+  color: #b3261e;
+  font-weight: 600;
+}
+.bad {
+  color: #b3261e;
+}
 /* meniul secțiunii: principalele (stea / folosite des) sus, mari; restul mai mic, pe grupuri */
 .navtiles {
   display: grid;
@@ -916,33 +965,131 @@ code {
 }
 
 /* meniul click-dreapta (ca în 1C) */
-.ctxmenu{position:fixed;z-index:1000;min-width:230px;background:#fff;border:1px solid #b9b39a;box-shadow:2px 3px 10px rgba(0,0,0,.18);padding:3px 0;font-size:13px}
-.ctxmenu button{display:flex;justify-content:space-between;gap:18px;width:100%;border:0;background:none;padding:5px 14px;text-align:left;cursor:pointer;font:inherit;color:inherit}
-.ctxmenu button:hover,.ctxmenu button:focus{background:#fbeea0;outline:none}
-.ctxmenu kbd{color:#777;font:inherit;font-size:11px}
-.ctxsep{height:1px;background:#e2dcc4;margin:3px 0}
+.ctxmenu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 230px;
+  background: #fff;
+  border: 1px solid #b9b39a;
+  box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.18);
+  padding: 3px 0;
+  font-size: 13px;
+}
+.ctxmenu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 5px 14px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.ctxmenu button:hover,
+.ctxmenu button:focus {
+  background: #fbeea0;
+  outline: none;
+}
+.ctxmenu kbd {
+  color: #777;
+  font: inherit;
+  font-size: 11px;
+}
+.ctxsep {
+  height: 1px;
+  background: #e2dcc4;
+  margin: 3px 0;
+}
 
 /* fluxul salariilor: pontaj → calcul → plată (ca „Creează pe baza” din 1C) */
-.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px;padding:6px 8px;background:#fbf8ea;border:1px solid #e6dfbf}
-.flowstep{padding:3px 8px;border:1px solid #d8d0a8;background:#fff;font:inherit;color:inherit}
-button.flowstep{cursor:pointer}
-.flowstep.done{background:#e8f4e0;border-color:#a9cf95}
-.flowstep.cur{border-color:#e0b400;background:#fff6c9}
-.flowarrow{color:#999}
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+  padding: 6px 8px;
+  background: #fbf8ea;
+  border: 1px solid #e6dfbf;
+}
+.flowstep {
+  padding: 3px 8px;
+  border: 1px solid #d8d0a8;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+}
+button.flowstep {
+  cursor: pointer;
+}
+.flowstep.done {
+  background: #e8f4e0;
+  border-color: #a9cf95;
+}
+.flowstep.cur {
+  border-color: #e0b400;
+  background: #fff6c9;
+}
+.flowarrow {
+  color: #999;
+}
 /* pontaj */
-table.timesheet td,table.timesheet th{padding:2px 3px;font-size:12px;text-align:center}
-table.timesheet th.rest,table.timesheet td.rest{background:#fdf0dc}
-table.timesheet td.tscell{min-width:34px;cursor:cell;white-space:nowrap}
-table.timesheet td.tscell:focus{outline:2px solid #e0b400;outline-offset:-2px}
-table.timesheet td.absent{background:#fde3e3}
-table.timesheet td.nowrap,.nowrap{white-space:nowrap;text-align:left}
-table.timesheet td.tscell input{width:44px;padding:1px;font-size:12px}
-.small{font-size:11px}
-table.timesheet tbody.tsperson{border-bottom:2px solid #d8d0a8}
-table.timesheet td.tscell{min-width:46px}
-table.timesheet .out { background: #eee; color: #aaa; }
-table.timesheet tr.tstotal td { background: #f3f6fb; font-size: 11px; }
-table.timesheet td.err { background: #fdd; color: #a00; }
+table.timesheet td,
+table.timesheet th {
+  padding: 2px 3px;
+  font-size: 12px;
+  text-align: center;
+}
+table.timesheet th.rest,
+table.timesheet td.rest {
+  background: #fdf0dc;
+}
+table.timesheet td.tscell {
+  min-width: 34px;
+  cursor: cell;
+  white-space: nowrap;
+}
+table.timesheet td.tscell:focus {
+  outline: 2px solid #e0b400;
+  outline-offset: -2px;
+}
+table.timesheet td.absent {
+  background: #fde3e3;
+}
+table.timesheet td.nowrap,
+.nowrap {
+  white-space: nowrap;
+  text-align: left;
+}
+table.timesheet td.tscell input {
+  width: 44px;
+  padding: 1px;
+  font-size: 12px;
+}
+.small {
+  font-size: 11px;
+}
+table.timesheet tbody.tsperson {
+  border-bottom: 2px solid #d8d0a8;
+}
+table.timesheet td.tscell {
+  min-width: 46px;
+}
+table.timesheet .out {
+  background: #eee;
+  color: #aaa;
+}
+table.timesheet tr.tstotal td {
+  background: #f3f6fb;
+  font-size: 11px;
+}
+table.timesheet td.err {
+  background: #fdd;
+  color: #a00;
+}
 
 /* ───── document cu formele lui: „Stat de plată: Tipar · Word · Excel” ───── */
 .doc-actions {
@@ -962,9 +1109,17 @@ table.timesheet td.err { background: #fdd; color: #a00; }
 .doc-actions .b {
   padding: 3px 8px;
 }
-.iban-field { display: flex; flex-direction: column; gap: 2px; }
-.iban-field .iban-status { font-size: 12px; }
-.iban-field .iban-status.ok { color: var(--green); }
+.iban-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.iban-field .iban-status {
+  font-size: 12px;
+}
+.iban-field .iban-status.ok {
+  color: var(--green);
+}
 
 /* Explicațiile nu încarcă ecranul: un rând scurt „ⓘ …”, textul întreg la trecerea mouse-ului */
 .hint:not(.warn):not(.keep):not([role="status"]) {
@@ -994,4 +1149,51 @@ table.timesheet td.err { background: #fdd; color: #a00; }
 }
 .hint:not(.warn):not(.keep):not([role="status"]) > div + div::before {
   content: " · ";
+}
+
+/* tabelele simple (fără clasă sau .t) arată ca .grid: chenar, antet gri, cifre la dreapta */
+.main table:not([class]),
+.main table.t {
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 4px 0 12px;
+}
+.main table:not([class]) th,
+.main table.t th {
+  background: #f2f2f2;
+  text-align: left;
+  font-weight: 400;
+  color: #555;
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+}
+.main table:not([class]) td,
+.main table.t td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  height: 24px;
+}
+.main table:not([class]) .num,
+.main table.t .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* formular de adăugare pliat: „+ Grupă nouă” */
+details.add {
+  margin: 6px 0 14px;
+}
+details.add > summary {
+  display: inline-block;
+  cursor: pointer;
+  color: var(--link);
+  padding: 3px 0;
+  list-style: none;
+}
+details.add > summary::-webkit-details-marker {
+  display: none;
+}
+details.add[open] > summary {
+  margin-bottom: 6px;
+  font-weight: 600;
 }

@@ -24,7 +24,10 @@ export function DonorsScreen() {
 
   const add = () =>
     run(async () => {
-      await api(base, { method: "POST", body: { name: name.trim(), country: country.trim() || null } });
+      await api(base, {
+        method: "POST",
+        body: { name: name.trim(), country: country.trim() || null },
+      });
       setName("");
       setCountry("");
       load();
@@ -59,7 +62,11 @@ export function DonorsScreen() {
               <td className="num">{d.grants_count}</td>
               <td>
                 {editable && d.grants_count === 0 && (
-                  <button className="b" onClick={() => remove(d)} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() => remove(d)}
+                    disabled={busy}
+                  >
                     Șterge
                   </button>
                 )}
@@ -76,20 +83,32 @@ export function DonorsScreen() {
         </tbody>
       </table>
       {editable && (
-        <section>
-          <h2>Donator nou</h2>
+        <details className="add">
+          <summary>+ Donator nou</summary>
           <div className="form">
             <label htmlFor="d-name">Denumirea</label>
-            <input id="d-name" value={name} onChange={(e) => setName(e.target.value)} />
+            <input
+              id="d-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
             <label htmlFor="d-country">Țara</label>
-            <input id="d-country" value={country} onChange={(e) => setCountry(e.target.value)} />
+            <input
+              id="d-country"
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+            />
           </div>
           <div className="bar">
-            <button className="b primary" onClick={add} disabled={busy || !name.trim()}>
+            <button
+              className="b primary"
+              onClick={add}
+              disabled={busy || !name.trim()}
+            >
               Adaugă donatorul
             </button>
           </div>
-        </section>
+        </details>
       )}
     </>
   );

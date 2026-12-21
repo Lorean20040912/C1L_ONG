@@ -22,7 +22,13 @@ export function StockDistributionScreen() {
   const [tDate, setTDate] = useState(today());
   const [tGrant, setTGrant] = useState("");
   const [transfer, setTransfer] = useState<{
-    items: { grant_id: string; grant_code: string; stock: string; deferred: string; amount: string }[];
+    items: {
+      grant_id: string;
+      grant_code: string;
+      stock: string;
+      deferred: string;
+      amount: string;
+    }[];
     lines: PreviewRow[];
     total: string;
   } | null>(null);
@@ -41,9 +47,23 @@ export function StockDistributionScreen() {
     const parsed = parseAmount(amount);
     if (!grantId) throw new Error("Alegeți grantul");
     if (parsed === null) throw new Error("Suma nu este validă");
-    return { doc_date: date, grant_id: grantId, amount: parsed, description: description.trim(), from_deferred: deferred };
+    return {
+      doc_date: date,
+      grant_id: grantId,
+      amount: parsed,
+      description: description.trim(),
+      from_deferred: deferred,
+    };
   };
-  const showPreview = () => run(async () => setPreview(await api<PreviewRow[]>(`${base}/preview`, { method: "POST", body: body() })));
+  const showPreview = () =>
+    run(async () =>
+      setPreview(
+        await api<PreviewRow[]>(`${base}/preview`, {
+          method: "POST",
+          body: body(),
+        }),
+      ),
+    );
   const save = () =>
     run(async () => {
       await api(base, { method: "POST", body: body() });
@@ -64,11 +84,19 @@ export function StockDistributionScreen() {
   const showTransfer = () =>
     run(async () => {
       setTransfer(null);
-      setTransfer(await api(`/organizations/${orgId}/stock-transfers/preview`, { method: "POST", body: tBody() }));
+      setTransfer(
+        await api(`/organizations/${orgId}/stock-transfers/preview`, {
+          method: "POST",
+          body: tBody(),
+        }),
+      );
     });
   const doTransfer = () =>
     run(async () => {
-      await api(`/organizations/${orgId}/stock-transfers`, { method: "POST", body: tBody() });
+      await api(`/organizations/${orgId}/stock-transfers`, {
+        method: "POST",
+        body: tBody(),
+      });
       setTransfer(null);
       load();
       return "Stocul nefolosit a fost trecut la venituri anticipate (535).";
@@ -77,7 +105,10 @@ export function StockDistributionScreen() {
   return (
     <>
       <h1>Distribuirea stocurilor</h1>
-      <ReadOnlyNote show={!editable} what="distribuirile le înregistrează contabilul" />
+      <ReadOnlyNote
+        show={!editable}
+        what="distribuirile le înregistrează contabilul"
+      />
       <Messages error={error} info={info} />
       <table className="grid">
         <thead>
@@ -100,7 +131,11 @@ export function StockDistributionScreen() {
               <td>{d.description}</td>
               <td>
                 {editable && (
-                  <button className="b" onClick={() => cancel(d)} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() => cancel(d)}
+                    disabled={busy}
+                  >
                     Anulează
                   </button>
                 )}
@@ -117,13 +152,22 @@ export function StockDistributionScreen() {
         </tbody>
       </table>
       {editable && (
-        <section>
-          <h2>Distribuire nouă</h2>
+        <details className="add">
+          <summary>+ Distribuire nouă</summary>
           <div className="form">
             <label htmlFor="sd-date">Data</label>
-            <input id="sd-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input
+              id="sd-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
             <label htmlFor="sd-grant">Grantul</label>
-            <select id="sd-grant" value={grantId} onChange={(e) => setGrantId(e.target.value)}>
+            <select
+              id="sd-grant"
+              value={grantId}
+              onChange={(e) => setGrantId(e.target.value)}
+            >
               <option value="">— alegeți —</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -132,17 +176,37 @@ export function StockDistributionScreen() {
               ))}
             </select>
             <label htmlFor="sd-amount">Valoarea distribuită</label>
-            <input id="sd-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              id="sd-amount"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
             <label htmlFor="sd-desc">Descrierea</label>
-            <input id="sd-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="ex. mobilier predat beneficiarilor" />
-            <Checkbox label="Din venituri anticipate" checked={deferred} onChange={(e) => setDeferred(e.target.checked)} />
+            <input
+              id="sd-desc"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="ex. mobilier predat beneficiarilor"
+            />
+            <Checkbox
+              label="Din venituri anticipate"
+              checked={deferred}
+              onChange={(e) => setDeferred(e.target.checked)}
+            />
           </div>
-          <div className="hint">Linia de buget nu se repetă: cheltuiala a fost numărată la achiziția stocului.</div>
+          <div className="hint">
+            Linia de buget nu se repetă: cheltuiala a fost numărată la achiziția
+            stocului.
+          </div>
           <div className="bar">
             <button className="b" onClick={showPreview} disabled={busy}>
               Previzualizare
             </button>
-            <button className="b primary" onClick={save} disabled={busy || !description.trim()}>
+            <button
+              className="b primary"
+              onClick={save}
+              disabled={busy || !description.trim()}
+            >
               Înregistrează
             </button>
           </div>
@@ -168,16 +232,28 @@ export function StockDistributionScreen() {
               </tbody>
             </table>
           )}
-        </section>
+        </details>
       )}
       {editable && (
-        <section>
-          <h2>Transferul stocului nefolosit pe 535 (la închiderea proiectului / perioadei)</h2>
+        <details className="add">
+          <summary>
+            + Transferul stocului nefolosit pe 535 (la închiderea proiectului /
+            perioadei)
+          </summary>
           <div className="form">
             <label htmlFor="st-date">La data</label>
-            <input id="st-date" type="date" value={tDate} onChange={(e) => setTDate(e.target.value)} />
+            <input
+              id="st-date"
+              type="date"
+              value={tDate}
+              onChange={(e) => setTDate(e.target.value)}
+            />
             <label htmlFor="st-grant">Grantul</label>
-            <select id="st-grant" value={tGrant} onChange={(e) => setTGrant(e.target.value)}>
+            <select
+              id="st-grant"
+              value={tGrant}
+              onChange={(e) => setTGrant(e.target.value)}
+            >
               <option value="">— toate granturile —</option>
               {catalogs.grants.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -186,12 +262,19 @@ export function StockDistributionScreen() {
               ))}
             </select>
           </div>
-          <div className="hint">Stocul rămas pe 211 și netrecut încă la 535: Dt 537 — Kt 535 (politica „doar partea nefolosită”).</div>
+          <div className="hint">
+            Stocul rămas pe 211 și netrecut încă la 535: Dt 537 — Kt 535
+            (politica „doar partea nefolosită”).
+          </div>
           <div className="bar">
             <button className="b" onClick={showTransfer} disabled={busy}>
               Previzualizare
             </button>
-            <button className="b primary" onClick={doTransfer} disabled={busy || !transfer}>
+            <button
+              className="b primary"
+              onClick={doTransfer}
+              disabled={busy || !transfer}
+            >
               Transferă
             </button>
           </div>
@@ -217,7 +300,7 @@ export function StockDistributionScreen() {
               </tbody>
             </table>
           )}
-        </section>
+        </details>
       )}
     </>
   );

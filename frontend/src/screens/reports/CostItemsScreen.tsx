@@ -19,14 +19,20 @@ const EMPTY: Draft = { name: "", con5_article: "", designation_category: "" };
 export function CostItemsScreen() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
-  const [articles, setArticles] = useState<{ code: string; label: string }[]>([]);
+  const [articles, setArticles] = useState<{ code: string; label: string }[]>(
+    [],
+  );
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}/cost-items`;
 
   useEffect(() => {
-    api<{ code: string; label: string }[]>(`/organizations/${orgId}/con5-articles`).then(setArticles).catch(() => setArticles([]));
+    api<{ code: string; label: string }[]>(
+      `/organizations/${orgId}/con5-articles`,
+    )
+      .then(setArticles)
+      .catch(() => setArticles([]));
   }, [orgId]);
 
   const article = (code: string | null) => {
@@ -37,11 +43,20 @@ export function CostItemsScreen() {
   const save = () =>
     run(async () => {
       if (!draft.name.trim()) throw new Error("Completați denumirea");
-      const body = { name: draft.name.trim(), con5_article: draft.con5_article || null, designation_category: draft.designation_category || null };
-      await api(draft.id ? `${base}/${draft.id}` : base, { method: draft.id ? "PUT" : "POST", body });
+      const body = {
+        name: draft.name.trim(),
+        con5_article: draft.con5_article || null,
+        designation_category: draft.designation_category || null,
+      };
+      await api(draft.id ? `${base}/${draft.id}` : base, {
+        method: draft.id ? "PUT" : "POST",
+        body,
+      });
       refreshCatalogs(orgId);
       setDraft(EMPTY);
-      return draft.id ? "Articolul a fost modificat." : "Articolul a fost adăugat.";
+      return draft.id
+        ? "Articolul a fost modificat."
+        : "Articolul a fost adăugat.";
     });
 
   const remove = (item: CostItem) =>
@@ -56,7 +71,8 @@ export function CostItemsScreen() {
     <>
       <h1>Articole de cheltuieli</h1>
       <p className="muted">
-        Articolul se alege pe rândul facturii sau pe linia de buget; rândul 5-CON și categoria desemnării procentuale (ONG17, anexa 1D) se
+        Articolul se alege pe rândul facturii sau pe linia de buget; rândul
+        5-CON și categoria desemnării procentuale (ONG17, anexa 1D) se
         completează automat din el.
       </p>
       <ReadOnlyNote show={!editable} what="articolele le adaugă contabilul" />
@@ -75,12 +91,23 @@ export function CostItemsScreen() {
             <tr key={c.id} className={draft.id === c.id ? "sel" : ""}>
               <td>{c.name}</td>
               <td>{article(c.con5_article)}</td>
-              <td>{c.designation_category ? DESIGNATION_LABELS[c.designation_category] : ""}</td>
+              <td>
+                {c.designation_category
+                  ? DESIGNATION_LABELS[c.designation_category]
+                  : ""}
+              </td>
               {editable && (
                 <td>
                   <button
                     className="link"
-                    onClick={() => setDraft({ id: c.id, name: c.name, con5_article: c.con5_article ?? "", designation_category: c.designation_category ?? "" })}
+                    onClick={() =>
+                      setDraft({
+                        id: c.id,
+                        name: c.name,
+                        con5_article: c.con5_article ?? "",
+                        designation_category: c.designation_category ?? "",
+                      })
+                    }
                   >
                     modifică
                   </button>{" "}
@@ -101,13 +128,25 @@ export function CostItemsScreen() {
         </tbody>
       </table>
       {editable && (
-        <section>
-          <h2>{draft.id ? "Modificarea articolului" : "Articol nou"}</h2>
+        <details className="add" open={Boolean(draft.id)}>
+          <summary>
+            {draft.id ? "Modificarea articolului" : "+ Articol nou"}
+          </summary>
           <div className="form">
             <label htmlFor="ci-name">Denumire</label>
-            <input id="ci-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            <input
+              id="ci-name"
+              value={draft.name}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            />
             <label htmlFor="ci-con5">Rândul 5-CON</label>
-            <select id="ci-con5" value={draft.con5_article} onChange={(e) => setDraft({ ...draft, con5_article: e.target.value })}>
+            <select
+              id="ci-con5"
+              value={draft.con5_article}
+              onChange={(e) =>
+                setDraft({ ...draft, con5_article: e.target.value })
+              }
+            >
               <option value="">— fără (rândul 230) —</option>
               {articles.map((a) => (
                 <option key={a.code} value={a.code}>
@@ -116,7 +155,13 @@ export function CostItemsScreen() {
               ))}
             </select>
             <label htmlFor="ci-cat">Categoria desemnării</label>
-            <select id="ci-cat" value={draft.designation_category} onChange={(e) => setDraft({ ...draft, designation_category: e.target.value })}>
+            <select
+              id="ci-cat"
+              value={draft.designation_category}
+              onChange={(e) =>
+                setDraft({ ...draft, designation_category: e.target.value })
+              }
+            >
               <option value="">—</option>
               {Object.entries(DESIGNATION_LABELS).map(([k, l]) => (
                 <option key={k} value={k}>
@@ -135,7 +180,7 @@ export function CostItemsScreen() {
               </button>
             )}
           </div>
-        </section>
+        </details>
       )}
     </>
   );

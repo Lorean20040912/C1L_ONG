@@ -78,7 +78,7 @@ test("căutarea după cod sau nume", () => {
   assert.ok(codes("Bilanț").includes("Bilanț"));
   assert.ok(codes("state de salarii").includes("Stat de plată"));
   assert.ok(codes("tva12").includes("TVA"));
-  assert.ok(codes("CNAM").includes("CNAM/CNAS"));
+  assert.ok(codes("CNAM").includes("Contribuții CNAS / CNAM"));
   assert.ok(codes("fișa").includes("Fișa de plată"));
   assert.deepEqual(codes("zzzz-inexistent"), []);
   assert.equal(searchReports("").length, REPORTS.length);
@@ -87,7 +87,7 @@ test("căutarea după cod sau nume", () => {
 
 test("listarea pe grupuri", () => {
   const g = Object.fromEntries(groupReports(REPORTS).map((x) => [x.group.id, x.reports.map((r) => r.code)]));
-  for (const c of ["IPC21", "IRM19", "Stat de plată", "Fișa de plată", "CNAM/CNAS", "Plăți PF"]) assert.ok(g.salarii.includes(c), `Salarii: ${c}`);
+  for (const c of ["IPC21", "IRM19", "Stat de plată", "Fișa de plată", "Plăți PF"]) assert.ok(g.salarii.includes(c), `Salarii: ${c}`);
   for (const c of ["5-CON", "RSF2", "ONG17", "TVA", "IRM19", "IPC21"]) assert.ok(g.fiscale.includes(c), `Fiscale: ${c}`);
   for (const c of ["Bilanț", "Profit și pierdere", "Cartea mare", "OSV", "Rulaje"]) assert.ok(g.financiare.includes(c), `Financiare: ${c}`);
   assert.deepEqual(g["taxe-locale"], ["Impozit pe bunuri imobiliare", "Taxe locale — obiecte impozabile"]);

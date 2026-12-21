@@ -51,7 +51,15 @@ interface Control {
   income: string;
   difference: string;
   ok: boolean;
-  rows: { grant_id: string | null; grant_code: string | null; grant_title: string; expense: string; income: string; difference: string; ok: boolean }[];
+  rows: {
+    grant_id: string | null;
+    grant_code: string | null;
+    grant_title: string;
+    expense: string;
+    income: string;
+    difference: string;
+    ok: boolean;
+  }[];
 }
 interface FormLine {
   item: string;
@@ -75,7 +83,9 @@ export function StockDocsScreen() {
   const [date, setDate] = useState(today());
   const [grantId, setGrantId] = useState("");
   const [unused, setUnused] = useState(false);
-  const [lines, setLines] = useState<FormLine[]>([{ item: "", amount: "", deferred: "" }]);
+  const [lines, setLines] = useState<FormLine[]>([
+    { item: "", amount: "", deferred: "" },
+  ]);
   const [newItem, setNewItem] = useState({ code: "", name: "", account: "" });
   const { busy, error, info, run, setError } = useAction();
 
@@ -84,7 +94,9 @@ export function StockDocsScreen() {
       api<Item[]>(`${base}/items`),
       api<Doc[]>(`${base}/docs`),
       api<Balance[]>(`${base}/balances`),
-      api<Control>(`${base}/control-616-716?date_from=${year}-01-01&date_to=${year}-12-31`),
+      api<Control>(
+        `${base}/control-616-716?date_from=${year}-01-01&date_to=${year}-12-31`,
+      ),
     ])
       .then(([i, d, b, c]) => {
         setItems(i);
@@ -96,8 +108,11 @@ export function StockDocsScreen() {
   }, [base, year, setError]);
   useEffect(load, [load]);
 
-  const stockAccounts = catalogs.accounts.filter((a) => /^21[1367](\.|$)/.test(a.code));
-  const setLine = (i: number, patch: Partial<FormLine>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const stockAccounts = catalogs.accounts.filter((a) =>
+    /^21[1367](\.|$)/.test(a.code),
+  );
+  const setLine = (i: number, patch: Partial<FormLine>) =>
+    setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
 
   const body = () => {
     if (kind === "writeoff" && !grantId) throw new Error("Alegeți proiectul");
@@ -108,37 +123,60 @@ export function StockDocsScreen() {
       unused_in_month: kind === "intake" && unused,
       lines: lines.map((l, i) => {
         const amount = parseAmount(l.amount);
-        if (!l.item || amount === null) throw new Error(`Rândul ${i + 1}: alegeți materialul și suma`);
+        if (!l.item || amount === null)
+          throw new Error(`Rândul ${i + 1}: alegeți materialul și suma`);
         const deferred = l.deferred.trim() ? parseAmount(l.deferred) : null;
-        return { stock_item_id: l.item, amount, deferred_amount: kind === "intake" && unused ? deferred : null };
+        return {
+          stock_item_id: l.item,
+          amount,
+          deferred_amount: kind === "intake" && unused ? deferred : null,
+        };
       }),
     };
   };
   const save = (andPost: boolean) =>
     run(async () => {
-      const doc = await api<Doc>(`${base}/docs`, { method: "POST", body: body() });
+      const doc = await api<Doc>(`${base}/docs`, {
+        method: "POST",
+        body: body(),
+      });
       if (andPost) await api(`${base}/docs/${doc.id}/post`, { method: "POST" });
       setPreview(null);
       setLines([{ item: "", amount: "", deferred: "" }]);
       load();
-      return andPost ? `Actul ${doc.doc_number} a fost înregistrat.` : `Actul ${doc.doc_number} a fost salvat (ciornă).`;
+      return andPost
+        ? `Actul ${doc.doc_number} a fost înregistrat.`
+        : `Actul ${doc.doc_number} a fost salvat (ciornă).`;
     });
   const showPreview = (d: Doc) =>
     run(async () => {
-      setPreview(await api<PreviewRow[]>(`${base}/docs/${d.id}/preview`, { method: "POST" }));
+      setPreview(
+        await api<PreviewRow[]>(`${base}/docs/${d.id}/preview`, {
+          method: "POST",
+        }),
+      );
     });
   const act = (d: Doc, what: "post" | "unpost" | "delete") =>
     run(async () => {
-      if (what === "delete") await api(`${base}/docs/${d.id}`, { method: "DELETE" });
+      if (what === "delete")
+        await api(`${base}/docs/${d.id}`, { method: "DELETE" });
       else await api(`${base}/docs/${d.id}/${what}`, { method: "POST" });
       load();
-      return what === "post" ? "Actul a fost înregistrat." : what === "unpost" ? "Înregistrarea a fost anulată." : "Actul a fost șters.";
+      return what === "post"
+        ? "Actul a fost înregistrat."
+        : what === "unpost"
+          ? "Înregistrarea a fost anulată."
+          : "Actul a fost șters.";
     });
   const addItem = () =>
     run(async () => {
       await api(`${base}/items`, {
         method: "POST",
-        body: { code: newItem.code.trim(), name: newItem.name.trim(), account_id: newItem.account || null },
+        body: {
+          code: newItem.code.trim(),
+          name: newItem.name.trim(),
+          account_id: newItem.account || null,
+        },
       });
       setNewItem({ code: "", name: "", account: "" });
       load();
@@ -152,30 +190,52 @@ export function StockDocsScreen() {
       <ReadOnlyNote show={!editable} what="actele nu se pot modifica" />
       {control && (
         <p className={control.ok ? "" : "error"}>
-          Cifra de control: cont {control.income_account} = cont {control.expense_account} — {money(control.income)} față de {money(control.expense)}
+          Cifra de control: cont {control.income_account} = cont{" "}
+          {control.expense_account} — {money(control.income)} față de{" "}
+          {money(control.expense)}
           {control.ok ? " ✔" : ` ✖ (diferență ${money(control.difference)})`}
-          {control.rows.filter((r) => !r.ok).map((r) => (
-            <span key={r.grant_id ?? "-"} className="muted">
-              {" "}
-              · {r.grant_code ?? r.grant_title}: {money(r.income)} / {money(r.expense)}
-            </span>
-          ))}
+          {control.rows
+            .filter((r) => !r.ok)
+            .map((r) => (
+              <span key={r.grant_id ?? "-"} className="muted">
+                {" "}
+                · {r.grant_code ?? r.grant_title}: {money(r.income)} /{" "}
+                {money(r.expense)}
+              </span>
+            ))}
         </p>
       )}
       {editable && (
         <>
-          <section>
-            <h2>Act nou</h2>
+          <details className="add">
+            <summary>+ Act nou</summary>
             <div className="form">
               <label htmlFor="s-kind">Tip</label>
-              <select id="s-kind" value={kind} onChange={(e) => setKind(e.target.value as "intake" | "writeoff")}>
+              <select
+                id="s-kind"
+                value={kind}
+                onChange={(e) =>
+                  setKind(e.target.value as "intake" | "writeoff")
+                }
+              >
                 <option value="intake">Intrare în stoc</option>
                 <option value="writeoff">Casare / decontare (consum)</option>
               </select>
               <label htmlFor="s-date">Data</label>
-              <input id="s-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-              <label htmlFor="s-grant">Proiect {kind === "intake" ? "(finanțator)" : ""}</label>
-              <select id="s-grant" value={grantId} onChange={(e) => setGrantId(e.target.value)}>
+              <input
+                id="s-date"
+                type="date"
+                value={date}
+                onChange={(e) => e.target.value && setDate(e.target.value)}
+              />
+              <label htmlFor="s-grant">
+                Proiect {kind === "intake" ? "(finanțator)" : ""}
+              </label>
+              <select
+                id="s-grant"
+                value={grantId}
+                onChange={(e) => setGrantId(e.target.value)}
+              >
                 <option value="" />
                 {catalogs.grants.map((g) => (
                   <option key={g.id} value={g.id}>
@@ -196,7 +256,9 @@ export function StockDocsScreen() {
                 <tr>
                   <th>Material</th>
                   <th className="num">Suma</th>
-                  {kind === "intake" && unused && <th className="num">Neutilizat (implicit tot)</th>}
+                  {kind === "intake" && unused && (
+                    <th className="num">Neutilizat (implicit tot)</th>
+                  )}
                   <th />
                 </tr>
               </thead>
@@ -204,7 +266,11 @@ export function StockDocsScreen() {
                 {lines.map((l, i) => (
                   <tr key={i}>
                     <td>
-                      <select aria-label="Material" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })}>
+                      <select
+                        aria-label="Material"
+                        value={l.item}
+                        onChange={(e) => setLine(i, { item: e.target.value })}
+                      >
                         <option value="" />
                         {items.map((it) => (
                           <option key={it.id} value={it.id}>
@@ -215,16 +281,33 @@ export function StockDocsScreen() {
                       </select>
                     </td>
                     <td className="num">
-                      <input aria-label="Suma" size={10} value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
+                      <input
+                        aria-label="Suma"
+                        size={10}
+                        value={l.amount}
+                        onChange={(e) => setLine(i, { amount: e.target.value })}
+                      />
                     </td>
                     {kind === "intake" && unused && (
                       <td className="num">
-                        <input aria-label="Neutilizat" size={10} value={l.deferred} onChange={(e) => setLine(i, { deferred: e.target.value })} />
+                        <input
+                          aria-label="Neutilizat"
+                          size={10}
+                          value={l.deferred}
+                          onChange={(e) =>
+                            setLine(i, { deferred: e.target.value })
+                          }
+                        />
                       </td>
                     )}
                     <td>
                       {lines.length > 1 && (
-                        <button className="link" onClick={() => setLines(lines.filter((_, k) => k !== i))}>
+                        <button
+                          className="link"
+                          onClick={() =>
+                            setLines(lines.filter((_, k) => k !== i))
+                          }
+                        >
                           Șterge
                         </button>
                       )}
@@ -234,26 +317,53 @@ export function StockDocsScreen() {
               </tbody>
             </table>
             <div className="bar">
-              <button className="b" onClick={() => setLines([...lines, { item: "", amount: "", deferred: "" }])}>
+              <button
+                className="b"
+                onClick={() =>
+                  setLines([...lines, { item: "", amount: "", deferred: "" }])
+                }
+              >
                 + Rând
               </button>
               <button className="b" disabled={busy} onClick={() => save(false)}>
                 Salvează ciornă
               </button>
-              <button className="b primary" disabled={busy} onClick={() => save(true)}>
+              <button
+                className="b primary"
+                disabled={busy}
+                onClick={() => save(true)}
+              >
                 Salvează și înregistrează
               </button>
             </div>
-          </section>
-          <section>
-            <h2>Material nou</h2>
+          </details>
+          <details className="add">
+            <summary>+ Material nou</summary>
             <div className="form">
               <label htmlFor="n-code">Cod</label>
-              <input id="n-code" value={newItem.code} onChange={(e) => setNewItem({ ...newItem, code: e.target.value })} />
+              <input
+                id="n-code"
+                value={newItem.code}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, code: e.target.value })
+                }
+              />
               <label htmlFor="n-name">Denumire</label>
-              <input id="n-name" value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} />
+              <input
+                id="n-name"
+                value={newItem.name}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, name: e.target.value })
+                }
+              />
               <label htmlFor="n-acc">Cont implicit</label>
-              <select id="n-acc" value={newItem.account} onChange={(e) => setNewItem({ ...newItem, account: e.target.value })}>
+              <select
+                id="n-acc"
+                value={newItem.account}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, account: e.target.value })
+                }
+              >
                 <option value="" />
                 {stockAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -262,38 +372,44 @@ export function StockDocsScreen() {
                 ))}
               </select>
               <div className="bar">
-                <button className="b" disabled={busy || !newItem.code.trim() || !newItem.name.trim()} onClick={addItem}>
+                <button
+                  className="b"
+                  disabled={
+                    busy || !newItem.code.trim() || !newItem.name.trim()
+                  }
+                  onClick={addItem}
+                >
                   Adaugă materialul
                 </button>
               </div>
             </div>
-          </section>
+          </details>
         </>
       )}
       <section>
         <h2>Acte</h2>
         {preview && (
-              <table className="grid">
-                <thead>
-                  <tr>
-                    <th>Dt</th>
-                    <th>Kt</th>
-                    <th className="num">Suma</th>
-                    <th>Regula</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.map((p, i) => (
-                    <tr key={i}>
-                      <td>{p.debit_account}</td>
-                      <td>{p.credit_account}</td>
-                      <td className="num">{money(p.amount)}</td>
-                      <td className="muted">{p.source_ref}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>Dt</th>
+                <th>Kt</th>
+                <th className="num">Suma</th>
+                <th>Regula</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.map((p, i) => (
+                <tr key={i}>
+                  <td>{p.debit_account}</td>
+                  <td>{p.credit_account}</td>
+                  <td className="num">{money(p.amount)}</td>
+                  <td className="muted">{p.source_ref}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         <table className="grid">
           <thead>
             <tr>
@@ -312,26 +428,48 @@ export function StockDocsScreen() {
               <tr key={d.id}>
                 <td>{d.doc_number}</td>
                 <td>{day(d.doc_date)}</td>
-                <td>{d.kind === "intake" ? `Intrare${d.unused_in_month ? " (neutilizat)" : ""}` : "Casare"}</td>
-                <td>{catalogs.grants.find((g) => g.id === d.grant_id)?.code ?? ""}</td>
+                <td>
+                  {d.kind === "intake"
+                    ? `Intrare${d.unused_in_month ? " (neutilizat)" : ""}`
+                    : "Casare"}
+                </td>
+                <td>
+                  {catalogs.grants.find((g) => g.id === d.grant_id)?.code ?? ""}
+                </td>
                 <td>{d.lines.map((l) => l.item_name).join(", ")}</td>
                 <td className="num">{money(d.total_amount)}</td>
                 <td>{d.is_posted ? "înregistrat" : "ciornă"}</td>
                 <td>
                   {editable &&
                     (d.is_posted ? (
-                      <button className="link" disabled={busy} onClick={() => act(d, "unpost")}>
+                      <button
+                        className="link"
+                        disabled={busy}
+                        onClick={() => act(d, "unpost")}
+                      >
                         Anulează înregistrarea
                       </button>
                     ) : (
                       <>
-                        <button className="link" disabled={busy} onClick={() => showPreview(d)}>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => showPreview(d)}
+                        >
                           Dt/Kt
                         </button>{" "}
-                        <button className="link" disabled={busy} onClick={() => act(d, "post")}>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => act(d, "post")}
+                        >
                           Înregistrează
                         </button>{" "}
-                        <button className="link" disabled={busy} onClick={() => act(d, "delete")}>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => act(d, "delete")}
+                        >
                           Șterge
                         </button>
                       </>
