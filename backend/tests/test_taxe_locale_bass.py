@@ -92,7 +92,7 @@ def test_calendar_cu_taxe_locale(client, db):
     url = f"/organizations/{org.id}/accountant/obligations"
     items = client.get(url, params=p, headers=h).json()
     codes = {i["code"] for i in items}
-    assert {"IPC21", "IRM19"} <= codes and "BASS" not in codes and not any(c.startswith("TAXE-LOC") for c in codes)  # fără obiecte — fără rate
+    assert not {"IPC21", "IRM19"} & codes and "BASS" not in codes and not any(c.startswith("TAXE-LOC") for c in codes)  # fără salariați — fără IPC21; fără obiecte — fără rate
     client.post(f"/organizations/{org.id}/local-tax/objects", json=OBJ, headers=h)
     items = client.get(url, params=p, headers=h).json()
     rate = {i["code"]: i["due_date"] for i in items if i["code"].startswith("TAXE-LOC")}

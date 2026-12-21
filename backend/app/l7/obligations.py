@@ -20,7 +20,9 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.documents.models import Document
 from app.l7.models import ObligationMark
+from app.features.service import active_features
 from app.localtax.models import LocalTaxObject
+from app.payroll.models import Contract, IndividualPayment, Person
 from app.regulated.models import ReportForm, ReportStatus, TaxReport
 from app.tasks.models import Task
 from app.workspaces.models import Organization
@@ -39,18 +41,22 @@ class Obligation:
     vat_only: bool = False
     ngo_only: bool = False
     local_tax_only: bool = False  # doar organizațiile cu obiecte impozabile în registrul taxelor locale
+    payroll_only: bool = False  # doar cu salariați / plăți către persoane fizice
+    entities: tuple[str, ...] = ()  # doar aceste forme juridice (gol = toate)
+    double_entry_only: bool = False  # situațiile financiare nu se întocmesc în partidă simplă
 
 
 CATALOG = [
-    Obligation("IPC21", "Declarația IPC21 (impozit pe venit, CNAS, CNAM)", "report", "month", "day:25", "IPC21"),
-    Obligation("IRM19", "IRM19 — angajările lunii", "report", "month", "day:25", "IRM19"),
-    Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată"),
+    Obligation("IPC21", "Declarația IPC21 (impozit pe venit, CNAS, CNAM)", "report", "month", "day:25", "IPC21", payroll_only=True),
+    Obligation("IRM19", "IRM19 — angajările lunii", "report", "month", "day:25", "IRM19", payroll_only=True),
+    Obligation("PAY-SAL", "Plata impozitului pe venit și a contribuțiilor (CNAS, CNAM)", "payment", "month", "day:25", "Stat de plată", payroll_only=True),
     Obligation("TVA12", "Decont TVA (TVA12) și plata TVA", "report", "month", "day:25", "TVA12", vat_only=True),
     Obligation("5-CON", "5-CON — consumurile și cheltuielile ONG", "report", "quarter", "day:25", "5-CON", ngo_only=True),
     Obligation("ONG17", "ONG17 — declarația organizației necomerciale", "report", "year", "year:03-25", "ONG17", ngo_only=True),
     Obligation("TAXE-LOC-1", "Impozit pe bunuri imobiliare — rata 1 (termen de confirmat)", "payment", "year", "same:07-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
     Obligation("TAXE-LOC-2", "Impozit pe bunuri imobiliare — rata 2 (termen de confirmat)", "payment", "year", "same:10-15", "Impozit pe bunuri imobiliare", local_tax_only=True),
-    Obligation("RSF2", "RSF2 — situațiile financiare anuale", "report", "year", "year:03-31", "RSF2"),
+    Obligation("RSF2", "RSF2 — situațiile financiare anuale", "report", "year", "year:03-31", "RSF2", double_entry_only=True),
+    Obligation("UNIF25", "UNIF25 — declarația unificată (ÎI, GȚ)", "report", "year", "year:03-25", "UNIF25", entities=("ii", "gt")),
 ]
 FORM_CODES = {"IPC21", "5-CON", "ONG17"}  # cu raport salvat în `tax_reports`
 
@@ -124,6 +130,14 @@ def obligations(
         ).all()
     )
     has_local_tax = db.scalar(select(LocalTaxObject.id).where(LocalTaxObject.organization_id == ctx.organization_id, LocalTaxObject.is_active.is_(True)).limit(1)) is not None
+    # fără salariați și fără plăți către persoane fizice nu sunt IPC21 / IRM19 / plata contribuțiilor
+    active_codes = {f.code for f in active_features(db, ctx.organization_id, today)}
+    single_entry = "single_entry" in active_codes
+    has_payroll = (
+        "payroll" in active_codes
+        or db.scalar(select(Contract.id).join(Person, Person.id == Contract.person_id).where(Person.organization_id == ctx.organization_id).limit(1)) is not None
+        or db.scalar(select(IndividualPayment.id).join(Person, Person.id == IndividualPayment.person_id).where(Person.organization_id == ctx.organization_id).limit(1)) is not None
+    )
     # activitatea începe cu primul document înregistrat: lunile dinainte nu au obligații (fără documente — fără filtru)
     first = db.scalar(select(func.min(Document.doc_date)).where(Document.organization_id == ctx.organization_id, Document.is_posted.is_(True)))
     out: list[ObligationOut] = []
@@ -133,6 +147,12 @@ def obligations(
         if o.ngo_only and not is_ngo:
             continue
         if o.local_tax_only and not has_local_tax:
+            continue
+        if o.payroll_only and not has_payroll:
+            continue
+        if o.entities and org.entity_type.value not in o.entities:
+            continue
+        if o.double_entry_only and single_entry:
             continue
         for p_from, p_to, due in _periods(o, lo, hi):
             if first is not None and p_to < first:

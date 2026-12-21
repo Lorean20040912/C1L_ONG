@@ -248,6 +248,10 @@ def disable_feature(
     )
 
 
+# Declarații care țin de forma juridică, nu de o funcționalitate pornită
+ENTITY_SCREENS = {"UNIF25": ("ii", "gt")}
+
+
 @router.get("/organizations/{organization_id}/ui-profile", response_model=UiProfile)
 def ui_profile(
     on: date | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
@@ -256,14 +260,23 @@ def ui_profile(
     on = on or date.today()
     active = service.active_features(db, ctx.organization_id, on)
     everything = db.scalars(select(Feature)).all()
+    org = db.get(Organization, ctx.organization_id)
+    # plătitorul de TVA (data din rechizite) vede ecranele TVA chiar dacă funcționalitatea nu a fost pornită manual
+    if org is not None and org.vat_payer_from and org.vat_payer_from <= on and all(f.code != "vat" for f in active):
+        active = [*active, *[f for f in everything if f.code == "vat"]]
+    entity = getattr(org.entity_type, "value", org.entity_type) if org is not None else ""
 
     def collect(features, key: str) -> list[str]:
         return sorted({x for f in features for x in f.modules.get(key, [])})
 
+    visible = set(collect(active, "screens"))
+    for screen, entities in ENTITY_SCREENS.items():
+        if entity in entities:
+            visible.add(screen)
     return UiProfile(
         enabled=[f.code for f in active],
         gated_sections=collect(everything, "sections"),
         visible_sections=collect(active, "sections"),
-        gated_screens=collect(everything, "screens"),
-        visible_screens=collect(active, "screens"),
+        gated_screens=sorted(set(collect(everything, "screens")) | set(ENTITY_SCREENS)),
+        visible_screens=sorted(visible),
     )

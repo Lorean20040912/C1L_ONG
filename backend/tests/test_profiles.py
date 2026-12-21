@@ -74,7 +74,7 @@ def test_baza_ii_fara_plan_de_conturi_si_ecrane_ascunse(client, db):
     p = client.get(f"/organizations/{org_id}/ui-profile", headers=auth_headers(u)).json()
     hidden_screens = set(p["gated_screens"]) - set(p["visible_screens"])
     hidden_sections = set(p["gated_sections"]) - set(p["visible_sections"])
-    assert {"Planul de conturi", "Operațiune manuală", "ONG17", "Act de dare în exploatare", "Pachet pentru donator", "Distribuirea stocurilor"} <= hidden_screens
+    assert {"Planul de conturi", "Operațiune manuală", "ONG17", "Act de dare în exploatare", "Pachet pentru donator", "Distribuirea stocurilor", "Stat de plată", "Bilanț"} <= hidden_screens
     assert "ngo" in hidden_sections
     assert "Registru-jurnal (partidă simplă)" in p["visible_screens"]
 
@@ -228,3 +228,23 @@ def test_grants_activitate_porneste_ngo_grants(client, db):
     u = make_user(db, "a@exemplu.md")
     r = client.post(WIZ + "/preview", json={"entity_type": "srl", "activities": ["grants"]}, headers=auth_headers(u))
     assert "ngo_grants" in codes(r)
+
+
+def test_ecrane_tva_si_unif25_dupa_forma_si_statut(client, db):
+    u = make_user(db, "a@exemplu.md")
+    h = auth_headers(u)
+    org_id = client.post(WIZ, json=body(), headers=h).json()["workspace"]["organizations"][0]["id"]
+    p = client.get(f"/organizations/{org_id}/ui-profile", headers=h).json()
+    hidden = set(p["gated_screens"]) - set(p["visible_screens"])
+    assert {"TVA12", "Decont TVA", "UNIF25"} <= hidden
+    # plătitorul de TVA (data din rechizite) vede TVA12 fără să pornească manual funcționalitatea
+    from app.workspaces.models import Organization
+
+    db.get(Organization, org_id).vat_payer_from = date(2026, 1, 1)
+    db.commit()
+    p = client.get(f"/organizations/{org_id}/ui-profile?on=2026-06-01", headers=h).json()
+    assert "TVA12" in p["visible_screens"]
+    ii = client.post(WIZ, json=body(idno="1012345678903", entity_type="ii", name="B2"), headers=h).json()
+    ii_id = ii["workspace"]["organizations"][0]["id"]
+    p = client.get(f"/organizations/{ii_id}/ui-profile", headers=h).json()
+    assert "UNIF25" in p["visible_screens"] and "TVA12" not in p["visible_screens"]

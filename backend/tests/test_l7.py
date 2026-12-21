@@ -1,10 +1,10 @@
 """Lotul L7: rapoarte standard cu setări, decriptare, variante, TVA, obligații, panou, PDF."""
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from app.catalogs.models import Counterparty
-from app.core.enums import DocumentStatus, DocumentType, SubcontoType
+from app.core.enums import DocumentStatus, DocumentType, EntityType, SubcontoType
 from app.documents.models import Document, Invoice, InvoiceLine
 from app.posting.engine import AnalyticsInput, LineInput, post_document
 from tests.conftest import auth_headers, make_accounts, make_org, make_user
@@ -187,6 +187,12 @@ def test_obligatii_si_marcaj(client, db):
     base = f"/organizations/{org.id}/accountant"
     r = client.get(f"{base}/obligations", params={"date_from": "2026-01-01", "date_to": "2026-12-31"}, headers=h)
     assert r.status_code == 200
+    assert not any(i["code"] in ("IPC21", "IRM19") for i in r.json())  # fără salariați — fără IPC21 / IRM19
+    from app.models import OrganizationFeature
+
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="payroll", enabled_from=date(2025, 1, 1)))
+    db.flush()
+    r = client.get(f"{base}/obligations", params={"date_from": "2026-01-01", "date_to": "2026-12-31"}, headers=h)
     items = r.json()
     ipc = [i for i in items if i["code"] == "IPC21"]
     assert len(ipc) == 12 and ipc[0]["due_date"] == "2026-01-25" and ipc[0]["period_from"] == "2025-12-01"
@@ -245,3 +251,17 @@ def test_izolare_intre_organizatii(client, db):
     r = client.post(f"/organizations/{org2.id}/reports/tax-reports", json={"code": "ONG17", "period_from": "2026-01-01"}, headers=h2)
     rid = r.json()["id"]
     assert client.get(f"/organizations/{org.id}/reports/tax-reports/{rid}/preview", headers=h).status_code == 404
+
+
+def test_obligatii_dupa_forma_juridica(client, db):
+    from app.models import OrganizationFeature
+
+    user = make_user(db, "ii-obl@exemplu.md")
+    org = make_org(db, user, "ÎI Obl")
+    org.entity_type = EntityType.ii
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="single_entry", enabled_from=date(2025, 1, 1)))
+    db.flush()
+    h = auth_headers(user)
+    items = client.get(f"/organizations/{org.id}/accountant/obligations", params={"date_from": "2027-01-01", "date_to": "2027-12-31"}, headers=h).json()
+    codes = {i["code"] for i in items}
+    assert "UNIF25" in codes and "RSF2" not in codes and "ONG17" not in codes and "IPC21" not in codes
