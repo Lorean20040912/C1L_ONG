@@ -33,7 +33,12 @@ export function InvoiceList() {
   useEffect(load, [load]);
   useEffect(() => onDocumentsChanged("invoices", load), [load]);
 
-  const create = () => openTab({ id: newId("invoice"), title: "Factură primită (nouă)", kind: "invoice" });
+  const create = () =>
+    openTab({
+      id: newId("invoice"),
+      title: "Factură primită (nouă)",
+      kind: "invoice",
+    });
   const open = (r: InvoiceListItem) =>
     openTab({
       id: `invoice:${r.document_id}`,
@@ -41,6 +46,36 @@ export function InvoiceList() {
       kind: "invoice",
       params: { documentId: r.document_id },
     });
+  const sel = rows?.find((x) => x.document_id === selected) ?? null;
+  const act = (fn: () => Promise<unknown>) => {
+    setError(null);
+    fn()
+      .then(load)
+      .catch((e: Error) => setError(e.message));
+  };
+  // factură greșită: întâi se anulează înregistrarea, apoi se marchează pentru ștergere (ca în 1C)
+  const unpost = () =>
+    sel &&
+    act(() =>
+      api(`/organizations/${orgId}/invoices/${sel.document_id}/unpost`, {
+        method: "POST",
+      }),
+    );
+  const toggleDelete = () =>
+    sel &&
+    (sel.deletion_mark ||
+      window.confirm(
+        `Marcați pentru ștergere factura ${sel.doc_number ?? ""}?`,
+      )) &&
+    act(() =>
+      api(
+        `/organizations/${orgId}/documents/${sel.document_id}/deletion-mark`,
+        {
+          method: "POST",
+          body: { mark: !sel.deletion_mark },
+        },
+      ),
+    );
   const dtkt = () => {
     const r = rows?.find((x) => x.document_id === selected);
     if (r)
@@ -54,7 +89,8 @@ export function InvoiceList() {
 
   const q = search.trim().toLowerCase();
   const visible = (rows ?? []).filter(
-    (r) => !q || `${r.doc_number} ${r.counterparty_name}`.toLowerCase().includes(q),
+    (r) =>
+      !q || `${r.doc_number} ${r.counterparty_name}`.toLowerCase().includes(q),
   );
 
   return (
@@ -68,6 +104,18 @@ export function InvoiceList() {
         <button className="b primary" onClick={create}>
           Creare
         </button>
+        <button className="b" onClick={unpost} disabled={!sel?.is_posted}>
+          Anulează înregistrarea
+        </button>
+        <button
+          className="b"
+          onClick={toggleDelete}
+          disabled={!sel || !!sel.is_posted}
+        >
+          {sel?.deletion_mark
+            ? "Scoate marcajul de ștergere"
+            : "Marchează pentru ștergere"}
+        </button>
         <button className="b" onClick={dtkt} disabled={!selected}>
           Dt/Kt
         </button>
@@ -76,7 +124,13 @@ export function InvoiceList() {
         </button>
         <span className="sp" />
         <ColumnChooser prefs={cols} />
-        <input className="b" placeholder="Filtru" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Căutare în listă" />
+        <input
+          className="b"
+          placeholder="Filtru"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          aria-label="Căutare în listă"
+        />
       </div>
       {error && <div className="error">{error}</div>}
       {rows === null && !error && <p className="muted">Se încarcă…</p>}
@@ -86,7 +140,10 @@ export function InvoiceList() {
             <tr>
               <th style={{ width: 24 }} />
               {cols.visible.map((c) => (
-                <th key={c.key} className={c.key === "amount" ? "num" : undefined}>
+                <th
+                  key={c.key}
+                  className={c.key === "amount" ? "num" : undefined}
+                >
                   {c.label}
                 </th>
               ))}
@@ -109,7 +166,9 @@ export function InvoiceList() {
                 </td>
                 {cols.visible.map((c) =>
                   c.key === "number" ? (
-                    <td key={c.key}>{[r.series, r.doc_number].filter(Boolean).join(" ")}</td>
+                    <td key={c.key}>
+                      {[r.series, r.doc_number].filter(Boolean).join(" ")}
+                    </td>
                   ) : c.key === "date" ? (
                     <td key={c.key}>{day(r.doc_date)}</td>
                   ) : c.key === "counterparty" ? (
@@ -133,7 +192,8 @@ export function InvoiceList() {
         </table>
       )}
       <p className="footer-note">
-        Dublu clic deschide documentul · <span className="kbd">Insert</span> document nou · <span className="kbd">Esc</span> închide fila
+        Dublu clic deschide documentul · <span className="kbd">Insert</span>{" "}
+        document nou · <span className="kbd">Esc</span> închide fila
       </p>
     </div>
   );

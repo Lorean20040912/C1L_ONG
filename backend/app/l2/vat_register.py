@@ -51,6 +51,14 @@ def clear_register(db: Session, org_id: uuid.UUID, doc: Document) -> None:
     db.flush()
 
 
+def purge_cancelled(db: Session, org_id: uuid.UUID, doc_id: uuid.UUID) -> None:
+    """La ștergerea documentului: rândurile automate anulate dispar și ele."""
+    for r in db.scalars(select(VatInvoice).where(VatInvoice.organization_id == org_id, VatInvoice.source_document_id == doc_id,
+                                                 VatInvoice.note == AUTO, VatInvoice.status == "cancelled")):  # fmt: skip
+        db.delete(r)
+    db.flush()
+
+
 def replace_register(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, doc: Document, number: str,
                      rows: list[RegRow]) -> list[VatInvoice]:  # fmt: skip
     """(Re)creează rândurile registrului pentru documentul înregistrat, grupate pe (direcție, tip, contrapartidă, cotă)."""
@@ -60,6 +68,11 @@ def replace_register(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, 
     if manual is not None:
         return []  # factura fiscală manuală are prioritate
     clear_register(db, org_id, doc)
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, org_id)
+    if not (org and org.vat_payer_from and doc.doc_date and org.vat_payer_from <= doc.doc_date):
+        return []  # neplătitorul de TVA nu are registru de facturi fiscale (cartea de vânzări / achiziții)
     if rows and _locked_month(db, org_id, doc.doc_date):
         raise PostingError(
             f"Luna {doc.doc_date.month:02d}.{doc.doc_date.year} are reglementarea TVA închisă: documentul cu TVA nu mai poate fi "

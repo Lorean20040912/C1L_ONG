@@ -468,6 +468,9 @@ def delete_invoice(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_con
         raise _bad("Factura are documente legate; folosiți anularea", status.HTTP_409_CONFLICT)
     write_audit(db, action="delete", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
                 user_id=ctx.user.id)
+    from app.l2.vat_register import purge_cancelled
+
+    purge_cancelled(db, ctx.organization_id, doc.id)
     db.delete(inv)
     db.flush()
     db.delete(doc)

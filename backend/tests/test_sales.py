@@ -372,3 +372,20 @@ def test_izolarea_si_rolurile(client, api, firm, db):
     leak = client.post(f"{api.base}/invoices", headers=api.h, json=dict(doc_date="2026-11-05", counterparty_id=str(db.query(Counterparty).filter_by(organization_id=other_org.id).first() or firm["client"].id),
                                                                        lines=[dict(description="x", amount="1.00", account_id="00000000-0000-0000-0000-000000000001")]))
     assert leak.status_code == 422
+
+
+def test_stergerea_dupa_anularea_inregistrarii_si_registrul_tva(api, firm, db):
+    """Factura înregistrată (cu rând în registrul TVA), apoi deînregistrată, se poate șterge; neplătitorul nu are registru."""
+    from sqlalchemy import select
+
+    from app.l6.models import VatInvoice
+
+    did = api.posted()
+    assert db.scalar(select(VatInvoice.id).where(VatInvoice.source_document_id == did)) is not None
+    assert api.c.post(f"{api.base}/invoices/{did}/unpost", headers=api.h).status_code in (200, 204)
+    assert api.c.delete(f"{api.base}/invoices/{did}", headers=api.h).status_code == 204
+    assert db.scalar(select(VatInvoice.id).where(VatInvoice.source_document_id == did)) is None
+    firm["org"].vat_payer_from = None
+    db.flush()
+    did = api.posted(lines=[dict(description="Servicii", amount="500.00", vat_rate="0")])
+    assert db.scalar(select(VatInvoice.id).where(VatInvoice.source_document_id == did)) is None
