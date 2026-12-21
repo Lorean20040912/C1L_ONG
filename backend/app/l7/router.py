@@ -5,8 +5,6 @@ ca să aibă export Excel / PDF și decriptare uniforme; rutele lor vechi rămâ
 """
 
 import uuid
-from collections import defaultdict
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
