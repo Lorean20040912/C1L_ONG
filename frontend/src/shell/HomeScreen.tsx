@@ -3,7 +3,6 @@ import { api } from "../api/client";
 import {
   ENTITY_LABELS,
   type BudgetLineExecution,
-  type CalendarItem,
   type OrganizationBrief,
 } from "../api/types";
 import { onDocumentsChanged } from "../lib/events";
@@ -25,21 +24,37 @@ const DEFAULT_QUICK = [
   "Închiderea lunii",
 ];
 
-const STATUS_CLASS: Record<CalendarItem["status"], string> = {
+/** Un termen din „Sarcinile contabilului” (rapoarte, plăți, sarcini). */
+interface Due {
+  key: string;
+  code: string;
+  title: string;
+  period_from: string;
+  period_to: string;
+  due_date: string;
+  status: "done" | "overdue" | "due_soon" | "upcoming";
+  status_label: string;
+  days_left: number;
+  link: string | null;
+}
+
+const STATUS_CLASS: Record<Due["status"], string> = {
   overdue: "late",
   due_soon: "soon",
-  submitted: "ok",
+  done: "ok",
   upcoming: "muted",
 };
 
-function periodLabel(i: CalendarItem): string {
+function periodLabel(i: Due): string {
   const [y, m] = i.period_from.split("-").map(Number);
-  if (i.code === "ONG17") return `anul ${y}`;
-  if (i.code === "5-CON") return `trim. ${Math.floor((m - 1) / 3) + 1} ${y}`;
+  const [y2, m2] = i.period_to.split("-").map(Number);
+  const months = (y2 - y) * 12 + m2 - m + 1;
+  if (months >= 12) return `anul ${y}`;
+  if (months === 3) return `trim. ${Math.floor((m - 1) / 3) + 1} ${y}`;
   return `${String(m).padStart(2, "0")}.${y}`;
 }
 
-function reportTab(i: CalendarItem): Tab {
+function dueTab(i: Due): Tab | null {
   if (i.code === "ONG17" || i.code === "5-CON") {
     const kind = i.code === "ONG17" ? "ong17" : "con5";
     return {
@@ -49,8 +64,11 @@ function reportTab(i: CalendarItem): Tab {
       params: { periodFrom: i.period_from },
     };
   }
-  // IPC21, IRM19, RSF2: ecranul lor din meniu (nu „în lucru”)
-  return tabForLink(i.code, "calendar");
+  return i.link ? tabForLink(i.link, "calendar") : null;
+}
+
+function iso(d: Date): string {
+  return d.toISOString().slice(0, 10);
 }
 
 interface GrantSummary {
@@ -111,7 +129,7 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
     openTab(tabForLink(t));
   };
   const [budgets, setBudgets] = useState<GrantSummary[] | null>(null);
-  const [calendar, setCalendar] = useState<CalendarItem[] | null>(null);
+  const [calendar, setCalendar] = useState<Due[] | null>(null);
   const today = new Date().toLocaleDateString("ro-RO", {
     weekday: "long",
     day: "numeric",
@@ -128,8 +146,14 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
   }, [orgId]);
 
   useEffect(() => {
-    api<CalendarItem[]>(`/organizations/${orgId}/reports/calendar`)
-      .then(setCalendar)
+    // restanțele din ultimele 2 luni și termenele următoarelor ~3 luni (UNIF25, ONG17 la 25 martie)
+    const now = Date.now();
+    const from = iso(new Date(now - 60 * 86400000));
+    const to = iso(new Date(now + 100 * 86400000));
+    api<Due[]>(
+      `/organizations/${orgId}/accountant/obligations?date_from=${from}&date_to=${to}`,
+    )
+      .then((rows) => setCalendar(rows.filter((r) => r.status !== "done")))
       .catch(() => setCalendar([]));
   }, [orgId]);
 
@@ -161,46 +185,61 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
               </button>
             ))}
           </div>
-          <h2>Calendarul raportărilor</h2>
+          <h2>Termene</h2>
           {calendar?.length === 0 && (
-            <p className="muted">Nu sunt termene de raportare.</p>
+            <p className="muted">Nu sunt termene în următoarele 3 luni.</p>
           )}
           {calendar && calendar.length > 0 && (
             <table className="grid">
               <thead>
                 <tr>
                   <th>Termen</th>
-                  <th>Raport</th>
+                  <th>Ce</th>
                   <th>Perioada</th>
                   <th>Statut</th>
                 </tr>
               </thead>
               <tbody>
-                {calendar.map((i) => (
-                  <tr key={i.id}>
-                    <td>{day(i.due_date)}</td>
-                    <td>
-                      <button
-                        className="link"
-                        title={i.title ?? ""}
-                        onClick={() => openTab(reportTab(i))}
-                      >
-                        {i.code}
-                      </button>
-                    </td>
-                    <td>{periodLabel(i)}</td>
-                    <td className={STATUS_CLASS[i.status]}>
-                      {i.status_label}
-                      {i.status === "overdue"
-                        ? ` (${-i.days_left} zile)`
-                        : i.status === "due_soon"
-                          ? ` (${i.days_left} zile)`
-                          : ""}
-                    </td>
-                  </tr>
-                ))}
+                {calendar.slice(0, 8).map((i) => {
+                  const tab = dueTab(i);
+                  return (
+                    <tr key={i.key}>
+                      <td>{day(i.due_date)}</td>
+                      <td>
+                        {tab ? (
+                          <button
+                            className="link"
+                            title={i.title}
+                            onClick={() => openTab(tab)}
+                          >
+                            {i.title}
+                          </button>
+                        ) : (
+                          i.title
+                        )}
+                      </td>
+                      <td>{periodLabel(i)}</td>
+                      <td className={STATUS_CLASS[i.status]}>
+                        {i.status_label}
+                        {i.status === "overdue"
+                          ? ` (${-i.days_left} zile)`
+                          : i.status === "due_soon"
+                            ? ` (${i.days_left} zile)`
+                            : ""}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          )}
+          {calendar && calendar.length > 8 && (
+            <button
+              className="link"
+              onClick={() => openTab(tabForLink("Sarcinile contabilului"))}
+            >
+              Toate termenele ({calendar.length})
+            </button>
           )}
         </div>
         {budgets && budgets.length > 0 && (
