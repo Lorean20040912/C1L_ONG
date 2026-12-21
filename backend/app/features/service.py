@@ -116,3 +116,19 @@ def copy_coa_template(db: Session, organization_id: uuid.UUID, code: str) -> int
         created[item["code"]] = acc
     db.flush()
     return len(tpl.accounts)
+
+
+PAYROLL_FORMS = {"IPC21", "IRM19"}
+
+
+def has_payroll(db: Session, organization_id: uuid.UUID, on: date) -> bool:
+    """Are salariați sau plăți către persoane fizice: atunci se depun IPC21 / IRM19."""
+    from app.payroll.models import Contract, IndividualPayment, Person
+
+    if any(f.code == "payroll" for f in active_features(db, organization_id, on)):
+        return True
+    for model in (Contract, IndividualPayment):
+        q = select(model.id).join(Person, Person.id == model.person_id).where(Person.organization_id == organization_id).limit(1)
+        if db.scalar(q) is not None:
+            return True
+    return False

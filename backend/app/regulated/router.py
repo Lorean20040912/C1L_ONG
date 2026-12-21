@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.features.service import PAYROLL_FORMS, has_payroll
 from app.audit.models import AuditLog
 from app.audit.service import write_audit
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
@@ -485,8 +486,11 @@ def reporting_calendar(
         )
         .order_by(ReportingCalendar.due_date, ReportForm.code)
     ).all()
+    payroll = has_payroll(db, ctx.organization_id, today)
     items = []
     for row, form, report_status in rows:
+        if form.code in PAYROLL_FORMS and not payroll and row.tax_report_id is None:
+            continue  # fără salariați — fără IPC21 / IRM19
         state = calendar_status(row, report_status, today)
         items.append(
             CalendarItem(

@@ -21,8 +21,8 @@ from app.core.db import get_db
 from app.documents.models import Document
 from app.l7.models import ObligationMark
 from app.features.service import active_features
+from app.features.service import has_payroll as has_payroll_fn
 from app.localtax.models import LocalTaxObject
-from app.payroll.models import Contract, IndividualPayment, Person
 from app.regulated.models import ReportForm, ReportStatus, TaxReport
 from app.tasks.models import Task
 from app.workspaces.models import Organization
@@ -133,11 +133,7 @@ def obligations(
     # fără salariați și fără plăți către persoane fizice nu sunt IPC21 / IRM19 / plata contribuțiilor
     active_codes = {f.code for f in active_features(db, ctx.organization_id, today)}
     single_entry = "single_entry" in active_codes
-    has_payroll = (
-        "payroll" in active_codes
-        or db.scalar(select(Contract.id).join(Person, Person.id == Contract.person_id).where(Person.organization_id == ctx.organization_id).limit(1)) is not None
-        or db.scalar(select(IndividualPayment.id).join(Person, Person.id == IndividualPayment.person_id).where(Person.organization_id == ctx.organization_id).limit(1)) is not None
-    )
+    has_payroll = has_payroll_fn(db, ctx.organization_id, today)
     # activitatea începe cu primul document înregistrat: lunile dinainte nu au obligații (fără documente — fără filtru)
     first = db.scalar(select(func.min(Document.doc_date)).where(Document.organization_id == ctx.organization_id, Document.is_posted.is_(True)))
     out: list[ObligationOut] = []

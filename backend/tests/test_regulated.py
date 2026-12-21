@@ -44,6 +44,9 @@ def ong(db):
     internet = CostItem(organization_id=org.id, name="Internet", con5_article="072")
     charity = CostItem(organization_id=org.id, name="Ajutoare", con5_article="210", designation_category="social_charity")
     db.add_all([line, internet, charity])
+    from app.models import OrganizationFeature
+
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="payroll", enabled_from=date(2026, 1, 1)))  # are salariați
     db.flush()
 
     def post(d, dt, kt, amount, **kw):
@@ -220,6 +223,13 @@ def test_calendar_fara_rapoarte_ong_pentru_srl(client, db):
     user = make_user(db, "srl@exemplu.md")
     org = make_org(db, user, "SRL Beta")
     org.entity_type = EntityType.srl
+    db.flush()
+    items = client.get(f"/organizations/{org.id}/reports/calendar", params={"on": "2027-01-20"},
+                       headers=auth_headers(user)).json()  # fmt: skip
+    assert items == []  # fără salariați — nici IPC21
+    from app.models import OrganizationFeature
+
+    db.add(OrganizationFeature(organization_id=org.id, feature_code="payroll", enabled_from=date(2026, 1, 1)))
     db.flush()
     items = client.get(f"/organizations/{org.id}/reports/calendar", params={"on": "2027-01-20"},
                        headers=auth_headers(user)).json()  # fmt: skip
