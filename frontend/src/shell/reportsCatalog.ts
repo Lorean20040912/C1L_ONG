@@ -409,10 +409,13 @@ export interface GroupedReports {
   reports: ReportEntry[];
 }
 
-/** Rapoartele împărțite pe grupuri, în ordinea din REPORT_GROUPS; un raport poate apărea în mai multe grupuri. */
+/** Rapoartele împărțite pe grupuri, în ordinea din REPORT_GROUPS; fiecare raport apare o singură dată,
+ *  în primul grup al lui (fără dubluri pe ecran). */
 export function groupReports(reports: ReportEntry[]): GroupedReports[] {
+  const first = (r: ReportEntry) =>
+    REPORT_GROUPS.find((g) => r.groups.includes(g.id))?.id;
   return REPORT_GROUPS.map((group) => ({
     group,
-    reports: reports.filter((r) => r.groups.includes(group.id)),
+    reports: reports.filter((r) => first(r) === group.id),
   }));
 }

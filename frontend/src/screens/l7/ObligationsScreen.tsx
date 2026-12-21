@@ -66,7 +66,7 @@ export function ObligationsScreen() {
   return (
     <>
       <h1>Sarcinile contabilului</h1>
-      <p className="muted">Termene de raportare și plată (IPC21, TVA, 5-CON, ONG17, RSF2) și sarcinile proprii. Marcați „făcut” după depunere.</p>
+      <p className="muted">Termenele de raportare și plată care se aplică organizației și sarcinile proprii. Marcați „făcut” după depunere.</p>
       <div className="bar">
         <button className={`b${view === "list" ? " primary" : ""}`} onClick={() => setView("list")}>Listă</button>
         <button className={`b${view === "calendar" ? " primary" : ""}`} onClick={() => setView("calendar")}>Calendar</button>
