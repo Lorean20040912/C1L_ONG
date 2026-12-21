@@ -16,6 +16,7 @@ const ROUTE = "individual-payments";
 export function IndividualPayments() {
   const { orgId, role, openTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
+  const hasGrants = catalogs.grants.length > 0;
   const [rows, setRows] = useState<IndividualPayment[] | null>(null);
   const [persons, setPersons] = useState<Person[]>([]);
   const [kinds, setKinds] = useState<PaymentKind[]>([]);
@@ -69,7 +70,12 @@ export function IndividualPayments() {
     run(async () => {
       const gross = parseAmount(form.gross);
       if (!gross) throw new Error("Indicați suma brută");
-      const body = { ...form, gross, version: editing?.version ?? null };
+      const body = {
+        ...form,
+        gross,
+        budget_line_id: form.budget_line_id || null,
+        version: editing?.version ?? null,
+      };
       const saved = await api<IndividualPayment>(
         editing ? `${base}/${editing.document_id}` : base,
         { method: editing ? "PUT" : "POST", body },
@@ -115,7 +121,7 @@ export function IndividualPayments() {
             <th className="num">Brut</th>
             <th className="num">Impozit</th>
             <th className="num">Net</th>
-            <th>Linia de buget</th>
+            {hasGrants && <th>Linia de buget</th>}
             <th />
           </tr>
         </thead>
@@ -138,7 +144,9 @@ export function IndividualPayments() {
               <td className="num">{money(p.gross)}</td>
               <td className="num">{money(p.income_tax)}</td>
               <td className="num">{money(p.net)}</td>
-              <td>{budgetLineLabel(catalogs.grants, p.budget_line_id)}</td>
+              {hasGrants && (
+                <td>{budgetLineLabel(catalogs.grants, p.budget_line_id)}</td>
+              )}
               <td>
                 <button className="b" onClick={() => dtkt(p)}>
                   Dt/Kt
@@ -219,13 +227,17 @@ export function IndividualPayments() {
               value={form.gross}
               onChange={(e) => setForm({ ...form, gross: e.target.value })}
             />
-            <label>Linia de buget</label>
-            <BudgetLineSelect
-              grants={catalogs.grants}
-              value={form.budget_line_id}
-              onChange={(id) => setForm({ ...form, budget_line_id: id })}
-              label="Linia de buget"
-            />
+            {hasGrants && (
+              <>
+                <label>Linia de buget</label>
+                <BudgetLineSelect
+                  grants={catalogs.grants}
+                  value={form.budget_line_id}
+                  onChange={(id) => setForm({ ...form, budget_line_id: id })}
+                  label="Linia de buget"
+                />
+              </>
+            )}
           </div>
           <div className="hint">
             Cota de reținere se ia din cotele în vigoare la data calculării;
@@ -238,7 +250,7 @@ export function IndividualPayments() {
               disabled={
                 busy ||
                 !form.person_id ||
-                !form.budget_line_id ||
+                (hasGrants && !form.budget_line_id) ||
                 !form.doc_number
               }
             >
@@ -250,7 +262,7 @@ export function IndividualPayments() {
               disabled={
                 busy ||
                 !form.person_id ||
-                !form.budget_line_id ||
+                (hasGrants && !form.budget_line_id) ||
                 !form.doc_number
               }
             >

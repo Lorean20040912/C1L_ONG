@@ -30,7 +30,7 @@ class IndividualPaymentIn(BaseModel):
     accrual_date: date
     payment_date: date | None = None
     gross: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
-    budget_line_id: uuid.UUID
+    budget_line_id: uuid.UUID | None = None  # obligatorie doar când organizația are proiecte / granturi
     cost_item_id: uuid.UUID | None = None
     version: int | None = None
 
@@ -99,13 +99,18 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, p: IndividualPayment, bo
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Persoana nu aparține organizației")
     if body.payment_kind not in PAYMENT_KINDS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Tip de plată necunoscut")
-    grant_id = db.scalar(
-        select(Grant.id)
-        .join(BudgetLine, BudgetLine.grant_id == Grant.id)
-        .where(BudgetLine.id == body.budget_line_id, Grant.organization_id == org)
-    )
-    if grant_id is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia de buget nu aparține organizației")
+    if body.budget_line_id is None:
+        if db.scalar(select(Grant.id).where(Grant.organization_id == org).limit(1)) is not None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți linia de buget (proiectul) din care se plătește")
+        grant_id = None
+    else:
+        grant_id = db.scalar(
+            select(Grant.id)
+            .join(BudgetLine, BudgetLine.grant_id == Grant.id)
+            .where(BudgetLine.id == body.budget_line_id, Grant.organization_id == org)
+        )
+        if grant_id is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia de buget nu aparține organizației")
     if body.cost_item_id and db.scalar(
         select(CostItem.id).where(CostItem.id == body.cost_item_id, CostItem.organization_id == org)
     ) is None:

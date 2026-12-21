@@ -6,14 +6,14 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.auth.deps import OrgContext, get_org_context
 from app.catalogs.models import Account
 from app.core.db import get_db
 from app.grants.models import Grant
 from app.l7.obligations import obligations
-from app.posting.models import AccountTurnover
+from app.posting.models import AccountTurnover, EntryLine
 
 router = APIRouter(prefix="/organizations/{organization_id}", tags=["panou conducător"])
 ZERO = Decimal(0)
@@ -47,17 +47,24 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
     receivables = sum((v for *_, v in _balances(db, ctx, ("221",), end) if v > 0), ZERO)
     payables = -sum((v for *_, v in _balances(db, ctx, ("521",), end) if v < 0), ZERO)
     months: dict[date, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+    # din rânduri, nu din rulaje: închiderea lunii (Dt 6xx — Kt 351, Dt 351 — Kt 7xx) ar aduce soldul la zero
+    dr, cr = aliased(Account), aliased(Account)
+    month = func.date_trunc("month", EntryLine.entry_date)
     stmt = (
-        select(AccountTurnover.period, Account.code, func.sum(AccountTurnover.debit), func.sum(AccountTurnover.credit))
-        .join(Account, Account.id == AccountTurnover.account_id)
-        .where(Account.organization_id == ctx.organization_id, AccountTurnover.period.between(year_start, end.replace(day=1)), or_(Account.code.startswith("6"), Account.code.startswith("7")))
-        .group_by(AccountTurnover.period, Account.code)
+        select(month, dr.code, cr.code, func.sum(EntryLine.amount))
+        .join(dr, dr.id == EntryLine.debit_account_id)
+        .join(cr, cr.id == EntryLine.credit_account_id)
+        .where(
+            EntryLine.organization_id == ctx.organization_id, EntryLine.entry_date.between(year_start, end),
+            or_(dr.code.startswith("6"), dr.code.startswith("7"), cr.code.startswith("6"), cr.code.startswith("7")),
+            ~dr.code.startswith("35"), ~cr.code.startswith("35"),
+        )
+        .group_by(month, dr.code, cr.code)
     )  # fmt: skip
-    for period, code, dt, kt in db.execute(stmt).all():
-        if code.startswith("6"):
-            months[period][0] += Decimal(kt) - Decimal(dt)
-        else:
-            months[period][1] += Decimal(dt) - Decimal(kt)
+    for period, dcode, kcode, amount in db.execute(stmt).all():
+        m, v = months[period.date() if hasattr(period, "date") else period], Decimal(amount)
+        m[0] += (v if kcode.startswith("6") else ZERO) - (v if dcode.startswith("6") else ZERO)
+        m[1] += (v if dcode.startswith("7") else ZERO) - (v if kcode.startswith("7") else ZERO)
     series = [{"month": m.isoformat(), "income": str(v[0]), "expense": str(v[1])} for m, v in sorted(months.items())]
     income = sum((v[0] for v in months.values()), ZERO)
     expense = sum((v[1] for v in months.values()), ZERO)

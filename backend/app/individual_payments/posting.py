@@ -47,8 +47,10 @@ def compute(db: Session, payment: IndividualPayment) -> None:
     payment.net = payment.gross - payment.income_tax
 
 
-def _grant(db: Session, organization_id: uuid.UUID, payment: IndividualPayment) -> Grant:
+def _grant(db: Session, organization_id: uuid.UUID, payment: IndividualPayment) -> Grant | None:
     if payment.budget_line_id is None:
+        if db.scalar(select(Grant.id).where(Grant.organization_id == organization_id).limit(1)) is None:
+            return None  # SRL / ÎI fără proiecte: cheltuiala după regula „general”
         raise PostingError("Alegeți linia de buget (proiectul) din care se plătește")
     grant = db.scalar(
         select(Grant)
@@ -74,14 +76,14 @@ def load(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> tup
 def operations(db: Session, organization_id: uuid.UUID, doc: Document, payment: IndividualPayment):
     compute(db, payment)
     grant = _grant(db, organization_id, payment)
-    payment.grant_id = grant.id
-    funding = funding_of(grant)
+    payment.grant_id = grant.id if grant else None
+    funding = funding_of(grant) if grant else "general"
     person = db.get(Person, payment.person_id)
     label = f"{PAYMENT_KINDS[payment.payment_kind][2]} ({payment.income_code}) — {person.full_name}"
     common = dict(
         attributes={"funding": funding, "income_code": payment.income_code},
         entry_date=payment.accrual_date,
-        grant_id=grant.id,
+        grant_id=payment.grant_id,
         budget_line_id=payment.budget_line_id,
         cost_item_id=payment.cost_item_id,
     )

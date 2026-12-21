@@ -336,3 +336,28 @@ def test_cnas_pe_linie_de_buget_separata(api, db):
     assert rep.status_code == 200, rep.text
     rows = {r["budget_line"]: r for r in rep.json()["rows"]}
     assert Decimal(rows["3.1 Chirie"]["cnas"]) == Decimal("2400.00") and Decimal(rows["3.1 Chirie"]["gross"]) == 0
+
+
+def test_plata_persoana_fizica_srl_fara_granturi(client, db):
+    """SRL fără proiecte: linia de buget nu se cere; cheltuiala Dt 713 — Kt 544, impozitul Dt 544 — Kt 534."""
+    from sqlalchemy import select
+
+    from app.catalogs.models import Account
+    from app.core.enums import EntityType
+    from app.posting.models import EntryLine
+    from tests.conftest import make_accounts
+
+    user = make_user(db, "srl-pf@exemplu.md")
+    org = make_org(db, user, "SRL PF")
+    org.entity_type = EntityType.srl
+    make_accounts(db, org, "713", "544", "534")
+    db.commit()
+    h = auth_headers(user)
+    p = new_person(client, h, org, "Ceban Vasile", "2005555555555")
+    body = {"doc_number": "CH-1", "person_id": p["id"], "payment_kind": "rent", "accrual_date": "2026-11-20", "gross": "2000"}
+    r = client.post(f"{base(org)}/individual-payments", json=body, headers=h)
+    assert r.status_code == 201, r.text
+    assert client.post(f"{base(org)}/individual-payments/{r.json()['document_id']}/post", headers=h).status_code == 200
+    codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.organization_id == org.id))}
+    got = sorted((codes[e.debit_account_id], codes[e.credit_account_id], str(e.amount)) for e in db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)))
+    assert got == [("544", "534", "140.00"), ("713", "544", "2000.00")], got

@@ -563,15 +563,37 @@ def build_document_journal(db: Session, ctx: OrgContext, q: dict) -> Table:
         stmt = stmt.where(or_(Document.doc_number.ilike(f"%{text}%"), Counterparty.name.ilike(f"%{text}%")))
     rows = db.execute(stmt).all()
     cols = [Col("date", "Data", "date", 11), Col("type", "Tip", "text", 20), Col("number", "Număr", "text", 14), Col("cp", "Contrapartidă", "text", 34),
-            Col("amount", "Suma documentului", "money", 16), Col("entries", "Total înregistrări", "money", 16), Col("posted", "Înregistrat", "text", 12), Col("status", "Stare", "text", 12)]  # fmt: skip
+            Col("amount", "Suma documentului", "money", 16), Col("entries", "Total înregistrări", "money", 16), Col("posted", "Înregistrat", "text", 12)]  # fmt: skip
     t = Table("document-journal", "Jurnal de documente", period_text(d1, d2), cols, params={k: v for k, v in q.items() if v})
-    status_ro = {"new": "nou", "ai_processed": "procesat AI", "to_review": "de verificat", "validated": "validat", "rejected": "respins"}
+    # documentele „other” au tabelul lor (vânzări, bancă / casă, stocuri, depozit): tipul real se ia de acolo
+    from app.depozit.models import DepDoc
+    from app.sales.models import SalesInvoice
+    from app.stocks.models import StockDoc
+    from app.treasury.models import TreasuryDoc
+    from app.treasury.service import KINDS as TREASURY_KINDS
+
+    other_ids = [doc.id for doc, *_ in rows[:5000] if doc.type and doc.type.value == "other"]
+    real: dict = {}
+    if other_ids:
+        real.update({i: "Factură emisă" for i in db.scalars(select(SalesInvoice.document_id).where(SalesInvoice.document_id.in_(other_ids)))})
+        real.update({i: TREASURY_KINDS.get(k, "Bancă / casă") for i, k in db.execute(select(TreasuryDoc.document_id, TreasuryDoc.kind).where(TreasuryDoc.document_id.in_(other_ids)))})
+        real.update({i: "Act de stoc" for i in db.scalars(select(StockDoc.document_id).where(StockDoc.document_id.in_(other_ids)))})
+        real.update({i: "Act de depozit" for i in db.scalars(select(DepDoc.document_id).where(DepDoc.document_id.in_(other_ids)))})
+
+    def type_label(doc: Document) -> str:
+        if doc.id in real:
+            return real[doc.id]
+        if doc.type and doc.type.value == "other" and (doc.doc_number or "").startswith("ÎL-"):
+            return "Închiderea lunii"
+        return DOC_TYPE_LABELS.get(doc.type.value, "Document") if doc.type else "Document"
+
     amount_t = entries_t = ZERO
     for doc, cp_name, total in rows[:5000]:
+        if not total and not doc.total_amount and (doc.doc_number or "").startswith("ÎL-") and doc.id not in real:
+            continue  # pașii închiderii lunii fără sume nu sunt documente de urmărit
         t.rows.append(Row({
-            "date": doc.doc_date, "type": DOC_TYPE_LABELS.get(doc.type.value, "Document") if doc.type else "Document", "number": doc.doc_number or "",
-            "cp": cp_name or "", "amount": doc.total_amount, "entries": total, "posted": "da" if doc.is_posted else "nu",
-            "status": status_ro.get(doc.status.value, doc.status.value)}, drill={"kind": "document", "document_id": str(doc.id)}))  # fmt: skip
+            "date": doc.doc_date, "type": type_label(doc), "number": doc.doc_number or "",
+            "cp": cp_name or "", "amount": doc.total_amount, "entries": total, "posted": "da" if doc.is_posted else "nu"}, drill={"kind": "document", "document_id": str(doc.id)}))  # fmt: skip
         amount_t += doc.total_amount or ZERO
         entries_t += Decimal(total or 0)
     t.totals = {"amount": amount_t, "entries": entries_t}

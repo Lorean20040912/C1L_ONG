@@ -207,8 +207,9 @@ def test_obligatii_si_marcaj(client, db):
 
 def test_panou_conducator(client, db):
     user, org, h = _setup(db)
-    acc = make_accounts(db, org, "242", "617", "425", "537", "221")
+    acc = make_accounts(db, org, "242", "617", "425", "537", "221", "351")
     _post(db, org, user, acc, date(2026, 1, 10), "242", "617", "1000")
+    _post(db, org, user, acc, date(2026, 1, 31), "617", "351", "1000")  # închiderea lunii nu anulează venitul
     _post(db, org, user, acc, date(2026, 2, 10), "242", "425", "5000")
     _post(db, org, user, acc, date(2026, 2, 12), "537", "242", "800")
     r = client.get(f"/organizations/{org.id}/dashboard", params={"date_to": "2026-06-30"}, headers=h)
