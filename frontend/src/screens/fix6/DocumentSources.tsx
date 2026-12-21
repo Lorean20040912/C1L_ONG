@@ -232,14 +232,17 @@ export function DocumentSources() {
           )}
         </tbody>
       </table>
-      <p className="footer-note">
-        Sursele active se scanează automat la intervalul ales (worker-ul
-        verifică periodic); fișierele noi (PDF, PNG, JPEG) intră în „Documente
-        scanate”, cele cu același conținut se sar. Folderul de pe server trebuie
-        să fie în rădăcina permisă de administratorul serverului (variabila
-        DOCUMENT_SYNC_ROOT); Google Drive cere un folder partajat prin link și
-        cheia GOOGLE_API_KEY pe server.
+      <p className="hint">
+        Fișierele noi (PDF, PNG, JPEG) din sursele active intră singure în
+        „Documente scanate”; dublurile se sar.
       </p>
+      <details className="footer-note">
+        <summary>Pentru administratorul serverului</summary>
+        Folderul de pe server trebuie să fie în rădăcina permisă (variabila
+        DOCUMENT_SYNC_ROOT); Google Drive cere un folder partajat prin link și
+        cheia GOOGLE_API_KEY pe server. Scanarea rulează periodic, la
+        intervalul ales.
+      </details>
       {editable && (
         <details className="add" open={Boolean(editId)}>
           <summary>{editId ? "Modificare" : "+ Sursă nouă"}</summary>

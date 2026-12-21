@@ -72,7 +72,7 @@ export function StorageScreen() {
       <Messages error={error ?? (conn?.last_check_ok === false ? (conn.last_check_message ?? null) : null)} info={info} />
       <div className="hint">
         Originalele (scanuri, facturi, ordine de plată, extrase) se păstrează în stocarea externă, sortate pe
-        <b> organizație / grant / linie de buget / an-lună</b>. Încărcarea se face în fundal, cu reîncercări; la schimbarea grantului sau a liniei fișierul se mută singur.
+        <b> organizație / {"proiect / "}an-lună</b>. Încărcarea se face în fundal, cu reîncercări; dacă documentul se mută pe alt proiect, fișierul se mută singur.
         Cheile Google se pun doar pe server (variabile de mediu), niciodată în aplicație sau în depozit.
       </div>
       {conn && (

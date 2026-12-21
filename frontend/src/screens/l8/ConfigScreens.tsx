@@ -106,18 +106,21 @@ export function ReportVariantsScreen() {
     <>
       <h1>Variante de rapoarte</h1>
       <Messages error={error ?? list.error} info={info} />
+      <p className="hint">Variantele se salvează direct din raport (butonul „Salvează varianta”); aici se văd și se șterg.</p>
       <div className="bar">{input}</div>
       <table className="grid">
-        <thead><tr><th>Raport</th><th>Varianta</th><th>Tip</th><th>Setări</th><th /></tr></thead>
+        <thead><tr><th>Raport</th><th>Varianta</th><th>Tip</th><th /></tr></thead>
         <tbody>
           {filtered.map((v) => (
             <tr key={v.id}>
-              <td>{v.report_code}</td><td>{v.name}</td><td>{v.shared ? "comună" : "personală"}</td><td><code>{JSON.stringify(v.settings)}</code></td>
+              <td>{v.report_code}</td><td>{v.name}</td><td>{v.shared ? "comună" : "personală"}</td>
               <td>{(v.mine || can(role, ADMIN_ROLES)) && <button className="link" onClick={() => run(async () => { await api(`/organizations/${orgId}/report-variants/${v.id}`, { method: "DELETE" }); await list.reload(); })}>Șterge</button>}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      <details className="add">
+        <summary>Variantă introdusă manual (avansat)</summary>
       <div className="bar">
         <input value={report} onChange={(e) => setReport(e.target.value)} placeholder="Cod raport" style={{ width: 120 }} />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Numele variantei" />
@@ -125,6 +128,7 @@ export function ReportVariantsScreen() {
         {can(role, ADMIN_ROLES) && <label><input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} /> comună</label>}
         <button className="b" disabled={!name} onClick={() => run(async () => { let s = {}; try { s = JSON.parse(settings); } catch { throw new Error("Setări JSON invalide"); } await api(`/organizations/${orgId}/report-variants`, { method: "POST", body: { report_code: report, name, settings: s, shared } }); setName(""); await list.reload(); })}>Salvează varianta</button>
       </div>
+      </details>
     </>
   );
 }
