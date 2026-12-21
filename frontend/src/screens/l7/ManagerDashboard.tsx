@@ -2,22 +2,22 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { tabForLink, useShell } from "../../shell/tabs";
-import { openDrill, type Drill } from "./drill";
 
+interface Obligation {
+  key: string;
+  title: string;
+  due_date: string;
+  status_label: string;
+  link: string | null;
+}
 interface Dash {
   as_of: string;
-  money: {
-    account_id: string;
-    code: string;
-    name: string;
-    currency: string;
-    balance: string;
-    drill: Drill;
-  }[];
   money_total_mdl: string;
   receivables: string;
   payables: string;
+  taxes: string;
   income: string;
   expense: string;
   result: string;
@@ -27,131 +27,129 @@ interface Dash {
     received: string;
     spent: string;
     balance: string;
-    drill: Drill;
   }[];
-  upcoming: {
-    key: string;
-    title: string;
-    due_date: string;
-    status_label: string;
-    link: string | null;
-  }[];
-  overdue: {
-    key: string;
-    title: string;
-    due_date: string;
-    status_label: string;
-    link: string | null;
-  }[];
+  upcoming: Obligation[];
+  overdue: Obligation[];
 }
 
-/** Rapoarte pentru conducător (cap. 11.5): solduri, venituri / cheltuieli, surse țintă, termene. */
+const MONTHS = [
+  "ian",
+  "feb",
+  "mar",
+  "apr",
+  "mai",
+  "iun",
+  "iul",
+  "aug",
+  "sep",
+  "oct",
+  "noi",
+  "dec",
+];
+const rounded = (v: string) =>
+  money(String(Math.round(Number(v)))).replace(/,00$/, "");
+
+/** Panoul conducătorului: în câteva secunde — câți bani sunt, profitul, cine cui datorează și ce e restant. */
 export function ManagerDashboard() {
   const shell = useShell();
-  const [asOf, setAsOf] = useState(() => new Date().toISOString().slice(0, 10));
+  const isNgo = useIsNgo(shell.orgId);
   const [d, setD] = useState<Dash | null>(null);
   const { error, run } = useAction();
   const load = useCallback(
     () =>
       run(async () =>
-        setD(
-          await api<Dash>(
-            `/organizations/${shell.orgId}/dashboard?date_to=${asOf}`,
-          ),
-        ),
+        setD(await api<Dash>(`/organizations/${shell.orgId}/dashboard`)),
       ),
-    [shell.orgId, asOf, run],
+    [shell.orgId, run],
   );
   useEffect(() => void load(), [load]);
-
-  const max = Math.max(
-    1,
-    ...(d?.series ?? []).flatMap((s) => [Number(s.income), Number(s.expense)]),
-  );
   const open = (link: string | null) => link && shell.openTab(tabForLink(link));
 
+  if (error) return <div className="error">{error}</div>;
+  if (!d) return <h1>Pentru conducător</h1>;
+
+  const year = d.as_of.slice(0, 4);
+  const profit = Number(d.result);
+  const soon = d.upcoming.filter(
+    (o) => (new Date(o.due_date).getTime() - Date.now()) / 864e5 <= 14,
+  );
+  const todo = [...d.overdue, ...soon].slice(0, 5);
+  const last = d.series.slice(-6);
+  const max = Math.max(
+    1,
+    ...last.flatMap((s) => [Number(s.income), Number(s.expense)]),
+  );
+
   return (
-    <>
-      <h1>Panou conducător</h1>
-      <div className="bar">
-        <input
-          className="b"
-          type="date"
-          aria-label="La data"
-          value={asOf}
-          onChange={(e) => e.target.value && setAsOf(e.target.value)}
-        />
-        <button className="b primary" onClick={load}>
-          Actualizează
-        </button>
+    <div className="boss">
+      <h1>Pentru conducător</h1>
+      <div className={`boss-status ${d.overdue.length ? "bad" : "ok"}`}>
+        {d.overdue.length
+          ? `⚠ ${d.overdue.length} ${d.overdue.length === 1 ? "termen depășit" : "termene depășite"} — vedeți mai jos`
+          : "✓ Nimic restant"}
       </div>
-      {error && <div className="error">{error}</div>}
-      {d && (
+
+      <div className="boss-grid">
+        <div
+          className={`boss-card ${Number(d.money_total_mdl) < 0 ? "neg" : ""}`}
+        >
+          <span>Bani acum (bancă și casă)</span>
+          <b>{rounded(d.money_total_mdl)} lei</b>
+        </div>
+        <div className={`boss-card ${profit < 0 ? "neg" : "pos"}`}>
+          <span>
+            {isNgo ? "Rezultat" : "Profit"} {year}
+          </span>
+          <b>{rounded(d.result)} lei</b>
+          <small>
+            venituri {rounded(d.income)} − cheltuieli {rounded(d.expense)}
+          </small>
+        </div>
+        <div className="boss-card click" onClick={() => open("Sold clienți")}>
+          <span>Clienții ne datorează</span>
+          <b>{rounded(d.receivables)} lei</b>
+        </div>
+        <div
+          className="boss-card click"
+          onClick={() => open("Datorii față de furnizori")}
+        >
+          <span>Datorăm furnizorilor</span>
+          <b>{rounded(d.payables)} lei</b>
+        </div>
+        <div className="boss-card">
+          <span>Impozite de plătit</span>
+          <b>{rounded(d.taxes)} lei</b>
+        </div>
+      </div>
+
+      <h2>De făcut</h2>
+      {todo.length === 0 ? (
+        <p className="muted">Nimic în următoarele 2 săptămâni.</p>
+      ) : (
+        <ul className="boss-todo">
+          {todo.map((o) => (
+            <li
+              key={o.key}
+              className={d.overdue.includes(o) ? "bad" : ""}
+              onClick={() => open(o.link)}
+            >
+              <b>{day(o.due_date)}</b> {o.title}
+              {d.overdue.includes(o) && <em> — depășit</em>}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {last.length > 0 && (
         <>
-          <div className="dash-grid">
-            <div className="dash-card">
-              <div className="muted">Mijloace bănești (lei)</div>
-              <div className="v">{money(d.money_total_mdl)}</div>
-            </div>
-            <div className="dash-card">
-              <div className="muted">Creanțe (221)</div>
-              <div className="v">{money(d.receivables)}</div>
-            </div>
-            <div className="dash-card">
-              <div className="muted">Datorii față de furnizori (521)</div>
-              <div className="v">{money(d.payables)}</div>
-            </div>
-            <div className="dash-card">
-              <div className="muted">Venituri {d.as_of.slice(0, 4)}</div>
-              <div className="v">{money(d.income)}</div>
-            </div>
-            <div className="dash-card">
-              <div className="muted">Cheltuieli {d.as_of.slice(0, 4)}</div>
-              <div className="v">{money(d.expense)}</div>
-            </div>
-            <div className="dash-card">
-              <div className="muted">Rezultat</div>
-              <div className="v">{money(d.result)}</div>
-            </div>
-          </div>
-          <h2>Solduri în casă și bancă</h2>
-          <table className="grid">
-            <thead>
-              <tr>
-                <th>Cont</th>
-                <th>Denumire</th>
-                <th>Valuta</th>
-                <th className="num">Sold</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.money.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="muted">
-                    Fără solduri.
-                  </td>
-                </tr>
-              )}
-              {d.money.map((m, i) => (
-                <tr key={i} onClick={() => openDrill(shell, m.drill)}>
-                  <td>
-                    <span className="link">{m.code}</span>
-                  </td>
-                  <td>{m.name}</td>
-                  <td>{m.currency}</td>
-                  <td className="num">{money(m.balance)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
           <h2>Venituri și cheltuieli pe luni</h2>
           <div className="dash-bars">
-            {d.series.length === 0 && (
-              <span className="muted">Fără mișcări în an.</span>
-            )}
-            {d.series.map((s) => (
+            {last.map((s) => (
               <div key={s.month} className="dash-bar">
-                <span>{s.month.slice(0, 7)}</span>
+                <span>
+                  {MONTHS[Number(s.month.slice(5, 7)) - 1]}{" "}
+                  {s.month.slice(2, 4)}
+                </span>
                 <div>
                   <div className="track">
                     <i
@@ -171,86 +169,32 @@ export function ManagerDashboard() {
                   </div>
                 </div>
                 <span className="num">
-                  {money(s.income)} / {money(s.expense)}
+                  {rounded(String(Number(s.income) - Number(s.expense)))}
                 </span>
               </div>
             ))}
             <span className="muted">
-              Verde — venituri (clasa 6), portocaliu — cheltuieli (clasa 7).
+              verde — venituri, portocaliu — cheltuieli; în dreapta — rezultatul
+              lunii
             </span>
           </div>
-          {d.targets.length > 0 && (
-            <>
-              <h2>Surse țintă pe proiect (425 / 537)</h2>
-              <table className="grid">
-                <thead>
-                  <tr>
-                    <th>Proiect</th>
-                    <th className="num">Încasat (425)</th>
-                    <th className="num">Consumat (537 Dt)</th>
-                    <th className="num">Rămas pe 537</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.targets.map((t, i) => (
-                    <tr
-                      key={i}
-                      onClick={() =>
-                        openDrill(shell, t.drill, {
-                          osv: "Balanța de verificare (OSV)",
-                        })
-                      }
-                    >
-                      <td>
-                        <span className="link">{t.grant}</span>
-                      </td>
-                      <td className="num">{money(t.received)}</td>
-                      <td className="num">{money(t.spent)}</td>
-                      <td className="num">{money(t.balance)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
-          )}
-          <h2>Termene</h2>
-          <table className="grid">
-            <tbody>
-              {[...d.overdue, ...d.upcoming].length === 0 && (
-                <tr>
-                  <td className="muted">
-                    Nicio obligație apropiată sau restantă.
-                  </td>
-                </tr>
-              )}
-              {d.overdue.map((o) => (
-                <tr key={o.key} onClick={() => open(o.link)}>
-                  <td>{day(o.due_date)}</td>
-                  <td>{o.title}</td>
-                  <td className="bad">{o.status_label}</td>
-                </tr>
-              ))}
-              {d.upcoming.map((o) => (
-                <tr key={o.key} onClick={() => open(o.link)}>
-                  <td>{day(o.due_date)}</td>
-                  <td>{o.title}</td>
-                  <td>{o.status_label}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p>
-            <button
-              className="link"
-              onClick={() =>
-                shell.openTab(tabForLink("Sarcinile contabilului"))
-              }
-            >
-              Toate sarcinile contabilului →
-            </button>
-          </p>
         </>
       )}
-    </>
+
+      {d.targets.length > 0 && (
+        <>
+          <h2>Proiecte: bani rămași</h2>
+          <ul className="boss-todo">
+            {d.targets.map((t) => (
+              <li key={t.grant}>
+                <b>{t.grant}</b> — rămas de cheltuit{" "}
+                <b>{rounded(t.balance)} lei</b>
+                <small className="muted"> (cheltuit {rounded(t.spent)})</small>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }

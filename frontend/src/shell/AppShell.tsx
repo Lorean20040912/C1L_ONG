@@ -284,12 +284,14 @@ export function AppShell() {
 
         <nav className="sections" aria-label="Secțiuni">
           {SECTIONS.filter((s) => profile.sectionVisible(s.id)).map((s) => {
-            const id = s.id === "home" ? HOME.id : `section:${s.id}`;
+            // „Pentru conducător” deschide direct panoul, fără listă de legături
+            const boss = s.id === "head" ? tabForLink("Panou conducător") : null;
+            const id = s.id === "home" ? HOME.id : boss ? boss.id : `section:${s.id}`;
             return (
               <button
                 key={s.id}
                 className={active === id ? "active" : ""}
-                onClick={() => (s.id === "home" ? setActive(HOME.id) : openTab({ id, title: s.title, kind: "section", params: { section: s.id } }))}
+                onClick={() => (s.id === "home" ? setActive(HOME.id) : boss ? openTab({ ...boss, title: s.title }) : openTab({ id, title: s.title, kind: "section", params: { section: s.id } }))}
               >
                 <span className="ico">{s.icon}</span>
                 <span className="t">{s.title}</span>

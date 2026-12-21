@@ -16,7 +16,7 @@ export const SECTIONS: Section[] = [
   {
     id: "head",
     icon: "↗",
-    title: "Conducătorului",
+    title: "Pentru conducător",
     groups: {
       Rapoarte: [
         "Execuția bugetului",

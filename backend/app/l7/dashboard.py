@@ -46,6 +46,8 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
     # 243 în valută: soldul în valuta contului (nu în lei)
     receivables = sum((v for *_, v in _balances(db, ctx, ("221",), end) if v > 0), ZERO)
     payables = -sum((v for *_, v in _balances(db, ctx, ("521",), end) if v < 0), ZERO)
+    # impozite și contribuții de plătit la buget (533 CNAS / CNAM, 534 impozite, TVA)
+    taxes = -sum((v for *_, v in _balances(db, ctx, ("533", "534"), end) if v < 0), ZERO)
     months: dict[date, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     # din rânduri, nu din rulaje: închiderea lunii (Dt 6xx — Kt 351, Dt 351 — Kt 7xx) ar aduce soldul la zero
     dr, cr = aliased(Account), aliased(Account)
@@ -96,7 +98,7 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
         "as_of": end.isoformat(),
         "money": money,
         "money_total_mdl": str(sum((Decimal(m["balance"]) for m in money if m["currency"] == "MDL"), ZERO)),
-        "receivables": str(receivables), "payables": str(payables),
+        "receivables": str(receivables), "payables": str(payables), "taxes": str(taxes),
         "income": str(income), "expense": str(expense), "result": str(income - expense), "series": series,
         "targets": targets, "upcoming": upcoming, "overdue": overdue,
     }  # fmt: skip

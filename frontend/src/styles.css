@@ -1300,3 +1300,76 @@ td > a + .link {
   padding: 6px 8px;
   color: #888;
 }
+
+/* panoul conducătorului: cifre mari, limbaj simplu */
+.boss {
+  max-width: 1100px;
+}
+.boss-status {
+  font-size: 16px;
+  font-weight: 600;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+}
+.boss-status.ok {
+  background: #e9f5ec;
+  color: #276738;
+}
+.boss-status.bad {
+  background: #fdecea;
+  color: #a12b1f;
+}
+.boss-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.boss-card {
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 4px;
+}
+.boss-card span {
+  color: #666;
+}
+.boss-card b {
+  font-size: 26px;
+  font-weight: 600;
+}
+.boss-card small {
+  color: #888;
+}
+.boss-card.pos b {
+  color: #276738;
+}
+.boss-card.neg b {
+  color: #a12b1f;
+}
+.boss-card.click {
+  cursor: pointer;
+}
+.boss-card.click:hover {
+  border-color: #999;
+}
+.boss-todo {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+.boss-todo li {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: default;
+}
+.boss-todo li[class="bad"] {
+  color: #a12b1f;
+}
+.boss-todo li b {
+  margin-right: 6px;
+}

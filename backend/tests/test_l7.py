@@ -216,7 +216,7 @@ def test_panou_conducator(client, db):
     assert r.status_code == 200
     d = r.json()
     assert Decimal(d["money_total_mdl"]) == 5200
-    assert Decimal(d["income"]) == 1000 and d["series"][0]["month"] == "2026-01-01"
+    assert Decimal(d["income"]) == 1000 and d["series"][0]["month"] == "2026-01-01" and Decimal(d["taxes"]) == 0
     assert Decimal(d["money"][0]["balance"]) == 5200 and d["money"][0]["drill"]["kind"] == "account-card"
     assert Decimal(d["targets"][0]["spent"]) == 800 and Decimal(d["targets"][0]["received"]) == 5000
 
