@@ -14,6 +14,8 @@ export function SalesInvoiceList() {
   const { orgId, role, openTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [rows, setRows] = useState<SalesListItem[] | null>(null);
+  // fără TVA în nicio factură (neplătitor): fără coloanele TVA
+  const hasVat = (rows ?? []).some((r) => Number(r.vat) !== 0);
   const [selected, setSelected] = useState<string | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -41,28 +43,56 @@ export function SalesInvoiceList() {
   useEffect(() => onDocumentsChanged("sales", load), [load]);
 
   const sel = rows?.find((r) => r.document_id === selected);
-  const label = (r: SalesListItem) => `${r.kind_label} ${r.series} ${r.number}`.replace("  ", " ");
-  const create = () => openTab({ id: newId("sales"), title: "Factură emisă (nouă)", kind: "sales-invoice" });
-  const open = (r: SalesListItem) => openTab({ id: `sales:${r.document_id}`, title: label(r), kind: "sales-invoice", params: { documentId: r.document_id } });
-  const dtkt = () => sel && openTab({ id: `dtkt:${sel.document_id}`, title: `Dt/Kt: ${sel.number}`, kind: "dtkt", params: { route: "sales/invoices", documentId: sel.document_id } });
+  const label = (r: SalesListItem) =>
+    `${r.kind_label} ${r.series} ${r.number}`.replace("  ", " ");
+  const create = () =>
+    openTab({
+      id: newId("sales"),
+      title: "Factură emisă (nouă)",
+      kind: "sales-invoice",
+    });
+  const open = (r: SalesListItem) =>
+    openTab({
+      id: `sales:${r.document_id}`,
+      title: label(r),
+      kind: "sales-invoice",
+      params: { documentId: r.document_id },
+    });
+  const dtkt = () =>
+    sel &&
+    openTab({
+      id: `dtkt:${sel.document_id}`,
+      title: `Dt/Kt: ${sel.number}`,
+      kind: "dtkt",
+      params: { route: "sales/invoices", documentId: sel.document_id },
+    });
   const act = (path: "post" | "unpost", done: string) =>
     run(async () => {
       if (!sel) throw new Error("Alegeți un document");
-      await api(`${base}/invoices/${sel.document_id}/${path}`, { method: "POST" });
+      await api(`${base}/invoices/${sel.document_id}/${path}`, {
+        method: "POST",
+      });
       notifyDocumentsChanged("sales");
       return done;
     });
   const remove = () =>
     run(async () => {
       if (!sel) throw new Error("Alegeți un document");
-      if (!window.confirm(`Ștergeți ${label(sel)}? Numărul va rămâne liber.`)) return;
+      if (!window.confirm(`Ștergeți ${label(sel)}? Numărul va rămâne liber.`))
+        return;
       await api(`${base}/invoices/${sel.document_id}`, { method: "DELETE" });
       setSelected(null);
       notifyDocumentsChanged("sales");
       return "Documentul a fost șters.";
     });
 
-  const total = useMemo(() => (rows ?? []).filter((r) => r.status === "active").reduce((s, r) => s + Number(r.gross), 0), [rows]);
+  const total = useMemo(
+    () =>
+      (rows ?? [])
+        .filter((r) => r.status === "active")
+        .reduce((s, r) => s + Number(r.gross), 0),
+    [rows],
+  );
 
   return (
     <div onKeyDown={(e) => e.key === "Insert" && editable && create()}>
@@ -78,13 +108,27 @@ export function SalesInvoiceList() {
         </button>
         {editable && (
           <>
-            <button className="b" onClick={() => act("post", "Documentul a fost înregistrat.")} disabled={!sel || busy || !!sel.is_posted || sel.status === "cancelled"}>
+            <button
+              className="b"
+              onClick={() => act("post", "Documentul a fost înregistrat.")}
+              disabled={
+                !sel || busy || !!sel.is_posted || sel.status === "cancelled"
+              }
+            >
               Înregistrează
             </button>
-            <button className="b" onClick={() => act("unpost", "Înregistrarea a fost anulată.")} disabled={!sel || busy || !sel.is_posted}>
+            <button
+              className="b"
+              onClick={() => act("unpost", "Înregistrarea a fost anulată.")}
+              disabled={!sel || busy || !sel.is_posted}
+            >
               Anulează înregistrarea
             </button>
-            <button className="b" onClick={remove} disabled={!sel || busy || !!sel.is_posted}>
+            <button
+              className="b"
+              onClick={remove}
+              disabled={!sel || busy || !!sel.is_posted}
+            >
               Șterge
             </button>
           </>
@@ -98,12 +142,26 @@ export function SalesInvoiceList() {
       </div>
       <div className="bar">
         <label>
-          De la <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          De la{" "}
+          <input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
         </label>
         <label>
-          Până la <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          Până la{" "}
+          <input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+          />
         </label>
-        <select aria-label="Client" value={client} onChange={(e) => setClient(e.target.value)}>
+        <select
+          aria-label="Client"
+          value={client}
+          onChange={(e) => setClient(e.target.value)}
+        >
           <option value="">Toți clienții</option>
           {catalogs.counterparties.map((c) => (
             <option key={c.id} value={c.id}>
@@ -111,13 +169,22 @@ export function SalesInvoiceList() {
             </option>
           ))}
         </select>
-        <select aria-label="Starea" value={state} onChange={(e) => setState(e.target.value)}>
+        <select
+          aria-label="Starea"
+          value={state}
+          onChange={(e) => setState(e.target.value)}
+        >
           <option value="">Toate</option>
           <option value="posted">Înregistrate</option>
           <option value="draft">Neînregistrate</option>
           <option value="unpaid">Neîncasate</option>
         </select>
-        <input aria-label="Căutare" placeholder="Număr, client, IDNO…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          aria-label="Căutare"
+          placeholder="Număr, client, IDNO…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
       </div>
       <Messages error={error} info={info} />
       {rows === null && !error && <p className="muted">Se încarcă…</p>}
@@ -131,8 +198,8 @@ export function SalesInvoiceList() {
               <th>Data</th>
               <th>Scadența</th>
               <th>Client</th>
-              <th className="num">Fără TVA</th>
-              <th className="num">TVA</th>
+              {hasVat && <th className="num">Fără TVA</th>}
+              {hasVat && <th className="num">TVA</th>}
               <th className="num">Total</th>
               <th className="num">Încasat</th>
               <th className="num">De încasat</th>
@@ -145,7 +212,11 @@ export function SalesInvoiceList() {
                 key={r.document_id}
                 data-doc={r.document_id}
                 className={selected === r.document_id ? "sel" : ""}
-                style={r.status === "cancelled" ? { textDecoration: "line-through", opacity: 0.6 } : undefined}
+                style={
+                  r.status === "cancelled"
+                    ? { textDecoration: "line-through", opacity: 0.6 }
+                    : undefined
+                }
                 tabIndex={0}
                 onClick={() => setSelected(r.document_id)}
                 onDoubleClick={() => open(r)}
@@ -159,18 +230,25 @@ export function SalesInvoiceList() {
                 <td>{day(r.doc_date)}</td>
                 <td>{day(r.due_date)}</td>
                 <td>{r.counterparty_name}</td>
-                <td className="num">{money(r.net)}</td>
-                <td className="num">{money(r.vat)}</td>
+                {hasVat && <td className="num">{money(r.net)}</td>}
+                {hasVat && <td className="num">{money(r.vat)}</td>}
                 <td className="num">{money(r.gross)}</td>
-                <td className="num">{r.kind === "invoice" ? money(r.paid) : ""}</td>
-                <td className="num">{r.kind === "invoice" && r.status === "active" && r.is_posted ? money(r.balance) : ""}</td>
+                <td className="num">
+                  {r.kind === "invoice" ? money(r.paid) : ""}
+                </td>
+                <td className="num">
+                  {r.kind === "invoice" && r.status === "active" && r.is_posted
+                    ? money(r.balance)
+                    : ""}
+                </td>
                 <td>{r.currency}</td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
                 <td colSpan={12} className="muted">
-                  Nu sunt facturi pentru filtrele alese.{editable ? " Apăsați „Creare” sau Insert." : ""}
+                  Nu sunt facturi pentru filtrele alese.
+                  {editable ? " Apăsați „Creare” sau Insert." : ""}
                 </td>
               </tr>
             )}
@@ -178,7 +256,7 @@ export function SalesInvoiceList() {
           {rows.length > 0 && (
             <tfoot>
               <tr>
-                <td colSpan={8}>
+                <td colSpan={hasVat ? 8 : 6}>
                   <b>Total ({rows.length}, fără cele anulate)</b>
                 </td>
                 <td className="num">
@@ -191,7 +269,9 @@ export function SalesInvoiceList() {
         </table>
       )}
       <p className="footer-note">
-        Dublu clic deschide factura · <span className="kbd">Insert</span> factură nouă · încasarea se face din factură sau din „Încasări pe cont / numerar”
+        Dublu clic deschide factura · <span className="kbd">Insert</span>{" "}
+        factură nouă · încasarea se face din factură sau din „Încasări pe cont /
+        numerar”
       </p>
     </div>
   );

@@ -91,6 +91,8 @@ export function L2Docs({ kind }: { kind: string }) {
   const isNgo = useIsNgo(orgId);
   const { busy, error, info, run, setError } = useAction();
   const [rows, setRows] = useState<Doc[]>([]);
+  // fără TVA în niciun document (neplătitor): fără coloanele TVA
+  const hasVat = rows.some((d) => Number(d.vat) !== 0);
   const [editing, setEditing] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(today());
@@ -670,8 +672,12 @@ export function L2Docs({ kind }: { kind: string }) {
             <th>Nr.</th>
             <th>Data</th>
             <th>Contrapartidă</th>
-            <th className="num">Fără TVA</th>
-            <th className="num">TVA</th>
+            {hasVat && (
+              <>
+                <th className="num">Fără TVA</th>
+                <th className="num">TVA</th>
+              </>
+            )}
             <th className="num">Total</th>
             <th>Starea</th>
             <th />
@@ -683,8 +689,12 @@ export function L2Docs({ kind }: { kind: string }) {
               <td>{d.doc_number}</td>
               <td>{day(d.doc_date)}</td>
               <td>{d.counterparty_name ?? ""}</td>
-              <td className="num">{money(d.net)}</td>
-              <td className="num">{money(d.vat)}</td>
+              {hasVat && (
+                <>
+                  <td className="num">{money(d.net)}</td>
+                  <td className="num">{money(d.vat)}</td>
+                </>
+              )}
               <td className="num">{money(d.gross)}</td>
               <td>
                 {d.is_posted
@@ -775,7 +785,7 @@ export function L2Docs({ kind }: { kind: string }) {
           ))}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={8}>Niciun document.</td>
+              <td colSpan={hasVat ? 8 : 6}>Niciun document.</td>
             </tr>
           )}
         </tbody>
