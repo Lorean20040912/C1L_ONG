@@ -176,6 +176,9 @@ FISCAL_WORDS = ("fiscal", "impozit", "tva", "taxa", "taxe", "accize", "vamal", "
 SKIP_WORDS = ("executarea bugetului", "licitați", "licitati", "valori mobiliare de stat", "achiziți", "achiziti", "cariere", "concurs")
 
 
+AUTO_MARK = " (rezumat automat, fără AI — citiți sursa)"
+
+
 def keyword_items(feed: list[dict], limit: int = 6) -> list[dict]:
     """Fără AI: publicațiile cu cuvinte fiscale în titlu sau text (nu rapoarte de licitații / achiziții)."""
     out = []
@@ -185,7 +188,7 @@ def keyword_items(feed: list[dict], limit: int = 6) -> list[dict]:
             continue
         sentences = re.split(r"(?<=[.!?])\s+", f["text"])
         summary = " ".join(sentences[:2])[:400] or f["title"]
-        out.append({"title": f["title"][:300], "summary": summary + " (rezumat automat, fără AI — citiți sursa)",
+        out.append({"title": f["title"][:300], "summary": summary + AUTO_MARK,
                     "category": "altele", "effective_from": None, "source_url": f["url"],
                     "source_title": "Ministerul Finanțelor", "rates": []})  # fmt: skip
         if len(out) >= limit:
@@ -268,9 +271,20 @@ def store(db: Session, items: list[dict], user_id: uuid.UUID | None, sources: li
         if url is None and sources:
             url = sources[0].get("uri")
         fp = _fingerprint(str(it["title"]), url)
+        cat = it.get("category") if it.get("category") in CATEGORIES else "altele"
         if db.scalar(select(LegalUpdate.id).where(LegalUpdate.fingerprint == fp)):
             continue
-        cat = it.get("category") if it.get("category") in CATEGORIES else "altele"
+        # aceeași publicație (aceeași adresă, alt titlu dat de AI): rezumatul AI îl înlocuiește pe cel automat, necitit
+        same = db.scalars(select(LegalUpdate).where(LegalUpdate.source_url == url, LegalUpdate.status == "new")).all() if url else []
+        if same and str(url).startswith("https://mf.gov.md/"):
+            auto = [u for u in same if AUTO_MARK in (u.summary or "")]
+            if auto and AUTO_MARK not in str(it["summary"]):
+                u = auto[0]
+                u.title, u.summary, u.category = str(it["title"])[:300], str(it["summary"])[:3000], cat
+                u.effective_from, u.proposed = _date(it.get("effective_from")), clean_rates(db, it.get("rates"))
+                db.flush()
+                added.append(u)
+            continue
         row = LegalUpdate(fingerprint=fp, title=str(it["title"])[:300], summary=str(it["summary"])[:3000], category=cat,
                           effective_from=_date(it.get("effective_from")), source_url=url,
                           source_title=(str(it.get("source_title"))[:200] if it.get("source_title") else None),

@@ -42,7 +42,8 @@ ACTION_TOOLS: list[dict] = [
         "description": (
             "Propune modificarea unei facturi primite NEÎNREGISTRATE (număr, dată, rânduri: denumire, cantitate, preț, "
             "cota TVA, suma cu TVA, felul — mijloc fix / OMVSD / materiale / mărfuri / servicii; ștergere sau adăugare "
-            "de rânduri). Rândurile se numerotează de la 1, ca în get_invoice. Utilizatorul confirmă cu un buton."
+            "de rânduri). Rândurile se numerotează de la 1, ca în get_invoice. Trimite DOAR rândurile și câmpurile pe care "
+            "utilizatorul a cerut să le schimbe (fără felul, cota sau suma dacă nu le-a cerut). Utilizatorul confirmă cu un buton."
         ),
         "input_schema": {
             "type": "object",
@@ -151,6 +152,15 @@ def _invoice(db: Session, ctx: OrgContext, document_id: str):
         raise ActionError(str(exc.detail)) from None
 
 
+def _same(old, new) -> bool:
+    if old is None or new is None:
+        return old is None and new is None
+    try:
+        return Decimal(str(old)) == Decimal(str(new))
+    except (InvalidOperation, ValueError):
+        return str(old).strip() == str(new).strip()
+
+
 def invoice_view(db: Session, ctx: OrgContext, document_id: str) -> dict:
     inv = _invoice(db, ctx, document_id)
     return {
@@ -194,8 +204,12 @@ def _new_invoice_body(db: Session, ctx: OrgContext, a: dict):
             if r not in (0, 6, 8, 12, 20):
                 raise ActionError(f"Cota TVA {r}% nu există în Moldova (0, 6, 8, 12, 20)")
             upd["vat_rate"] = r
-        if ch.get("amount") is not None:
+        # AI-ul retrimite adesea rândul întreg: rămân doar câmpurile care chiar se schimbă
+        upd = {k: v for k, v in upd.items() if not _same(getattr(ln, k), v)}
+        if ch.get("amount") is not None and not _same(ln.amount, _dec(ch["amount"], "suma").quantize(Decimal("0.01"))):
             upd["amount"] = _dec(ch["amount"], "suma").quantize(Decimal("0.01"))
+        elif ch.get("amount") is not None and not ({"quantity", "unit_price", "vat_rate"} & upd.keys()):
+            pass
         elif "quantity" in upd or "unit_price" in upd or "vat_rate" in upd:
             # suma se recalculează păstrând convenția rândului (preț cu sau fără TVA) — proporțional cu cantitate × preț
             q, p = upd.get("quantity", old_q), upd.get("unit_price", old_p)
@@ -210,8 +224,8 @@ def _new_invoice_body(db: Session, ctx: OrgContext, a: dict):
         if ch.get("kind"):
             from app.core.enums import LineKind
 
-            upd["line_kind"] = LineKind(_kind(ch["kind"]))
-            if upd["line_kind"] != ln.line_kind:
+            if LineKind(_kind(ch["kind"])) != ln.line_kind:
+                upd["line_kind"] = LineKind(_kind(ch["kind"]))
                 # bunul din nomenclator are contul felului vechi (211 / 217): rândul se înregistrează pe contul felului nou
                 upd["stock_item_id"] = None
                 upd["account_id"] = None

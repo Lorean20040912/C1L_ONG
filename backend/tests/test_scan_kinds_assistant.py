@@ -273,3 +273,26 @@ def test_noutati_fara_cautare_google_citeste_fluxul_oficial(db, monkeypatch):
 
     items, _ = news.search(db, http=httpx.Client(transport=httpx.MockTransport(handler2)))
     assert items[0]["title"] == "Codul fiscal 2027"
+
+
+def test_noutatea_rezumata_de_ai_inlocuieste_rezumatul_automat(db):
+    from app.taxes import news
+
+    url = "https://mf.gov.md/ro/content/test-unic-rezumat"
+    news.store(db, news.keyword_items([{"title": "Codul fiscal: modificări", "text": "Text. Mai mult.", "url": url}]), None)
+    news.store(db, [{"title": "Modificări la Codul fiscal", "summary": "Rezumat AI.", "category": "tva", "source_url": url}], None)
+    rows = db.scalars(select(LegalUpdate).where(LegalUpdate.source_url == url)).all()
+    assert [(r.title, r.summary, r.category) for r in rows] == [("Modificări la Codul fiscal", "Rezumat AI.", "tva")]
+
+
+def test_propunerea_arata_doar_ce_se_schimba(client, db, ctx):
+    user, org, acc, h, base = ctx
+    url, sid, doc = _scan(client, db, base, h, org, MIXED[2:], "2160.00")
+    client.post(f"{url}/{sid}/to-invoice", headers=h)
+    ln = client.get(f"{base}/invoices/{doc.id}", headers=h).json()["lines"][0]
+    # AI-ul retrimite rândul întreg, cu o singură schimbare (cantitatea)
+    full = {"position": 1, "description": ln["description"], "quantity": 20, "vat_rate": ln["vat_rate"], "kind": ln["line_kind"]}
+    msg = _ask(client, org, h, LLMReply(tool_calls=[ToolCall("a", "propose_invoice_change", {"document_id": str(doc.id), "lines": [full]})]),
+               LLMReply(text="Gata."))  # fmt: skip
+    summary = next(c["action"] for c in msg["tool_calls"] if "action" in c)["summary"]
+    assert "cantitatea: 10 → 20" in summary and "cota TVA" not in summary and "felul" not in summary and "denumirea" not in summary, summary

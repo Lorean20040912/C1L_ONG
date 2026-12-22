@@ -141,13 +141,18 @@ def _from_breakdown(fields: dict, trade: bool) -> list[PlannedLine]:
         if vat is None:
             vat = (base * (rate or Decimal(0)) / 100).quantize(CENT, ROUND_HALF_UP)
         kind = GOODS if trade else MATERIAL
-        out.append(PlannedLine(f"{LABELS[kind].capitalize()}, TVA {_pct(rate)}", None, None, None, rate, base + vat, kind,
+        out.append(PlannedLine(f"{_cap(LABELS[kind])}, TVA {_pct(rate)}", None, None, None, rate, base + vat, kind,
                                "Doar totalurile pe cote: felul după activitatea firmei — verificați.", "low"))  # fmt: skip
     return out
 
 
 def _pct(rate: Decimal | None) -> str:
     return f"{(rate or Decimal(0)).normalize():f}%"
+
+
+def _cap(s: str) -> str:
+    """Prima literă mare, restul neschimbat („OMVSD” rămâne „OMVSD”, nu „Omvsd”)."""
+    return s[:1].upper() + s[1:]
 
 
 def _group(lines: list[PlannedLine], trade: bool = False) -> list[PlannedLine]:
@@ -162,7 +167,7 @@ def _group(lines: list[PlannedLine], trade: bool = False) -> list[PlannedLine]:
     for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1])):
         conf = "high" if all(i.confidence == "high" for i in items) else "medium"
         out.append(PlannedLine(
-            f"{LABELS[kind].capitalize()}, TVA {_pct(rate)} ({len(items)} poziții)" if len(items) > 1 else f"{LABELS[kind].capitalize()}, TVA {_pct(rate)}: {items[0].description}"[:300],
+            f"{_cap(LABELS[kind])}, TVA {_pct(rate)} ({len(items)} poziții)" if len(items) > 1 else f"{_cap(LABELS[kind])}, TVA {_pct(rate)}: {items[0].description}"[:300],
             None, None, None, rate, sum((i.amount for i in items), Decimal(0)), kind,
             f"Însumat pe cota de TVA {_pct(rate)}: " + "; ".join(i.description for i in items[:5]) + ("…" if len(items) > 5 else ""), conf,
         ))  # fmt: skip
