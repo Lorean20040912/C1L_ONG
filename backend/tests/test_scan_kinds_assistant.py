@@ -235,3 +235,41 @@ def test_scan_se_inregistreaza_pe_conturile_felului(client, db, ctx):
     assert r.status_code == 200, r.text
     debits = {e["debit_account"] for e in r.json()}
     assert {"123", "213", "211", "713"} <= {d.split(".")[0] for d in debits}  # MF, OMVSD, materiale, serviciu
+
+
+def test_noutati_fara_cautare_google_citeste_fluxul_oficial(db, monkeypatch):
+    """Căutarea Google prin Gemini e la limită (cheia gratuită): se citesc publicațiile Ministerului Finanțelor; dacă
+    nici rezumatul nu se poate face, rămân publicațiile fiscale alese după titlu."""
+    import httpx
+
+    from app.taxes import news
+
+    monkeypatch.setattr(news, "get_settings", lambda: type("S", (), {"gemini_api_key": "k", "gemini_model": "m"})())
+    rss = ("<rss><channel>"
+           "<item><title>Modificări la Codul fiscal pentru 2027</title><link>https://mf.gov.md/ro/content/a</link>"
+           "<pubDate>Fri, 18 Dec 2026</pubDate></item>"
+           "<item><title>Comunicat privind rezultatele licitației</title><link>https://mf.gov.md/ro/content/b</link></item>"
+           "</channel></rss>")  # fmt: skip
+    page = "<html><title>Modificări la Codul fiscal pentru 2027</title><p>Modificări la Codul fiscal pentru 2027 Cota X crește. Se aplică din ianuarie.</p></html>"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "mf.gov.md":
+            return httpx.Response(200, content=rss.encode()) if req.url.path.endswith("rss.xml") else httpx.Response(200, text=page)
+        return httpx.Response(429, json={"error": {"details": [{"violations": [{"quotaId": "PerDay"}]}]}})
+
+    items, sources = news.search(db, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert [i["title"] for i in items] == ["Modificări la Codul fiscal pentru 2027"]
+    assert "Cota X crește" in items[0]["summary"] and items[0]["rates"] == []
+    assert len(sources) == 2
+
+    # rezumatul Gemini (fără căutare) când modelul răspunde
+    def handler2(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "mf.gov.md":
+            return handler(req)
+        if b"google_search" in req.content:
+            return httpx.Response(429, json={})
+        txt = '[{"title": "Codul fiscal 2027", "summary": "Cota X crește din ianuarie.", "category": "altele", "rates": []}]'
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": txt}]}}]})
+
+    items, _ = news.search(db, http=httpx.Client(transport=httpx.MockTransport(handler2)))
+    assert items[0]["title"] == "Codul fiscal 2027"

@@ -101,20 +101,24 @@ def search(db: Session, query: str | None = None, limit: int = 6, http: httpx.Cl
     from app.assistant.llm import FALLBACK_MODEL, RATE_LIMIT_MODELS
 
     models = [getattr(s, "gemini_model", None) or FALLBACK_MODEL, "gemini-3.5-flash", FALLBACK_MODEL, *RATE_LIMIT_MODELS]
-    limited = False
-    post = http.post if http else httpx.post
-    data = None
-    for model in dict.fromkeys(models):
-        try:
-            resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": key}, timeout=120)
-        except httpx.HTTPError:
-            continue
-        if resp.status_code == 200:
-            data = resp.json()
-            break
-        if resp.status_code == 429:  # fiecare model are limita lui: se încearcă următorul
-            limited = resp
-    if data is None and limited is not False:
+    data, limited = _gemini(body, key, models, http)
+    sources: list[dict] = []
+    if data is None:
+        # căutarea Google prin Gemini are cota ei (pe cheia gratuită poate fi 0): rezerva — paginile oficiale citite
+        # direct (fluxul de noutăți al Ministerului Finanțelor), rezumate de Gemini fără căutare
+        feed = fetch_feed(http)
+        if feed:
+            fprompt = FEED_PROMPT.format(today=date.today().isoformat(), limit=limit, categories=" | ".join(CATEGORIES),
+                                         codes=codes, items=json.dumps(feed, ensure_ascii=False))  # fmt: skip
+            fbody = {"contents": [{"role": "user", "parts": [{"text": fprompt}]}],
+                     "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192}}  # fmt: skip
+            data, limited2 = _gemini(fbody, key, models, http)
+            limited = limited or limited2
+            sources = [{"title": f["title"], "uri": f["url"]} for f in feed]
+    if data is None and sources:
+        # nici rezumatul nu se poate face acum (limita Gemini): publicațiile fiscale alese după cuvinte, cu începutul textului
+        return keyword_items(feed, limit), sources
+    if data is None and limited is not None:
         from app.assistant.llm import rate_limit_message
 
         raise NewsError(rate_limit_message(limited))
@@ -122,9 +126,107 @@ def search(db: Session, query: str | None = None, limit: int = 6, http: httpx.Cl
         raise NewsError("Căutarea pe internet nu a răspuns; încercați din nou.")
     cand = (data.get("candidates") or [{}])[0]
     text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [] if not p.get("thought"))
-    sources = [{"title": (c.get("web") or {}).get("title"), "uri": (c.get("web") or {}).get("uri")}
-               for c in (cand.get("groundingMetadata") or {}).get("groundingChunks") or []]  # fmt: skip
+    sources = sources or [{"title": (c.get("web") or {}).get("title"), "uri": (c.get("web") or {}).get("uri")}
+                          for c in (cand.get("groundingMetadata") or {}).get("groundingChunks") or []]  # fmt: skip
     return parse_items(text), sources
+
+
+def _gemini(body: dict, key: str, models: list[str], http: httpx.Client | None) -> tuple[dict | None, httpx.Response | None]:
+    """Primul model care răspunde; la limită (429) se trece pe următorul — fiecare model are limita lui."""
+    post = http.post if http else httpx.post
+    limited = None
+    for model in dict.fromkeys(models):
+        try:
+            resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": key}, timeout=120)
+        except httpx.HTTPError:
+            continue
+        if resp.status_code == 200:
+            return resp.json(), None
+        if resp.status_code == 429:
+            limited = resp
+    return None, limited
+
+
+FEEDS = ("https://mf.gov.md/ro/rss.xml",)
+FEED_PROMPT = """Mai jos sunt ultimele publicații oficiale (titlu, dată, adresă, începutul textului) ale Ministerului
+Finanțelor al Republicii Moldova. Azi este {today}. Alege DOAR pe cele care schimbă sau anunță ceva pentru contabili și
+contribuabili (Codul fiscal, politica fiscală și vamală, cote, TVA, salarii și contribuții, scutiri, raportare,
+standarde de contabilitate, taxe locale); ignoră restul (rapoarte de execuție, cariere, achiziții, întâlniri).
+
+Publicațiile: {items}
+
+Răspunde DOAR cu un tablou JSON (fără alt text), maxim {limit} elemente, fiecare:
+{{"title": "titlu scurt în română", "summary": "2-4 propoziții cu cuvintele tale, doar din textul dat; cifrele exacte",
+  "category": unul din {categories}, "effective_from": "AAAA-LL-ZZ sau null", "source_url": adresa publicației,
+  "source_title": "Ministerul Finanțelor",
+  "rates": [{{"code": cod din lista de mai jos, "applies_to": "cim" | "civil" | null, "value": număr, "valid_from": "AAAA-LL-ZZ"}}]}}
+Codurile de cote cunoscute (valoarea actuală): {codes}. Pune în "rates" DOAR ce scrie clar în text; altfel []. Nu inventa.
+Dacă nicio publicație nu e relevantă, răspunde []."""
+
+
+def _text(html: str) -> str:
+    import html as h
+
+    html = re.sub(r"(?is)<(script|style|nav|header|footer)[^>]*>.*?</\1>", " ", html)
+    return re.sub(r"\s+", " ", h.unescape(re.sub(r"(?s)<[^>]+>", " ", html))).strip()
+
+
+FISCAL_WORDS = ("fiscal", "impozit", "tva", "taxa", "taxe", "accize", "vamal", "contribu", "cnas", "cnam", "salariul minim",
+                "scutir", "declara", "raportar", "contabil", "codul fiscal", "facturi", "e-factura", "sfs")
+SKIP_WORDS = ("executarea bugetului", "licitați", "licitati", "valori mobiliare de stat", "achiziți", "achiziti", "cariere", "concurs")
+
+
+def keyword_items(feed: list[dict], limit: int = 6) -> list[dict]:
+    """Fără AI: publicațiile cu cuvinte fiscale în titlu sau text (nu rapoarte de licitații / achiziții)."""
+    out = []
+    for f in feed:
+        low = f["title"].lower()  # doar titlul: textul paginii are meniuri și subsoluri cu orice cuvinte
+        if any(w in low for w in SKIP_WORDS) or not any(w in low for w in FISCAL_WORDS):
+            continue
+        sentences = re.split(r"(?<=[.!?])\s+", f["text"])
+        summary = " ".join(sentences[:2])[:400] or f["title"]
+        out.append({"title": f["title"][:300], "summary": summary + " (rezumat automat, fără AI — citiți sursa)",
+                    "category": "altele", "effective_from": None, "source_url": f["url"],
+                    "source_title": "Ministerul Finanțelor", "rates": []})  # fmt: skip
+        if len(out) >= limit:
+            break
+    return out
+
+
+def fetch_feed(http: httpx.Client | None = None, max_items: int = 10, page_chars: int = 2500) -> list[dict]:
+    """Ultimele publicații din fluxurile RSS oficiale, cu începutul textului fiecărei pagini (fără date ale utilizatorului)."""
+    import xml.etree.ElementTree as ET
+
+    get = http.get if http else httpx.get
+    out: list[dict] = []
+    for url in FEEDS:
+        try:
+            resp = get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 ContaHub"}, follow_redirects=True)
+            root = ET.fromstring(resp.content)
+        except (httpx.HTTPError, ET.ParseError):
+            continue
+        for it in root.iter("item"):
+            link = (it.findtext("link") or "").strip()
+            if not link.startswith("https://"):
+                continue
+            row = {"title": (it.findtext("title") or "").strip(), "date": (it.findtext("pubDate") or "").strip(), "url": link,
+                   "text": _text(it.findtext("description") or "")[:page_chars]}  # fmt: skip
+            if len(row["text"]) < 200:
+                try:
+                    page = get(link, timeout=30, headers={"User-Agent": "Mozilla/5.0 ContaHub"}, follow_redirects=True)
+                    body = _text(page.text)
+                    # textul articolului: după ultima apariție a titlului în antet (titlul paginii, calea, titlul articolului)
+                    t = row["title"][:40]
+                    i = body.rfind(t, 0, 4000)
+                    body = body[i + len(row["title"]) if i >= 0 else 0:]
+                    body = re.split(r"Autorități publice Parlamentul|Portaluri guvernamentale", body)[0]  # subsolul site-ului
+                    row["text"] = re.sub(r"^(Anterior Pause Următor|Persoana responsabilă:[^:]*?Data publicării:)\s*", "", body.strip())[:page_chars]
+                except httpx.HTTPError:
+                    pass
+            out.append(row)
+            if len(out) >= max_items:
+                break
+    return out
 
 
 def clean_rates(db: Session, rates) -> list[dict]:
