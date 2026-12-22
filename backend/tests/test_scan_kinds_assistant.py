@@ -296,3 +296,51 @@ def test_propunerea_arata_doar_ce_se_schimba(client, db, ctx):
                LLMReply(text="Gata."))  # fmt: skip
     summary = next(c["action"] for c in msg["tool_calls"] if "action" in c)["summary"]
     assert "cantitatea: 10 → 20" in summary and "cota TVA" not in summary and "felul" not in summary and "denumirea" not in summary, summary
+
+
+def test_legarea_de_nomenclator_cu_ambalaj_se_tine_minte(client, db, ctx):
+    """Ca la serviciile de scanare: alternativele cu procent, alegerea dintr-un clic, 1 bax = 12 buc (suma aceeași),
+    iar factura următoare a furnizorului se leagă singură."""
+    from app.catalogs.models import Account
+
+    user, org, acc, h, base = ctx
+    a211 = db.scalar(select(Account.id).where(Account.organization_id == org.id, Account.code == "211"))
+    apa = StockItem(organization_id=org.id, code="M001", name="Apă plată 0,5 l", unit="buc", account_id=a211, item_kind="material")
+    db.add(apa)
+    db.flush()
+    line = [{"description": "APĂ plată bax 12x0.5L", "quantity": 2, "unit": "bax", "unit_price": 145.20, "vat_rate": 0,
+             "net_amount": 290.40, "gross_amount": 290.40}]  # fmt: skip
+    url, sid, doc = _scan(client, db, base, h, org, line, "290.40", number="8101")
+    r = client.post(f"{url}/{sid}/to-invoice", headers=h).json()
+    row = r["kinds"][0]
+    assert row["matched_by"] == "nou" and row["item"]["name"] == "APĂ plată bax 12x0.5L"
+    assert any(c["name"] == "Apă plată 0,5 l" for c in row["candidates"])
+    auto_id = row["item"]["id"]
+
+    m = client.post(f"{url}/{sid}/match", json={"line": 0, "stock_item_id": str(apa.id), "factor": 12}, headers=h)
+    assert m.status_code == 200, m.text
+    assert Decimal(m.json()["quantity"]) == 24 and Decimal(m.json()["unit_price"]) == Decimal("12.1")
+    db.expire_all()
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    assert inv.lines[0].stock_item_id == apa.id and inv.lines[0].amount == Decimal("290.40") and inv.lines[0].unit == "buc"
+    assert db.get(StockItem, uuid_(auto_id)) is None  # bunul adăugat automat și nefolosit a fost șters
+
+    # factura următoare de la același furnizor: aceeași denumire → același bun, în bucăți
+    url, sid2, doc2 = _scan(client, db, base, h, org, line, "290.40", number="8102")
+    r2 = client.post(f"{url}/{sid2}/to-invoice", headers=h).json()
+    assert r2["kinds"][0]["matched_by"] == "regula" and r2["kinds"][0]["item"]["id"] == str(apa.id)
+    db.expire_all()
+    l2 = db.scalar(select(Invoice).where(Invoice.document_id == doc2.id)).lines[0]
+    assert l2.quantity == Decimal("24") and l2.amount == Decimal("290.40")
+    # rândurile facturii deja create (legarea se poate schimba și mai târziu)
+    rows = client.get(f"{url}/{sid2}/invoice-lines", headers=h).json()["rows"]
+    assert rows[0]["item"]["id"] == str(apa.id) and rows[0]["vat_rate"] == "0"
+    # căutarea în nomenclator pentru legare
+    found = client.get(f"{url}/{sid2}/items", params={"q": "apa plata"}, headers=h).json()
+    assert found[0]["name"] == "Apă plată 0,5 l"
+
+
+def uuid_(s):
+    import uuid
+
+    return uuid.UUID(s)

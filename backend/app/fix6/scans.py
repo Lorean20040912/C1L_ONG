@@ -414,6 +414,56 @@ def _stock_item(db: Session, org_id: uuid.UUID, items: dict, name: str, unit: st
     return item.id
 
 
+def _match_rules(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None) -> dict[str, tuple]:
+    """Potrivirile confirmate: denumirea de pe factură → (bunul, factorul); cele ale furnizorului înaintea celor generale."""
+    from app.stocks.models import ItemMatchRule, StockItem
+
+    keys = ["*"] + ([str(cp_id)] if cp_id else [])
+    out: dict[str, tuple] = {}
+    rows = db.execute(select(ItemMatchRule, StockItem).join(StockItem, StockItem.id == ItemMatchRule.stock_item_id)
+                      .where(ItemMatchRule.organization_id == org_id, ItemMatchRule.counterparty_key.in_(keys),
+                             StockItem.is_active.is_(True)))  # fmt: skip
+    for rule, item in sorted(rows, key=lambda r: r[0].counterparty_key != "*"):  # ale furnizorului ultimele: câștigă
+        out[rule.source_key] = (item, Decimal(rule.factor))
+    return out
+
+
+def candidates(items: dict, name: str, exclude: uuid.UUID | None = None, n: int = 3) -> list[dict]:
+    """Cele mai apropiate bunuri din nomenclator, cu procentul de asemănare (de la 50%), pentru alegere dintr-un clic."""
+    import difflib
+
+    from app.ai.classify import norm
+
+    key = norm(name)
+    seen, out = set(), []
+    scored = sorted(((difflib.SequenceMatcher(None, key, k).ratio(), it) for k, it in items.items()), key=lambda x: -x[0])
+    for score, it in scored:
+        if score < 0.5 or len(out) >= n:
+            break
+        if it.id == exclude or it.id in seen:
+            continue
+        seen.add(it.id)
+        out.append({"id": str(it.id), "code": it.code, "name": it.name, "unit": it.unit, "score": round(score * 100)})
+    return out
+
+
+def _item_view(items: dict, item_id, description: str, how: str | None) -> dict:
+    """Bunul legat de rând (și cum: regulă / găsit / adăugat) și alternativele cele mai apropiate."""
+    if item_id is None:
+        return {}
+    item = next((it for it in items.values() if it.id == item_id), None)
+    view = {"id": str(item_id), "code": item.code, "name": item.name, "unit": item.unit} if item else {"id": str(item_id)}
+    return {"item": view, "matched_by": how, "candidates": candidates(items, description, exclude=item_id)}
+
+
+def _item_kind(db: Session, item) -> str | None:
+    from app.ai.classify import ACCOUNT_KIND
+    from app.catalogs.models import Account
+
+    code = db.scalar(select(Account.code).where(Account.id == item.account_id)) if item.account_id else None
+    return ACCOUNT_KIND.get(code.split(".")[0]) if code else None
+
+
 @router.post("/{doc_id}/to-invoice", response_model=ToInvoiceOut)
 def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: OrgContext = Depends(get_org_context),
                     db: Session = Depends(get_db)):  # fmt: skip
@@ -461,10 +511,29 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
                                      "completați codul TVA în fișa lui sau puneți rândurile „Fără TVA”.")  # fmt: skip
     invoice = Invoice(document_id=doc.id, series=(str(fields["series"])[:10] if fields.get("series") else None))
     lines = []
+    from app.ai.classify import LABELS, norm
+
+    rules = _match_rules(db, ctx.organization_id, doc.counterparty_id) if not body.group_by_vat else {}
+    matched: dict[int, str] = {}
+    before = {it.id for it in items.values()}
     for i, pl in enumerate(plan.lines):
         item_id = None
-        if body.create_items and not body.group_by_vat and pl.kind in ("goods", "material"):
+        rule = rules.get(norm(pl.description))
+        if rule:
+            # potrivirea confirmată anterior: bunul ales de contabil, cantitatea în unitatea de evidență (suma neschimbată)
+            item, factor = rule
+            item_id, matched[i] = item.id, "regula"
+            if factor != 1 and pl.quantity:
+                pl.quantity = (pl.quantity * factor).quantize(Decimal("0.001"))
+                pl.unit_price = (pl.unit_price / factor).quantize(Decimal("0.0001")) if pl.unit_price else None
+                pl.unit = item.unit
+            kind = _item_kind(db, item)
+            if kind and kind != pl.kind:
+                pl.kind, pl.confidence = kind, "high"
+                pl.reason = f"Potrivire confirmată cu „{item.name}” din nomenclator: {LABELS[kind]}."
+        elif body.create_items and not body.group_by_vat and pl.kind in ("goods", "material"):
             item_id = _stock_item(db, ctx.organization_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
+            matched[i] = "nou" if item_id not in before else "nomenclator"
         # OMVSD se primesc pe 213; darea în exploatare (cheltuiala) se bifează pe rând când se folosesc efectiv
         lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
                                  vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id,
@@ -483,8 +552,111 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
         document_id=doc.id, lines=len(lines), warnings=plan.warnings,
         decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions],
         kinds=[{"line": i, "description": pl.description, "kind": pl.kind, "amount": str(pl.amount), "vat_rate": str(pl.vat_rate) if pl.vat_rate is not None else None,
-                "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None)}
-               for i, pl in enumerate(plan.lines)],
+                "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None),
+                **_item_view(items, ln.stock_item_id, pl.description, matched.get(i))}
+               for i, (pl, ln) in enumerate(zip(plan.lines, lines, strict=True))],
     )  # fmt: skip
     db.commit()
     return out
+
+
+@router.get("/{doc_id}/invoice-lines")
+def invoice_lines(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Rândurile facturii create din scan, cu bunul legat și alternativele — legarea se poate schimba până la înregistrare."""
+    from app.ai.classify import LABELS
+    from app.documents.models import Invoice
+
+    doc = _doc(db, ctx, doc_id)
+    invoice = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Factura din acest document nu a fost creată încă")
+    _, items = _known_items(db, ctx.organization_id)
+    rows = [{"line": ln.position, "description": ln.description, "kind": ln.line_kind.value, "amount": str(ln.amount),
+             "vat_rate": f"{Decimal(ln.vat_rate).normalize():f}" if ln.vat_rate is not None else None, "confidence": "high",
+             "reason": LABELS.get(ln.line_kind.value, ""), **_item_view(items, ln.stock_item_id, ln.description, None)}
+            for ln in sorted(invoice.lines, key=lambda x: x.position)]  # fmt: skip
+    return {"rows": rows, "warnings": [], "posted": doc.is_posted}
+
+
+class MatchIn(BaseModel):
+    line: int  # poziția rândului (de la 0, ca în „kinds”)
+    stock_item_id: uuid.UUID
+    factor: Decimal = Field(default=Decimal(1), gt=0, le=100000)  # câte unități de evidență are o unitate a furnizorului
+    remember: bool = True  # data viitoare, la același furnizor, aceeași denumire → același bun
+
+
+@router.get("/{doc_id}/items")
+def search_items(doc_id: uuid.UUID, q: str = "", ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Căutare în nomenclator pentru legarea unui rând (cele mai apropiate 10, cu procent)."""
+    _doc(db, ctx, doc_id)
+    _, items = _known_items(db, ctx.organization_id)
+    from app.ai.classify import norm
+
+    import difflib
+
+    key = norm(q)
+    hits = sorted(({"id": str(it.id), "code": it.code, "name": it.name, "unit": it.unit,
+                    "score": round(difflib.SequenceMatcher(None, key, k).ratio() * 100)}
+                   for k, it in items.items() if key and key in k), key=lambda x: -x["score"])[:10]  # fmt: skip
+    return hits or candidates(items, q, n=10)
+
+
+@router.post("/{doc_id}/match")
+def match_line(doc_id: uuid.UUID, body: MatchIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Leagă rândul facturii create din scan de alt bun din nomenclator (opțional cu factorul ambalajului: 1 bax = 12 buc)
+    și ține minte alegerea pentru furnizor. Bunul adăugat automat și rămas nefolosit se șterge."""
+    from app.ai.classify import LABELS, norm
+    from app.autopost.service import apply_rules
+    from app.core.enums import LineKind
+    from app.documents.models import Invoice, InvoiceLine
+    from app.stocks.models import ItemMatchRule, StockDocLine, StockItem
+
+    ctx.require(POSTING_ROLES)
+    doc = _doc(db, ctx, doc_id, lock=True)
+    invoice = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Factura din acest document nu a fost creată încă")
+    if doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura e înregistrată: anulați înregistrarea, apoi schimbați bunul")
+    line = next((ln for ln in invoice.lines if ln.position == body.line), None)
+    item = db.get(StockItem, body.stock_item_id)
+    if line is None or item is None or item.organization_id != ctx.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul sau bunul nu a fost găsit")
+    old_id = line.stock_item_id
+    line.stock_item_id = item.id
+    if body.factor != 1 and line.quantity:
+        line.quantity = (line.quantity * body.factor).quantize(Decimal("0.001"))
+        line.unit_price = (line.unit_price / body.factor).quantize(Decimal("0.0001")) if line.unit_price else None
+        line.unit = item.unit
+    kind = _item_kind(db, item)
+    if kind in ("goods", "material") and kind != line.line_kind.value:
+        line.line_kind = LineKind(kind)
+    line.account_id = None  # contul se alege din nou după bun / fel
+    db.flush()
+    if old_id and old_id != item.id:
+        used = db.scalar(select(func.count()).select_from(InvoiceLine).where(InvoiceLine.stock_item_id == old_id)) or 0
+        used += db.scalar(select(func.count()).select_from(StockDocLine).where(StockDocLine.stock_item_id == old_id)) or 0
+        used += db.scalar(select(func.count()).select_from(ItemMatchRule).where(ItemMatchRule.stock_item_id == old_id)) or 0
+        old = db.get(StockItem, old_id)
+        if not used and old is not None and re.fullmatch(r"N\d{5}", old.code or ""):
+            db.delete(old)  # adăugat automat de scan și nefolosit nicăieri
+    if body.remember:
+        cp_key = str(doc.counterparty_id) if doc.counterparty_id else "*"
+        key = norm(line.description)[:300]
+        rule = db.scalar(select(ItemMatchRule).where(ItemMatchRule.organization_id == ctx.organization_id,
+                                                     ItemMatchRule.counterparty_key == cp_key, ItemMatchRule.source_key == key))  # fmt: skip
+        if rule is None:
+            rule = ItemMatchRule(organization_id=ctx.organization_id, counterparty_key=cp_key, source_key=key, created_by=ctx.user.id,
+                                 stock_item_id=item.id)  # fmt: skip
+            db.add(rule)
+        rule.stock_item_id, rule.factor = item.id, body.factor
+    db.flush()
+    apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
+    write_audit(db, action="scan_match_item", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"line": body.line, "item": str(item.id), "factor": str(body.factor),
+                                                 "remember": body.remember})  # fmt: skip
+    db.commit()
+    return {"line": body.line, "item": {"id": str(item.id), "code": item.code, "name": item.name, "unit": item.unit},
+            "quantity": str(line.quantity) if line.quantity is not None else None,
+            "unit_price": str(line.unit_price) if line.unit_price is not None else None, "kind": line.line_kind.value,
+            "kind_label": LABELS.get(line.line_kind.value), "remembered": body.remember}

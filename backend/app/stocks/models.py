@@ -35,6 +35,24 @@ class StockItem(Base):
     description: Mapped[str | None] = mapped_column(String)
 
 
+class ItemMatchRule(Base):
+    """Potrivirea confirmată: denumirea de pe factura furnizorului → bunul din nomenclator (și câte unități de evidență
+    are o unitate a furnizorului, ex. 1 bax = 12 buc). La facturile următoare ale aceluiași furnizor se aplică singură."""
+
+    __tablename__ = "item_match_rules"
+    __table_args__ = (UniqueConstraint("organization_id", "counterparty_key", "source_key", name="uq_item_match_rules"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    # furnizorul (id-ul ca text) sau „*” pentru orice furnizor — un singur rând pe pereche, fără NULL în unicitate
+    counterparty_key: Mapped[str] = mapped_column(String(40))
+    source_key: Mapped[str] = mapped_column(String(300))  # denumirea de pe factură, normalizată
+    stock_item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stock_items.id"))
+    factor: Mapped[Decimal] = mapped_column(Numeric(14, 4), server_default=text("1"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
 class StockDoc(Base):
     """Antetul actului de intrare (`intake`) sau de casare / decontare (`writeoff`); numărul, data, suma — în `documents`."""
 

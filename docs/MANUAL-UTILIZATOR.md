@@ -174,6 +174,7 @@ pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți p
    - **servicii**: chirie, comunicații, energie, transport, reparații — la cheltuieli.
    Bunurile (materiale, mărfuri) se caută în nomenclator după denumire (și cu mici greșeli de citire); cele noi se adaugă automat. „Verificați” marchează rândurile nesigure.
 3. Bifa **„un rând pe cotă de TVA”**: factura se adună doar pe cote (ex. 7 000 lei cu TVA 8% și 5 000 lei cu TVA 20%), fără poziții în nomenclator — cum lucrează des plătitorii de TVA. Pe aceeași cotă rămân separate doar mijloacele fixe, OMVSD și serviciile (au alte conturi); mărfurile și materialele se adună împreună.
+4. **Legarea de nomenclator**: în tabelul „Rândurile facturii create”, coloana *Nomenclator* arată bunul legat (găsit, adăugat nou sau după o potrivire ținută minte) și alternativele cele mai apropiate, cu procentul de asemănare; **Caută** caută în tot nomenclatorul. Alegeți bunul, scrieți câte unități de evidență are o unitate de pe factură (ex. 1 bax = 12 buc; suma rândului rămâne aceeași) și apăsați **Leagă**. Alegerea se ține minte: la facturile următoare ale aceluiași furnizor, aceeași denumire se leagă singură. Se poate schimba până la înregistrarea facturii.
 
 ### Asistentul (butonul „Asistent” sau **Principal → Asistent AI**)
 - Răspunde din datele organizației (solduri, facturi, cote fiscale, setări).

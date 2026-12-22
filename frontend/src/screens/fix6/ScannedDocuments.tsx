@@ -56,6 +56,13 @@ const KIND_LABELS: Record<string, string> = {
   goods: "mărfuri",
   service: "servicii",
 };
+interface ItemRef {
+  id: string;
+  code?: string;
+  name?: string;
+  unit?: string;
+  score?: number;
+}
 interface KindRow {
   line: number;
   description: string;
@@ -64,7 +71,15 @@ interface KindRow {
   vat_rate: string | null;
   confidence: string;
   reason: string;
+  item?: ItemRef;
+  matched_by?: "regula" | "nomenclator" | "nou" | null;
+  candidates?: ItemRef[];
 }
+const MATCHED: Record<string, string> = {
+  regula: "potrivire ținută minte",
+  nomenclator: "găsit în nomenclator",
+  nou: "adăugat nou",
+};
 const AI_LABELS: Record<string, string> = {
   document_type: "tip",
   supplier_name: "furnizor",
@@ -112,7 +127,20 @@ export function ScannedDocuments() {
   }, [orgId]);
 
   const choose = (s: Scan) => {
-    if (s.id !== sel?.id) setKinds(null);
+    if (s.id !== sel?.id) {
+      setKinds(null);
+      setPick({});
+      setFound({});
+      // factura deja creată din scan: rândurile cu bunul legat, ca legarea să se poată schimba până la înregistrare
+      if (s.status === "validated")
+        api<{ rows: KindRow[]; warnings: string[] }>(
+          `${base}/${s.id}/invoice-lines`,
+        )
+          .then((r) =>
+            setKinds({ scanId: s.id, rows: r.rows, warnings: r.warnings }),
+          )
+          .catch(() => {});
+    }
     setSel(s);
     setForm({
       type: s.type ?? "other",
@@ -209,9 +237,66 @@ export function ScannedDocuments() {
     () => localStorage.getItem("contahub.scan.byVat") === "1",
   );
   const [kinds, setKinds] = useState<{
+    scanId: string;
     rows: KindRow[];
     warnings: string[];
   } | null>(null);
+  // legarea unui rând de alt bun din nomenclator (cu factorul ambalajului: 1 bax = 12 buc); se ține minte pe furnizor
+  const [pick, setPick] = useState<
+    Record<number, { id: string; factor: string }>
+  >({});
+  const [found, setFound] = useState<Record<number, ItemRef[]>>({});
+  const searchItems = (k: KindRow) =>
+    run(async () => {
+      const q = window.prompt("Caută în nomenclator:", k.description);
+      if (!q || !kinds) return;
+      const r = await api<ItemRef[]>(
+        `${base}/${kinds.scanId}/items?q=${encodeURIComponent(q)}`,
+      );
+      setFound((f) => ({ ...f, [k.line]: r }));
+      if (r[0])
+        setPick((p) => ({
+          ...p,
+          [k.line]: { id: r[0].id, factor: p[k.line]?.factor ?? "1" },
+        }));
+      return r.length
+        ? `${r.length} bunuri găsite: alegeți din listă.`
+        : "Nimic găsit.";
+    });
+  const matchLine = (k: KindRow) =>
+    run(async () => {
+      const p = pick[k.line];
+      if (!p || !kinds) return;
+      const factor = parseAmount(p.factor || "1") || 1;
+      const r = await api<{
+        item: ItemRef;
+        quantity: string | null;
+        kind: string;
+      }>(`${base}/${kinds.scanId}/match`, {
+        method: "POST",
+        body: { line: k.line, stock_item_id: p.id, factor, remember: true },
+      });
+      setKinds(
+        (cur) =>
+          cur && {
+            ...cur,
+            rows: cur.rows.map((x) =>
+              x.line === k.line
+                ? {
+                    ...x,
+                    item: r.item,
+                    matched_by: "regula",
+                    kind: r.kind,
+                    candidates: (x.candidates ?? []).filter(
+                      (c) => c.id !== r.item.id,
+                    ),
+                  }
+                : x,
+            ),
+          },
+      );
+      return `Rândul e legat de „${r.item.name}”${factor !== 1 ? ` (cantitatea ${r.quantity} ${r.item.unit})` : ""}; data viitoare se leagă singur.`;
+    });
   const toInvoice = (s: Scan) =>
     run(async () => {
       if (!locked)
@@ -224,7 +309,9 @@ export function ScannedDocuments() {
         method: "POST",
         body: { group_by_vat: byVat },
       });
-      setKinds({ rows: r.kinds, warnings: r.warnings });
+      setKinds({ scanId: s.id, rows: r.kinds, warnings: r.warnings });
+      setPick({});
+      setFound({});
       load();
       const check = r.kinds.filter((k) => k.confidence !== "high").length;
       return (
@@ -447,6 +534,7 @@ export function ScannedDocuments() {
                     <th>Felul</th>
                     <th>TVA %</th>
                     <th>Suma cu TVA</th>
+                    <th>Nomenclator</th>
                     <th>De ce</th>
                   </tr>
                 </thead>
@@ -462,6 +550,93 @@ export function ScannedDocuments() {
                       </td>
                       <td className="num">{k.vat_rate ?? ""}</td>
                       <td className="num">{money(k.amount)}</td>
+                      <td>
+                        {k.item ? (
+                          <>
+                            {k.item.name}
+                            {k.matched_by && (
+                              <span
+                                className={
+                                  k.matched_by === "nou" ? "late" : "muted"
+                                }
+                              >
+                                {" "}
+                                ({MATCHED[k.matched_by]})
+                              </span>
+                            )}
+                            <div style={{ marginTop: 3 }}>
+                              <select
+                                aria-label="Alt bun din nomenclator"
+                                value={pick[k.line]?.id ?? ""}
+                                onChange={(e) =>
+                                  setPick((p) => ({
+                                    ...p,
+                                    [k.line]: {
+                                      id: e.target.value,
+                                      factor: p[k.line]?.factor ?? "1",
+                                    },
+                                  }))
+                                }
+                              >
+                                <option value="">— alt bun —</option>
+                                {[
+                                  ...(found[k.line] ?? []),
+                                  ...(k.candidates ?? []),
+                                ]
+                                  .filter(
+                                    (c, i, a) =>
+                                      a.findIndex((x) => x.id === c.id) === i &&
+                                      c.id !== k.item?.id,
+                                  )
+                                  .map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} ({c.unit}){" "}
+                                      {c.score !== undefined
+                                        ? `${c.score}%`
+                                        : ""}
+                                    </option>
+                                  ))}
+                              </select>{" "}
+                              <button
+                                className="b"
+                                disabled={busy}
+                                onClick={() => searchItems(k)}
+                              >
+                                Caută
+                              </button>
+                              {pick[k.line]?.id && (
+                                <>
+                                  {" "}
+                                  1 unitate de pe factură ={" "}
+                                  <input
+                                    aria-label="Unități de evidență într-o unitate de pe factură"
+                                    style={{ width: 50 }}
+                                    value={pick[k.line].factor}
+                                    onChange={(e) =>
+                                      setPick((p) => ({
+                                        ...p,
+                                        [k.line]: {
+                                          ...p[k.line],
+                                          factor: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                  />{" "}
+                                  <button
+                                    className="b primary"
+                                    disabled={busy}
+                                    onClick={() => matchLine(k)}
+                                  >
+                                    Leagă
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
                       <td className="muted">{k.reason}</td>
                     </tr>
                   ))}
