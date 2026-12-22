@@ -86,6 +86,20 @@ def _decision(db: Session, org, doc, position, *, actor, account_id, reason, con
     return d
 
 
+def fits_kind(db: Session, account_id, kind) -> bool:
+    """Contul se potrivește cu felul rândului: bunurile pe 123 / 213 / 211 / 217, serviciile pe cheltuieli (clasele 7-8)
+    — regula sau factura veche a furnizorului nu pune un laptop pe contul chiriei."""
+    acc = db.get(Account, account_id) if account_id else None
+    if acc is None:
+        return False
+    value = getattr(kind, "value", kind)
+    root = acc.code.split(".")[0]
+    if value == "service":
+        return root[:1] in ("6", "7", "8") or root in ("226", "261")
+    want = {"fixed_asset": ("12",), "low_value_item": ("213",), "material": ("211", "212", "214", "215"), "goods": ("217", "216")}
+    return any(root.startswith(p) for p in want.get(value, ()))
+
+
 def apply_rules(db: Session, org: uuid.UUID, document_id: uuid.UUID, user_id=None) -> list[PostingDecision]:
     """Completează contul rândurilor fără cont și scrie motivul. Rândurile cu cont ales de om rămân neatinse."""
     doc = db.get(Document, document_id)
@@ -99,6 +113,8 @@ def apply_rules(db: Session, org: uuid.UUID, document_id: uuid.UUID, user_id=Non
         if line.account_id:
             continue
         rule = match_rule(db, org, doc.counterparty_id, line.description)
+        if rule and not fits_kind(db, rule.account_id, line.line_kind):
+            rule = None
         if rule:
             line.account_id = rule.account_id
             line.budget_line_id = line.budget_line_id or rule.budget_line_id
@@ -113,6 +129,8 @@ def apply_rules(db: Session, org: uuid.UUID, document_id: uuid.UUID, user_id=Non
                                  confidence="high", rule=rule, user_id=user_id))  # fmt: skip
             continue
         hist = _history(db, org, doc.counterparty_id, doc.id)
+        if hist and not fits_kind(db, hist[0].account_id, line.line_kind):
+            hist = None
         if hist:
             prev_line, prev_doc = hist
             line.account_id = prev_line.account_id
@@ -124,6 +142,8 @@ def apply_rules(db: Session, org: uuid.UUID, document_id: uuid.UUID, user_id=Non
             out.append(_decision(db, org, doc, line.position, actor="auto", account_id=prev_line.account_id,
                                  reason=reason, confidence="medium", user_id=user_id, review=True))  # fmt: skip
             continue
+        if line.line_kind.value != "service":
+            continue  # bunurile se înregistrează pe contul felului lor (123 / 213 / 211 / 217), fără regulă
         reason = f"{who}: nicio regulă și nicio factură anterioară. Alegeți contul; corectura devine regulă."
         out.append(_decision(db, org, doc, line.position, actor="auto", account_id=None, reason=reason,
                              confidence="low", user_id=user_id, review=True))  # fmt: skip

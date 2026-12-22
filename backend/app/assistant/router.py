@@ -1,7 +1,8 @@
 """Chatul asistentului AI: conversații personale, răspunsuri din datele organizației.
 
-Asistentul are exact drepturile utilizatorului (același `OrgContext`), citește doar
-prin instrumentele din `tools.py` și nu scrie nimic în contabilitate (ToR F8.3).
+Asistentul are exact drepturile utilizatorului (același `OrgContext`), citește prin instrumentele din `tools.py` și
+PROPUNE modificări (`actions.py`): factură, setări, cote fiscale, aspectul interfeței. Propunerea se aplică doar la
+clicul utilizatorului pe „Aplică” (ToR F8.3: nimic nu se scrie fără confirmare).
 """
 
 import json
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.assistant.actions import ACTION_TOOLS, ActionError, apply, propose
 from app.assistant.llm import GeminiClient, LLMClient, LLMError, LLMNotConfigured, get_llm_client
 from app.assistant.models import AiConversation, AiMessage
 from app.assistant.tools import TOOLS, run_tool
@@ -22,15 +24,24 @@ from app.core.db import get_db
 
 router = APIRouter(prefix="/organizations/{organization_id}/assistant", tags=["asistent AI"])
 
-MAX_STEPS = 5
+MAX_STEPS = 8
 HISTORY = 20
 
 SYSTEM_PROMPT = (
-    "Ești asistentul contabil al aplicației ContaHub, pentru organizații necomerciale din Republica Moldova. "
-    "Răspunde în română, scurt și precis. Cifrele și documentele le iei DOAR din instrumentele puse la dispoziție; "
-    "dacă datele lipsesc, spune asta, nu inventa. Poți explica Dt/Kt și regulile de înregistrare (cu sursa din regulă) "
-    "și poți sugera înregistrări ca text (Dt cont / Kt cont / sumă) — sugestiile nu se aplică singure, "
-    "utilizatorul le introduce el. Nu poți modifica date, închide perioade sau schimba drepturi."
+    "Ești asistentul contabil al aplicației ContaHub (Republica Moldova: ONG, SRL, ÎI, GȚ). Răspunde în română, scurt "
+    "și concret. Cifrele și documentele le iei DOAR din instrumente; dacă datele lipsesc, spune asta, nu inventa.\n"
+    "Ce poți face:\n"
+    "1) Citești datele: conturi, balanța, documente, facturi cu rânduri, cote fiscale, setări.\n"
+    "2) Propui modificări cu instrumentele propose_*: factura neînregistrată (număr, dată, rânduri, felul rândului — "
+    "mijloc fix / OMVSD / materiale / mărfuri / servicii), setări de calcul (pragul mijloacelor fixe), cote fiscale "
+    "(formulele salariilor, TVA), aspectul interfeței (culori, mărimea literelor, densitate, locul butoanelor, tema). "
+    "Propunerea apare cu butonul „Aplică”: spune utilizatorului s-o verifice și s-o aplice; NU spune că ai schimbat "
+    "ceva înainte de clic. Dacă propose_* întoarce o eroare, explică motivul și ce trebuie făcut.\n"
+    "3) Cauți pe internet noutăți fiscale (search_fiscal_news) — ele apar în „Noutăți fiscale” pe pagina inițială, unde "
+    "contabilul le citește și le acceptă; poți propune acceptarea cu propose_accept_legal_update.\n"
+    "Reguli: mijloc fix = durată > 1 an și valoare unitară ≥ pragul din setări (fiscal 12 000 lei, Codul fiscal "
+    "art. 26¹); sub prag — OMVSD (213); consumabilele — materiale (211); revânzarea — mărfuri (217). Pentru a găsi o "
+    "factură folosește find_documents, apoi get_invoice. Nu poți închide perioade, înregistra documente sau schimba drepturi."
 )
 
 
@@ -152,7 +163,7 @@ def _answer(db: Session, ctx: OrgContext, conv: AiConversation, body: MessageIn,
     text = ""
     try:
         for _ in range(MAX_STEPS):
-            reply = llm.complete(system, messages, TOOLS)
+            reply = llm.complete(system, messages, TOOLS + ACTION_TOOLS)
             if not reply.tool_calls:
                 text = reply.text
                 break
@@ -162,6 +173,18 @@ def _answer(db: Session, ctx: OrgContext, conv: AiConversation, body: MessageIn,
             ]  # fmt: skip
             results = []
             for call in reply.tool_calls:
+                if call.name.startswith("propose_"):
+                    try:
+                        p = propose(db, ctx, call.name, dict(call.input or {}))
+                        action = {"id": len([u for u in used if "action" in u]) + 1, "summary": p["summary"], "payload": p["payload"],
+                                  "status": "pending"}  # fmt: skip
+                        used.append({"name": call.name, "input": call.input, "action": action})
+                        output = {"ok": True, "propunere": p["summary"], "nota": "Utilizatorul trebuie să apese „Aplică” sub mesaj."}
+                    except (ActionError, HTTPException) as exc:
+                        output = {"error": str(getattr(exc, "detail", exc))}
+                        used.append({"name": call.name, "input": call.input})
+                    results.append({"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(output, ensure_ascii=False)})
+                    continue
                 output = run_tool(db, ctx, call.name, call.input)
                 used.append({"name": call.name, "input": call.input})
                 results.append({"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(output, ensure_ascii=False)})
@@ -178,6 +201,52 @@ def _answer(db: Session, ctx: OrgContext, conv: AiConversation, body: MessageIn,
                 user_id=ctx.user.id, new_values={"tools": [u["name"] for u in used]})
     db.commit()
     return answer
+
+
+class ActionResult(BaseModel):
+    message: MessageOut
+    done: str | None = None
+    reload: str | None = None
+    ui: dict | None = None
+
+
+@router.post("/messages/{message_id}/actions/{action_id}/{decision}", response_model=ActionResult)
+def decide_action(message_id: int, action_id: int, decision: str, ctx: OrgContext = Depends(get_org_context),
+                  db: Session = Depends(get_db)) -> ActionResult:  # fmt: skip
+    """Utilizatorul aplică (`apply`) sau refuză (`reject`) propunerea asistentului din mesaj."""
+    if decision not in ("apply", "reject"):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Decizie necunoscută")
+    msg = db.scalar(
+        select(AiMessage).join(AiConversation, AiConversation.id == AiMessage.conversation_id)
+        .where(AiMessage.id == message_id, AiConversation.organization_id == ctx.organization_id, AiConversation.user_id == ctx.user.id)
+        .with_for_update(of=AiMessage)
+    )  # fmt: skip
+    calls = list(msg.tool_calls or []) if msg else []
+    idx = next((i for i, c in enumerate(calls) if (c.get("action") or {}).get("id") == action_id), None)
+    if msg is None or idx is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Propunerea nu a fost găsită")
+    call = dict(calls[idx])
+    action = dict(call["action"])
+    if action["status"] != "pending":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Propunerea a fost deja tratată")
+    result: dict = {}
+    if decision == "apply":
+        try:
+            result = apply(db, ctx, call["name"], action["payload"])
+        except ActionError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        msg = db.get(AiMessage, message_id)
+        calls = list(msg.tool_calls or [])
+    action["status"] = "applied" if decision == "apply" else "rejected"
+    call["action"] = action
+    calls[idx] = call
+    msg.tool_calls = calls
+    write_audit(db, action=f"assistant_{decision}", entity="ai_conversation", entity_id=msg.conversation_id,
+                organization_id=ctx.organization_id, user_id=ctx.user.id, new_values={"action": call["name"], "summary": action["summary"]})  # fmt: skip
+    db.commit()
+    return ActionResult(message=MessageOut.model_validate(msg, from_attributes=True), done=result.get("done"), reload=result.get("reload"),
+                        ui=result.get("ui"))  # fmt: skip
 
 
 @router.get("/status")

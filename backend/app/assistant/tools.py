@@ -1,7 +1,7 @@
-"""Instrumentele de citire ale asistentului: doar date ale organizației curente.
+"""Instrumentele asistentului: citire (doar datele organizației curente) și propuneri de modificare.
 
-Se apelează cu `OrgContext` — același filtru pe organizație ca în restul API-ului.
-Instrumentele nu scriu nimic: înregistrările le propune asistentul doar ca text.
+Se apelează cu `OrgContext` — același filtru pe organizație ca în restul API-ului. Instrumentele de citire nu scriu
+nimic; cele `propose_*` (actions.py) doar verifică și descriu schimbarea, aplicată abia la clicul utilizatorului.
 """
 
 import uuid
@@ -48,6 +48,34 @@ TOOLS: list[dict] = [
             "properties": {"document_id": {"type": "string"}},
             "required": ["document_id"],
         },
+    },
+    {
+        "name": "get_invoice",
+        "description": "Factura primită cu rândurile ei (număr de rând, denumire, cantitate, preț, cota TVA, suma, felul).",
+        "input_schema": {"type": "object", "properties": {"document_id": {"type": "string"}}, "required": ["document_id"]},
+    },
+    {
+        "name": "list_tax_rates",
+        "description": "Cotele și sumele fiscale din program (TVA, impozit pe venit, CNAS, CNAM, scutiri), cu perioada și temeiul.",
+        "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}},
+    },
+    {
+        "name": "get_settings",
+        "description": "Setările organizației folosite în calcule (pragul mijloacelor fixe etc.) și aspectul interfeței utilizatorului.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_fiscal_news",
+        "description": "Noutățile fiscale găsite deja (de citit / acceptate / ignorate), cu cotele propuse.",
+        "input_schema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["new", "accepted", "dismissed", "all"]}}},
+    },
+    {
+        "name": "search_fiscal_news",
+        "description": (
+            "Caută pe internet (surse oficiale: SFS, Monitorul Fiscal, MF, legis.md) modificări fiscale noi din Moldova "
+            "și le salvează ca noutăți de citit în widgetul „Noutăți fiscale” de pe pagina inițială. Opțional: tema."
+        ),
+        "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}},
     },
     {
         "name": "explain_posting_rules",
@@ -139,7 +167,65 @@ def _explain_posting_rules(db: Session, ctx: OrgContext, document_type: str = ""
     }
 
 
+def _get_invoice(db: Session, ctx: OrgContext, document_id: str, **_: Any) -> dict:
+    from app.assistant.actions import ActionError, invoice_view
+
+    try:
+        return invoice_view(db, ctx, document_id)
+    except ActionError as exc:
+        return {"error": str(exc)}
+
+
+def _list_tax_rates(db: Session, ctx: OrgContext, code: str = "", **_: Any) -> dict:
+    from app.taxes.models import TaxRate
+
+    stmt = select(TaxRate).order_by(TaxRate.code, TaxRate.valid_from)
+    if code:
+        stmt = stmt.where(TaxRate.code.ilike(_like(code)))
+    return {"rates": [{"code": r.code, "applies_to": r.applies_to.value if r.applies_to else None, "value": str(r.value.normalize()),
+                       "de_la": r.valid_from.isoformat(), "pana_la": r.valid_to.isoformat() if r.valid_to else None,
+                       "temei": r.legal_basis} for r in db.scalars(stmt.limit(80))]}  # fmt: skip
+
+
+def _get_settings(db: Session, ctx: OrgContext, **_: Any) -> dict:
+    from app.assistant.actions import _current_ui
+    from app.verifications.settings import load_config
+
+    c = load_config(db, ctx.organization_id)
+    return {"fixed_asset_threshold": str(c.fixed_asset_threshold), "stale_receivable_days": c.stale_receivable_days,
+            "stale_stock_days": c.stale_stock_days, "tolerance": str(c.tolerance), "ui": _current_ui(db, ctx) or "implicit"}  # fmt: skip
+
+
+def _list_fiscal_news(db: Session, ctx: OrgContext, status: str = "new", **_: Any) -> dict:
+    from app.taxes.models import LegalUpdate
+
+    stmt = select(LegalUpdate).order_by(LegalUpdate.found_at.desc()).limit(20)
+    if status and status != "all":
+        stmt = stmt.where(LegalUpdate.status == status)
+    return {"news": [{"id": str(u.id), "titlu": u.title, "rezumat": u.summary, "de_la": u.effective_from.isoformat() if u.effective_from else None,
+                      "sursa": u.source_url, "stare": u.status, "cote_propuse": u.proposed} for u in db.scalars(stmt)]}  # fmt: skip
+
+
+def _search_fiscal_news(db: Session, ctx: OrgContext, query: str = "", **_: Any) -> dict:
+    from app.taxes.news import NewsError, search, store
+
+    try:
+        items, sources = search(db, query or None)
+    except NewsError as exc:
+        return {"error": str(exc)}
+    added = store(db, items, ctx.user.id, sources)
+    db.commit()
+    return {"gasite": len(items), "noi": [{"id": str(u.id), "titlu": u.title, "rezumat": u.summary, "sursa": u.source_url,
+                                           "cote_propuse": u.proposed} for u in added],
+            "deja_cunoscute": len(items) - len(added)}  # fmt: skip
+
+
 _HANDLERS = {
+    "get_invoice": _get_invoice,
+    "list_tax_rates": _list_tax_rates,
+    "get_settings": _get_settings,
+    "list_fiscal_news": _list_fiscal_news,
+    "search_fiscal_news": _search_fiscal_news,
     "list_accounts": _list_accounts,
     "get_trial_balance": _get_trial_balance,
     "find_documents": _find_documents,

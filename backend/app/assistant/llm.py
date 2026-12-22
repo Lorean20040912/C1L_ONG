@@ -120,7 +120,7 @@ def to_gemini(system: str, messages: list[dict], tools: list[dict]) -> dict:
                                                    "response": data if isinstance(data, dict) else {"result": data}}})
         if parts:
             contents.append({"role": "model" if m["role"] == "assistant" else "user", "parts": parts})
-    body: dict = {"contents": contents, "generationConfig": {"maxOutputTokens": 4096, "temperature": 0.2}}
+    body: dict = {"contents": contents, "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.2}}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     if tools:
@@ -179,7 +179,7 @@ class GeminiClient:
             models = [self.model] * 3 + ([FALLBACK_MODEL] if self.model != FALLBACK_MODEL else [])
             for i, model in enumerate(models):
                 try:
-                    resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=60)
+                    resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=120)
                 except httpx.TimeoutException:
                     if i == len(models) - 1:
                         raise

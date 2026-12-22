@@ -1,0 +1,198 @@
+"""Factura din scan: felul rândurilor, nomenclatorul, rândurile pe cote TVA; asistentul propune și aplică la clic."""
+
+import base64
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from app.assistant.llm import LLMReply, ToolCall
+from app.assistant.router import llm_client
+from app.catalogs.models import Counterparty
+from app.core.enums import DocumentType, LineKind
+from app.documents.models import Document, Invoice
+from app.fix6.models import ScannedFile
+from app.main import app
+from app.stocks.models import StockItem
+from app.taxes.models import LegalUpdate, TaxRate
+from tests.conftest import auth_headers, make_accounts, make_org, make_user
+
+CHART = ("123", "211", "213", "217", "534", "521", "611", "628", "713", "714")
+
+
+@pytest.fixture
+def ctx(db):
+    user = make_user(db, "scank@test.md")
+    org = make_org(db, user, "SRL Scan Fel")
+    acc = make_accounts(db, org, *CHART)
+    return user, org, acc, auth_headers(user), f"/organizations/{org.id}"
+
+
+def _scan(client, db, base, h, org, lines, total, vat=None, breakdown=None, number="7001"):
+    cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == org.id))
+    if cp is None:
+        cp = Counterparty(organization_id=org.id, name="Furnizor Test SRL", idno="1099000000011", vat_code="0123456")
+        db.add(cp)
+        db.flush()
+    url = f"{base}/scanned-documents"
+    content = base64.b64encode(f"%PDF-1.4 test {number}".encode()).decode()
+    scan = client.post(url, json={"file_name": f"f{number}.pdf", "mime_type": "application/pdf", "content_base64": content}, headers=h).json()
+    doc = db.get(Document, scan["id"])
+    doc.type, doc.counterparty_id, doc.doc_number, doc.doc_date = DocumentType.invoice, cp.id, number, date(2026, 12, 5)
+    doc.total_amount = Decimal(total)
+    db.get(ScannedFile, doc.id).ai_fields = {"series": "EAA", "lines": lines, "vat_total": vat, "vat_breakdown": breakdown or []}
+    db.flush()
+    return url, scan["id"], doc
+
+
+MIXED = [
+    {"description": "Laptop Lenovo ThinkPad E14", "quantity": 1, "unit_price": 15000, "vat_rate": 20, "net_amount": 15000, "gross_amount": 18000},
+    {"description": "Scaun ergonomic de birou", "quantity": 2, "unit_price": 1500, "vat_rate": 20, "net_amount": 3000, "gross_amount": 3600},
+    {"description": "Hârtie A4 80 g/m², top 500 file", "quantity": 10, "unit_price": 80, "vat_rate": 20, "net_amount": 800, "gross_amount": 960},
+    {"description": "Servicii de transport", "quantity": 1, "unit_price": 1000, "vat_rate": 20, "net_amount": 1000, "gross_amount": 1200},
+]  # fmt: skip
+
+
+def test_scan_fel_rand_si_nomenclator(client, db, ctx):
+    user, org, acc, h, base = ctx
+    url, sid, doc = _scan(client, db, base, h, org, MIXED, "23760.00", vat=3960)
+    r = client.post(f"{url}/{sid}/to-invoice", headers=h, json={})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [k["kind"] for k in out["kinds"]] == ["fixed_asset", "low_value_item", "material", "service"]
+    assert all(k["reason"] for k in out["kinds"]) and not out["warnings"]
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    db.refresh(inv)
+    lines = sorted(inv.lines, key=lambda x: x.position)
+    assert [ln.line_kind for ln in lines] == [LineKind.fixed_asset, LineKind.low_value_item, LineKind.material, LineKind.service]
+    # materialul a intrat în nomenclator pe contul 211; a doua factură cu același bun îl regăsește
+    item = db.get(StockItem, lines[2].stock_item_id)
+    assert item.name.startswith("Hârtie A4") and item.account_id == acc["211"].id
+    url2, sid2, doc2 = _scan(client, db, base, h, org, [MIXED[2]], "960.00", number="7002")
+    assert client.post(f"{url2}/{sid2}/to-invoice", headers=h).status_code == 200
+    inv2 = db.scalar(select(Invoice).where(Invoice.document_id == doc2.id))
+    db.refresh(inv2)
+    assert inv2.lines[0].stock_item_id == item.id
+    assert db.query(StockItem).filter_by(organization_id=org.id).count() == 1
+
+
+def test_scan_un_rand_pe_cota_tva(client, db, ctx):
+    """„7 000 cu TVA 8% și 5 000 cu TVA 20%” — câte un rând pe cotă, sumele cu TVA, fără nomenclator."""
+    user, org, acc, h, base = ctx
+    lines = [
+        {"description": "Pâine", "quantity": 100, "unit_price": 40, "vat_rate": 8, "net_amount": 4000, "gross_amount": 4320},
+        {"description": "Lapte", "quantity": 150, "unit_price": 20, "vat_rate": 8, "net_amount": 3000, "gross_amount": 3240},
+        {"description": "Hârtie A4", "quantity": 50, "unit_price": 100, "vat_rate": 20, "net_amount": 5000, "gross_amount": 6000},
+    ]  # fmt: skip
+    url, sid, doc = _scan(client, db, base, h, org, lines, "13560.00", vat=1560)
+    r = client.post(f"{url}/{sid}/to-invoice", headers=h, json={"group_by_vat": True})
+    assert r.status_code == 200, r.text
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    db.refresh(inv)
+    got = sorted((ln.vat_rate, ln.amount) for ln in inv.lines)
+    assert got == [(Decimal("8.00"), Decimal("7560.00")), (Decimal("20.00"), Decimal("6000.00"))]
+    assert all(ln.stock_item_id is None for ln in inv.lines)
+
+
+class FakeLLM:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def complete(self, system, messages, tools):
+        return self.replies.pop(0)
+
+
+def _ask(client, org, h, *replies):
+    app.dependency_overrides[llm_client] = lambda: FakeLLM(*replies)
+    conv = client.post(f"/organizations/{org.id}/assistant/conversations", json={}, headers=h).json()["id"]
+    r = client.post(f"/organizations/{org.id}/assistant/conversations/{conv}/messages", json={"content": "fă"}, headers=h)
+    app.dependency_overrides.pop(llm_client, None)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_asistentul_modifica_factura_doar_la_clic(client, db, ctx):
+    user, org, acc, h, base = ctx
+    url, sid, doc = _scan(client, db, base, h, org, MIXED[2:], "2160.00")
+    assert client.post(f"{url}/{sid}/to-invoice", headers=h).status_code == 200
+    msg = _ask(client, org, h,
+               LLMReply(tool_calls=[ToolCall("a", "propose_invoice_change", {"document_id": str(doc.id), "lines": [
+                   {"position": 1, "quantity": 20}, {"position": 2, "kind": "materiale"}]})]),
+               LLMReply(text="Am pregătit modificarea; apăsați „Aplică”."))  # fmt: skip
+    action = next(c["action"] for c in msg["tool_calls"] if "action" in c)
+    assert action["status"] == "pending" and "cantitatea: 10 → 20" in action["summary"] and "1920" in action["summary"]
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    db.refresh(inv)
+    assert sorted(inv.lines, key=lambda x: x.position)[0].quantity == Decimal("10")  # încă neschimbat
+    r = client.post(f"/organizations/{org.id}/assistant/messages/{msg['id']}/actions/{action['id']}/apply", headers=h)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    lines = sorted(inv.lines, key=lambda x: x.position)
+    assert lines[0].quantity == Decimal("20") and lines[0].amount == Decimal("1920.00")
+    assert lines[1].line_kind == LineKind.material
+    assert db.get(Document, doc.id).total_amount == Decimal("3120.00")
+    # a doua oară nu se mai aplică
+    again = client.post(f"/organizations/{org.id}/assistant/messages/{msg['id']}/actions/{action['id']}/apply", headers=h)
+    assert again.status_code == 409
+
+
+def test_asistentul_refuza_factura_inregistrata_si_cota_tva_inexistenta(client, db, ctx):
+    user, org, acc, h, base = ctx
+    url, sid, doc = _scan(client, db, base, h, org, MIXED[3:], "1200.00")
+    assert client.post(f"{url}/{sid}/to-invoice", headers=h).status_code == 200
+    msg = _ask(client, org, h,
+               LLMReply(tool_calls=[ToolCall("a", "propose_invoice_change", {"document_id": str(doc.id), "lines": [{"position": 1, "vat_rate": 19}]})]),
+               LLMReply(text="Cota 19% nu există."))  # fmt: skip
+    assert not any("action" in c for c in msg["tool_calls"])
+
+
+def test_asistentul_schimba_interfata_si_pragul(client, db, ctx):
+    user, org, acc, h, base = ctx
+    msg = _ask(client, org, h,
+               LLMReply(tool_calls=[ToolCall("a", "propose_ui_change", {"accent": "verde", "buttons": "dreapta"}),
+                                    ToolCall("b", "propose_setting_change", {"setting": "fixed_asset_threshold", "value": 6000})]),
+               LLMReply(text="Gata de aplicat."))  # fmt: skip
+    acts = [c["action"] for c in msg["tool_calls"] if "action" in c]
+    assert len(acts) == 2
+    r = client.post(f"/organizations/{org.id}/assistant/messages/{msg['id']}/actions/{acts[0]['id']}/apply", headers=h)
+    assert r.status_code == 200 and r.json()["reload"] == "ui" and r.json()["ui"] == {"accent": "#2f855a", "buttons": "dreapta"}
+    prefs = client.get(f"/organizations/{org.id}/prefs?scope=general", headers=h).json()
+    assert {"scope": "general", "key": "ui", "value": {"accent": "#2f855a", "buttons": "dreapta"}} in prefs
+    assert client.post(f"/organizations/{org.id}/assistant/messages/{msg['id']}/actions/{acts[1]['id']}/apply", headers=h).status_code == 200
+    from app.verifications.settings import load_config
+
+    db.expire_all()
+    assert load_config(db, org.id).fixed_asset_threshold == Decimal("6000")
+    # culoare necunoscută → fără propunere
+    bad = _ask(client, org, h, LLMReply(tool_calls=[ToolCall("a", "propose_ui_change", {"accent": "curcubeu"})]), LLMReply(text="nu"))
+    assert not any("action" in c for c in bad["tool_calls"])
+
+
+def test_noutate_fiscala_acceptata_schimba_cota(client, db, ctx, monkeypatch):
+    user, org, acc, h, base = ctx
+    from app.taxes import news
+
+    item = {"title": "Scutirea personală 2027 (test)", "summary": "Scutirea personală anuală crește de la 1 ianuarie 2027.",
+            "category": "salarii", "effective_from": "2027-01-01", "source_url": "https://sfs.md/test", "source_title": "SFS",
+            "rates": [{"code": "PERSONAL_EXEMPTION_YEAR", "applies_to": "cim", "value": 31000, "valid_from": "2027-01-01"},
+                      {"code": "COD_INVENTAT", "value": 5, "valid_from": "2027-01-01"}]}  # fmt: skip
+    monkeypatch.setattr(news, "search", lambda db, q=None, **k: ([item], []))
+    if not db.scalar(select(TaxRate).where(TaxRate.code == "PERSONAL_EXEMPTION_YEAR")):
+        from app.core.enums import ContractType
+
+        db.add(TaxRate(code="PERSONAL_EXEMPTION_YEAR", applies_to=ContractType.cim, value=Decimal("29700"), valid_from=date(2024, 1, 1)))
+        db.flush()
+    r = client.post(f"{base}/legal-updates/scan", headers=h, json={})
+    assert r.status_code == 200 and r.json()["new"] == 1
+    assert client.post(f"{base}/legal-updates/scan", headers=h, json={}).json()["new"] == 0  # aceeași noutate nu se dublează
+    [upd] = client.get(f"{base}/legal-updates", headers=h).json()
+    assert [p["code"] for p in upd["proposed"]] == ["PERSONAL_EXEMPTION_YEAR"]  # codul inventat s-a scos
+    r = client.post(f"{base}/legal-updates/{upd['id']}/accept", headers=h)
+    assert r.status_code == 200, r.text
+    rates = db.scalars(select(TaxRate).where(TaxRate.code == "PERSONAL_EXEMPTION_YEAR").order_by(TaxRate.valid_from)).all()
+    assert rates[-1].value == Decimal("31000") and rates[-1].valid_from == date(2027, 1, 1) and rates[-1].legal_update_id
+    assert rates[-2].valid_to == date(2026, 12, 31)
+    assert db.get(LegalUpdate, rates[-1].legal_update_id).status == "accepted"
+    assert client.get(f"{base}/legal-updates", headers=h).json() == []

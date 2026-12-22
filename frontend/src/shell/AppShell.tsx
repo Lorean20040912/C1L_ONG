@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadUi } from "../lib/uiPrefs";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import { ROLE_LABELS, type OrganizationBrief, type Workspace } from "../api/types";
+import {
+  ROLE_LABELS,
+  type OrganizationBrief,
+  type Workspace,
+} from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
 import { StorageScreen } from "../screens/admin/StorageScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
 import { ChartScreen } from "../screens/l8/ChartScreen";
-import { DirectoriesScreen, PrintTemplatesScreen, ReportVariantsScreen, SyncSettingsScreen } from "../screens/l8/ConfigScreens";
+import {
+  DirectoriesScreen,
+  PrintTemplatesScreen,
+  ReportVariantsScreen,
+  SyncSettingsScreen,
+} from "../screens/l8/ConfigScreens";
 import { GlobalSearch } from "../screens/l8/GlobalSearch";
 import { OpeningBalancesScreen } from "../screens/l8/OpeningBalancesScreen";
 import { OrganizationInfoScreen } from "../screens/l8/OrganizationInfoScreen";
@@ -43,8 +53,17 @@ import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
 import { PolicyScreen } from "../screens/admin/PolicyScreen";
 import { RulesScreen } from "../screens/admin/RulesScreen";
 import { DonorsScreen } from "../screens/grants/DonorsScreen";
-import { BudgetLineRatesScreen, PayrollBudgetLinesScreen, PaymentProjectScreen } from "../screens/nko/NkoSetupScreens";
-import { Closing537Screen, CostDistributionScreen, FundingAccrualScreen, ProjectStatementScreen } from "../screens/nko/NkoScreens";
+import {
+  BudgetLineRatesScreen,
+  PayrollBudgetLinesScreen,
+  PaymentProjectScreen,
+} from "../screens/nko/NkoSetupScreens";
+import {
+  Closing537Screen,
+  CostDistributionScreen,
+  FundingAccrualScreen,
+  ProjectStatementScreen,
+} from "../screens/nko/NkoScreens";
 import { GrantAdvancedScreen } from "../screens/grants/GrantAdvancedScreen";
 import { StockDistributionScreen } from "../screens/grants/StockDistributionScreen";
 import { BudgetExecution } from "../screens/BudgetExecution";
@@ -55,9 +74,25 @@ import { ReportViewer } from "../screens/l7/ReportViewer";
 import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
-import { Absences, Garnishments, HrOrders, MealTickets, VacationReserve, PaySheets, PdConsents, SalaryParams, SalaryProjects, SalaryReports } from "../screens/l5/L5Screens";
+import {
+  Absences,
+  Garnishments,
+  HrOrders,
+  MealTickets,
+  VacationReserve,
+  PaySheets,
+  PdConsents,
+  SalaryParams,
+  SalaryProjects,
+  SalaryReports,
+} from "../screens/l5/L5Screens";
 import { M1Report, M3Report } from "../screens/l5/StatReports";
-import { ManualOperations, VatAccounting, WriteoffItems, YearClose } from "../screens/l6/L6Screens";
+import {
+  ManualOperations,
+  VatAccounting,
+  WriteoffItems,
+  YearClose,
+} from "../screens/l6/L6Screens";
 import { MonthCloseScreen } from "../screens/MonthCloseScreen";
 import { PaymentForm } from "../screens/PaymentForm";
 import { PaymentList } from "../screens/PaymentList";
@@ -81,9 +116,17 @@ import { EfacturaScreen } from "../screens/import/EfacturaScreen";
 import { OnecImportScreen } from "../screens/import/OnecImportScreen";
 import { AssetsFromInvoice } from "../screens/fix6/AssetsFromInvoice";
 import { Commissioning } from "../screens/fix6/Commissioning";
-import { CommissioningAct, FundFormation, MonthlyAmortization } from "../screens/ffx/AssetScreens";
+import {
+  CommissioningAct,
+  FundFormation,
+  MonthlyAmortization,
+} from "../screens/ffx/AssetScreens";
 import { ControlFiguresScreen } from "../screens/ffx/ControlFiguresScreen";
-import { CurrencySale, FundingReceipt, Revaluation } from "../screens/ffx/CurrencyScreens";
+import {
+  CurrencySale,
+  FundingReceipt,
+  Revaluation,
+} from "../screens/ffx/CurrencyScreens";
 import { FundersScreen } from "../screens/ffx/FundersScreen";
 import { MfDocuments, MfInventory, MfRegister } from "../screens/mf/MfScreens";
 import { Writeoff } from "../screens/fix6/Writeoff";
@@ -111,7 +154,17 @@ import { DepozitNomenclator } from "../screens/depozit/DepozitNomenclator";
 import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
 import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
 import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
-import { AdvancesScreen, BankStatementScreen, CashBookScreen, CashFlowItemsScreen, CashFlowReportScreen, CurrenciesScreen, FiscalRegistersScreen, MoneyDocsScreen, MoneyRegisterScreen } from "../screens/cashfin/CashFinScreens";
+import {
+  AdvancesScreen,
+  BankStatementScreen,
+  CashBookScreen,
+  CashFlowItemsScreen,
+  CashFlowReportScreen,
+  CurrenciesScreen,
+  FiscalRegistersScreen,
+  MoneyDocsScreen,
+  MoneyRegisterScreen,
+} from "../screens/cashfin/CashFinScreens";
 import { TreasuryList } from "../screens/treasury/TreasuryList";
 import { TreasuryForm } from "../screens/treasury/TreasuryForm";
 import { SupplierDebts } from "../screens/treasury/SupplierDebts";
@@ -127,9 +180,20 @@ import { ProfileContext, useProfileLoader } from "./profile";
 import { SECTIONS } from "./sections";
 import { SectionPanel } from "./SectionPanel";
 import { ReportsScreen } from "../screens/reports/ReportsScreen";
-import { SCREEN_LINKS, ShellContext, tabForLink, type ShellApi, type Tab } from "./tabs";
+import {
+  SCREEN_LINKS,
+  ShellContext,
+  tabForLink,
+  type ShellApi,
+  type Tab,
+} from "./tabs";
 
-const HOME: Tab = { id: "home", title: "Pagina inițială", kind: "home", fixed: true };
+const HOME: Tab = {
+  id: "home",
+  title: "Pagina inițială",
+  kind: "home",
+  fixed: true,
+};
 
 export function AppShell() {
   const { orgId = "" } = useParams();
@@ -162,11 +226,20 @@ export function AppShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
 
+  // aspectul interfeței ales de utilizator (Setări personale sau asistentul)
+  useEffect(() => {
+    loadUi(orgId);
+  }, [orgId]);
+
   const profile = useProfileLoader(orgId);
   const org = useMemo(() => orgs.find((o) => o.id === orgId), [orgs, orgId]);
 
   const openTab = useCallback((tab: Tab) => {
-    setTabs((t) => (t.some((x) => x.id === tab.id) ? t : [...t, { ...tab, key: tab.key ?? tab.id }]));
+    setTabs((t) =>
+      t.some((x) => x.id === tab.id)
+        ? t
+        : [...t, { ...tab, key: tab.key ?? tab.id }],
+    );
     setActive(tab.id);
   }, []);
 
@@ -181,7 +254,13 @@ export function AppShell() {
     const current = tabsRef.current;
     const i = current.findIndex((x) => x.id === id);
     if (i < 0 || current[i].fixed) return;
-    if (!options?.force && current[i].dirty && !window.confirm(`„${current[i].title}” are modificări nesalvate. Închideți fără salvare?`))
+    if (
+      !options?.force &&
+      current[i].dirty &&
+      !window.confirm(
+        `„${current[i].title}” are modificări nesalvate. Închideți fără salvare?`,
+      )
+    )
       return;
     const next = current.filter((x) => x.id !== id);
     tabsRef.current = next;
@@ -197,7 +276,8 @@ export function AppShell() {
     tabsRef.current = next;
     setTabs(next);
     // un document nou salvat primește id-ul lui real; fila activă îl urmează
-    if (patch.id && patch.id !== id) setActive((a) => (a === id ? patch.id! : a));
+    if (patch.id && patch.id !== id)
+      setActive((a) => (a === id ? patch.id! : a));
   }, []);
 
   // tastele ca în 1C (docs/08 §3). Ctrl+Tab e luat de browser: și Alt+PageDown / Alt+PageUp schimbă fila.
@@ -205,7 +285,10 @@ export function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const i = tabs.findIndex((t) => t.id === active);
-      if ((e.ctrlKey && e.key === "Tab") || (e.altKey && (e.key === "PageDown" || e.key === "PageUp"))) {
+      if (
+        (e.ctrlKey && e.key === "Tab") ||
+        (e.altKey && (e.key === "PageDown" || e.key === "PageUp"))
+      ) {
         e.preventDefault();
         const step = e.shiftKey || e.key === "PageUp" ? tabs.length - 1 : 1;
         setActive(tabs[(i + step) % tabs.length].id);
@@ -213,11 +296,17 @@ export function AppShell() {
       }
       if (e.key === "Escape") {
         // în câmp: doar iese din câmp (nu se pierde formularul); altfel închide fila
-        if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
+        if (isTyping(document.activeElement))
+          (document.activeElement as HTMLElement).blur();
         else closeTab(active);
         return;
       }
-      handleHotkey(e, document.querySelector<HTMLElement>(`[data-tab="${CSS.escape(active)}"]`));
+      handleHotkey(
+        e,
+        document.querySelector<HTMLElement>(
+          `[data-tab="${CSS.escape(active)}"]`,
+        ),
+      );
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -229,17 +318,27 @@ export function AppShell() {
     try {
       key = sessionStorage.getItem("contahub.session") ?? "";
       if (!key) {
-        key = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random()).replace(/-/g, "");
+        key = (
+          crypto.randomUUID?.() ?? String(Date.now()) + Math.random()
+        ).replace(/-/g, "");
         sessionStorage.setItem("contahub.session", key);
       }
     } catch {
       key = String(Date.now()) + "00000000";
     }
     const beat = () =>
-      api<{ terminated: boolean }>(`/organizations/${orgId}/service/heartbeat`, {
-        method: "POST",
-        body: { session_key: key.padEnd(8, "0").slice(0, 64), screen: tabsRef.current.find((t) => t.id === activeRef.current)?.title ?? null },
-      })
+      api<{ terminated: boolean }>(
+        `/organizations/${orgId}/service/heartbeat`,
+        {
+          method: "POST",
+          body: {
+            session_key: key.padEnd(8, "0").slice(0, 64),
+            screen:
+              tabsRef.current.find((t) => t.id === activeRef.current)?.title ??
+              null,
+          },
+        },
+      )
         .then((r) => r.terminated && logout())
         .catch(() => undefined);
     beat();
@@ -256,97 +355,125 @@ export function AppShell() {
   return (
     <ShellContext.Provider value={shell}>
       <ProfileContext.Provider value={profile}>
-      <div className="shell">
-        <header className="shell-top">
-          <button className="link" onClick={() => navigate("/")} title="Bazele mele" aria-label="Bazele mele">
-            ☰
-          </button>
-          <span className="logo">
-            Conta<b>Hub</b>
-          </span>
-          <select value={orgId} onChange={(e) => navigate(`/org/${e.target.value}`)} aria-label="Organizația curentă">
-            {!org && <option value={orgId}>…</option>}
-            {orgs.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-          <GlobalSearch />
-          <span className="user" title={user?.email}>
-            {user?.full_name}
-            {org ? ` · ${ROLE_LABELS[org.role]}` : ""}
-          </span>
-          <button className="b" onClick={logout}>
-            Ieșire
-          </button>
-        </header>
-
-        <nav className="sections" aria-label="Secțiuni">
-          {SECTIONS.filter((s) => profile.sectionVisible(s.id)).map((s) => {
-            // „Pentru conducător” deschide direct panoul, fără listă de legături
-            const boss = s.id === "head" ? tabForLink("Panou conducător") : null;
-            const id = s.id === "home" ? HOME.id : boss ? boss.id : `section:${s.id}`;
-            return (
-              <button
-                key={s.id}
-                className={active === id ? "active" : ""}
-                onClick={() => (s.id === "home" ? setActive(HOME.id) : boss ? openTab({ ...boss, title: s.title }) : openTab({ id, title: s.title, kind: "section", params: { section: s.id } }))}
-              >
-                <span className="ico">{s.icon}</span>
-                <span className="t">{s.title}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="tabs" role="tablist">
-          {tabs.map((t) => (
-            <div
-              key={t.key ?? t.id}
-              role="tab"
-              tabIndex={0}
-              aria-selected={t.id === active}
-              className={`tab${t.id === active ? " active" : ""}`}
-              onClick={() => setActive(t.id)}
-              onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
+        <div className="shell">
+          <header className="shell-top">
+            <button
+              className="link"
+              onClick={() => navigate("/")}
+              title="Bazele mele"
+              aria-label="Bazele mele"
             >
-              {t.title}
-              {t.dirty ? " *" : ""}
-              {!t.fixed && (
-                <button
-                  className="x"
-                  aria-label={`Închide ${t.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
+              ☰
+            </button>
+            <span className="logo">
+              Conta<b>Hub</b>
+            </span>
+            <select
+              value={orgId}
+              onChange={(e) => navigate(`/org/${e.target.value}`)}
+              aria-label="Organizația curentă"
+            >
+              {!org && <option value={orgId}>…</option>}
+              {orgs.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+            <GlobalSearch />
+            <span className="user" title={user?.email}>
+              {user?.full_name}
+              {org ? ` · ${ROLE_LABELS[org.role]}` : ""}
+            </span>
+            <button className="b" onClick={logout}>
+              Ieșire
+            </button>
+          </header>
 
-        <main className="main">
-          {error && <div className="error">{error}</div>}
-          {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare */}
-          {tabs.map((t) => (
-            <div key={t.key ?? t.id} hidden={t.id !== active} data-tab={t.id}>
-              <Screen tab={t} org={org} />
-            </div>
-          ))}
-        </main>
-        <AssistantDock />
-        <ContextMenu active={active} />
-      </div>
+          <nav className="sections" aria-label="Secțiuni">
+            {SECTIONS.filter((s) => profile.sectionVisible(s.id)).map((s) => {
+              // „Pentru conducător” deschide direct panoul, fără listă de legături
+              const boss =
+                s.id === "head" ? tabForLink("Panou conducător") : null;
+              const id =
+                s.id === "home" ? HOME.id : boss ? boss.id : `section:${s.id}`;
+              return (
+                <button
+                  key={s.id}
+                  className={active === id ? "active" : ""}
+                  onClick={() =>
+                    s.id === "home"
+                      ? setActive(HOME.id)
+                      : boss
+                        ? openTab({ ...boss, title: s.title })
+                        : openTab({
+                            id,
+                            title: s.title,
+                            kind: "section",
+                            params: { section: s.id },
+                          })
+                  }
+                >
+                  <span className="ico">{s.icon}</span>
+                  <span className="t">{s.title}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="tabs" role="tablist">
+            {tabs.map((t) => (
+              <div
+                key={t.key ?? t.id}
+                role="tab"
+                tabIndex={0}
+                aria-selected={t.id === active}
+                className={`tab${t.id === active ? " active" : ""}`}
+                onClick={() => setActive(t.id)}
+                onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
+              >
+                {t.title}
+                {t.dirty ? " *" : ""}
+                {!t.fixed && (
+                  <button
+                    className="x"
+                    aria-label={`Închide ${t.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(t.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <main className="main">
+            {error && <div className="error">{error}</div>}
+            {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare */}
+            {tabs.map((t) => (
+              <div key={t.key ?? t.id} hidden={t.id !== active} data-tab={t.id}>
+                <Screen tab={t} org={org} />
+              </div>
+            ))}
+          </main>
+          <AssistantDock />
+          <ContextMenu active={active} />
+        </div>
       </ProfileContext.Provider>
     </ShellContext.Provider>
   );
 }
 
-function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) {
+function Screen({
+  tab,
+  org,
+}: {
+  tab: Tab;
+  org: OrganizationBrief | undefined;
+}) {
   const p = tab.params ?? {};
   switch (tab.kind) {
     case "home":
@@ -362,7 +489,15 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "payment-list":
       return <PaymentList />;
     case "payment":
-      return <PaymentForm tabId={tab.id} documentId={p.documentId} invoiceId={p.invoiceId} direction={p.direction} copyFrom={p.copyFrom} />;
+      return (
+        <PaymentForm
+          tabId={tab.id}
+          documentId={p.documentId}
+          invoiceId={p.invoiceId}
+          direction={p.direction}
+          copyFrom={p.copyFrom}
+        />
+      );
     case "budget":
       return <BudgetExecution />;
     case "month-close":
@@ -400,9 +535,21 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "accounts":
       return <AccountsScreen />;
     case "trial-balance":
-      return <ReportViewer key={tab.id} code="osv" preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+      return (
+        <ReportViewer
+          key={tab.id}
+          code="osv"
+          preset={p.preset ? JSON.parse(p.preset) : undefined}
+        />
+      );
     case "rpt":
-      return <ReportViewer key={tab.id} code={p.code} preset={p.preset ? JSON.parse(p.preset) : undefined} />;
+      return (
+        <ReportViewer
+          key={tab.id}
+          code={p.code}
+          preset={p.preset ? JSON.parse(p.preset) : undefined}
+        />
+      );
     case "obligations":
       return <ObligationsScreen />;
     case "dashboard":
@@ -444,7 +591,9 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "account-card":
       return <AccountReports mode="card" accountId={p.accountId} preset={p} />;
     case "account-analysis":
-      return <AccountReports mode="analysis" accountId={p.accountId} preset={p} />;
+      return (
+        <AccountReports mode="analysis" accountId={p.accountId} preset={p} />
+      );
     case "cost-items":
       return <CostItemsScreen />;
     case "features":
@@ -680,7 +829,13 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "service-acts":
       return <TreasuryList kind="service_act" />;
     case "treasury-doc":
-      return <TreasuryForm tabId={tab.id} kind={p.kind as TreasuryKind} documentId={p.documentId} />;
+      return (
+        <TreasuryForm
+          tabId={tab.id}
+          kind={p.kind as TreasuryKind}
+          documentId={p.documentId}
+        />
+      );
     case "sales-invoices":
       return <SalesInvoiceList />;
     case "sales-invoice":
@@ -696,7 +851,13 @@ function Screen({ tab, org }: { tab: Tab; org: OrganizationBrief | undefined }) 
     case "supplier-debts":
       return <SupplierDebts />;
     case "dtkt":
-      return <PostingView route={p.route} documentId={p.documentId} title={tab.title} />;
+      return (
+        <PostingView
+          route={p.route}
+          documentId={p.documentId}
+          title={tab.title}
+        />
+      );
     default:
       return <PlaceholderScreen title={tab.title} />;
   }

@@ -30,7 +30,7 @@ body,
 
 body {
   font:
-    14px "Segoe UI",
+    var(--fs, 14px) "Segoe UI",
     Arial,
     sans-serif;
   color: var(--text);
@@ -91,7 +91,8 @@ h3 {
 }
 .b.primary {
   background: var(--btn);
-  border-color: #d9b52a;
+  color: var(--btn-text, inherit);
+  border-color: var(--btn-border, #d9b52a);
   font-weight: 600;
 }
 .b.primary:hover {
@@ -1381,4 +1382,66 @@ td > a + .link {
 }
 .quick .b {
   padding: 8px 14px;
+}
+
+/* aspectul ales de utilizator (Setări personale sau asistentul): densitate, butoane, tema întunecată */
+.ui-compact .b {
+  padding: 2px 8px;
+}
+.ui-compact .grid td {
+  padding: 2px 6px;
+  height: 22px;
+}
+.ui-compact .bar {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.ui-airy .b {
+  padding: 8px 16px;
+}
+.ui-airy .grid td {
+  padding: 7px 10px;
+  height: 32px;
+}
+.ui-airy .bar {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.ui-btn-right .bar {
+  justify-content: flex-end;
+}
+.ui-btn-center .bar {
+  justify-content: center;
+}
+.ui-dark {
+  --bg: #1f2125;
+  --text: #e3e3e3;
+  --muted: #a0a0a0;
+  --line: #3a3d44;
+  --border: #50545c;
+  --link: #8ab4f8;
+}
+.ui-dark body,
+.ui-dark .b,
+.ui-dark input,
+.ui-dark select,
+.ui-dark textarea {
+  background: #2a2d33;
+  color: var(--text);
+}
+.ui-dark .b.primary {
+  background: var(--btn);
+  color: var(--btn-text, #222);
+}
+.ui-dark .grid th {
+  background: #2f3238;
+  color: #c8c8c8;
+}
+.ui-dark .grid tbody tr:hover td {
+  background: #2c2f35;
+}
+.ui-dark .card,
+.ui-dark .hint {
+  background: #272a30;
+  color: var(--text);
 }

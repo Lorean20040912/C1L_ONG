@@ -210,3 +210,7 @@ app.include_router(itpark_router)
 from app.registry.router import router as registry_router  # noqa: E402
 
 app.include_router(registry_router)
+
+from app.taxes.news import router as legal_updates_router  # noqa: E402
+
+app.include_router(legal_updates_router)

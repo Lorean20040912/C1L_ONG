@@ -69,7 +69,7 @@ from app.notifications.models import (
     NotificationPreference,
 )
 from app.tasks.models import Task, TaskTemplate
-from app.taxes.models import TaxRate
+from app.taxes.models import LegalUpdate, TaxRate
 from app.workspaces.models import Organization, Workspace
 
 __all__ = [
@@ -143,6 +143,7 @@ __all__ = [
     "SimpleLedgerEntry",
     "TaxReport",
     "TaxRate",
+    "LegalUpdate",
     "Task",
     "TaskTemplate",
     "CalendarEvent",

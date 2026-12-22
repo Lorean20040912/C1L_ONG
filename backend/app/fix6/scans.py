@@ -3,13 +3,14 @@
 import base64
 import binascii
 import hashlib
+import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.ai.providers import AIError, AINotConfigured, InvoiceReader, get_invoice_reader
@@ -105,8 +106,10 @@ def create_supplier(doc_id: uuid.UUID, body: SupplierIn, ctx: OrgContext = Depen
     if body.idno:
         cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == ctx.organization_id, Counterparty.idno == body.idno))
     if cp is None:
+        sf = db.get(ScannedFile, doc.id)
+        vat = re.sub(r"\D", "", str(((sf.ai_fields or {}) if sf else {}).get("supplier_vat_code") or ""))
         cp = Counterparty(organization_id=ctx.organization_id, name=body.name.strip(), idno=body.idno, kind="supplier",
-                          is_resident=True, country="MD")  # fmt: skip
+                          is_resident=True, country="MD", vat_code=vat if len(vat) == 7 else None)  # fmt: skip
         db.add(cp)
         db.flush()
         write_audit(db, action="create", entity="counterparties", entity_id=cp.id, organization_id=ctx.organization_id,
@@ -326,41 +329,92 @@ class ToInvoiceOut(BaseModel):
     document_id: uuid.UUID
     lines: int
     decisions: list[dict]
+    kinds: list[dict] = []
+    warnings: list[str] = []
 
 
-def _lines_from_ai(fields: dict, total: Decimal) -> list[tuple[str, Decimal | None, str | None, Decimal | None, Decimal | None, Decimal]]:
-    """Rândurile citite de AI → (descriere, cant., u.m., preț, TVA %, sumă cu TVA); suma totală se păstrează exact."""
-    cent = Decimal("0.01")
-    raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict) and isinstance(r.get("amount"), (int, float))]
+class ToInvoiceIn(BaseModel):
+    # un rând pe cotă de TVA (și fel): „7 000 cu TVA 8%” + „5 000 cu TVA 20%”, fără nomenclator pe poziții
+    group_by_vat: bool = False
+    # bunurile (materiale / mărfuri) se caută în nomenclator după denumire; cele noi se adaugă
+    create_items: bool = True
 
-    def dec(v):
-        return Decimal(str(v)) if isinstance(v, (int, float)) else None
 
-    rows = []
-    for r in raw:
-        net, rate = dec(r["amount"]), dec(r.get("vat_rate"))
-        rows.append([str(r.get("description") or "Rând")[:300], dec(r.get("quantity")), r.get("unit"), dec(r.get("unit_price")),
-                     rate, net, (net * (1 + (rate or 0) / 100)).quantize(cent)])  # fmt: skip
-    if not rows:
-        return [(f"Factura {fields.get('doc_number') or ''}".strip(), None, None, None, None, total)]
-    gross = sum(r[6] for r in rows)
-    net = sum(r[5] for r in rows)
-    use = 6 if abs(gross - total) <= abs(net - total) else 5
-    out = [(r[0], r[1], r[2], r[3], r[4], r[use]) for r in rows]
-    diff = total - sum(r[5] for r in out)
-    if diff and abs(diff) <= Decimal("1.00"):  # rotunjirile pe rânduri: diferența de bani merge pe ultimul rând
-        d, q, u, p, v, a = out[-1]
-        out[-1] = (d, q, u, p, v, a + diff)
-    return out
+UNITS = {"buc": "buc", "bucata": "buc", "bucati": "buc", "bucăți": "buc", "bucată": "buc", "шт": "buc", "pcs": "buc",
+         "kg": "kg", "кг": "kg", "l": "l", "litri": "l", "litru": "l", "л": "l", "m": "m", "m2": "m²", "m²": "m²",
+         "m3": "m³", "m³": "m³", "t": "t", "tona": "t", "set": "set", "pachet": "pach", "pach": "pach", "cutie": "cutie",
+         "bax": "bax", "rola": "rolă", "rolă": "rolă", "foaie": "foaie", "pereche": "pereche"}  # fmt: skip
+
+
+def _unit(u: str | None) -> str:
+    if not u:
+        return "buc"
+    key = u.strip().lower().rstrip(".")
+    return UNITS.get(key, key[:12] or "buc")
+
+
+def _org_context(db: Session, org_id: uuid.UUID, on: date) -> tuple[bool, Decimal, bool]:
+    """(plătitor de TVA, pragul mijloacelor fixe, firmă de comerț) la data facturii."""
+    from app.features.service import active_features
+    from app.verifications.settings import load_config
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, org_id)
+    payer = bool(org and org.vat_payer_from and org.vat_payer_from <= on)
+    codes = {f.code for f in active_features(db, org_id, on)}
+    return payer, load_config(db, org_id).fixed_asset_threshold, bool(codes & {"retail", "wholesale"})
+
+
+def _known_items(db: Session, org_id: uuid.UUID) -> tuple[dict[str, str], dict[str, "StockItem"]]:  # noqa: F821
+    from app.ai.classify import ACCOUNT_KIND, norm
+    from app.catalogs.models import Account
+    from app.stocks.models import StockItem
+
+    kinds, items = {}, {}
+    for item, code in db.execute(select(StockItem, Account.code).outerjoin(Account, Account.id == StockItem.account_id)
+                                 .where(StockItem.organization_id == org_id, StockItem.is_active.is_(True))):  # fmt: skip
+        key = norm(item.name)
+        items.setdefault(key, item)
+        if code and code.split(".")[0] in ACCOUNT_KIND:
+            kinds.setdefault(key, ACCOUNT_KIND[code.split(".")[0]])
+    return kinds, items
+
+
+def _stock_item(db: Session, org_id: uuid.UUID, items: dict, name: str, unit: str | None, kind: str, rate) -> uuid.UUID | None:
+    """Bunul din nomenclator după denumire; dacă lipsește, se adaugă (contul 211 / 217 după fel)."""
+    from app.ai.classify import KIND_ACCOUNT, norm
+    from app.catalogs.models import Account
+    from app.stocks.models import StockItem
+
+    key = norm(name)
+    if key in items:
+        return items[key].id
+    acc = db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == KIND_ACCOUNT[kind]))
+    n = db.scalar(select(func.count()).select_from(StockItem).where(StockItem.organization_id == org_id)) or 0
+    while True:
+        n += 1
+        code = f"N{n:05d}"
+        if not db.scalar(select(StockItem.id).where(StockItem.organization_id == org_id, StockItem.code == code)):
+            break
+    item = StockItem(organization_id=org_id, code=code, name=name[:200], unit=_unit(unit), account_id=acc,
+                     item_kind="goods" if kind == "goods" else "material", vat_rate=rate)  # fmt: skip
+    db.add(item)
+    db.flush()
+    items[key] = item
+    return item.id
 
 
 @router.post("/{doc_id}/to-invoice", response_model=ToInvoiceOut)
-def scan_to_invoice(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
-    """Factura primită din documentul scanat: rândurile citite de AI, contul după regula furnizorului (cu motivul),
-    originalul rămâne atașat (același document)."""
+def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: OrgContext = Depends(get_org_context),
+                    db: Session = Depends(get_db)):  # fmt: skip
+    """Factura primită din documentul scanat: rândurile citite de AI cu felul fiecăruia (MF / OMVSD / materiale /
+    mărfuri / servicii) și motivul, bunurile în nomenclator, contul după regula furnizorului; originalul rămâne atașat."""
+    from app.ai.invoice_lines import build_plan
     from app.autopost.service import apply_rules
+    from app.core.enums import LineKind
     from app.documents.models import Invoice, InvoiceLine
 
+    body = body or ToInvoiceIn()
     ctx.require(POSTING_ROLES)
     doc = _doc(db, ctx, doc_id, lock=True)
     if db.scalar(select(Invoice.id).where(Invoice.document_id == doc.id)) is not None:
@@ -377,19 +431,46 @@ def scan_to_invoice(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context
     _refuse_duplicate(db, doc)
     sf = db.get(ScannedFile, doc.id)
     fields = (sf.ai_fields if sf else None) or {}
-    rows = _lines_from_ai(fields, Decimal(doc.total_amount))
+    payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
+    known, items = _known_items(db, ctx.organization_id)
+    plan = build_plan(fields, Decimal(doc.total_amount), payer=payer, threshold=threshold, trade=trade,
+                      group_by_vat=body.group_by_vat, known=known)  # fmt: skip
+    if doc.counterparty_id and any((pl.vat_rate or 0) > 0 for pl in plan.lines):
+        # factura are TVA: furnizorul e plătitor (codul TVA citit de pe factură), altfel factura nu s-ar mai putea modifica
+        from app.catalogs.models import Counterparty
+        from app.registry.service import pays_vat
+
+        cp = db.get(Counterparty, doc.counterparty_id)
+        if cp is not None and not pays_vat(db, cp):
+            code = re.sub(r"\D", "", str(fields.get("supplier_vat_code") or ""))
+            if len(code) == 7:
+                cp.vat_code = code
+            cp.vat_payer = True
+            plan.warnings.append(f"Furnizorul „{cp.name}” a fost marcat plătitor de TVA (factura are TVA).")
     invoice = Invoice(document_id=doc.id, series=(str(fields["series"])[:10] if fields.get("series") else None))
-    invoice.lines = [InvoiceLine(position=i, description=d, quantity=q, unit=u, unit_price=p, vat_rate=v, amount=a)
-                     for i, (d, q, u, p, v, a) in enumerate(rows)]  # fmt: skip
+    lines = []
+    for i, pl in enumerate(plan.lines):
+        item_id = None
+        if body.create_items and not body.group_by_vat and pl.kind in ("goods", "material"):
+            item_id = _stock_item(db, ctx.organization_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
+        lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
+                                 vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id))  # fmt: skip
+    invoice.lines = lines
     db.add(invoice)
-    doc.total_amount = sum(r[5] for r in rows)
+    doc.total_amount = sum((pl.amount for pl in plan.lines), Decimal(0))
     if doc.status != DocumentStatus.validated:
         doc.status, doc.validated_by, doc.validated_at = DocumentStatus.validated, ctx.user.id, datetime.now()
     db.flush()
     decisions = apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
     write_audit(db, action="scan_to_invoice", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
-                user_id=ctx.user.id, new_values={"lines": len(rows)})  # fmt: skip
-    out = ToInvoiceOut(document_id=doc.id, lines=len(rows),
-                       decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions])  # fmt: skip
+                user_id=ctx.user.id, new_values={"lines": len(lines), "group_by_vat": body.group_by_vat})  # fmt: skip
+    by_pos = {d.line_position: d for d in decisions}
+    out = ToInvoiceOut(
+        document_id=doc.id, lines=len(lines), warnings=plan.warnings,
+        decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions],
+        kinds=[{"line": i, "description": pl.description, "kind": pl.kind, "amount": str(pl.amount), "vat_rate": str(pl.vat_rate) if pl.vat_rate is not None else None,
+                "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None)}
+               for i, pl in enumerate(plan.lines)],
+    )  # fmt: skip
     db.commit()
     return out

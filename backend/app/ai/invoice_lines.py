@@ -1,0 +1,177 @@
+"""Rândurile facturii primite din câmpurile citite de AI: sume cu TVA exacte, felul fiecărui rând (MF / OMVSD /
+materiale / mărfuri / servicii) și, la cerere, un rând pe cotă de TVA („7 000 cu TVA 8% și 5 000 cu TVA 20%”).
+
+Suma rândului în aplicație este cu TVA (TVA deductibilă se scoate la înregistrare, după cota rândului).
+"""
+
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from app.ai.classify import GOODS, LABELS, MATERIAL, SERVICE, Decision, classify, unit_net_price
+
+CENT = Decimal("0.01")
+RATES = (Decimal(0), Decimal(6), Decimal(8), Decimal(12), Decimal(20))
+
+
+@dataclass
+class PlannedLine:
+    description: str
+    quantity: Decimal | None
+    unit: str | None
+    unit_price: Decimal | None  # fără TVA, ca pe factură
+    vat_rate: Decimal | None
+    amount: Decimal  # cu TVA
+    kind: str
+    reason: str
+    confidence: str
+
+
+@dataclass
+class Plan:
+    lines: list[PlannedLine]
+    warnings: list[str] = field(default_factory=list)
+
+
+def dec(v) -> Decimal | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        d = Decimal(str(v).replace(" ", "").replace(",", ".")) if isinstance(v, str) else Decimal(str(v))
+    except (InvalidOperation, ValueError):
+        return None
+    return d if d.is_finite() else None
+
+
+def snap_rate(v) -> Decimal | None:
+    """Cota citită (ex. 19.99 sau „20%”) → cota legală cea mai apropiată, dacă diferența e sub un punct."""
+    d = dec(str(v).rstrip("%").strip()) if isinstance(v, str) else dec(v)
+    if d is None:
+        return None
+    best = min(RATES, key=lambda r: abs(r - d))
+    return best if abs(best - d) < 1 else d
+
+
+def _net_gross(r: dict, rate: Decimal | None) -> tuple[Decimal | None, Decimal | None]:
+    """Suma fără TVA și cu TVA a rândului, din ce a citit modelul (una din ele se calculează din cealaltă)."""
+    k = 1 + (rate or Decimal(0)) / 100
+    net, gross = dec(r.get("net_amount")), dec(r.get("gross_amount"))
+    if net is None and gross is None:
+        amount = dec(r.get("amount"))
+        if amount is None:
+            q, p = dec(r.get("quantity")), dec(r.get("unit_price"))
+            amount = (q * p).quantize(CENT) if q is not None and p is not None else None
+        return amount, None  # ambiguă: se hotărăște după totalul facturii
+    if net is None and gross is not None:
+        net = (gross / k).quantize(CENT, ROUND_HALF_UP)
+    if gross is None and net is not None:
+        gross = (net * k).quantize(CENT, ROUND_HALF_UP)
+    return net, gross
+
+
+def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal, trade: bool, group_by_vat: bool = False,
+               known: dict[str, str] | None = None) -> Plan:  # fmt: skip
+    """`known` = denumirea normalizată din nomenclator → felul (după contul bunului)."""
+    from app.ai.classify import norm
+
+    known = known or {}
+    warnings: list[str] = []
+    raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict)]
+    rows = []
+    for r in raw:
+        rate = snap_rate(r.get("vat_rate"))
+        net, gross = _net_gross(r, rate)
+        if net is None and gross is None:
+            continue
+        rows.append({"r": r, "rate": rate, "net": net, "gross": gross})
+    # rândurile cu o singură sumă (fără să se știe dacă e cu sau fără TVA): varianta care dă totalul facturii
+    ambiguous = [x for x in rows if x["gross"] is None]
+    if ambiguous:
+        as_net = sum(((x["net"] * (1 + (x["rate"] or Decimal(0)) / 100)) if x["gross"] is None else x["gross"] for x in rows), Decimal(0))
+        as_gross = sum((x["net"] if x["gross"] is None else x["gross"] for x in rows), Decimal(0))
+        amounts_are_net = abs(as_net - total) <= abs(as_gross - total)
+        for x in ambiguous:
+            k = 1 + (x["rate"] or Decimal(0)) / 100
+            if amounts_are_net:
+                x["gross"] = (x["net"] * k).quantize(CENT, ROUND_HALF_UP)
+            else:
+                x["gross"], x["net"] = x["net"], (x["net"] / k).quantize(CENT, ROUND_HALF_UP)
+
+    planned: list[PlannedLine] = []
+    for x in rows:
+        r = x["r"]
+        q, p = dec(r.get("quantity")), dec(r.get("unit_price"))
+        desc = str(r.get("description") or "Rând").strip()[:300] or "Rând"
+        base = x["net"] if payer else x["gross"]  # neplătitorul de TVA: TVA intră în costul bunului
+        unit_value = unit_net_price(base, q, None if not payer else p)
+        d: Decision = classify(desc, unit_value, threshold=threshold, trade=trade, known_kind=known.get(norm(desc)),
+                               ai_kind=r.get("kind"), has_quantity=bool(q))  # fmt: skip
+        planned.append(PlannedLine(desc, q, (str(r["unit"])[:20] if r.get("unit") else None), p, x["rate"], x["gross"],
+                                   d.kind, d.reason, d.confidence))  # fmt: skip
+
+    if not planned:
+        planned = _from_breakdown(fields, trade)
+        if planned:
+            warnings.append("Factura nu are rânduri citite: s-a făcut câte un rând pe cotă de TVA.")
+    if not planned:
+        planned = [PlannedLine(f"Factura {fields.get('doc_number') or ''}".strip(), None, None, None, None, total, SERVICE,
+                               "Rândurile nu s-au citit: un singur rând pe toată suma — alegeți felul.", "low")]  # fmt: skip
+
+    if group_by_vat:
+        planned = _group(planned)
+
+    # totalul facturii se păstrează exact: diferența de rotunjire (≤ 1 leu) merge pe rândul cel mai mare
+    diff = total - sum((pl.amount for pl in planned), Decimal(0))
+    if diff and abs(diff) <= Decimal("1.00"):
+        big = max(planned, key=lambda pl: pl.amount)
+        big.amount += diff
+    elif diff:
+        warnings.append(f"Suma rândurilor diferă de totalul facturii cu {diff} lei — verificați rândurile.")
+    _check_vat(fields, planned, warnings)
+    return Plan(planned, warnings)
+
+
+def _from_breakdown(fields: dict, trade: bool) -> list[PlannedLine]:
+    out = []
+    for b in fields.get("vat_breakdown") or []:
+        if not isinstance(b, dict):
+            continue
+        rate, base, vat = snap_rate(b.get("rate")), dec(b.get("base")), dec(b.get("vat"))
+        if base is None:
+            continue
+        if vat is None:
+            vat = (base * (rate or Decimal(0)) / 100).quantize(CENT, ROUND_HALF_UP)
+        kind = GOODS if trade else MATERIAL
+        out.append(PlannedLine(f"{LABELS[kind].capitalize()}, TVA {_pct(rate)}", None, None, None, rate, base + vat, kind,
+                               "Doar totalurile pe cote: felul după activitatea firmei — verificați.", "low"))  # fmt: skip
+    return out
+
+
+def _pct(rate: Decimal | None) -> str:
+    return f"{(rate or Decimal(0)).normalize():f}%"
+
+
+def _group(lines: list[PlannedLine]) -> list[PlannedLine]:
+    """Un rând pe (cotă TVA, fel): „Mărfuri, TVA 8%” 7 000 + „Mărfuri, TVA 20%” 5 000."""
+    groups: dict[tuple, list[PlannedLine]] = {}
+    for pl in lines:
+        groups.setdefault((pl.vat_rate or Decimal(0), pl.kind), []).append(pl)
+    out = []
+    for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1])):
+        conf = "high" if all(i.confidence == "high" for i in items) else "medium"
+        out.append(PlannedLine(
+            f"{LABELS[kind].capitalize()}, TVA {_pct(rate)} ({len(items)} poziții)" if len(items) > 1 else f"{LABELS[kind].capitalize()}, TVA {_pct(rate)}: {items[0].description}"[:300],
+            None, None, None, rate, sum((i.amount for i in items), Decimal(0)), kind,
+            f"Însumat pe cota de TVA {_pct(rate)}: " + "; ".join(i.description for i in items[:5]) + ("…" if len(items) > 5 else ""), conf,
+        ))  # fmt: skip
+    return out
+
+
+def _check_vat(fields: dict, lines: list[PlannedLine], warnings: list[str]) -> None:
+    """TVA calculată din rânduri față de TVA de pe factură (pe cote), cu toleranță de rotunjire."""
+    stated = dec(fields.get("vat_total"))
+    if stated is None:
+        return
+    calc = sum(((pl.amount * (pl.vat_rate or Decimal(0)) / (100 + (pl.vat_rate or Decimal(0)))) for pl in lines), Decimal(0)).quantize(CENT)
+    tol = max(Decimal("0.05") * len(lines), Decimal("0.10"))
+    if abs(calc - stated) > tol:
+        warnings.append(f"TVA din rânduri {calc} ≠ TVA de pe factură {stated} — verificați cotele.")

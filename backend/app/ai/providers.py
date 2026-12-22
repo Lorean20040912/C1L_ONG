@@ -24,7 +24,7 @@ from app.assistant.llm import LLMClient, LLMError
 from app.core.config import get_settings
 
 FIELD_NAMES = (
-    "document_type", "supplier_name", "supplier_idno", "series", "doc_number", "doc_date", "currency",
+    "document_type", "supplier_name", "supplier_idno", "supplier_vat_code", "series", "doc_number", "doc_date", "currency",
     "total_amount", "vat_total", "vat_breakdown", "lines", "confidence",
 )  # fmt: skip
 PROVIDERS = ("anthropic", "gemini", "azure_openai", "azure_docint")
@@ -54,6 +54,7 @@ FIELDS_TOOL = {
             "document_type": {"type": "string", "enum": ["invoice", "receipt", "act", "contract", "other"]},
             "supplier_name": {"type": "string"},
             "supplier_idno": {"type": "string", "description": "IDNO / cod fiscal, 13 cifre"},
+            "supplier_vat_code": {"type": "string", "description": "codul TVA al furnizorului, 7 cifre (dacă e tipărit)"},
             "series": {"type": "string"},
             "doc_number": {"type": "string"},
             "doc_date": {"type": "string", "description": "AAAA-LL-ZZ"},
@@ -69,15 +70,23 @@ FIELDS_TOOL = {
             },
             "lines": {
                 "type": "array",
+                "description": "rândurile tabelului facturii; description = denumirea completă a mărfii / serviciului, ca pe factură",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "description": {"type": "string"},
+                        "description": {"type": "string"},  # fără adnotare: Gemini omite câmpul numit „description” când are una
                         "quantity": {"type": "number"},
-                        "unit": {"type": "string"},
-                        "unit_price": {"type": "number"},
-                        "vat_rate": {"type": "number"},
-                        "amount": {"type": "number"},
+                        "unit": {"type": "string", "description": "unitatea de măsură (buc, kg, l, m, set…)"},
+                        "unit_price": {"type": "number", "description": "prețul unitar FĂRĂ TVA"},
+                        "vat_rate": {"type": "number", "description": "cota TVA în procente: 20, 12, 8, 6 sau 0"},
+                        "net_amount": {"type": "number", "description": "valoarea rândului FĂRĂ TVA"},
+                        "gross_amount": {"type": "number", "description": "valoarea rândului CU TVA"},
+                        "amount": {"type": "number", "description": "doar dacă nu se știe dacă suma e cu sau fără TVA"},
+                        "kind": {"type": "string", "enum": ["fixed_asset", "low_value_item", "material", "goods", "service"],
+                                 "description": "natura poziției: fixed_asset = bun durabil scump (tehnică, mobilier, utilaj, auto); "
+                                                "low_value_item = unelte / inventar / mobilier mic; material = consumabile "
+                                                "(hârtie, combustibil, piese, materie primă); goods = produse de revânzare; "
+                                                "service = servicii și lucrări"},
                     },
                 },
             },
@@ -85,8 +94,18 @@ FIELDS_TOOL = {
         },
     },
 }
-SYSTEM = "Ești un asistent contabil din Republica Moldova; extragi câmpurile documentelor scanate."
-PROMPT = "Citește documentul contabil și apelează fill_fields cu datele găsite."
+SYSTEM = (
+    "Ești contabil în Republica Moldova și citești facturi (inclusiv e-Factura / factura fiscală), acte și bonuri, "
+    "fotografiate sau PDF, în română sau rusă. Reguli: furnizorul este cel care VINDE (antetul „Furnizor” / "
+    "„Vânzător” / „Поставщик”), nu cumpărătorul; IDNO-ul are exact 13 cifre (codul TVA are 7 cifre — nu îl confunda); "
+    "seria (litere, ex. EAA, AA) separat de număr; data în formatul AAAA-LL-ZZ; moneda MDL dacă scrie lei. "
+    "Fiecare rând din tabelul facturii devine un element în lines, în ordinea de pe document, fără a sări rânduri; "
+    "nu pune rândurile de total sau de TVA ca poziții. Pentru fiecare rând dă cantitatea, prețul unitar fără TVA, "
+    "cota TVA, valoarea fără TVA (net_amount) și cu TVA (gross_amount) — exact cum sunt tipărite. "
+    "vat_breakdown: baza și TVA pe fiecare cotă, din tabelul de totaluri. Numerele cu virgulă zecimală "
+    "(1 234,56) se întorc ca 1234.56. Nu inventa: ce nu se citește sigur se omite."
+)
+PROMPT = "Citește documentul contabil și apelează fill_fields cu toate datele găsite (toate rândurile)."
 
 
 class AnthropicReader:
@@ -142,6 +161,7 @@ AZURE_SCHEMA = {
         "document_type": {"type": "string", "enum": ["invoice", "receipt", "act", "contract", "other"]},
         "supplier_name": _STR,
         "supplier_idno": _STR,
+        "supplier_vat_code": _STR,
         "series": _STR,
         "doc_number": _STR,
         "doc_date": _STR,
@@ -159,20 +179,20 @@ AZURE_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object", "additionalProperties": False,
-                "required": ["description", "quantity", "unit", "unit_price", "vat_rate", "amount"],
+                "required": ["description", "quantity", "unit", "unit_price", "vat_rate", "net_amount", "gross_amount", "amount", "kind"],
                 "properties": {
-                    "description": _STR, "quantity": _NUM, "unit": _STR, "unit_price": _NUM, "vat_rate": _NUM, "amount": _NUM,
+                    "description": _STR, "quantity": _NUM, "unit": _STR, "unit_price": _NUM, "vat_rate": _NUM, "net_amount": _NUM,
+                    "gross_amount": _NUM, "amount": _NUM,
+                    "kind": {"type": ["string", "null"], "enum": ["fixed_asset", "low_value_item", "material", "goods", "service", None]},
                 },
             },
         },
         "confidence": _NUM,
     },
 }  # fmt: skip
-AZURE_PROMPT = (
-    "Ești un asistent contabil din Republica Moldova. Citește factura / documentul din imagini și întoarce DOAR JSON "
-    "conform schemei: furnizorul, IDNO (13 cifre), seria și numărul, data (AAAA-LL-ZZ), moneda (cod ISO), totalul, "
-    "TVA pe cote (20, 12, 8, 6, 0) și liniile. Ce nu se citește sigur rămâne null; nu inventa valori."
-)
+
+
+AZURE_PROMPT = SYSTEM + " Întoarce DOAR JSON conform schemei; ce nu se citește rămâne null."
 
 
 def pdf_to_png_pages(content: bytes, max_pages: int = MAX_PDF_PAGES) -> list[bytes]:

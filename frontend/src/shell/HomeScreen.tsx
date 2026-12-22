@@ -11,7 +11,8 @@ import { Meter, percent } from "../screens/BudgetExecution";
 import { countOpen, stars, usage } from "./menuPrefs";
 import { useProfile } from "./profile";
 import { SECTIONS } from "./sections";
-import { SCREEN_LINKS, tabForLink, useShell, type Tab } from "./tabs";
+import { FiscalNews } from "./FiscalNews";
+import { SCREEN_LINKS, can, tabForLink, useShell, type Tab } from "./tabs";
 
 /** Ce face zilnic un contabil, până când stelele și ecranele deschise des iau locul lor. */
 const DEFAULT_QUICK = [
@@ -96,7 +97,7 @@ function summarize(rows: BudgetLineExecution[]): GrantSummary[] {
 }
 
 export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
-  const { orgId, openTab } = useShell();
+  const { orgId, openTab, role } = useShell();
   const profile = useProfile();
   const used = usage();
   const quick = [
@@ -242,28 +243,34 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
             </button>
           )}
         </div>
-        {budgets && budgets.length > 0 && (
-          <div>
-            <h2>Execuția bugetelor</h2>
-            {budgets?.map((g) => {
-              const p = percent(g.spent, g.planned);
-              return (
-                <div className="card" key={g.code}>
-                  <button className="link" onClick={openBudget}>
-                    {g.code}
-                  </button>{" "}
-                  — {p}%
-                  <Meter value={p} />
-                  {g.overLines.length > 0 && (
-                    <div className="late small">
-                      Depășire pe linia {g.overLines.join(", ")}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div>
+          <FiscalNews
+            orgId={orgId}
+            canAccept={can(role, ["admin", "chief_accountant"])}
+          />
+          {budgets && budgets.length > 0 && (
+            <div>
+              <h2>Execuția bugetelor</h2>
+              {budgets?.map((g) => {
+                const p = percent(g.spent, g.planned);
+                return (
+                  <div className="card" key={g.code}>
+                    <button className="link" onClick={openBudget}>
+                      {g.code}
+                    </button>{" "}
+                    — {p}%
+                    <Meter value={p} />
+                    {g.overLines.length > 0 && (
+                      <div className="late small">
+                        Depășire pe linia {g.overLines.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </>
   );
