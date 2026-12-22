@@ -553,11 +553,37 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
         decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions],
         kinds=[{"line": i, "description": pl.description, "kind": pl.kind, "amount": str(pl.amount), "vat_rate": str(pl.vat_rate) if pl.vat_rate is not None else None,
                 "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None),
+                "factor": f"{rules[norm(pl.description)][1].normalize():f}" if matched.get(i) == "regula" else "1",
                 **_item_view(items, ln.stock_item_id, pl.description, matched.get(i))}
                for i, (pl, ln) in enumerate(zip(plan.lines, lines, strict=True))],
     )  # fmt: skip
     db.commit()
     return out
+
+
+def _original(db: Session, ctx: OrgContext, doc: Document, line) -> tuple:
+    """Cantitatea, prețul și unitatea de pe factura furnizorului pentru rând (din citirea AI), ca factorul ambalajului să se
+    aplice mereu față de factură, nu peste o legare anterioară. Rândul schimbat de mână rămâne cu valorile lui."""
+    from app.ai.classify import norm
+    from app.ai.invoice_lines import build_plan
+
+    sf = db.get(ScannedFile, doc.id)
+    fields = (sf.ai_fields if sf else None) or {}
+    if fields.get("lines") and doc.doc_date:
+        payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
+        plan = build_plan(fields, Decimal(doc.total_amount or 0), payer=payer, threshold=threshold, trade=trade)
+        if 0 <= line.position < len(plan.lines) and norm(plan.lines[line.position].description) == norm(line.description):
+            pl = plan.lines[line.position]
+            if pl.amount == line.amount:
+                return pl.quantity, pl.unit_price, pl.unit
+    return line.quantity, line.unit_price, line.unit
+
+
+def _factor(orig_q, q) -> str:
+    try:
+        return f"{(Decimal(q) / Decimal(orig_q)).quantize(Decimal('0.0001')).normalize():f}" if orig_q and q else "1"
+    except (ArithmeticError, TypeError, ValueError):
+        return "1"
 
 
 @router.get("/{doc_id}/invoice-lines")
@@ -573,7 +599,8 @@ def invoice_lines(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
     _, items = _known_items(db, ctx.organization_id)
     rows = [{"line": ln.position, "description": ln.description, "kind": ln.line_kind.value, "amount": str(ln.amount),
              "vat_rate": f"{Decimal(ln.vat_rate).normalize():f}" if ln.vat_rate is not None else None, "confidence": "high",
-             "reason": LABELS.get(ln.line_kind.value, ""), **_item_view(items, ln.stock_item_id, ln.description, None)}
+             "reason": LABELS.get(ln.line_kind.value, ""), "factor": _factor(_original(db, ctx, doc, ln)[0], ln.quantity),
+             **_item_view(items, ln.stock_item_id, ln.description, None)}
             for ln in sorted(invoice.lines, key=lambda x: x.position)]  # fmt: skip
     return {"rows": rows, "warnings": [], "posted": doc.is_posted}
 
@@ -623,11 +650,12 @@ def match_line(doc_id: uuid.UUID, body: MatchIn, ctx: OrgContext = Depends(get_o
     if line is None or item is None or item.organization_id != ctx.organization_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul sau bunul nu a fost găsit")
     old_id = line.stock_item_id
+    orig_q, orig_p, orig_unit = _original(db, ctx, doc, line)
     line.stock_item_id = item.id
-    if body.factor != 1 and line.quantity:
-        line.quantity = (line.quantity * body.factor).quantize(Decimal("0.001"))
-        line.unit_price = (line.unit_price / body.factor).quantize(Decimal("0.0001")) if line.unit_price else None
-        line.unit = item.unit
+    if orig_q:  # factorul se aplică față de factura furnizorului (de câte ori s-ar apăsa „Leagă”)
+        line.quantity = (Decimal(orig_q) * body.factor).quantize(Decimal("0.001"))
+        line.unit_price = (Decimal(orig_p) / body.factor).quantize(Decimal("0.0001")) if orig_p else None
+        line.unit = item.unit if body.factor != 1 else orig_unit
     kind = _item_kind(db, item)
     if kind in ("goods", "material") and kind != line.line_kind.value:
         line.line_kind = LineKind(kind)
@@ -639,7 +667,7 @@ def match_line(doc_id: uuid.UUID, body: MatchIn, ctx: OrgContext = Depends(get_o
         used += db.scalar(select(func.count()).select_from(ItemMatchRule).where(ItemMatchRule.stock_item_id == old_id)) or 0
         old = db.get(StockItem, old_id)
         if not used and old is not None and re.fullmatch(r"N\d{5}", old.code or ""):
-            db.delete(old)  # adăugat automat de scan și nefolosit nicăieri
+            old.is_active = False  # adăugat automat de scan și nefolosit pe facturi: nu mai apare în nomenclator
     if body.remember:
         cp_key = str(doc.counterparty_id) if doc.counterparty_id else "*"
         key = norm(line.description)[:300]

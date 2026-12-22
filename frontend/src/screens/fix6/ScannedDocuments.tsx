@@ -74,6 +74,7 @@ interface KindRow {
   item?: ItemRef;
   matched_by?: "regula" | "nomenclator" | "nou" | null;
   candidates?: ItemRef[];
+  factor?: string; // câte unități de evidență are o unitate de pe factură (aplicat acum)
 }
 const MATCHED: Record<string, string> = {
   regula: "potrivire ținută minte",
@@ -257,7 +258,10 @@ export function ScannedDocuments() {
       if (r[0])
         setPick((p) => ({
           ...p,
-          [k.line]: { id: r[0].id, factor: p[k.line]?.factor ?? "1" },
+          [k.line]: {
+            id: r[0].id,
+            factor: p[k.line]?.factor ?? k.factor ?? "1",
+          },
         }));
       return r.length
         ? `${r.length} bunuri găsite: alegeți din listă.`
@@ -286,6 +290,7 @@ export function ScannedDocuments() {
                     ...x,
                     item: r.item,
                     matched_by: "regula",
+                    factor: String(factor),
                     kind: r.kind,
                     candidates: (x.candidates ?? []).filter(
                       (c) => c.id !== r.item.id,
@@ -573,7 +578,8 @@ export function ScannedDocuments() {
                                     ...p,
                                     [k.line]: {
                                       id: e.target.value,
-                                      factor: p[k.line]?.factor ?? "1",
+                                      factor:
+                                        p[k.line]?.factor ?? k.factor ?? "1",
                                     },
                                   }))
                                 }

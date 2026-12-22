@@ -323,7 +323,13 @@ def test_legarea_de_nomenclator_cu_ambalaj_se_tine_minte(client, db, ctx):
     db.expire_all()
     inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
     assert inv.lines[0].stock_item_id == apa.id and inv.lines[0].amount == Decimal("290.40") and inv.lines[0].unit == "buc"
-    assert db.get(StockItem, uuid_(auto_id)) is None  # bunul adăugat automat și nefolosit a fost șters
+    assert db.get(StockItem, uuid_(auto_id)).is_active is False  # bunul adăugat automat și nefolosit iese din nomenclator
+    # „Leagă” apăsat din nou (×12), apoi ×6, apoi ×1: mereu față de factură (2 bax), nu peste legarea anterioară
+    for factor, qty in ((12, 24), (6, 12), (1, 2)):
+        m = client.post(f"{url}/{sid}/match", json={"line": 0, "stock_item_id": str(apa.id), "factor": factor}, headers=h)
+        assert Decimal(m.json()["quantity"]) == qty, (factor, m.json())
+    client.post(f"{url}/{sid}/match", json={"line": 0, "stock_item_id": str(apa.id), "factor": 12}, headers=h)
+    assert client.get(f"{url}/{sid}/invoice-lines", headers=h).json()["rows"][0]["factor"] == "12"
 
     # factura următoare de la același furnizor: aceeași denumire → același bun, în bucăți
     url, sid2, doc2 = _scan(client, db, base, h, org, line, "290.40", number="8102")

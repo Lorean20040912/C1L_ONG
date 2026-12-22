@@ -109,18 +109,22 @@ def test_facturi_reale_numar_cantitate_cod_tva_valuta():
     from app.ai.providers import _checked_currency, _vat_code
 
     # seria lipită de număr (cum citește AI-ul facturile e-Factura)
-    assert normalize_fields({"series": "EBK", "doc_number": "EBK000326438"})["doc_number"] == "000326438"
+    assert normalize_fields({"series": "EBX", "doc_number": "EBX000123456"})["doc_number"] == "000123456"
     assert normalize_fields({"series": "AA", "doc_number": "1234567"})["doc_number"] == "1234567"
     # „36” scris de mână peste cantitatea „4,000” → citit 364: valoarea ÷ preț dă 4
-    plan = build_plan({"lines": [{"description": "Salam Cabanos", "quantity": 364, "unit_price": 24.17, "vat_rate": 20,
+    plan = build_plan({"lines": [{"description": "Salam afumat", "quantity": 364, "unit_price": 24.17, "vat_rate": 20,
                                   "net_amount": 96.67, "gross_amount": 116.00}]},
                       Decimal("116.00"), payer=True, threshold=Decimal(12000), trade=True)  # fmt: skip
     assert plan.lines[0].quantity == Decimal("4") and any("364" in w for w in plan.warnings)
+    # reducere de preț (10 × 100, valoarea 900): cantitatea rămâne 10, doar avertisment
+    plan = build_plan({"lines": [{"description": "Hârtie A4", "quantity": 10, "unit_price": 100, "vat_rate": 0, "net_amount": 900,
+                                  "gross_amount": 900}]}, Decimal("900"), payer=False, threshold=Decimal(12000), trade=False)  # fmt: skip
+    assert plan.lines[0].quantity == Decimal("10") and any("reducere" in w for w in plan.warnings)
     # codul TVA după IDNO, cu IBAN-ul între ele (textul citit de Azure)
-    t = "c.f./ nr.TVA\n1014600023579 /\nПоставщик\nMD43EC000000022246716393, BC\nф.к./ код НДС 0307804\n2."
-    assert _vat_code(t, "1014600023579") == "0307804"
+    t = "c.f./ nr.TVA\n1099000000123 /\nПоставщик\nMD00XX000000000000000000, BC\nф.к./ код НДС 0999123\n2."
+    assert _vat_code(t, "1099000000123") == "0999123"
     # „RON” din „semnătura electronică” nu e valuta
-    assert _checked_currency("RON", "APLICATĂ SEMNĂTURA ELECTRONICĂ, TOTAL 150,00", "1022602001150") == "MDL"
+    assert _checked_currency("RON", "APLICATĂ SEMNĂTURA ELECTRONICĂ, TOTAL 150,00", "1099000000456") == "MDL"
 
 
 def test_marfa_la_firma_fara_comert_e_material():

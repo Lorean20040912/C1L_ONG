@@ -4,6 +4,7 @@ materiale / mărfuri / servicii) și, la cerere, un rând pe cotă de TVA („7 
 Suma rândului în aplicație este cu TVA (TVA deductibilă se scoate la înregistrare, după cota rândului).
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -81,15 +82,20 @@ def _fix_quantity(q, p, net, gross, payer, no, warnings) -> Decimal | None:
     if value is None:
         return q
     q2 = (value / p).quantize(Decimal("0.001"), ROUND_HALF_UP)
-    if q2 > 0 and abs(q2 * p - value) <= max(Decimal("0.05"), value * Decimal("0.005")):
+    digits_read, digits_new = re.sub(r"\D", "", f"{q.normalize():f}"), re.sub(r"\D", "", f"{q2.normalize():f}")
+    # se înlocuiește doar o citire stricată vizibil (cifrele corecte se regăsesc în ce s-a citit: „364” ← „4”);
+    # o reducere de preț (10 × 100 = 900) sau un preț citit greșit nu schimbă cantitatea
+    if q2 > 0 and digits_new and digits_new != digits_read and digits_new in digits_read:
         warnings.append(f"Rândul {no}: cantitatea citită {q.normalize():f} nu se potrivește cu prețul și valoarea; "
                         f"s-a pus {q2.normalize():f} (valoare ÷ preț) — verificați.")  # fmt: skip
         return q2
+    warnings.append(f"Rândul {no}: cantitatea × prețul ({(q * p).quantize(CENT)}) nu dă valoarea rândului ({value}) — "
+                    "reducere sau citire greșită, verificați.")  # fmt: skip
     return q
 
 
 def normalize_fields(fields: dict) -> dict:
-    """Seria lipită de număr („EBK000326438” cu seria „EBK”): numărul fără serie, ca în e-Factura."""
+    """Seria lipită de număr („EBX000123456” cu seria „EBX”): numărul fără serie, ca în e-Factura."""
     f = dict(fields)
     series = str(f.get("series") or "").strip().upper()
     number = str(f.get("doc_number") or "").replace(" ", "").strip()

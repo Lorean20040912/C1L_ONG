@@ -119,11 +119,6 @@ def today_hint() -> str:
 
 def consistency_problem(f: dict[str, Any]) -> str | None:
     """Verificarea citirii: suma rândurilor (cu TVA sau fără) trebuie să dea totalul facturii; altfel motivul, pentru recitire."""
-    from datetime import date as _d
-
-    when = str(f.get("doc_date") or "")
-    if when[:4].isdigit() and not (_d.today().year - 1 <= int(when[:4]) <= _d.today().year):
-        return f"Anul datei citite ({when}) pare greșit: recitiți data facturii (de obicei anul curent sau trecut)."
     lines = [ln for ln in f.get("lines") or [] if isinstance(ln, dict)]
     total = f.get("total_amount")
     if not lines:
@@ -356,9 +351,12 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
     idno = re.sub(r"\D", "", _text(f.get("VendorTaxId")) or "")
     if len(idno) != 13:  # modelul ia uneori codul TVA (7 cifre): IDNO-ul moldovenesc are 13 cifre
         buyer = re.sub(r"\D", "", _text(f.get("CustomerTaxId")) or "")
-        found = [x for x in re.findall(r"(?:IDNO|IDNP|[Cc]od(?:ul)?\s+fiscal|c/f)\D{0,15}(\d{13})", content) if x != buyer]
+        found = [x for x in re.findall(r"(?:IDNO|IDNP|[Cc]od(?:ul)?\s+fiscal|c/f|c\.f\.)\D{0,15}(\d{13})", content) if x != buyer]
         idno = found[0] if found else (idno if len(idno) == 13 else "")
     invoice_id = _text(f.get("InvoiceId")) or ""
+    # factura fiscală moldovenească: „Seria, Nr. … AAZ7270039” — seria (litere) lipită de număr; modelul ia uneori telefonul
+    if m := re.search(r"Seri[ae][^\n]{0,40}?\b([A-Z]{2,4})\s?(\d{6,10})\b", content):
+        invoice_id = f"{m.group(1)}{m.group(2)}"
     series, number = (m.group(1), m.group(2)) if (m := re.fullmatch(r"([A-Za-zĂÂÎȘȚăâîșț]+)[\s\-/]*(\d+)", invoice_id)) else (None, invoice_id)
     if not series and number:  # facturile din Moldova: „Seria EAA nr. 1234567” — seria e separată de număr în text
         content = (result.get("analyzeResult") or {}).get("content") or ""
@@ -418,7 +416,7 @@ def _total(f: dict, lines: list[dict]) -> float | None:
 
 
 def _vat_code(content: str, idno: str) -> str | None:
-    """Codul TVA al furnizorului (7 cifre) — pe factura fiscală stă după IDNO: „c.f./nr.TVA 1014600023579 / 0307804”."""
+    """Codul TVA al furnizorului (7 cifre) — pe factura fiscală stă după IDNO: „c.f./nr.TVA 1099000000123 / 0999123”."""
     if len(idno) != 13:
         return None
     i = content.find(idno)
@@ -596,10 +594,12 @@ def get_invoice_reader(anthropic_client=None) -> InvoiceReader:
     provider = (settings.ai_provider or "anthropic").strip().lower()
     if provider == "anthropic" and anthropic_client is None and not settings.anthropic_api_key:
         # AI_PROVIDER nu a ajuns în proces, dar cheile Azure există: folosim Azure în loc să cerem ANTHROPIC_API_KEY
-        if settings.azure_docint_endpoint and settings.azure_docint_key:
+        # Gemini întâi: pe facturile fiscale reale (poze cu scris de mână, PDF e-Factura) a citit toate rândurile corect,
+        # Document Intelligence (prebuilt-invoice) pierde cantitățile și rupe rândurile; AI_PROVIDER alege explicit
+        if getattr(settings, "gemini_api_key", None):
+            provider = "gemini"
+        elif settings.azure_docint_endpoint and settings.azure_docint_key:
             provider = "azure_docint"
         elif settings.azure_openai_endpoint and settings.azure_openai_api_key and settings.azure_openai_deployment:
             provider = "azure_openai"
-        elif getattr(settings, "gemini_api_key", None):
-            provider = "gemini"
     return reader_for(provider, settings, anthropic_client)
