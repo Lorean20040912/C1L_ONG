@@ -182,7 +182,12 @@ export function OnecImportScreen() {
       const res = await api<Run>(`${base}/infobase/${ib.upload_id}/run`, { method: "POST" }).finally(load);
       setIb(null);
       const d = (res.stats?.documents ?? {}) as Record<string, number>;
-      return `Import terminat: ${d.created ?? 0} documente cu ${d.lines ?? 0} înregistrări${d.skipped ? `, ${d.skipped} erau deja importate` : ""}. Copia bazei a fost ștearsă de pe server.`;
+      const st = (res.stats ?? {}) as unknown as Record<string, number>;
+      const notes = [
+        st.subconto_not_linked ? `${st.subconto_not_linked} subconto fără obiect (ex. persoane fără IDNP)` : "",
+        st.currency_lines ? `${st.currency_lines} rânduri în valută aduse doar în lei` : "",
+      ].filter(Boolean);
+      return `Import terminat: ${d.created ?? 0} documente cu ${d.lines ?? 0} înregistrări${d.skipped ? `, ${d.skipped} erau deja importate` : ""}.${notes.length ? ` Atenție: ${notes.join("; ")}.` : ""} Copia bazei a fost ștearsă de pe server.`;
     });
 
   return (

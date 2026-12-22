@@ -38,7 +38,7 @@ def _ib() -> Infobase:
 
 
 def test_guid_ca_in_xml():
-    assert guid("93ebe470b850374f11ef38728e1f3fd9") == "8e1f3fd9-3872-11ef-93eb-e470b850374f"
+    assert guid("0102030405060708000d000c0000000b") == "0000000b-000c-000d-0102-030405060708"
 
 
 def test_istoria_se_importa_exact_si_nu_se_dubleaza(db):
@@ -98,3 +98,27 @@ def test_incarcarea_unui_fisier_gresit_nu_lasa_nimic(client, db):
     r = client.post(f"/organizations/{org.id}/onec-import/infobase", files={"file": ("x.zip", b"PK\x03\x04nimic", "application/zip")},
                     headers=auth_headers(user))  # fmt: skip
     assert r.status_code == 422
+
+
+def test_import_in_organizatie_noua_creata_normal(client, db):
+    """Organizația din expertul „Bază nouă” are deja planul ContaHub: conturile existente se folosesc, istoria intră exact."""
+    from app.catalogs.models import Account
+
+    user = make_user(db, "ib4c@exemplu.md")
+    r = client.post("/workspaces", headers=auth_headers(user),
+                    json={"name": "Baza 1C", "organization_name": "Firma Noua SRL", "idno": "1099000000777", "entity_type": "srl"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    org_id = uuid.UUID(r.json()["organizations"][0]["id"])
+    have = {a.code for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
+    ib = _ib()
+    ib.accounts += [{"code": c, "name": c, "kind": "active_passive", "off_balance": False, "currency": False, "quantity": False}
+                    for c in ("211", "521", "242")]  # fmt: skip
+    for e, (dt_, ct_) in zip(ib.entries, (("211", "521"), ("521", "242"), ("242", None)), strict=True):
+        e.debit, e.credit = dt_, ct_
+    ib.entries[1].sub_dt = []  # 521 fără subconto: se înregistrează așa cum e în 1C
+    pv = preview(db, org_id, ib)
+    assert pv["foreign_entries"] == 0 and pv["ok"], pv
+    run = run_import(db, organization_id=org_id, user_id=user.id, ib=ib)
+    assert run.stats["documents"]["created"] == 2
+    assert {"211", "521", "242"} <= {a.code for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
+    assert run.stats["accounts"]["created"] == len({"211.1", "521.1", "242.1", "313.1", "211", "521", "242"} - have)

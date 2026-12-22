@@ -132,7 +132,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     by_doc: dict[str, list] = defaultdict(list)
     for e in ib.entries:
         by_doc[e.recorder].append(e)
-    done = skipped = lines_total = zero_lines = 0
+    done = skipped = lines_total = zero_lines = lost_subconto = currency_lines = 0
     for g, entries in by_doc.items():
         info = ib.documents.get(g, {"type": entries[0].recorder_type, "number": "", "date": entries[0].period})
         onec_type = f"Document.{info['type']}"
@@ -147,6 +147,8 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
                 raise InfobaseError(f"Contul {e.debit if dt_acc is None else e.credit} din înregistrări lipsește din planul de conturi 1C")
             analytics = [AnalyticsInput(side, SUBCONTO[kind], refs[(kind, ref)])
                          for side, subs in (("D", e.sub_dt), ("K", e.sub_ct)) for kind, ref in subs if (kind, ref) in refs]  # fmt: skip
+            lost_subconto += sum((k, ref) not in refs for subs in (e.sub_dt, e.sub_ct) for k, ref in subs)
+            currency_lines += bool(e.currency_dt or e.currency_ct)
             if e.amount <= 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță
                 zero_lines += 1
                 continue
@@ -166,6 +168,8 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
         done += 1
         lines_total += len(lines)
     stats["documents"] = {"created": done, "skipped": skipped, "lines": lines_total, "zero_amount_lines": zero_lines}
+    stats["subconto_not_linked"] = lost_subconto  # obiecte negăsite în cataloage (ex. persoana fără IDNP)
+    stats["currency_lines"] = currency_lines  # suma în valută din 1C nu se păstrează, doar suma în lei
     stats["persons_skipped"] = [p["name"] for p in ib.catalogs.get("person", []) if ("person", p["guid"]) not in refs]
     run.stats = stats
     run.status = ImportStatus.done

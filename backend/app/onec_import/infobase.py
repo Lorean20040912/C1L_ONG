@@ -29,7 +29,7 @@ class InfobaseError(ValueError):
 
 
 def guid(rref: str) -> str:
-    """Referința internă (16 octeți) → GUID-ul 1C (cum apare în XML: 8e1f3fd9-3872-11ef-93eb-e470b850374f)."""
+    """Referința internă (16 octeți) → GUID-ul 1C (cum apare în XML: 0000000b-000c-000d-0102-030405060708)."""
     h = rref
     return f"{h[24:32]}-{h[20:24]}-{h[16:20]}-{h[0:4]}-{h[4:16]}"
 
@@ -193,7 +193,7 @@ def read_infobase(path: Path) -> Infobase:
             refs[int(t[len("_REFERENCE"):])] = kind
             items = []
             for r in _rows(db, t):
-                if r.get("_MARKED") or r.get("_FOLDER") is False:  # marcat pentru ștergere / grupă
+                if r.get("_FOLDER") is False:  # grupă (în 1C câmpul e inversat); cele marcate pentru ștergere rămân: pot avea înregistrări
                     continue
                 rec = {"guid": guid(_hx(r["_IDRREF"])), "code": (r.get("_CODE") or "").strip(), "name": (r.get("_DESCRIPTION") or "").strip()}
                 inn = meta.field(r, "ИНН")
