@@ -68,6 +68,46 @@ class ArticleRow:
 
 
 @dataclass
+class ItemRow:
+    """Bun din nomenclator (materiale / mărfuri), cu stocul la data soldurilor (cantitate și valoare), dacă e dat."""
+
+    code: str | None
+    name: str
+    unit: str
+    account_code: str | None
+    kind: str | None
+    quantity: Decimal | None = None
+    amount: Decimal | None = None
+    id: uuid.UUID | None = None
+
+
+@dataclass
+class PersonRow:
+    """Angajat / persoană fizică (fără contract: contractele se trec la Salarii)."""
+
+    full_name: str
+    idnp: str
+    tab_number: str | None
+    birth_date: date | None
+    gender: str | None
+
+
+@dataclass
+class AssetRow:
+    """Mijloc fix cu valoarea de intrare și amortizarea acumulată la data soldurilor."""
+
+    inventory_no: str
+    name: str
+    initial_cost: Decimal
+    accumulated: Decimal
+    commissioning_date: date | None
+    useful_life_months: int | None
+    account_code: str | None
+    depreciation_account_code: str | None
+    id: uuid.UUID | None = None
+
+
+@dataclass
 class DocumentRow:
     """Factură primită din 1C (fără rânduri de detaliu: o singură linie cu suma totală)."""
 
@@ -94,6 +134,9 @@ class ParsedExport:
     balances: list[BalanceRow] = field(default_factory=list)
     control_date: date | None = None
     control: list[BalanceRow] = field(default_factory=list)
+    items: list[ItemRow] = field(default_factory=list)
+    persons: list[PersonRow] = field(default_factory=list)
+    assets: list[AssetRow] = field(default_factory=list)
 
 
 def _money(value: str | None, where: str) -> Decimal:
@@ -268,6 +311,7 @@ def _import_balances(
     on = parsed.balance_date
     assert on is not None
     accounts = _accounts_by_code(db, org_id)
+    detail = detail_lines(db, org_id, parsed, accounts, on)
     unknown = sorted({b.account_code for b in parsed.balances} - set(accounts))
     if unknown:
         raise ImportFormatError(f"Conturi necunoscute în solduri: {', '.join(unknown)} (adăugați-le în <Accounts>)")
@@ -289,12 +333,26 @@ def _import_balances(
         )
     )
     lines: list[LineInput] = []
+    # soldul pe cont dat și pe detalii (stocuri pe bunuri, mijloace fixe pe obiecte): trebuie să fie egale;
+    # se înregistrează detaliile (cu cantitatea și analitica), nu suma pe cont
+    by_code: dict[str, Decimal] = {}
+    for b in parsed.balances:
+        by_code[b.account_code] = by_code.get(b.account_code, Decimal(0)) + b.debit - b.credit
+    for code, (net_detail, _) in detail.items():
+        if code in by_code and by_code[code] != net_detail:
+            raise ImportFormatError(f"Contul {code}: soldul din balanță ({by_code[code]}) diferă de suma pe "
+                                    f"{'bunuri' if code[:1] == '2' else 'obiecte'} ({net_detail}) — corectați fișierul")  # fmt: skip
+        if code not in by_code:
+            db.add(OpeningBalance(organization_id=org_id, account_id=accounts[code].id, balance_date=on,
+                                  debit=max(net_detail, Decimal(0)), credit=max(-net_detail, Decimal(0)), imported_from_1c=True))  # fmt: skip
+    for _, extra in detail.values():
+        lines.extend(extra)
     for b in parsed.balances:
         subconto = {"counterparty_id": str(cp_ids[b.counterparty_guid])} if b.counterparty_guid else None
         db.add(OpeningBalance(organization_id=org_id, account_id=accounts[b.account_code].id, balance_date=on,
                               debit=b.debit, credit=b.credit, subconto=subconto, imported_from_1c=True))  # fmt: skip
         net = b.debit - b.credit
-        if net == 0:
+        if net == 0 or b.account_code in detail:
             continue
         analytics = [AnalyticsInput("D" if net > 0 else "K", SubcontoType.counterparty, cp_ids[b.counterparty_guid])] \
             if b.counterparty_guid else []  # fmt: skip
@@ -325,7 +383,42 @@ def _import_balances(
                       rule_refs=["import 1C: solduri inițiale"])  # fmt: skip
     elif doc.is_posted:
         unpost_document(db, organization_id=org_id, document_id=doc.id, user_id=user_id)  # corecție: nu mai sunt solduri
-    return {"rows": len(parsed.balances), "posted_lines": len(lines), "document_id": str(doc.id)}
+    return {"rows": len(parsed.balances), "posted_lines": len(lines), "document_id": str(doc.id),
+            "detail_accounts": sorted(detail)}  # fmt: skip
+
+
+def detail_lines(db: Session, org_id: uuid.UUID, parsed: ParsedExport, accounts: dict[str, Account], on: date) -> dict:
+    """Înregistrările soldurilor pe bunuri (Dt 21x / Kt 000, cu cantitatea) și pe mijloace fixe (Dt 123 / Kt 000 valoarea
+    de intrare, Dt 000 / Kt 124 amortizarea), grupate pe cod de cont: {cod: (sold net, [linii])}."""
+    from app.onec_import.registers import asset_accounts, item_account
+
+    offset = _offset_account(db, org_id, accounts)
+    out: dict[str, tuple[Decimal, list[LineInput]]] = {}
+
+    def add(code: str, net: Decimal, line: LineInput) -> None:
+        total, ls = out.get(code, (Decimal(0), []))
+        out[code] = (total + net, [*ls, line])
+
+    for it in parsed.items:
+        if not it.amount or it.id is None:
+            continue
+        code = item_account(it)
+        add(code, it.amount, LineInput(debit_account_id=accounts[code].id, credit_account_id=offset.id, amount=it.amount,
+                                       quantity=it.quantity, entry_date=on, description=f"Sold inițial: {it.name}",
+                                       analytics=[AnalyticsInput("D", SubcontoType.item, it.id)]))  # fmt: skip
+    for a in parsed.assets:
+        if a.id is None:
+            continue
+        acc, dep = asset_accounts(a)
+        if a.initial_cost:
+            add(acc, a.initial_cost, LineInput(debit_account_id=accounts[acc].id, credit_account_id=offset.id, amount=a.initial_cost,
+                                               entry_date=on, description=f"Sold inițial MF {a.inventory_no}",
+                                               analytics=[AnalyticsInput("D", SubcontoType.fixed_asset, a.id)]))  # fmt: skip
+        if a.accumulated:
+            add(dep, -a.accumulated, LineInput(debit_account_id=offset.id, credit_account_id=accounts[dep].id, amount=a.accumulated,
+                                               entry_date=on, description=f"Amortizarea acumulată MF {a.inventory_no}",
+                                               analytics=[AnalyticsInput("K", SubcontoType.fixed_asset, a.id)]))  # fmt: skip
+    return out
 
 
 def app_balances(db: Session, org_id: uuid.UUID, as_of: date) -> dict[str, Decimal]:
@@ -444,12 +537,15 @@ def _is_uuid(value: str) -> bool:
 
 def preview_parsed(db: Session, org_id: uuid.UUID, parsed: ParsedExport) -> dict:
     """Previzualizare fără scriere: ce se creează / există deja, conturile necunoscute, erorile."""
+    from app.onec_import.registers import registers_preview
+
     accounts = _accounts_by_code(db, org_id)
     known_cp = {c.idno for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org_id)) if c.idno}
     known_cp_names = {c.name.lower() for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org_id))}
     cost = {c.name.strip().lower() for c in db.scalars(select(CostItem).where(CostItem.organization_id == org_id))}
     parsed_codes = {a.code for a in parsed.accounts}
     unknown = sorted({b.account_code for b in parsed.balances} - set(accounts) - parsed_codes)
+    reg = registers_preview(db, org_id, parsed, set(accounts) | parsed_codes)
     return {
         "source": parsed.source,
         "accounts": {"total": len(parsed.accounts), "new": sum(a.code not in accounts for a in parsed.accounts),
@@ -464,8 +560,9 @@ def preview_parsed(db: Session, org_id: uuid.UUID, parsed: ParsedExport) -> dict
         "documents": {"total": len(parsed.documents), "amount": str(sum((d.amount for d in parsed.documents), Decimal(0))),
                       "rows": [{"number": d.number, "date": d.doc_date.isoformat(), "counterparty": d.counterparty_name,
                                 "amount": str(d.amount)} for d in parsed.documents[:200]]},  # fmt: skip
+        **reg,
         "errors": parsed.errors,
-        "ok": not parsed.errors and not unknown,
+        "ok": not parsed.errors and not unknown and not reg["register_unknown_accounts"],
     }
 
 
@@ -484,6 +581,12 @@ def run_import(
     stats["counterparties"] = _import_counterparties(db, organization_id, run, parsed.counterparties)
     if parsed.articles:
         stats["articles"] = _import_articles(db, organization_id, parsed.articles)
+    if parsed.items or parsed.persons or parsed.assets:
+        from app.onec_import.registers import import_registers
+
+        stats.update(import_registers(db, organization_id, parsed))
+        if parsed.balance_date is None and (any(i.amount for i in parsed.items) or any(a.initial_cost for a in parsed.assets)):
+            raise ImportFormatError("Stocurile / mijloacele fixe au valori, dar lipsește data soldurilor (coloana „data”)")
     if parsed.documents:
         stats["documents"] = _import_documents(db, organization_id, run, user_id, parsed.documents)
     if parsed.errors:

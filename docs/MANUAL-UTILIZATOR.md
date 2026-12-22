@@ -37,6 +37,10 @@ fără codul TVA. Codul TVA (7 cifre) nu e în liste; îl aduce importul e-Factu
 ## 2. Solduri inițiale
 - **Administrare → Solduri inițiale**: soldurile conturilor la data începerii evidenței în ContaHub (cu analitică: contrapartidă, proiect, finanțator, valută).
 - Dacă veniți din 1C: **Administrare → Import din 1C** — „Previzualizare” nu scrie nimic (arată ce e nou, conturi necunoscute, erori); apoi importul, cu reconcilierea balanței.
+  - Ce se poate aduce: planul de conturi, contrapartidele, soldurile la data de start (și pe parteneri), **nomenclatorul cu stocurile** (cantitate și sumă pe bun), **angajații** (nr. tabelar, nume, IDNP, data nașterii, sex), **mijloacele fixe** (nr. inventar, valoarea de intrare, amortizarea acumulată, data punerii în funcțiune, durata), articolele de cheltuieli, facturile primite.
+  - Cel mai simplu: **Descarcă șablonul** (un CSV care se deschide în Excel), copiați în el datele din rapoartele 1C (balanța cu subconto, stocurile pe depozit, lista angajaților și a mijloacelor fixe), apoi Previzualizează → Importă. Merge și Excel cu o foaie pe secțiune, sau XML-ul exportat din 1C.
+  - Copia de rezervă `.dt` nu se poate citi (format închis 1C).
+  - Stocurile și mijloacele fixe trebuie să dea aceleași sume ca soldurile conturilor lor (211/217, 123, 124), altfel importul se oprește și arată diferența. Amortizarea lunară continuă de la soldul importat. Contractele de muncă se trec apoi la Salarii.
 - Verificați cu **Balanța de verificare (OSV)** și **Cifre de control**.
 
 ## 3. Documente curente

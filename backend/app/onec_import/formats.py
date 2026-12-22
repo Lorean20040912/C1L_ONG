@@ -20,11 +20,14 @@ from app.onec_import.service import (
     CENT,
     AccountRow,
     ArticleRow,
+    AssetRow,
     BalanceRow,
     CounterpartyRow,
     DocumentRow,
     ImportFormatError,
+    ItemRow,
     ParsedExport,
+    PersonRow,
     parse_export,
     parse_xml,
 )
@@ -52,6 +55,27 @@ _ALIASES: dict[str, set[str]] = {
     "date": {"data", "date", "дата", "data document"},
     "amount": {"suma", "amount", "сумма", "total", "valoare"},
     "description": {"continut", "content", "содержание", "explicatie", "explicatii"},
+    # nomenclator / stocuri
+    "unit": {"um", "u m", "unitate", "unitate de masura", "unit", "ед", "ед изм", "единица", "единица измерения"},
+    "quantity": {"cantitate", "cant", "cantitatea", "quantity", "qty", "количество", "кол во", "stoc", "sold cantitate"},
+    # angajați
+    "full_name": {"nume prenume", "numele prenumele", "nume si prenume", "numele", "angajat", "salariat", "фио",
+                  "сотрудник", "full name", "persoana"},
+    "tab_number": {"nr tabelar", "numar tabelar", "numarul tabelar", "tabel nr", "tabelar", "табельный номер", "таб номер"},
+    "birth_date": {"data nasterii", "nascut", "дата рождения", "birth date"},
+    "gender": {"sex", "gen", "пол", "gender"},
+    # mijloace fixe
+    "inventory_no": {"nr inventar", "numar inventar", "numar de inventar", "nr de inventar", "inventar",
+                     "инвентарный номер", "инв номер", "inventory no"},
+    "initial_cost": {"valoare initiala", "valoarea initiala", "cost initial", "valoare de intrare", "valoarea de intrare",
+                     "первоначальная стоимость", "initial cost"},
+    "accumulated": {"amortizare", "amortizare acumulata", "amortizarea acumulata", "uzura", "uzura acumulata",
+                    "амортизация", "накопленная амортизация", "износ"},
+    "commissioning_date": {"data punerii in functiune", "data darii in exploatare", "data exploatarii", "pus in functiune",
+                           "дата ввода в эксплуатацию", "дата ввода"},
+    "useful_life": {"durata de utilizare", "durata utila", "termen util", "durata luni", "durata de functionare",
+                    "срок полезного использования", "срок использования", "luni"},
+    "depreciation_account": {"cont amortizare", "contul amortizarii", "счет амортизации"},
     "con5": {"articol 5-con", "5-con", "con5", "articol 5con", "con5 article"},
     "section": {"sectiune", "section", "tabel", "obiect"},
 }
@@ -126,10 +150,25 @@ def _day(value, where: str) -> date:
 # ───────────── tabele (CSV / Excel) ─────────────
 
 
+REGISTER_HINTS = (("mijloac", "assets"), ("active fixe", "assets"), ("основн", "assets"), ("angaj", "persons"),
+                  ("personal", "persons"), ("salariat", "persons"), ("persoan", "persons"), ("сотрудн", "persons"),
+                  ("физическ", "persons"), ("nomenclat", "items"), ("номенклат", "items"), ("stoc", "items"),
+                  ("marfur", "items"), ("materiale", "items"), ("остатк", "items"))  # fmt: skip
+
+
 def _kind_of_table(fields: set[str], hint: str) -> str | None:
     hint = _norm(hint)
+    for word, kind in REGISTER_HINTS:
+        if word in hint:
+            return kind
+    if fields & {"inventory_no", "initial_cost", "accumulated", "commissioning_date"}:
+        return "assets"
+    if fields & {"tab_number", "birth_date", "full_name"}:
+        return "persons"
+    if "quantity" in fields or ("unit" in fields and "name" in fields):
+        return "items"
     for word, kind in (("contrapart", "counterparties"), ("furniz", "counterparties"), ("client", "counterparties"),
-                       ("control", "control"), ("sold", "balances"), ("articol", "articles"), ("nomenclat", "articles"),
+                       ("control", "control"), ("sold", "balances"), ("articol", "articles"),
                        ("document", "documents"), ("factur", "documents"), ("conturi", "accounts"), ("plan", "accounts")):  # fmt: skip
         if word in hint and not (kind == "accounts" and "debit" in fields):
             return kind
@@ -155,6 +194,13 @@ def _sheet_rows(rows: list[list], hint: str, out: ParsedExport) -> None:
     header = [_field(str(h)) for h in rows[0]]
     fields = {h for h in header if h}
     kind = _kind_of_table(fields, hint)
+    if kind in ("items", "assets"):  # aici „cod” e codul bunului, iar „cont” e contul contabil
+        header = ["account" if _norm(str(raw)).startswith(("cont", "счет", "счёт", "account")) and h != "depreciation_account" else h
+                  for raw, h in zip(rows[0], header, strict=False)]  # fmt: skip
+    if kind == "counterparties" and any(_norm(str(raw)) == "idnp" for raw in rows[0]):
+        kind = "persons"  # IDNP = persoană fizică
+    if kind == "persons":
+        header = ["full_name" if h == "name" else h for h in header]
     if kind is None:
         out.errors.append(f"{hint or 'tabel'}: antet necunoscut ({', '.join(str(h) for h in rows[0])}) — foaia/secțiunea a fost ignorată")
         return
@@ -214,6 +260,41 @@ def _add_record(kind: str, rec: dict, where: str, out: ParsedExport) -> None:
         if not name:
             raise ImportFormatError(f"{where}: lipsește denumirea articolului")
         out.articles.append(ArticleRow(name, _text(rec, "con5") or None))
+    elif kind == "items":
+        name = _text(rec, "name")
+        if not name:
+            raise ImportFormatError(f"{where}: lipsește denumirea bunului")
+        qty = _quantity(rec.get("quantity"), where)
+        amount = _amount(rec.get("amount"), where) if rec.get("amount") not in (None, "") else None
+        if amount and amount < 0 or qty is not None and qty < 0:
+            raise ImportFormatError(f"{where}: stocul nu poate fi negativ")
+        out.items.append(ItemRow(_text(rec, "code") or None, name, _text(rec, "unit") or "buc", _text(rec, "account") or None,
+                                 _text(rec, "kind") or None, qty, amount))  # fmt: skip
+        _balance_date(rec, where, out)
+    elif kind == "persons":
+        name = _text(rec, "full_name") or _text(rec, "name")
+        idnp = re.sub(r"\D", "", _text(rec, "idno"))
+        if not name:
+            raise ImportFormatError(f"{where}: lipsește numele")
+        if len(idnp) != 13:
+            raise ImportFormatError(f"{where}: IDNP „{idnp}” trebuie să aibă 13 cifre")
+        g = _norm(_text(rec, "gender"))[:1]
+        gender = "F" if g in ("f", "ж") else "M" if g in ("m", "b", "м") else None
+        born = _day(rec["birth_date"], where) if rec.get("birth_date") else None
+        out.persons.append(PersonRow(name, idnp, _text(rec, "tab_number") or None, born, gender))
+    elif kind == "assets":
+        inv, name = _text(rec, "inventory_no") or _text(rec, "code"), _text(rec, "name")
+        if not inv or not name:
+            raise ImportFormatError(f"{where}: lipsește numărul de inventar sau denumirea")
+        cost, acc = _amount(rec.get("initial_cost") or rec.get("amount"), where), _amount(rec.get("accumulated"), where)
+        if cost < 0 or acc < 0 or acc > cost:
+            raise ImportFormatError(f"{where}: amortizarea ({acc}) nu poate depăși valoarea de intrare ({cost})")
+        life = _text(rec, "useful_life")
+        months = int(Decimal(life.replace(",", "."))) if re.fullmatch(r"\d+([.,]\d+)?", life) else None
+        started = _day(rec["commissioning_date"], where) if rec.get("commissioning_date") else None
+        out.assets.append(AssetRow(inv, name, cost, acc, started, months, _text(rec, "account") or None,
+                                   _text(rec, "depreciation_account") or None))  # fmt: skip
+        _balance_date(rec, where, out)
     elif kind == "documents":
         number = _text(rec, "number")
         if not number:
@@ -231,6 +312,21 @@ def _add_record(kind: str, rec: dict, where: str, out: ParsedExport) -> None:
         out.documents.append(DocumentRow(number, _text(rec, "series") or None, d, cp_guid, cp_name or cp_key,
                                          digits if len(digits) == 13 else None, amount, _text(rec, "description") or None,
                                          _text(rec, "guid") or None))  # fmt: skip
+
+
+def _quantity(value, where: str) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        q = Decimal(str(value).replace(" ", "").replace("\u00a0", "").replace(",", "."))
+    except InvalidOperation:
+        raise ImportFormatError(f"{where}: cantitate invalidă „{value}”") from None
+    return q.quantize(Decimal("0.001"))
+
+
+def _balance_date(rec: dict, where: str, out: ParsedExport) -> None:
+    if rec.get("date") and not out.balance_date:
+        out.balance_date = _day(rec["date"], where)
 
 
 def parse_csv(text: str, out: ParsedExport) -> None:
@@ -282,6 +378,10 @@ def _child_text(node: ET.Element, *names: str) -> str:
     return ""
 
 
+def _is_ref(value: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value or ""))
+
+
 def parse_onec_objects(root: ET.Element, out: ParsedExport) -> None:
     """XML cu obiecte 1C: `CatalogObject.Контрагенты`, `ChartOfAccountsObject.*`, `DocumentObject.*`, `CatalogObject.Статьи*`."""
     found = False
@@ -304,7 +404,23 @@ def parse_onec_objects(root: ET.Element, out: ParsedExport) -> None:
                 rec = {"name": _child_text(node, "Description", "Наименование"), "idno": _child_text(node, "ИНН", "IDNO", "КодФискальный", "CodFiscal"),
                        "vat_code": _child_text(node, "КПП", "CodTVA"), "address": _child_text(node, "Адрес", "Address"), "guid": ref}  # fmt: skip
                 _add_record("counterparties", rec, where, out)
-            elif kind == "CatalogObject" and re.search(r"стать|articol|nomenclat|номенклатур", typ_n):
+            elif kind == "CatalogObject" and re.search(r"nomenclat|номенклатур", typ_n):
+                found = True
+                _add_record("items", {"code": _child_text(node, "Code", "Код"), "name": _child_text(node, "Description", "Наименование"),
+                                      "unit": _child_text(node, "ЕдиницаИзмерения", "Unit") if not _is_ref(_child_text(node, "ЕдиницаИзмерения")) else ""},
+                            where, out)  # fmt: skip
+            elif kind == "CatalogObject" and re.search(r"физическ|сотрудник|angaj|persoan|персонал", typ_n):
+                found = True
+                _add_record("persons", {"full_name": _child_text(node, "Description", "Наименование"),
+                                        "idno": _child_text(node, "IDNP", "ИДНП", "КодФискальный", "ИНН", "ПерсональныйКод"),
+                                        "tab_number": _child_text(node, "ТабельныйНомер", "Code", "Код"),
+                                        "birth_date": _child_text(node, "ДатаРождения", "BirthDate"), "gender": _child_text(node, "Пол", "Gender")},
+                            where, out)  # fmt: skip
+            elif kind == "CatalogObject" and re.search(r"основн|mijloac", typ_n):
+                found = True
+                _add_record("assets", {"inventory_no": _child_text(node, "ИнвентарныйНомер", "Code", "Код"),
+                                       "name": _child_text(node, "Description", "Наименование")}, where, out)  # fmt: skip
+            elif kind == "CatalogObject" and re.search(r"стать|articol", typ_n):
                 found = True
                 _add_record("articles", {"name": _child_text(node, "Description", "Наименование"), "con5": _child_text(node, "Code", "Код")}, where, out)
             elif kind == "DocumentObject" and re.search(r"поступлен|factur|intrare|invoice", typ_n):
@@ -348,8 +464,10 @@ def parse_file(filename: str, content: bytes) -> ParsedExport:
         else:
             out = ParsedExport(source="csv")
             parse_csv(text, out)
-    if not (out.accounts or out.counterparties or out.balances or out.articles or out.documents or out.control):
-        raise ImportFormatError("Fișierul nu conține date recunoscute (conturi, contrapartide, solduri, articole, documente)")
+    if not (out.accounts or out.counterparties or out.balances or out.articles or out.documents or out.control
+            or out.items or out.persons or out.assets):
+        raise ImportFormatError("Fișierul nu conține date recunoscute (conturi, contrapartide, solduri, articole, documente, "
+                                "nomenclator, angajați, mijloace fixe)")
     if (out.balances and out.balance_date is None) or (out.control and out.control_date is None):
         out.errors.append("Soldurile nu au o dată (coloana „Data”): nu pot fi importate fără dată")
     return out

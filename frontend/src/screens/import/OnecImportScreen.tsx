@@ -41,9 +41,46 @@ interface Preview {
   balances: { total: number; date: string | null; unknown_accounts: string[]; debit: string; credit: string };
   articles: { total: number; new: number };
   documents: { total: number; amount: string; rows: { number: string; date: string; counterparty: string; amount: string }[] };
+  items?: { total: number; new: number; amount: string };
+  persons?: { total: number; new: number };
+  assets?: { total: number; new: number; initial_cost: string; accumulated: string };
+  register_unknown_accounts?: string[];
   errors: string[];
   ok: boolean;
 }
+
+// șablonul de completat (date fictive): toate secțiunile într-un singur CSV, deschis în Excel
+const TEMPLATE = `[conturi]
+cod;denumire;tip
+211;Materiale;activ
+[contrapartide]
+denumire;idno;cod tva;adresa
+Furnizor Demo SRL;1099000000011;0999001;Chișinău
+[solduri]
+cont;debit;credit;data;idno contrapartida
+211;1250,00;0;2026-01-01;
+123;60000;0;2026-01-01;
+124;0;15000;2026-01-01;
+521;0;3000;2026-01-01;1099000000011
+[stocuri]
+cod;denumire;u.m.;cont;cantitate;suma
+M01;Hârtie A4;top;211;10;750,00
+M02;Toner;buc;211;2;500,00
+[angajati]
+nr tabelar;nume prenume;idnp;data nasterii;sex
+1;Angajat Demo;2099000000017;1985-04-12;M
+[mijloace fixe]
+nr inventar;denumire;valoare initiala;amortizare acumulata;data punerii in functiune;durata de utilizare;cont
+MF-001;Autoturism;60000;15000;2024-03-15;60;123
+`;
+const downloadTemplate = () => {
+  const url = URL.createObjectURL(new Blob(["\ufeff" + TEMPLATE], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "sablon-import-contahub.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+};
 
 /** Fișierul ca base64 (fără prefixul data:), în bucăți, ca să nu depășească stiva la fișiere mari. */
 async function toBase64(file: File): Promise<string> {
@@ -132,11 +169,18 @@ export function OnecImportScreen() {
             <button className="b primary" disabled={busy || !file || !preview || (preview.errors.length > 0 && !skipErrors)} onClick={upload}>
               Importă
             </button>
+            <button className="b" onClick={downloadTemplate}>
+              Descarcă șablonul
+            </button>
           </div>
           <div className="hint">
             Formate: XML ContaHub (<code>&lt;Export&gt;</code>), XML de obiecte 1C, CSV (cu secțiuni <code>[conturi]</code>, <code>[contrapartide]</code>,{" "}
-            <code>[solduri]</code>, <code>[articole]</code>, <code>[documente]</code>) și Excel (o foaie pe secțiune). Copiile binare .dt / .1CD trebuie
-            exportate mai întâi din 1C. Repetarea importului nu creează dubluri.
+            <code>[solduri]</code>, <code>[stocuri]</code>, <code>[angajati]</code>, <code>[mijloace fixe]</code>, <code>[articole]</code>,{" "}
+            <code>[documente]</code>) și Excel (o foaie pe secțiune, cu numele secțiunii). Copiile binare .dt / .1CD nu se pot citi: în 1C
+            folosiți exportul XML al datelor (toate cataloagele) sau salvați în Excel balanța la data de start (cu subconto), stocurile
+            (cantitate și sumă), lista angajaților și a mijloacelor fixe, apoi completați șablonul. Stocurile și mijloacele fixe trebuie să
+            dea aceleași sume ca soldurile conturilor lor (211, 217, 123, 124); amortizarea lunară continuă de la data soldurilor.
+            Repetarea importului nu creează dubluri.
           </div>
         </div>
       )}
@@ -151,8 +195,23 @@ export function OnecImportScreen() {
               <tr><td>Solduri inițiale</td><td>{preview.balances.total}{preview.balances.date ? ` la ${day(preview.balances.date)}` : ""} · Dt {money(preview.balances.debit)} / Kt {money(preview.balances.credit)}</td></tr>
               <tr><td>Articole de cheltuieli</td><td>{preview.articles.total} ({preview.articles.new} noi)</td></tr>
               <tr><td>Facturi primite (ciorne)</td><td>{preview.documents.total} · {money(preview.documents.amount)} lei</td></tr>
+              {!!preview.items?.total && (
+                <tr><td>Nomenclator / stocuri</td><td>{preview.items.total} ({preview.items.new} noi) · stoc {money(preview.items.amount)} lei</td></tr>
+              )}
+              {!!preview.persons?.total && (
+                <tr><td>Angajați</td><td>{preview.persons.total} ({preview.persons.new} noi) — contractele se trec la Salarii</td></tr>
+              )}
+              {!!preview.assets?.total && (
+                <tr><td>Mijloace fixe</td><td>{preview.assets.total} ({preview.assets.new} noi) · valoare {money(preview.assets.initial_cost)} lei, amortizare {money(preview.assets.accumulated)} lei</td></tr>
+              )}
             </tbody>
           </table>
+          {!!preview.register_unknown_accounts?.length && (
+            <p className="error">
+              Conturi care lipsesc din planul de conturi (stocuri / mijloace fixe): {preview.register_unknown_accounts.join(", ")} — adăugați-le la
+              Planul de conturi sau corectați coloana „cont”.
+            </p>
+          )}
           {preview.balances.unknown_accounts.length > 0 && (
             <>
               <h3>Mapare conturi necunoscute</h3>
