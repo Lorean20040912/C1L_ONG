@@ -26,12 +26,13 @@ def duplicate_invoice(db: Session, *, organization_id: uuid.UUID, counterparty_i
          .where(Document.organization_id == organization_id, Document.counterparty_id == counterparty_id,
                 Document.type.in_(PURCHASE_TYPES), Document.deletion_mark.is_not(True),
                 Document.status != DocumentStatus.rejected,
-                func.lower(func.trim(Document.doc_number)) == _norm(doc_number),
+                # și numărul vechi salvat cu seria lipită („EBX000123456” = seria EBX, nr. 000123456)
+                func.lower(func.trim(Document.doc_number)).in_({_norm(doc_number), _norm(f"{series or ''}{doc_number}")}),
                 extract("year", Document.doc_date) == doc_date.year))  # fmt: skip
     if exclude_id:
         q = q.where(Document.id != exclude_id)
     for doc, other_series in db.execute(q):
-        if _norm(other_series) == _norm(series):
+        if _norm(other_series) == _norm(series) or _norm(doc.doc_number) == _norm(f"{series or ''}{doc_number}"):
             return doc
     return None
 

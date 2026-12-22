@@ -77,3 +77,11 @@ def test_scanul_cu_factura_existenta_nu_se_valideaza(client, env):
     other = client.post(f"{base}/scanned-documents", json={"file_name": "t.pdf", "mime_type": "application/pdf",
                         "content_base64": base64.b64encode(b"%PDF-1.4 alt scan").decode()}, headers=h).json()  # fmt: skip
     assert client.patch(f"{base}/scanned-documents/{other['id']}", json={**patch, "doc_number": "s-78"}, headers=h).status_code == 409
+
+
+def test_numarul_vechi_cu_seria_lipita_e_tot_dublura(client, env):
+    user, org, acc, a, b, h, base = env
+    url = f"{base}/invoices"
+    assert client.post(url, json=body(acc, a, number="EBX000123456"), headers=h).status_code == 201  # salvat demult așa
+    assert client.post(url, json=body(acc, a, number="000123456", series="EBX"), headers=h).status_code == 409
+    assert client.post(url, json=body(acc, a, number="000123456", series="EBY"), headers=h).status_code == 201

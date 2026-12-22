@@ -5,6 +5,7 @@ import type { DocSource, Scan } from "../../api/fix6";
 import { refreshCatalogs, useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
+import { useVatPayer } from "../../lib/useVatPayer";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
@@ -234,9 +235,12 @@ export function ScannedDocuments() {
       return done;
     });
   // „un rând pe cotă de TVA” (ex. 7 000 cu TVA 8% și 5 000 cu TVA 20%): alegerea se ține minte
-  const [byVat, setByVat] = useState(
-    () => localStorage.getItem("contahub.scan.byVat") === "1",
+  // nealeasă încă: plătitorul de TVA pornește cu rânduri pe cote (8%, 20%…), neplătitorul cu pozițiile din nomenclator
+  const vatPayer = useVatPayer(orgId);
+  const [byVatChoice, setByVat] = useState(() =>
+    localStorage.getItem("contahub.scan.byVat"),
   );
+  const byVat = byVatChoice === null ? vatPayer === true : byVatChoice === "1";
   const [kinds, setKinds] = useState<{
     scanId: string;
     rows: KindRow[];
@@ -300,6 +304,7 @@ export function ScannedDocuments() {
             ),
           },
       );
+      setPick(({ [k.line]: _done, ...rest }) => rest);
       return `Rândul e legat de „${r.item.name}”${factor !== 1 ? ` (cantitatea ${r.quantity} ${r.item.unit})` : ""}; data viitoare se leagă singur.`;
     });
   const toInvoice = (s: Scan) =>
@@ -774,7 +779,7 @@ export function ScannedDocuments() {
                       type="checkbox"
                       checked={byVat}
                       onChange={(e) => {
-                        setByVat(e.target.checked);
+                        setByVat(e.target.checked ? "1" : "0");
                         localStorage.setItem(
                           "contahub.scan.byVat",
                           e.target.checked ? "1" : "0",
