@@ -58,7 +58,8 @@ SERVICE_WORDS = _words(
     "training", "curs=", "cursuri=", "seminar", "conferint", "cazare", "alimentare participanti", "catering", "hosting",
     "domeniu", "comision", "verificare metrolog", "etalonare", "proiectare", "elaborare", "dezvoltare software",
     "programare", "lucrari", "manopera", "spalare", "vulcanizare", "parcare", "taxa de=", "licenta de utilizare",
-    "inchiriere", "transportare", "услуг", "аренд", "перевоз", "доставк", "ремонт", "обслуживан", "монтаж", "связ",
+    "inchiriere", "transportare", "bilet", "calatori", "montare", "instalar", "conectare", "abonare", "cotizati",
+    "услуг", "аренд", "перевоз", "доставк", "ремонт", "обслуживан", "монтаж", "связ",
     "электроэнерг", "консультац",
 )  # fmt: skip
 
@@ -154,24 +155,29 @@ def classify(
     known_kind: str | None = None,
     ai_kind: str | None = None,
     has_quantity: bool = False,
+    quantity: Decimal | None = None,
 ) -> Decision:
     """Felul rândului. `trade` = firma are comerț (cu amănuntul / ridicata): bunurile nedurabile sunt mărfuri."""
     text = norm(description)
     price = Decimal(unit_price_net) if unit_price_net is not None else None
     over = price is not None and price > threshold
     if known_kind in KINDS:
-        guess = classify(description, unit_price_net, threshold=threshold, trade=trade, ai_kind=ai_kind, has_quantity=has_quantity)
+        guess = classify(description, unit_price_net, threshold=threshold, trade=trade, ai_kind=ai_kind,
+                         has_quantity=has_quantity, quantity=quantity)  # fmt: skip
         if guess.kind == known_kind or guess.confidence == "low":
             return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}.", "high")
         return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}, dar după denumire și preț pare "
                                     f"{guess.label} — verificați.", "medium")  # fmt: skip
     head = _head(text)
     group, w = head if head else (None, None)
+    # firma de comerț care cumpără mai multe bucăți din același bun (5 laptopuri, 50 de saci de ciment): marfă
+    bulk = trade and quantity is not None and quantity >= 3 and group in ("durable", "material")
     if group == "service":
         return Decision(SERVICE, f"Serviciu / lucrare („{w}”): se trece la cheltuieli.", "high")
     if group == "durable":
-        if trade and ai_kind == GOODS:
-            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț, citit ca marfă pentru revânzare.", "medium")
+        if trade and (ai_kind == GOODS or bulk):
+            why = "citit ca marfă" if ai_kind == GOODS else f"{quantity.normalize():f} bucăți"
+            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț ({why}): marfă pentru revânzare — verificați.", "medium")
         conf = "medium" if trade else "high"  # firma de comerț poate cumpăra același bun pentru revânzare
         hint = " (firma are comerț: dacă e pentru revânzare, alegeți mărfuri)" if trade else ""
         if over:
@@ -180,8 +186,8 @@ def classify(
             return Decision(LOW_VALUE, f"Bun durabil („{w}”) cu valoarea unitară {price} lei ≤ pragul {threshold} lei: OMVSD{hint}.", conf)
         return Decision(LOW_VALUE, f"Bun durabil („{w}”), valoarea unitară necunoscută: OMVSD — verificați pragul.", "medium")
     if group == "material":
-        if trade and ai_kind == GOODS:
-            return Decision(GOODS, f"„{w}” la o firmă de comerț, citit ca marfă pentru revânzare.", "medium")
+        if trade and (ai_kind == GOODS or bulk):
+            return Decision(GOODS, f"„{w}” la o firmă de comerț, în cantitate de revânzare: marfă — verificați.", "medium")
         if trade:
             return Decision(MATERIAL, f"Consumabil / material („{w}”) pentru activitate — la o firmă de comerț verificați "
                                       "dacă nu e marfă de revânzare.", "medium")  # fmt: skip

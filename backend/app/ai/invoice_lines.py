@@ -104,7 +104,7 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         base = x["net"] if payer else x["gross"]  # neplătitorul de TVA: TVA intră în costul bunului
         unit_value = unit_net_price(base, q, None if not payer else p)
         d: Decision = classify(desc, unit_value, threshold=threshold, trade=trade, known_kind=known.get(norm(desc)),
-                               ai_kind=r.get("kind"), has_quantity=bool(q))  # fmt: skip
+                               ai_kind=r.get("kind"), has_quantity=bool(q), quantity=q)  # fmt: skip
         planned.append(PlannedLine(desc, q, (str(r["unit"])[:20] if r.get("unit") else None), p, x["rate"], x["gross"],
                                    d.kind, d.reason, d.confidence))  # fmt: skip
 
