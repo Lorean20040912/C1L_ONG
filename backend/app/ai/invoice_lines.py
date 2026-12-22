@@ -117,7 +117,7 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
                                "Rândurile nu s-au citit: un singur rând pe toată suma — alegeți felul.", "low")]  # fmt: skip
 
     if group_by_vat:
-        planned = _group(planned)
+        planned = _group(planned, trade)
 
     # totalul facturii se păstrează exact: diferența de rotunjire (≤ 1 leu) merge pe rândul cel mai mare
     diff = total - sum((pl.amount for pl in planned), Decimal(0))
@@ -150,11 +150,14 @@ def _pct(rate: Decimal | None) -> str:
     return f"{(rate or Decimal(0)).normalize():f}%"
 
 
-def _group(lines: list[PlannedLine]) -> list[PlannedLine]:
-    """Un rând pe (cotă TVA, fel): „Mărfuri, TVA 8%” 7 000 + „Mărfuri, TVA 20%” 5 000."""
+def _group(lines: list[PlannedLine], trade: bool = False) -> list[PlannedLine]:
+    """Un rând pe cotă TVA: „Mărfuri, TVA 8%” 7 000 + „Mărfuri, TVA 20%” 5 000. Pe aceeași cotă rămân separate doar
+    felurile cu altă contabilitate: mijloacele fixe (fișa MF), OMVSD (213) și serviciile (cheltuieli); la firma de
+    comerț materialele se adună cu mărfurile, altfel mărfurile cu materialele."""
+    merge = {MATERIAL: GOODS} if trade else {GOODS: MATERIAL}
     groups: dict[tuple, list[PlannedLine]] = {}
     for pl in lines:
-        groups.setdefault((pl.vat_rate or Decimal(0), pl.kind), []).append(pl)
+        groups.setdefault((pl.vat_rate or Decimal(0), merge.get(pl.kind, pl.kind)), []).append(pl)
     out = []
     for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1])):
         conf = "high" if all(i.confidence == "high" for i in items) else "medium"

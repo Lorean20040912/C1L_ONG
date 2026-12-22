@@ -50,6 +50,22 @@ def check(truth: dict, got: dict) -> dict:
             else:
                 kind_errors.append(f"{t['description']} → {pl.kind} (corect {t['kind']}; {pl.reason})")
     res["line_amounts"] = ok_amounts == len(tl)
+    # denumirea (fără diacritice și semne; o greșeală mică de citire e tolerată), cantitatea, prețul unitar
+    import difflib
+
+    got_lines = [ln for ln in lines if isinstance(ln, dict)]
+    names = qty = price = 0
+    for g, t in zip(got_lines, tl, strict=False):
+        names += difflib.SequenceMatcher(None, norm(str(g.get("description") or "")), norm(t["description"])).ratio() >= 0.9
+        qty += _eq(g.get("quantity"), t["quantity"], Decimal("0.001"))
+        price += _eq(g.get("unit_price"), t["unit_price"], Decimal("0.01"))
+    res["names"] = names == len(tl)
+    res["qty_price"] = qty == len(tl) and price == len(tl)
+    # un rând pe cotă TVA: câte rânduri rămân față de câte cote are factura
+    gp = build_plan(got, total, payer=truth["vat_payer"], threshold=Decimal("12000"), trade=truth["buyer_trade"], group_by_vat=True)
+    res["grouped_rows"] = len(gp.lines) == len({(t["vat_rate"], t["kind"] if t["kind"] in ("fixed_asset", "low_value_item", "service")
+                                                  else "bunuri") for t in tl})
+    res["grouped_total"] = sum((p.amount for p in gp.lines), Decimal(0)) == total
     res["kinds"] = ok_kinds == len(tl)
     # felul se măsoară și separat de citire (aceleași rânduri corecte, doar clasificarea)
     ideal = {"lines": [{"description": t["description"], "quantity": t["quantity"], "unit_price": t["unit_price"],
@@ -105,7 +121,8 @@ def run(folder: Path, model: str | None, jobs: int, limit: int | None) -> None:
     (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
     n = stats["n"] or 1
     print(f"facturi: {stats['n']} (erori AI: {stats['error']})")
-    for k in ("supplier", "idno", "series", "number", "date", "total", "vat", "n_lines", "sum_ok", "line_amounts", "kinds", "kinds_ideal"):
+    for k in ("supplier", "idno", "series", "number", "date", "total", "vat", "n_lines", "sum_ok", "line_amounts", "names", "qty_price",
+              "kinds", "kinds_ideal", "grouped_rows", "grouped_total"):
         print(f"  {k:13} {stats[k]:4}/{stats['n']}  {100 * stats[k] / n:5.1f}%")
     for var, v in by_variant.items():
         print(f"  [{var}] n={v['n']} total={v['total']} rânduri={v['n_lines']} sume={v['line_amounts']} fel={v['kinds']}")

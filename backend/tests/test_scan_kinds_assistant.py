@@ -18,7 +18,7 @@ from app.stocks.models import StockItem
 from app.taxes.models import LegalUpdate, TaxRate
 from tests.conftest import auth_headers, make_accounts, make_org, make_user
 
-CHART = ("123", "211", "213", "217", "534", "521", "611", "628", "713", "714")
+CHART = ("123", "121.3", "211", "213", "217", "534", "534.4", "521", "611", "628", "713", "714")
 
 
 @pytest.fixture
@@ -205,3 +205,33 @@ def test_noutate_fiscala_acceptata_schimba_cota(client, db, ctx, monkeypatch):
     assert rates[-2].valid_to == date(2026, 12, 31)
     assert db.get(LegalUpdate, rates[-1].legal_update_id).status == "accepted"
     assert client.get(f"{base}/legal-updates", headers=h).json() == []
+
+
+def test_pragul_exact_si_cota_fara_tip_contract(db):
+    from app.ai.classify import FIXED_ASSET, LOW_VALUE, classify
+    from app.core.enums import ContractType
+    from app.taxes.news import clean_rates
+
+    # Codul fiscal art. 26¹: mijloc fix = valoarea unitară MAI MARE de 12 000 lei
+    assert classify("Laptop Dell", Decimal("12000")).kind == LOW_VALUE
+    assert classify("Laptop Dell", Decimal("12000.01")).kind == FIXED_ASSET
+    if not db.scalar(select(TaxRate).where(TaxRate.code == "PERSONAL_EXEMPTION_YEAR")):
+        db.add(TaxRate(code="PERSONAL_EXEMPTION_YEAR", applies_to=ContractType.cim, value=Decimal("29700"), valid_from=date(2024, 1, 1)))
+        db.flush()
+    # modelul n-a spus tipul contractului: codul are o singură variantă (cim) — se ia aceea, nu un rând nou fără tip
+    [r] = clean_rates(db, [{"code": "PERSONAL_EXEMPTION_YEAR", "value": 31000, "valid_from": "2027-01-01"}])
+    assert r["applies_to"] == "cim" and r["current"] is not None
+
+
+def test_scan_se_inregistreaza_pe_conturile_felului(client, db, ctx):
+    from app.core.enums import EntityType
+
+    user, org, acc, h, base = ctx
+    org.entity_type, org.vat_payer_from = EntityType.srl, date(2020, 1, 1)
+    db.flush()
+    url, sid, doc = _scan(client, db, base, h, org, MIXED, "23760.00", vat=3960)
+    assert client.post(f"{url}/{sid}/to-invoice", headers=h).status_code == 200
+    r = client.post(f"{base}/invoices/{doc.id}/preview", headers=h)
+    assert r.status_code == 200, r.text
+    debits = {e["debit_account"] for e in r.json()}
+    assert {"123", "213", "211", "713"} <= {d.split(".")[0] for d in debits}  # MF, OMVSD, materiale, serviciu

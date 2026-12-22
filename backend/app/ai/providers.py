@@ -112,7 +112,11 @@ def consistency_problem(f: dict[str, Any]) -> str | None:
     """Verificarea citirii: suma rândurilor (cu TVA sau fără) trebuie să dea totalul facturii; altfel motivul, pentru recitire."""
     lines = [ln for ln in f.get("lines") or [] if isinstance(ln, dict)]
     total = f.get("total_amount")
-    if not lines or not isinstance(total, (int, float)) or total <= 0:
+    if not lines:
+        return None
+    if any(not str(ln.get("description") or "").strip() for ln in lines):
+        return "Unele rânduri nu au denumire (description)."
+    if not isinstance(total, (int, float)) or total <= 0:
         return None
 
     def num(v):
@@ -132,8 +136,6 @@ def consistency_problem(f: dict[str, Any]) -> str | None:
         sums += [sum(plain), sum(plain) + vat]
     if not sums or any(abs(x - total) <= tol for x in sums):
         return None
-    if any(not str(ln.get("description") or "").strip() for ln in lines):
-        return "Unele rânduri nu au denumire."
     return f"Suma rândurilor citite ({round(sums[0], 2)}) nu dă totalul facturii ({total}): un rând lipsește sau e citit greșit."
 
 

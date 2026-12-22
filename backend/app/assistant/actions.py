@@ -211,14 +211,17 @@ def _new_invoice_body(db: Session, ctx: OrgContext, a: dict):
             from app.core.enums import LineKind
 
             upd["line_kind"] = LineKind(_kind(ch["kind"]))
-            if upd["line_kind"].value not in ("goods", "material"):
+            if upd["line_kind"] != ln.line_kind:
+                # bunul din nomenclator are contul felului vechi (211 / 217): rândul se înregistrează pe contul felului nou
                 upd["stock_item_id"] = None
-            upd["account_id"] = None  # contul se alege din nou după felul rândului
+                upd["account_id"] = None
+                upd["put_into_use"] = upd["line_kind"].value != "low_value_item"
         before = {k: getattr(ln, k) for k in upd}
         for k, v in upd.items():
             setattr(ln, k, v)
         if upd:
-            diff = ", ".join(f"{_ro(k)}: {_fmt(before[k])} → {_fmt(v)}" for k, v in upd.items() if k not in ("account_id", "stock_item_id"))
+            diff = ", ".join(f"{_ro(k)}: {_fmt(before[k])} → {_fmt(v)}" for k, v in upd.items()
+                             if k not in ("account_id", "stock_item_id", "put_into_use"))  # fmt: skip
             changes.append(f"rândul {pos} „{ln.description}”: {diff}")
     lines = [ln for i, ln in enumerate(lines, 1) if i not in deleted]
     for add in a.get("add_lines") or []:

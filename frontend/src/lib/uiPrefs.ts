@@ -52,17 +52,18 @@ export function applyUi(p: UiPrefs | null | undefined): void {
     root.style.setProperty("--btn", a);
     root.style.setProperty("--btn-h", mix(a, 0, 0.12));
     root.style.setProperty("--btn-border", mix(a, 0, 0.2));
-    root.style.setProperty("--top", mix(a, 255, 0.55));
-    root.style.setProperty("--side", mix(a, 255, 0.85));
-    root.style.setProperty("--side-hover", mix(a, 255, 0.7));
-    root.style.setProperty("--side-active", mix(a, 255, 0.55));
-    root.style.setProperty("--sel", mix(a, 255, 0.75));
+    const tint = (t: number) => mix(a, 255, t);
+    root.style.setProperty("--top", tint(0.55));
+    root.style.setProperty("--side", tint(0.85));
+    root.style.setProperty("--side-hover", tint(0.7));
+    root.style.setProperty("--side-active", tint(0.55));
+    root.style.setProperty("--sel", tint(0.75));
     // textul pe butoanele principale: alb pe culori închise
     const n = parseInt(a.slice(1), 16);
     const lum =
       0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
     root.style.setProperty("--btn-text", lum < 150 ? "#fff" : "#222");
-  } else root.style.removeProperty("--btn-text");
+  }
   if (p.font_size && FONT[p.font_size])
     root.style.setProperty("--fs", FONT[p.font_size]);
   if (p.density === "compact") root.classList.add("ui-compact");

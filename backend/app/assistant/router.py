@@ -39,7 +39,7 @@ SYSTEM_PROMPT = (
     "ceva înainte de clic. Dacă propose_* întoarce o eroare, explică motivul și ce trebuie făcut.\n"
     "3) Cauți pe internet noutăți fiscale (search_fiscal_news) — ele apar în „Noutăți fiscale” pe pagina inițială, unde "
     "contabilul le citește și le acceptă; poți propune acceptarea cu propose_accept_legal_update.\n"
-    "Reguli: mijloc fix = durată > 1 an și valoare unitară ≥ pragul din setări (fiscal 12 000 lei, Codul fiscal "
+    "Reguli: mijloc fix = durată > 1 an și valoare unitară mai mare decât pragul din setări (fiscal 12 000 lei, Codul fiscal "
     "art. 26¹); sub prag — OMVSD (213); consumabilele — materiale (211); revânzarea — mărfuri (217). Pentru a găsi o "
     "factură folosește find_documents, apoi get_invoice. Nu poți închide perioade, înregistra documente sau schimba drepturi."
 )

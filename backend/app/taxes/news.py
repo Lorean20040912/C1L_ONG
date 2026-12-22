@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
-from app.auth.deps import ADMIN_ROLES, OrgContext, get_org_context
+from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.taxes.models import LegalUpdate, TaxRate
@@ -136,6 +136,12 @@ def clean_rates(db: Session, rates) -> list[dict]:
         if not isinstance(r, dict) or r.get("code") not in codes:
             continue
         applies = r.get("applies_to") if r.get("applies_to") in ("cim", "civil") else None
+        variants = [a for c, a in known if c == r["code"]]
+        if applies not in variants:
+            # modelul n-a spus (corect) tipul contractului: dacă codul are o singură variantă, e aceea; altfel nu ghicim
+            if len(variants) != 1:
+                continue
+            applies = variants[0]
         try:
             value = Decimal(str(r.get("value")))
         except (InvalidOperation, ValueError):
@@ -143,7 +149,7 @@ def clean_rates(db: Session, rates) -> list[dict]:
         when = _date(r.get("valid_from"))
         if when is None or value < 0 or value > 10_000_000:
             continue
-        cur = known.get((r["code"], applies), known.get((r["code"], None)))
+        cur = known.get((r["code"], applies))
         if cur is not None and cur == value:
             continue
         out.append({"code": r["code"], "applies_to": applies, "value": str(value), "valid_from": when.isoformat(),
@@ -253,6 +259,7 @@ def accept_update(update_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
 
 @router.post("/{update_id}/dismiss")
 def dismiss_update(update_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
     upd = db.get(LegalUpdate, update_id)
     if upd is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Noutatea nu a fost găsită")

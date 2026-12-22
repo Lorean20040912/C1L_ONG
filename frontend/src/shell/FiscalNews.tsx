@@ -88,6 +88,7 @@ export function FiscalNews({
         Noutăți fiscale{" "}
         <button
           className="b"
+          style={{ fontSize: 13 }}
           disabled={busy}
           onClick={scan}
           title="Asistentul caută pe internet (SFS, Monitorul Fiscal, MF, legis.md)"

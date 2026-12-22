@@ -1,8 +1,8 @@
 """Felul rândului de factură primită: mijloc fix, OMVSD, materiale, mărfuri sau servicii — cu motivul deciziei.
 
 Regulile (fapte, nu texte copiate):
-- mijloc fix (cont 123): bun material folosit mai mult de un an, cu valoarea unitară (fără TVA deductibilă) cel puțin
-  egală cu pragul de semnificație din politica contabilă; în scopuri fiscale (Codul fiscal, art. 26¹) pragul este
+- mijloc fix (cont 123): bun material folosit mai mult de un an, cu valoarea unitară (fără TVA deductibilă) MAI MARE
+  decât pragul de semnificație din politica contabilă; în scopuri fiscale (Codul fiscal, art. 26¹) pragul este
   12 000 lei din 2023 — pragul implicit al aplicației (Setări verificări → „pragul mijloacelor fixe”);
 - OMVSD (cont 213): obiecte folosite ca mijloace de muncă (unelte, inventar, mobilier mic, echipament, veselă,
   îmbrăcăminte specială) cu valoarea unitară sub prag sau cu durata de folosire sub un an (SNC „Stocuri”);
@@ -158,9 +158,13 @@ def classify(
     """Felul rândului. `trade` = firma are comerț (cu amănuntul / ridicata): bunurile nedurabile sunt mărfuri."""
     text = norm(description)
     price = Decimal(unit_price_net) if unit_price_net is not None else None
-    over = price is not None and price >= threshold
+    over = price is not None and price > threshold
     if known_kind in KINDS:
-        return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}.", "high")
+        guess = classify(description, unit_price_net, threshold=threshold, trade=trade, ai_kind=ai_kind, has_quantity=has_quantity)
+        if guess.kind == known_kind or guess.confidence == "low":
+            return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}.", "high")
+        return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}, dar după denumire și preț pare "
+                                    f"{guess.label} — verificați.", "medium")  # fmt: skip
     head = _head(text)
     group, w = head if head else (None, None)
     if group == "service":
@@ -168,25 +172,30 @@ def classify(
     if group == "durable":
         if trade and ai_kind == GOODS:
             return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț, citit ca marfă pentru revânzare.", "medium")
+        conf = "medium" if trade else "high"  # firma de comerț poate cumpăra același bun pentru revânzare
+        hint = " (firma are comerț: dacă e pentru revânzare, alegeți mărfuri)" if trade else ""
         if over:
-            return Decision(FIXED_ASSET, f"Bun durabil („{w}”) cu valoarea unitară {price} lei ≥ pragul {threshold} lei: mijloc fix.", "high")
+            return Decision(FIXED_ASSET, f"Bun durabil („{w}”) cu valoarea unitară {price} lei > pragul {threshold} lei: mijloc fix{hint}.", conf)
         if price is not None:
-            return Decision(LOW_VALUE, f"Bun durabil („{w}”) cu valoarea unitară {price} lei < pragul {threshold} lei: OMVSD.", "high")
+            return Decision(LOW_VALUE, f"Bun durabil („{w}”) cu valoarea unitară {price} lei ≤ pragul {threshold} lei: OMVSD{hint}.", conf)
         return Decision(LOW_VALUE, f"Bun durabil („{w}”), valoarea unitară necunoscută: OMVSD — verificați pragul.", "medium")
     if group == "material":
         if trade and ai_kind == GOODS:
             return Decision(GOODS, f"„{w}” la o firmă de comerț, citit ca marfă pentru revânzare.", "medium")
+        if trade:
+            return Decision(MATERIAL, f"Consumabil / material („{w}”) pentru activitate — la o firmă de comerț verificați "
+                                      "dacă nu e marfă de revânzare.", "medium")  # fmt: skip
         return Decision(MATERIAL, f"Consumabil / material („{w}”): se consumă în activitate.", "high")
     if ai_kind == FIXED_ASSET and not over and price is not None:
-        return Decision(LOW_VALUE, f"Bun durabil după AI, dar sub pragul de {threshold} lei: OMVSD.", "medium")
+        return Decision(LOW_VALUE, f"Bun durabil după AI, dar valoarea nu depășește pragul de {threshold} lei: OMVSD.", "medium")
     if ai_kind == LOW_VALUE and over:
-        return Decision(FIXED_ASSET, f"Bun durabil după AI, cu valoarea unitară ≥ {threshold} lei: mijloc fix.", "medium")
+        return Decision(FIXED_ASSET, f"Bun durabil după AI, cu valoarea unitară > {threshold} lei: mijloc fix.", "medium")
     if trade and ai_kind in (None, GOODS, MATERIAL):
         return Decision(GOODS, "Firma are comerț: bunul se primește ca marfă pentru revânzare.", "medium")
     if ai_kind in KINDS:
         return Decision(ai_kind, f"După citirea AI: {LABELS[ai_kind]}.", "medium")
     if over:
-        return Decision(FIXED_ASSET, f"Valoarea unitară {price} lei ≥ pragul {threshold} lei: probabil mijloc fix — verificați.", "low")
+        return Decision(FIXED_ASSET, f"Valoarea unitară {price} lei > pragul {threshold} lei: probabil mijloc fix — verificați.", "low")
     if has_quantity:
         return Decision(MATERIAL, "Bun cu cantitate, fără alt indiciu: materiale — verificați.", "low")
     return Decision(SERVICE, "Fără cantitate și fără alt indiciu: serviciu — verificați.", "low")

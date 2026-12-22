@@ -453,16 +453,20 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
             code = re.sub(r"\D", "", str(fields.get("supplier_vat_code") or ""))
             if len(code) == 7:
                 cp.vat_code = code
-            cp.vat_payer = True
-            plan.warnings.append(f"Furnizorul „{cp.name}” a fost marcat plătitor de TVA (factura are TVA).")
+                plan.warnings.append(f"Furnizorului „{cp.name}” i s-a completat codul TVA {code} de pe factură.")
+            else:
+                plan.warnings.append(f"Factura are TVA, dar furnizorul „{cp.name}” nu e plătitor de TVA în catalog / registru: "
+                                     "completați codul TVA în fișa lui sau puneți rândurile „Fără TVA”.")  # fmt: skip
     invoice = Invoice(document_id=doc.id, series=(str(fields["series"])[:10] if fields.get("series") else None))
     lines = []
     for i, pl in enumerate(plan.lines):
         item_id = None
         if body.create_items and not body.group_by_vat and pl.kind in ("goods", "material"):
             item_id = _stock_item(db, ctx.organization_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
+        # OMVSD se primesc pe 213; darea în exploatare (cheltuiala) se bifează pe rând când se folosesc efectiv
         lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
-                                 vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id))  # fmt: skip
+                                 vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id,
+                                 put_into_use=pl.kind != "low_value_item"))  # fmt: skip
     invoice.lines = lines
     db.add(invoice)
     doc.total_amount = sum((pl.amount for pl in plan.lines), Decimal(0))

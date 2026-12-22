@@ -163,7 +163,7 @@ h3 {
 table.grid {
   border-collapse: collapse;
   width: 100%;
-  font-size: 13px;
+  font-size: calc(var(--fs, 14px) - 1px);
 }
 .grid th {
   background: #f2f2f2;
@@ -1413,35 +1413,14 @@ td > a + .link {
 .ui-btn-center .bar {
   justify-content: center;
 }
-.ui-dark {
-  --bg: #1f2125;
-  --text: #e3e3e3;
-  --muted: #a0a0a0;
-  --line: #3a3d44;
-  --border: #50545c;
-  --link: #8ab4f8;
+/* tema întunecată: inversarea culorilor (păstrează nuanțele) — acoperă și culorile fixe din ecrane; pozele rămân normale */
+html.ui-dark {
+  filter: invert(0.9) hue-rotate(180deg);
+  background: #fff;
 }
-.ui-dark body,
-.ui-dark .b,
-.ui-dark input,
-.ui-dark select,
-.ui-dark textarea {
-  background: #2a2d33;
-  color: var(--text);
-}
-.ui-dark .b.primary {
-  background: var(--btn);
-  color: var(--btn-text, #222);
-}
-.ui-dark .grid th {
-  background: #2f3238;
-  color: #c8c8c8;
-}
-.ui-dark .grid tbody tr:hover td {
-  background: #2c2f35;
-}
-.ui-dark .card,
-.ui-dark .hint {
-  background: #272a30;
-  color: var(--text);
+html.ui-dark img,
+html.ui-dark video,
+html.ui-dark iframe,
+html.ui-dark canvas {
+  filter: invert(1) hue-rotate(180deg);
 }
