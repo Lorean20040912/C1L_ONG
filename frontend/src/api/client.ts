@@ -222,13 +222,18 @@ export async function api<T>(
     const headers: Record<string, string> = {};
     const token = read(ACCESS);
     if (token) headers.Authorization = `Bearer ${token}`;
-    if (options.body !== undefined)
+    const form = options.body instanceof FormData; // fișier mare (copia bazei 1C): multipart, fără JSON
+    if (options.body !== undefined && !form)
       headers["Content-Type"] = "application/json";
     return fetch(`${BASE}${path}`, {
       method: options.method ?? "GET",
       headers,
       body:
-        options.body === undefined ? undefined : JSON.stringify(options.body),
+        options.body === undefined
+          ? undefined
+          : form
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
     });
   };
 

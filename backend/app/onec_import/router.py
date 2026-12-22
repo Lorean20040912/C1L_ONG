@@ -6,7 +6,7 @@ import binascii
 from datetime import date, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -216,3 +216,95 @@ def reconcile_months(body: MonthlyIn, ctx: OrgContext = Depends(get_org_context)
         out.append(r)
     first_bad = next((r["date"] for r in out if not r["ok"]), None)
     return {"months": out, "ok": first_bad is None, "first_difference": first_bad}
+
+
+# ───────────── baza 1C dintr-un fișier: copia de rezervă .zip sau 1Cv8.1CD ─────────────
+
+INFOBASE_DIR = "contahub-1c"
+INFOBASE_TTL_SECONDS = 3 * 3600
+
+
+def _infobase_root():
+    import tempfile
+    from pathlib import Path
+
+    root = Path(tempfile.gettempdir()) / INFOBASE_DIR
+    root.mkdir(mode=0o700, exist_ok=True)
+    return root
+
+
+def _cleanup_old() -> None:
+    import shutil
+    import time
+
+    for d in _infobase_root().iterdir():
+        if d.is_dir() and time.time() - d.stat().st_mtime > INFOBASE_TTL_SECONDS:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _upload_dir(ctx: OrgContext, upload_id: uuid.UUID):
+    d = _infobase_root() / f"{ctx.organization_id}-{upload_id}"
+    if not d.is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fișierul încărcat a expirat: încărcați din nou copia bazei")
+    return d
+
+
+@router.post("/infobase")
+def upload_infobase(file: UploadFile, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Copia de rezervă a bazei 1C (.zip cu 1Cv8.1CD) sau fișierul 1Cv8.1CD: se citește și se arată ce conține.
+    Nu scrie nimic; importul se pornește apoi cu `upload_id`. Fișierul se șterge după import sau după 3 ore."""
+    import shutil
+
+    from app.onec_import.infobase import InfobaseError, open_infobase, read_infobase
+    from app.onec_import.infobase_import import preview
+
+    ctx.require(ADMIN_ROLES)
+    _cleanup_old()
+    upload_id = uuid.uuid4()
+    work = _infobase_root() / f"{ctx.organization_id}-{upload_id}"
+    work.mkdir(mode=0o700)
+    try:
+        raw = work / "upload"
+        with open(raw, "wb") as dst:
+            shutil.copyfileobj(file.file, dst, 1 << 20)
+        base = open_infobase(raw, work)
+        if base != raw:
+            raw.unlink()
+        ib = read_infobase(base)
+        return {"upload_id": str(upload_id), **preview(db, ctx.organization_id, ib)}
+    except InfobaseError as exc:
+        shutil.rmtree(work, ignore_errors=True)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+@router.post("/infobase/{upload_id}/run", response_model=RunOut, status_code=status.HTTP_201_CREATED)
+def run_infobase(upload_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> OnecImportRun:
+    import shutil
+
+    from app.onec_import.infobase import InfobaseError, read_infobase
+    from app.onec_import.infobase_import import run_import as run_infobase_import
+
+    ctx.require(ADMIN_ROLES)
+    work = _upload_dir(ctx, upload_id)
+    try:
+        ib = read_infobase(next(work.glob("*")))
+        run = run_infobase_import(db, organization_id=ctx.organization_id, user_id=ctx.user.id, ib=ib)
+        db.commit()
+        return run
+    except (InfobaseError, PostingError, SQLAlchemyError) as exc:
+        db.rollback()
+        reason = str(exc) if not isinstance(exc, SQLAlchemyError) else "Date în conflict la import"
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, reason) from None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # baza firmei nu rămâne pe server
+
+
+@router.delete("/infobase/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
+def drop_infobase(upload_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)) -> None:
+    import shutil
+
+    ctx.require(ADMIN_ROLES)
+    shutil.rmtree(_upload_dir(ctx, upload_id), ignore_errors=True)

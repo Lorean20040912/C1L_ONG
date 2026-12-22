@@ -112,8 +112,10 @@ def test_excel_si_xml_1c():
 
 
 def test_dt_refuzat_si_format_necunoscut():
-    with pytest.raises(ImportFormatError, match="binară"):
+    with pytest.raises(ImportFormatError, match="format închis"):
         parse_file("copie.dt", b"\x00\x01")
+    with pytest.raises(ImportFormatError, match="Toată baza"):
+        parse_file("1Cv8.1CD", b"1CDBMSV8" + b"\x00" * 16)
     with pytest.raises(ImportFormatError):
         parse_file("x.csv", b"a;b\n1;2\n")
 

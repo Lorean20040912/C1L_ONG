@@ -34,6 +34,25 @@ interface OpeningBalance {
   credit: string;
 }
 
+interface InfobasePreview {
+  upload_id: string;
+  organizations: string[];
+  accounts: { total: number; new: number };
+  counterparties: number;
+  items: number;
+  fixed_assets: number;
+  persons: number;
+  persons_without_idnp: number;
+  documents: number;
+  entries: number;
+  period: [string, string] | null;
+  debit: string;
+  credit: string;
+  by_type: [string, number][];
+  foreign_entries: number;
+  ok: boolean;
+}
+
 interface Preview {
   source: string;
   accounts: { total: number; new: number; rows: { code: string; name: string; exists: boolean }[] };
@@ -146,11 +165,73 @@ export function OnecImportScreen() {
 
   const last = runs.find((r) => r.reconciliation)?.reconciliation;
 
+  // toată baza 1C dintr-un fișier: copia de rezervă .zip (Администрирование → Обслуживание → Создание резервной копии)
+  const [ibFile, setIbFile] = useState<File | null>(null);
+  const [ib, setIb] = useState<InfobasePreview | null>(null);
+  const readInfobase = () =>
+    run(async () => {
+      if (!ibFile) return;
+      const fd = new FormData();
+      fd.append("file", ibFile);
+      setIb(await api<InfobasePreview>(`${base}/infobase`, { method: "POST", body: fd }));
+      return "Baza a fost citită: verificați cifrele, apoi „Importă toată istoria”. Nu s-a scris nimic încă.";
+    });
+  const importInfobase = () =>
+    run(async () => {
+      if (!ib) return;
+      const res = await api<Run>(`${base}/infobase/${ib.upload_id}/run`, { method: "POST" }).finally(load);
+      setIb(null);
+      const d = (res.stats?.documents ?? {}) as Record<string, number>;
+      return `Import terminat: ${d.created ?? 0} documente cu ${d.lines ?? 0} înregistrări${d.skipped ? `, ${d.skipped} erau deja importate` : ""}. Copia bazei a fost ștearsă de pe server.`;
+    });
+
   return (
     <>
       <h1>Import din 1C</h1>
       <Messages error={error} info={info} />
       <ReadOnlyNote show={!allowed} what="importul este permis administratorului și contabilului-șef" />
+      {allowed && (
+        <>
+          <h2>Toată baza 1C dintr-un fișier</h2>
+          <div className="hint">
+            În 1C: <b>Администрирование → Обслуживание → Создание резервной копии</b> → se obține o arhivă <code>.zip</code> (baza în mod
+            fișier, cu <code>1Cv8.1CD</code>). Se aduc planul de conturi, partenerii, nomenclatorul, persoanele, mijloacele fixe și toate
+            înregistrările contabile, exact ca în 1C (balanța iese la fel). Importați într-o organizație nouă, fără înregistrări. Copia
+            <code>.dt</code> din Configurator nu se poate citi. Fișierul se șterge de pe server după import.
+          </div>
+          <div className="form">
+            <label htmlFor="o-ib">Copia bazei (.zip sau 1Cv8.1CD)</label>
+            <input id="o-ib" type="file" accept=".zip,.1cd" onChange={(e) => (setIbFile(e.target.files?.[0] ?? null), setIb(null))} />
+            <div className="bar">
+              <button className="b" disabled={busy || !ibFile} onClick={readInfobase}>
+                Citește baza
+              </button>
+              <button className="b primary" disabled={busy || !ib?.ok} onClick={importInfobase}>
+                Importă toată istoria
+              </button>
+            </div>
+          </div>
+          {ib && (
+            <table className="grid">
+              <tbody>
+                <tr><td>Organizația din 1C</td><td>{ib.organizations.join(", ") || "—"}</td></tr>
+                <tr><td>Perioada</td><td>{ib.period ? `${day(ib.period[0])} – ${day(ib.period[1])}` : "—"}</td></tr>
+                <tr><td>Documente / înregistrări</td><td>{ib.documents} / {ib.entries} · Dt {money(ib.debit)} / Kt {money(ib.credit)}</td></tr>
+                <tr><td>Conturi</td><td>{ib.accounts.total} ({ib.accounts.new} noi)</td></tr>
+                <tr><td>Parteneri · bunuri · mijloace fixe · persoane</td><td>{ib.counterparties} · {ib.items} · {ib.fixed_assets} · {ib.persons}{ib.persons_without_idnp ? ` (${ib.persons_without_idnp} fără IDNP — nu se aduc)` : ""}</td></tr>
+                <tr><td>Documentele 1C</td><td>{ib.by_type.map(([t, n]) => `${t}: ${n}`).join(" · ")}</td></tr>
+                {ib.foreign_entries > 0 && (
+                  <tr><td className="error" colSpan={2}>Organizația are deja {ib.foreign_entries} înregistrări proprii: istoria 1C se importă într-o organizație nouă (altfel soldurile s-ar dubla).</td></tr>
+                )}
+                {ib.organizations.length > 1 && (
+                  <tr><td className="error" colSpan={2}>Baza are mai multe organizații: importul pe organizații separate nu e încă disponibil.</td></tr>
+                )}
+              </tbody>
+            </table>
+          )}
+          <h2>Import din fișiere de export (XML, CSV, Excel)</h2>
+        </>
+      )}
       {allowed && (
         <div className="form">
           <label htmlFor="o-file">Fișier de export 1C</label>

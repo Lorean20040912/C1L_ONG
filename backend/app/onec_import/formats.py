@@ -33,7 +33,7 @@ from app.onec_import.service import (
 )
 
 NAMESPACE = uuid.UUID("6f1c0a52-0f4e-4c1b-9a53-0d1c1c1c1c1c")  # spațiul GUID-urilor derivate
-BINARY_EXT = (".dt", ".1cd", ".cf", ".cfu", ".epf", ".erf")
+BINARY_EXT = (".dt", ".cf", ".cfu", ".epf", ".erf")
 
 # sinonime de antet (fără diacritice, litere mici): română, rusă, engleză
 _ALIASES: dict[str, set[str]] = {
@@ -443,11 +443,16 @@ def parse_onec_objects(root: ET.Element, out: ParsedExport) -> None:
 def parse_file(filename: str, content: bytes) -> ParsedExport:
     """Alege cititorul după extensie / conținut. `.dt` / `.1CD` sunt binare: nu se pot citi direct."""
     name = (filename or "").lower()
-    if name.endswith(BINARY_EXT) or content[:8] in (b"1CDBMSV8", b"\x1c\x00\x00\x00") or content[:4] == b"\xff\xff\xff\x7f":
+    if name.endswith(BINARY_EXT) or content[:4] == b"\x1c\x00\x00\x00" or content[:4] == b"\xff\xff\xff\x7f":
         raise ImportFormatError(
-            "Copia de rezervă binară 1C (.dt / .1CD) nu poate fi citită direct. Deschideți baza în 1C și exportați "
+            "Copia .dt din Configurator nu poate fi citită (format închis 1C). Faceți copia de rezervă din 1C "
+            "(Администрирование → Обслуживание → Создание резервной копии, arhivă .zip) și încărcați-o la „Toată baza 1C dintr-un fișier”, sau exportați "
             "(prelucrarea de export XML sau «Salvare în fișier» pentru plan de conturi, solduri, contrapartide) în XML, CSV sau Excel."
         )
+    if content[:2] == b"PK" and b"1Cv8.1CD" in content[:4096]:
+        raise ImportFormatError("Aceasta e copia de rezervă a bazei 1C: încărcați-o la „Toată baza 1C dintr-un fișier”, mai sus pe pagină.")
+    if name.endswith(".1cd") or content[:8] == b"1CDBMSV8":
+        raise ImportFormatError("Fișierul bazei 1C (1Cv8.1CD) se încarcă la „Toată baza 1C dintr-un fișier”, mai sus pe pagină.")
     if name.endswith((".xlsx", ".xlsm")) or content[:2] == b"PK":
         out = ParsedExport(source="xlsx")
         parse_xlsx(content, out)
