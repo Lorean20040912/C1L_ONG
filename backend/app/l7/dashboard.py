@@ -48,6 +48,7 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
     payables = -sum((v for *_, v in _balances(db, ctx, ("521",), end) if v < 0), ZERO)
     # impozite și contribuții de plătit la buget (533 CNAS / CNAM, 534 impozite, TVA)
     taxes = -sum((v for *_, v in _balances(db, ctx, ("533", "534"), end) if v < 0), ZERO)
+    salaries = -sum((v for *_, v in _balances(db, ctx, ("531",), end) if v < 0), ZERO)  # salarii calculate, neplătite
     months: dict[date, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     # din rânduri, nu din rulaje: închiderea lunii (Dt 6xx — Kt 351, Dt 351 — Kt 7xx) ar aduce soldul la zero
     dr, cr = aliased(Account), aliased(Account)
@@ -92,6 +93,7 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
         for g, v in sorted(per.items(), key=lambda kv: grants.get(kv[0], "~"))
         if any(v.values())
     ]  # fmt: skip
+    late_clients = _late_clients(db, ctx, end)
     upcoming = [o.model_dump(mode="json") for o in obligations(end, end + timedelta(days=30), ctx, db) if o.status != "done"][:8]
     overdue = [o.model_dump(mode="json") for o in obligations(end - timedelta(days=90), end - timedelta(days=1), ctx, db) if o.status == "overdue"][:8]
     return {
@@ -100,5 +102,24 @@ def dashboard(date_to: date | None = None, ctx: OrgContext = Depends(get_org_con
         "money_total_mdl": str(sum((Decimal(m["balance"]) for m in money if m["currency"] == "MDL"), ZERO)),
         "receivables": str(receivables), "payables": str(payables), "taxes": str(taxes),
         "income": str(income), "expense": str(expense), "result": str(income - expense), "series": series,
-        "targets": targets, "upcoming": upcoming, "overdue": overdue,
+        "targets": targets, "upcoming": upcoming, "overdue": overdue, "late_clients": late_clients,
+        "salaries": str(salaries),
     }  # fmt: skip
+
+
+def _late_clients(db: Session, ctx: OrgContext, end: date, grace_days: int = 30) -> list[dict]:
+    """Clienții cu facturi de vânzare neachitate după termen (fără termen: la 30 de zile de la factură), cei mai mari întâi."""
+    from app.sales.router import list_invoices
+
+    per: dict = {}
+    for i in list_invoices(date_from=None, date_to=None, counterparty_id=None, kind=None, posted=None, unpaid=True, q=None, ctx=ctx, db=db):
+        due = i.due_date or (i.doc_date + timedelta(days=grace_days) if i.doc_date else None)
+        if due is None or due >= end:
+            continue
+        row = per.setdefault(i.counterparty_id, {"counterparty_id": str(i.counterparty_id) if i.counterparty_id else None,
+                                                  "name": i.counterparty_name or "(fără client)", "invoices": 0, "balance": ZERO, "oldest_due": due})  # fmt: skip
+        row["invoices"] += 1
+        row["balance"] += i.balance
+        row["oldest_due"] = min(row["oldest_due"], due)
+    out = sorted(per.values(), key=lambda r: -r["balance"])[:10]
+    return [{**r, "balance": str(r["balance"]), "oldest_due": r["oldest_due"].isoformat(), "days_late": (end - r["oldest_due"]).days} for r in out]

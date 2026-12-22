@@ -95,6 +95,16 @@ const AI_LABELS: Record<string, string> = {
   vat_total: "TVA",
 };
 
+interface DriveInbox {
+  found: number;
+  imported: number;
+  recognized: number;
+  duplicates: number;
+  skipped: string[];
+  errors: string[];
+  left: number;
+}
+
 export function ScannedDocuments() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -409,6 +419,39 @@ export function ScannedDocuments() {
               disabled={busy}
             />
           </>
+        )}
+        {editable && (
+          <button
+            className="b"
+            disabled={busy}
+            title="Ia facturile puse în Google Drive, în folderul „De încărcat” (pe luni sau grămadă), și le recunoaște cu AI"
+            onClick={() =>
+              run(async () => {
+                const r = await api<DriveInbox>(`${base}/drive-inbox`, {
+                  method: "POST",
+                });
+                load();
+                const parts = [
+                  `${r.imported} preluate din Drive`,
+                  r.recognized ? `${r.recognized} recunoscute` : "",
+                  r.duplicates ? `${r.duplicates} erau deja` : "",
+                  r.left ? `mai sunt ${r.left} — apăsați din nou` : "",
+                  r.skipped.length
+                    ? `${r.skipped.length} sărite (nu sunt PDF/poză)`
+                    : "",
+                ].filter(Boolean);
+                if (r.errors.length)
+                  throw new Error(
+                    `${parts.join(", ")}. Probleme: ${r.errors.join("; ")}`,
+                  );
+                return r.found === 0
+                  ? "Folderul „De încărcat” din Drive e gol: puneți acolo facturile scanate (PDF sau poze)."
+                  : `${parts.join(", ")}. Verificați-le mai jos.`;
+              })
+            }
+          >
+            Preia din Google Drive
+          </button>
         )}
         <button className="b" onClick={load}>
           Actualizează

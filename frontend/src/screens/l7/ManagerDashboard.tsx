@@ -15,6 +15,22 @@ interface Obligation {
 interface Dash {
   as_of: string;
   money_total_mdl: string;
+  salaries: string;
+  money: {
+    account_id: string;
+    code: string;
+    name: string;
+    currency: string | null;
+    balance: string;
+  }[];
+  late_clients: {
+    counterparty_id: string | null;
+    name: string;
+    invoices: number;
+    balance: string;
+    oldest_due: string;
+    days_late: number;
+  }[];
   receivables: string;
   payables: string;
   taxes: string;
@@ -89,6 +105,65 @@ export function ManagerDashboard() {
           : "✓ Nimic restant"}
       </div>
 
+      {(() => {
+        const cash = Number(d.money_total_mdl);
+        const due = Number(d.salaries) + Number(d.taxes);
+        const share = cash > 0 ? Math.round((due / cash) * 100) : null;
+        const late = d.late_clients.reduce((n, c) => n + c.invoices, 0);
+        const ok = cash >= due && late === 0 && d.overdue.length === 0;
+        return (
+          <div className={`boss-health ${ok ? "ok" : "bad"}`}>
+            <b>{ok ? "✓ Finanțele sunt în ordine" : "⚠ Atenție la bani"}</b>
+            <div>
+              <span>În bancă și casă azi</span>
+              <b>{rounded(d.money_total_mdl)} lei</b>
+            </div>
+            <div>
+              <span>Salarii și impozite de plătit</span>
+              <b>
+                {rounded(String(due))} lei{" "}
+                <em>
+                  {due === 0
+                    ? ""
+                    : cash >= due
+                      ? "acoperite"
+                      : `lipsesc ${rounded(String(due - cash))} lei`}
+                </em>
+              </b>
+            </div>
+            <div>
+              <span>Facturi neîncasate după termen</span>
+              <b>
+                {late}{" "}
+                <em>
+                  {late === 0
+                    ? "fără surprize"
+                    : `${rounded(d.late_clients.reduce((v, c) => String(Number(v) + Number(c.balance)), "0"))} lei`}
+                </em>
+              </b>
+            </div>
+            {d.overdue.length > 0 && (
+              <div>
+                <span>Declarații și plăți la buget întârziate</span>
+                <b>
+                  {d.overdue.length} <em>vedeți „De făcut”</em>
+                </b>
+              </div>
+            )}
+            {share !== null && due > 0 && (
+              <>
+                <div className="track">
+                  <i style={{ width: `${Math.min(100, share)}%` }} />
+                </div>
+                <small>
+                  Salariile și impozitele — {share}% din soldul de azi
+                </small>
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       <div className="boss-grid">
         <div
           className={`boss-card ${Number(d.money_total_mdl) < 0 ? "neg" : ""}`}
@@ -121,6 +196,44 @@ export function ManagerDashboard() {
           <b>{rounded(d.taxes)} lei</b>
         </div>
       </div>
+
+      {d.money.length > 1 && (
+        <>
+          <h2>Bani pe fiecare cont</h2>
+          <ul className="boss-todo">
+            {d.money.map((m) => (
+              <li key={`${m.account_id}-${m.currency}`}>
+                <b>{m.code}</b> {m.name} —{" "}
+                <b>
+                  {money(m.balance)} {m.currency ?? "MDL"}
+                </b>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {d.late_clients.length > 0 && (
+        <>
+          <h2>Clienții care întârzie plata</h2>
+          <ul className="boss-todo">
+            {d.late_clients.map((c) => (
+              <li
+                key={c.counterparty_id ?? c.name}
+                className="bad"
+                onClick={() => open("Sold clienți")}
+              >
+                <b>{c.name}</b> — <b>{money(c.balance)} lei</b>
+                <small className="muted">
+                  {" "}
+                  ({c.invoices} {c.invoices === 1 ? "factură" : "facturi"},
+                  termen depășit din {day(c.oldest_due)}, {c.days_late} zile)
+                </small>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h2>De făcut</h2>
       {todo.length === 0 ? (

@@ -202,3 +202,27 @@ class GoogleDriveStorage(StorageBackend):
 
     def download(self, remote_id):
         return self._call("GET", f"{API}/{urllib.parse.quote(remote_id)}?alt=media&supportsAllDrives=true")
+
+    def list_files(self, parts, skip=None):
+        out: list[tuple[str, str]] = []
+
+        def walk(folder: str, prefix: str, depth: int) -> None:
+            token = None
+            while True:
+                params = {"q": f"'{self._q(folder)}' in parents and trashed = false", "fields": "nextPageToken,files(id,name,mimeType)",
+                          "pageSize": "200", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}  # fmt: skip
+                if token:
+                    params["pageToken"] = token
+                res = self._json("GET", f"{API}?{urllib.parse.urlencode(params)}")
+                for f in res.get("files") or []:
+                    if f.get("mimeType") == FOLDER_MIME:
+                        if depth < 3 and not (depth == 0 and skip and f["name"] == skip):
+                            walk(f["id"], f"{prefix}{f['name']}/", depth + 1)
+                    elif not f.get("mimeType", "").startswith("application/vnd.google-apps"):
+                        out.append((f["id"], f"{prefix}{f['name']}"))
+                token = res.get("nextPageToken")
+                if not token:
+                    break
+
+        walk(self._ensure(parts), "", 0)
+        return out

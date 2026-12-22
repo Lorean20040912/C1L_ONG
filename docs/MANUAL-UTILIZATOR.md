@@ -172,6 +172,9 @@ pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți p
 ## 7. Facturi din poze / PDF și asistentul AI
 
 ### Documente scanate → factură primită (**Achiziții → Documente scanate (AI)**)
+
+**Din Google Drive, fără încărcare manuală:** conectați Drive la *Administrare → Stocare originale*. În Drive apare folderul **„De încărcat”**. Puneți acolo facturile scanate (PDF sau poze; pe luni, de ex. `2026-01`, sau grămadă) — și din telefon, cu aplicația Google Drive. În ContaHub apăsați **„Preia din Google Drive”**: fiecare fișier devine document scanat, e recunoscut cu AI și mutat în „De încărcat/Preluate”, ca să nu se ia de două ori. Câte 25 la o apăsare; același fișier încărcat de două ori se sare.
+
 1. Încărcați poza sau PDF-ul, apăsați „Citește cu AI”. Se citesc furnizorul, IDNO, codul TVA, seria, numărul, data, totalul, TVA pe cote și toate rândurile. Dacă rândurile nu dau totalul, AI recitește automat o dată; dacă tot nu se potrivesc, apare un avertisment.
 2. „Factură din scan” creează factura primită. Fiecare rând primește felul lui, cu motivul scris alături:
    - **mijloc fix** (123): bun durabil cu valoarea unitară mai mare decât pragul din *Setări verificări* (implicit 12 000 lei, ca în Codul fiscal art. 26¹; poate fi coborât în politica contabilă, de ex. 6 000 lei). La neplătitorul de TVA, TVA intră în valoare;
@@ -187,3 +190,6 @@ pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți p
 - Răspunde din datele organizației (solduri, facturi, cote fiscale, setări).
 - **Propune modificări**, aplicate doar la clic pe „Aplică”: factura primită neînregistrată (număr, dată, cantitate, preț, cota TVA, felul rândului, rânduri noi / șterse), pragul mijloacelor fixe și alte setări de calcul, cote fiscale noi (cu temeiul legal), aspectul interfeței (culoare, mărimea literelor, densitate, locul butoanelor, tema întunecată — și din *Setări personale*).
 - **Noutăți fiscale**: asistentul caută pe internet (SFS, Monitorul Fiscal, MF, legis.md) și le pune în widgetul „Noutăți fiscale” de pe pagina inițială. Contabilul-șef citește rezumatul și sursa, apoi „Am citit, accept” — cotele propuse intră în program de la data intrării în vigoare (cota veche se închide automat) — sau „Ignoră”.
+
+### Panoul conducătorului: banii pe un ecran
+**Pentru conducător** arată dintr-o privire: *Finanțele sunt în ordine?* — banii de azi în bancă și casă, salariile și impozitele de plătit (acoperite sau cât lipsește, procent din sold), facturile neîncasate după termen și declarațiile întârziate; soldul pe fiecare cont bancar (și în valută); clienții care întârzie plata (sumă, zile). Asistentul răspunde la „avem bani destui pentru…?” și „a plătit clientul X?”.

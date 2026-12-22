@@ -6,6 +6,7 @@ nimic; cele `propose_*` (actions.py) doar verifică și descriu schimbarea, apli
 
 import uuid
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
@@ -25,6 +26,18 @@ TOOLS: list[dict] = [
         "name": "list_accounts",
         "description": "Caută în planul de conturi al organizației după cod sau denumire.",
         "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}},
+    },
+    {
+        "name": "get_money",
+        "description": "Banii de azi pe fiecare cont bancar și casă, totalul în lei, cât ne datorează clienții, cât datorăm furnizorilor și bugetului, "
+        "plus clienții care întârzie plata. Pentru întrebări ca „avem bani destui pentru…?”.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "check_client_payments",
+        "description": "A plătit clientul? Facturile de vânzare ale unui client (după nume, IDNO sau număr de factură): suma, cât s-a încasat, "
+        "cât a rămas, termenul.",
+        "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
     },
     {
         "name": "get_trial_balance",
@@ -232,6 +245,32 @@ _HANDLERS = {
     "get_document_entries": _get_document_entries,
     "explain_posting_rules": _explain_posting_rules,
 }
+
+
+def _get_money(db: Session, ctx: OrgContext, **_: Any) -> dict:
+    from app.l7.dashboard import dashboard
+
+    d = dashboard(date_to=None, ctx=ctx, db=db)
+    keys = ("as_of", "money", "money_total_mdl", "receivables", "payables", "taxes", "late_clients")
+    return {k: d[k] for k in keys} | {"money": [{k: m[k] for k in ("code", "name", "currency", "balance")} for m in d["money"]]}
+
+
+def _check_client_payments(db: Session, ctx: OrgContext, query: str = "", **_: Any) -> dict:
+    from app.sales.router import list_invoices
+
+    if not query.strip():
+        return {"error": "Spuneți numele clientului, IDNO-ul sau numărul facturii"}
+    rows = [i for i in list_invoices(date_from=None, date_to=None, counterparty_id=None, kind=None, posted=True, unpaid=None, q=query, ctx=ctx, db=db) if i.kind == "invoice" and i.status == "active"]
+    return {
+        "invoices": [{"number": f"{i.series}{i.number}", "date": str(i.doc_date), "due_date": str(i.due_date) if i.due_date else None,
+                      "client": i.counterparty_name, "total": str(i.gross), "paid": str(i.paid), "left": str(i.balance)} for i in rows[:LIMIT]],
+        "left_total": str(sum((i.balance for i in rows), Decimal(0))),
+        "note": "Încasările se leagă de facturi la înregistrarea extrasului bancar (decontări automate).",
+    }  # fmt: skip
+
+
+_HANDLERS["get_money"] = _get_money
+_HANDLERS["check_client_payments"] = _check_client_payments
 
 
 def run_tool(db: Session, ctx: OrgContext, name: str, args: dict) -> dict:

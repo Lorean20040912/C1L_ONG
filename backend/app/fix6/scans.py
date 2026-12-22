@@ -154,20 +154,96 @@ def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Se
     if body.source_id and db.scalar(select(DocumentSource.id).where(DocumentSource.id == body.source_id,
                                     DocumentSource.organization_id == ctx.organization_id)) is None:  # fmt: skip
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Sursa nu aparține organizației")
-    digest = hashlib.sha256(data).hexdigest()
-    if db.scalar(select(Document.id).where(Document.organization_id == ctx.organization_id, Document.sha256 == digest)):
+    doc = _create_scan(db, ctx, data, body.file_name, body.mime_type, body.source_id)
+    if doc is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Acest fișier a fost deja încărcat")
-    doc = Document(organization_id=ctx.organization_id, type=DocumentType.other, status=DocumentStatus.new,
-                   file_name=body.file_name, mime_type=body.mime_type, sha256=digest, uploaded_by=ctx.user.id)  # fmt: skip
-    db.add(doc)
-    db.flush()
-    db.add(ScannedFile(document_id=doc.id, organization_id=ctx.organization_id, source_id=body.source_id, content=data))
-    db.flush()
-    register_document(db, doc, data, body.file_name, body.mime_type)  # originalul pleacă în stocarea externă (dacă e configurată)
-    write_audit(db, action="create", entity="scanned_documents", entity_id=doc.id, organization_id=ctx.organization_id,
-                user_id=ctx.user.id, new_values={"file": body.file_name})  # fmt: skip
     db.commit()
     return _out(db, doc)
+
+
+def _create_scan(db: Session, ctx: OrgContext, data: bytes, file_name: str, mime: str, source_id=None, *,
+                 keep_original: bool = True) -> Document | None:  # fmt: skip
+    """Documentul scanat nou; None dacă același fișier (după conținut) există deja. Fără commit."""
+    digest = hashlib.sha256(data).hexdigest()
+    if db.scalar(select(Document.id).where(Document.organization_id == ctx.organization_id, Document.sha256 == digest)):
+        return None
+    doc = Document(organization_id=ctx.organization_id, type=DocumentType.other, status=DocumentStatus.new,
+                   file_name=file_name, mime_type=mime, sha256=digest, uploaded_by=ctx.user.id)  # fmt: skip
+    db.add(doc)
+    db.flush()
+    db.add(ScannedFile(document_id=doc.id, organization_id=ctx.organization_id, source_id=source_id, content=data))
+    db.flush()
+    if keep_original:
+        register_document(db, doc, data, file_name, mime)  # originalul pleacă în stocarea externă (dacă e configurată)
+    write_audit(db, action="create", entity="scanned_documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"file": file_name})  # fmt: skip
+    return doc
+
+
+INBOX = ["De încărcat"]  # folderul din Drive (sau din folderul local) unde se pun facturile scanate, pe luni sau grămadă
+DONE = "Preluate"
+EXT_MIME = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+INBOX_BATCH = 25  # câte fișiere la o apăsare (cota zilnică a AI-ului gratuit)
+
+
+@router.post("/drive-inbox")
+def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Preia facturile scanate din folderul „De încărcat” al stocării organizației (Google Drive sau folder local):
+    fiecare PDF / poză devine document scanat și, dacă AI e configurat, se recunoaște imediat. Originalul se mută în
+    „De încărcat/Preluate/<subfolderul lui>”, ca să nu se ia de două ori; duplicatele (același conținut) se sar."""
+    from app.storage.base import StorageError
+    from app.storage.service import build_backend, get_connection
+
+    ctx.require(POSTING_ROLES)
+    conn = get_connection(db, ctx.organization_id)
+    if conn is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Conectați întâi Google Drive la Administrare → Stocare originale")
+    try:
+        backend = build_backend(conn)
+        files = backend.list_files(INBOX, skip=DONE)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    reader = None
+    if extract:
+        try:
+            reader = get_invoice_reader()
+        except AINotConfigured:
+            reader = None
+    out = {"found": len(files), "imported": 0, "recognized": 0, "duplicates": 0, "skipped": [], "errors": [], "left": 0}
+    todo = []
+    for rid, rel in files:
+        ext = "." + rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+        if ext not in EXT_MIME:
+            out["skipped"].append(rel)
+        else:
+            todo.append((rid, rel, EXT_MIME[ext]))
+    out["left"] = max(0, len(todo) - INBOX_BATCH)
+    for rid, rel, mime in todo[:INBOX_BATCH]:
+        folder, _, name = rel.rpartition("/")
+        try:
+            data = backend.download(rid)
+            if not data or len(data) > MAX_BYTES:
+                out["errors"].append(f"{rel}: fișier gol sau peste 10 MB")
+                continue
+            doc = _create_scan(db, ctx, data, name[:200], mime, keep_original=False)  # originalul e deja în Drive
+            if doc is None:
+                out["duplicates"] += 1
+            else:
+                out["imported"] += 1
+                db.commit()
+                if reader is not None:
+                    try:
+                        extract_fields(doc.id, ctx, db, reader)
+                        out["recognized"] += 1
+                    except HTTPException as exc:
+                        db.rollback()
+                        out["errors"].append(f"{rel}: {exc.detail}")
+            backend.move(rid, [*INBOX, DONE, *(folder.split("/") if folder else [])], name)
+        except StorageError as exc:
+            db.rollback()
+            out["errors"].append(f"{rel}: {exc}")
+    db.commit()
+    return out
 
 
 @router.get("/{doc_id}/file")

@@ -37,6 +37,11 @@ class StorageBackend:
     def download(self, remote_id: str) -> bytes:
         raise NotImplementedError
 
+    def list_files(self, parts: list[str], skip: str | None = None) -> list[tuple[str, str]]:
+        """Fișierele din folderul `parts` și subfolderele lui (fără subfolderul `skip`): [(id, cale relativă)].
+        Folderul se creează dacă lipsește."""
+        raise NotImplementedError
+
 
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 

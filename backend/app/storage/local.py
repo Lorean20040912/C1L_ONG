@@ -67,3 +67,16 @@ class LocalFolderStorage(StorageBackend):
         if not p.is_file():
             raise StorageError("Fișierul nu mai există în folderul local")
         return p.read_bytes()
+
+    def list_files(self, parts, skip=None):
+        folder = self._abs(str(self.base.relative_to(self.root) / "/".join(safe_name(p) for p in parts)))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(f"Folderul local nu poate fi creat: {exc.strerror or exc}") from None
+        out = []
+        for p in sorted(folder.rglob("*")):
+            rel = p.relative_to(folder)
+            if p.is_file() and not p.is_symlink() and not (skip and rel.parts[0] == skip):
+                out.append((str(p.relative_to(self.root)), str(rel)))
+        return out

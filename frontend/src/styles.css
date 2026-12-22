@@ -1424,3 +1424,53 @@ html.ui-dark iframe,
 html.ui-dark canvas {
   filter: invert(1) hue-rotate(180deg);
 }
+
+/* „Finanțele sunt în ordine?”: banii de azi față de salariile și impozitele de plătit */
+.boss-health {
+  border: 1px solid #cfe3d4;
+  background: #f3faf5;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 10px 0 14px;
+  max-width: 560px;
+}
+.boss-health.bad {
+  border-color: #f0c9b8;
+  background: #fdf4ef;
+}
+.boss-health > b {
+  display: block;
+  font-size: 1.1em;
+  margin-bottom: 6px;
+}
+.boss-health > div:not(.track) {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+.boss-health em {
+  font-style: normal;
+  font-weight: normal;
+  font-size: 0.85em;
+  color: #3a8f4e;
+}
+.boss-health.bad em {
+  color: #b5532a;
+}
+.boss-health .track {
+  height: 6px;
+  background: #e3e8ee;
+  border-radius: 3px;
+  margin: 8px 0 4px;
+}
+.boss-health .track i {
+  display: block;
+  height: 100%;
+  background: #2f6fd6;
+  border-radius: 3px;
+}
+.boss-health small {
+  color: #666;
+}

@@ -43,3 +43,21 @@ class InMemoryStorage(StorageBackend):
         if remote_id not in self.files:
             raise StorageError("Fișierul nu mai există în stocare")
         return self.files[remote_id][1]
+
+    def put(self, path: str, data: bytes) -> str:
+        """Pune un fișier „de mână” (ca utilizatorul care îl urcă în Drive)."""
+        self._n += 1
+        rid = f"mem-{self._n}"
+        self.files[rid] = (path, data)
+        return rid
+
+    def list_files(self, parts, skip=None):
+        prefix = join_path(parts, "")
+        out = []
+        for rid, (path, _) in self.files.items():
+            if path.startswith(prefix):
+                rel = path[len(prefix):]
+                if skip and rel.split("/")[0] == skip:
+                    continue
+                out.append((rid, rel))
+        return sorted(out, key=lambda x: x[1])
