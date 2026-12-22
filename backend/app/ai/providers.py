@@ -108,6 +108,15 @@ SYSTEM = (
 PROMPT = "Citește documentul contabil și apelează fill_fields cu toate datele găsite (toate rândurile)."
 
 
+def today_hint() -> str:
+    """Modelele nu știu ce dată e azi: un an „din viitor” față de cunoștințele lor (ex. 2026) îl „corectează” în 2022/2024."""
+    from datetime import date as _d
+
+    t = _d.today()
+    return (f"Azi este {t.isoformat()}. Facturile sunt de obicei din {t.year} sau {t.year - 1}: copiază anul exact cum "
+            "e tipărit pe factură, nu-l schimba.")  # fmt: skip
+
+
 def consistency_problem(f: dict[str, Any]) -> str | None:
     """Verificarea citirii: suma rândurilor (cu TVA sau fără) trebuie să dea totalul facturii; altfel motivul, pentru recitire."""
     from datetime import date as _d
@@ -156,7 +165,7 @@ class AnthropicReader:
         block_type = "document" if mime_type == "application/pdf" else "image"
         blocks = [
             {"type": block_type, "source": {"type": "base64", "media_type": mime_type, "data": base64.b64encode(content).decode()}},
-            {"type": "text", "text": PROMPT},
+            {"type": "text", "text": PROMPT + " " + today_hint()},
         ]  # fmt: skip
         fields: dict[str, Any] = {}
         problem: str | None = ""
@@ -287,7 +296,7 @@ class AzureOpenAIReader:
         for data, mime in images:
             parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}})
         body = {
-            "messages": [{"role": "system", "content": AZURE_PROMPT}, {"role": "user", "content": parts}],
+            "messages": [{"role": "system", "content": AZURE_PROMPT + " " + today_hint()}, {"role": "user", "content": parts}],
             "temperature": 0,
             "response_format": {
                 "type": "json_schema",
