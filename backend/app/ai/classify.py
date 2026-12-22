@@ -96,6 +96,15 @@ MATERIAL_WORDS = _words(
     "бумаг", "картридж", "топлив", "бензин", "дизел", "запчаст", "моющ", "материал",
 )  # fmt: skip
 
+# produse alimentare: la comerț mărfuri, altfel materiale (consum) — niciodată bun durabil („Crenvurști … pentru cuptor”)
+FOOD_WORDS = _words(
+    "crenvurst", "salam", "parizer", "safalad", "pastram", "piept de porc", "carne=", "carnati", "cirnati", "sunca",
+    "lapte", "branza", "cascaval", "unt=", "iaurt", "chefir", "smantana", "oua=", "paine", "franzel", "faina",
+    "zahar", "orez", "hrisca", "crupe", "paste fainoase", "ulei de floarea", "ulei vegetal", "cafea", "ceai=",
+    "apa minerala", "apa plata", "suc=", "sucuri", "biscuit", "ciocolat", "bomboane", "fructe", "legume", "peste=",
+    "conserv", "condiment", "колбас", "сосиск", "молок", "хлеб", "мясо", "сыр=", "сахар",
+)  # fmt: skip
+
 
 @dataclass
 class Decision:
@@ -126,7 +135,7 @@ def _find(text: str, words: tuple[str, ...]) -> tuple[int, str] | None:
 def _head(text: str) -> tuple[str, str] | None:
     """Felul indicat de primul cuvânt-cheie din denumire: în română substantivul de bază stă primul
     („Hârtie pentru imprimantă” = material, „Reparația imprimantei” = serviciu, „Imprimantă laser” = bun durabil)."""
-    found = [(m[0], group, m[1]) for group, words in (("service", SERVICE_WORDS), ("durable", DURABLE_WORDS), ("material", MATERIAL_WORDS))
+    found = [(m[0], group, m[1]) for group, words in (("service", SERVICE_WORDS), ("durable", DURABLE_WORDS), ("material", MATERIAL_WORDS), ("food", FOOD_WORDS))
              if (m := _find(text, words))]  # fmt: skip
     if not found:
         return None
@@ -185,6 +194,10 @@ def classify(
         if price is not None:
             return Decision(LOW_VALUE, f"Bun durabil („{w}”) cu valoarea unitară {price} lei ≤ pragul {threshold} lei: OMVSD{hint}.", conf)
         return Decision(LOW_VALUE, f"Bun durabil („{w}”), valoarea unitară necunoscută: OMVSD — verificați pragul.", "medium")
+    if group == "food":
+        if trade:
+            return Decision(GOODS, f"Produs alimentar („{w}”) la o firmă de comerț: marfă.", "high" if ai_kind != MATERIAL else "medium")
+        return Decision(MATERIAL, f"Produs alimentar („{w}”): consum în activitate (materiale).", "medium")
     if group == "material":
         if trade and (ai_kind == GOODS or bulk):
             return Decision(GOODS, f"„{w}” la o firmă de comerț, în cantitate de revânzare: marfă — verificați.", "medium")

@@ -133,3 +133,12 @@ def test_marfa_la_firma_fara_comert_e_material():
     from app.ai.classify import MATERIAL, classify
 
     assert classify("Patch cord cat. 5E 20m", Decimal(75), ai_kind="goods", has_quantity=True).kind == MATERIAL
+
+
+def test_produsele_alimentare_nu_sunt_bunuri_durabile():
+    from app.ai.classify import classify
+
+    d = classify("Crenvurști din carne de vită și porc, pentru cuptor", D("75"), trade=False)
+    assert d.kind == "material"
+    assert classify("Crenvurști din carne de vită și porc, pentru cuptor", D("75"), trade=True).kind == "goods"
+    assert classify("Carnet de note A5", D("20"), trade=False).kind != "goods"
