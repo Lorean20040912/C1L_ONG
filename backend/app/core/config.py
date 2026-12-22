@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Google Gemini (AI Studio): asistentul și citirea facturilor; ASSISTANT_PROVIDER = anthropic | gemini (gol = automat)
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
+    # al doilea model, mai precis, doar pentru facturile la care primul nu iese la socoteală (gol = fără)
+    gemini_strong_model: str | None = "gemini-3.8-flash"
     assistant_provider: str | None = None
     # Azure OpenAI (model cu vision, ex. gpt-4o): numele implementării (deployment) din portalul Azure
     azure_openai_endpoint: str | None = None

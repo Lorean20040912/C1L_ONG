@@ -5,6 +5,7 @@ Suma rândului în aplicație este cu TVA (TVA deductibilă se scoate la înregi
 """
 
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.ai.classify import GOODS, LABELS, MATERIAL, SERVICE, Decision, classify, unit_net_price
@@ -68,6 +69,35 @@ def _net_gross(r: dict, rate: Decimal | None) -> tuple[Decimal | None, Decimal |
     return net, gross
 
 
+def _fix_quantity(q, p, net, gross, payer, no, warnings) -> Decimal | None:
+    """Cantitatea citită greșit (ex. o cifră scrisă de mână peste „4,000” → „364”): cantitate × preț trebuie să dea valoarea
+    rândului; dacă nu dă, dar valoarea ÷ preț dă un număr curat, se ia acela și se avertizează."""
+    if not q or not p or p <= 0:
+        return q
+    for value in (net, gross):  # prețul e de obicei fără TVA; la unele facturi e cu TVA
+        if value is not None and abs(q * p - value) <= max(Decimal("0.05"), value * Decimal("0.005")):
+            return q
+    value = net if net is not None else gross
+    if value is None:
+        return q
+    q2 = (value / p).quantize(Decimal("0.001"), ROUND_HALF_UP)
+    if q2 > 0 and abs(q2 * p - value) <= max(Decimal("0.05"), value * Decimal("0.005")):
+        warnings.append(f"Rândul {no}: cantitatea citită {q.normalize():f} nu se potrivește cu prețul și valoarea; "
+                        f"s-a pus {q2.normalize():f} (valoare ÷ preț) — verificați.")  # fmt: skip
+        return q2
+    return q
+
+
+def normalize_fields(fields: dict) -> dict:
+    """Seria lipită de număr („EBK000326438” cu seria „EBK”): numărul fără serie, ca în e-Factura."""
+    f = dict(fields)
+    series = str(f.get("series") or "").strip().upper()
+    number = str(f.get("doc_number") or "").replace(" ", "").strip()
+    if series and number.upper().startswith(series) and len(number) > len(series):
+        f["doc_number"] = number[len(series):].lstrip("-/№ ")
+    return f
+
+
 def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal, trade: bool, group_by_vat: bool = False,
                known: dict[str, str] | None = None) -> Plan:  # fmt: skip
     """`known` = denumirea normalizată din nomenclator → felul (după contul bunului)."""
@@ -75,6 +105,9 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
 
     known = known or {}
     warnings: list[str] = []
+    when = str(fields.get("doc_date") or "")
+    if when[:4].isdigit() and not (date.today().year - 1 <= int(when[:4]) <= date.today().year):
+        warnings.append(f"Data facturii {when} are un an neobișnuit — verificați anul.")
     raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict)]
     rows = []
     for r in raw:
@@ -97,9 +130,10 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
                 x["gross"], x["net"] = x["net"], (x["net"] / k).quantize(CENT, ROUND_HALF_UP)
 
     planned: list[PlannedLine] = []
-    for x in rows:
+    for no, x in enumerate(rows, 1):
         r = x["r"]
         q, p = dec(r.get("quantity")), dec(r.get("unit_price"))
+        q = _fix_quantity(q, p, x["net"], x["gross"], payer, no, warnings)
         desc = str(r.get("description") or "Rând").strip()[:300] or "Rând"
         base = x["net"] if payer else x["gross"]  # neplătitorul de TVA: TVA intră în costul bunului
         unit_value = unit_net_price(base, q, None if not payer else p)

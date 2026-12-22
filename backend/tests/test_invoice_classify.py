@@ -100,3 +100,32 @@ def test_avertisment_cand_tva_sau_totalul_nu_se_potrivesc():
     lines = [{"description": "Hârtie", "quantity": 1, "vat_rate": 20, "net_amount": 100, "gross_amount": 120}]
     plan = build_plan(_f(lines, 500, vat=80), D("500"), payer=True, threshold=D("12000"), trade=False)
     assert any("diferă de totalul" in w for w in plan.warnings) and any("TVA din rânduri" in w for w in plan.warnings)
+
+
+def test_facturi_reale_numar_cantitate_cod_tva_valuta():
+    from decimal import Decimal
+
+    from app.ai.invoice_lines import build_plan, normalize_fields
+    from app.ai.providers import _checked_currency, _vat_code
+
+    # seria lipită de număr (cum citește AI-ul facturile e-Factura)
+    assert normalize_fields({"series": "EBK", "doc_number": "EBK000326438"})["doc_number"] == "000326438"
+    assert normalize_fields({"series": "AA", "doc_number": "1234567"})["doc_number"] == "1234567"
+    # „36” scris de mână peste cantitatea „4,000” → citit 364: valoarea ÷ preț dă 4
+    plan = build_plan({"lines": [{"description": "Salam Cabanos", "quantity": 364, "unit_price": 24.17, "vat_rate": 20,
+                                  "net_amount": 96.67, "gross_amount": 116.00}]},
+                      Decimal("116.00"), payer=True, threshold=Decimal(12000), trade=True)  # fmt: skip
+    assert plan.lines[0].quantity == Decimal("4") and any("364" in w for w in plan.warnings)
+    # codul TVA după IDNO, cu IBAN-ul între ele (textul citit de Azure)
+    t = "c.f./ nr.TVA\n1014600023579 /\nПоставщик\nMD43EC000000022246716393, BC\nф.к./ код НДС 0307804\n2."
+    assert _vat_code(t, "1014600023579") == "0307804"
+    # „RON” din „semnătura electronică” nu e valuta
+    assert _checked_currency("RON", "APLICATĂ SEMNĂTURA ELECTRONICĂ, TOTAL 150,00", "1022602001150") == "MDL"
+
+
+def test_marfa_la_firma_fara_comert_e_material():
+    from decimal import Decimal
+
+    from app.ai.classify import MATERIAL, classify
+
+    assert classify("Patch cord cat. 5E 20m", Decimal(75), ai_kind="goods", has_quantity=True).kind == MATERIAL

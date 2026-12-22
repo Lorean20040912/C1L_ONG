@@ -179,18 +179,23 @@ def from_gemini(data: dict) -> LLMReply:
 class GeminiClient:
     """Google Gemini prin API-ul AI Studio (`GEMINI_API_KEY`, `GEMINI_MODEL`)."""
 
-    def __init__(self, api_key: str, model: str, http: httpx.Client | None = None, retry_delay: float = 2.0):
+    def __init__(self, api_key: str, model: str, http: httpx.Client | None = None, retry_delay: float = 2.0,
+                 timeout: float = 120, fallbacks: tuple[str, ...] | None = None):  # fmt: skip
         self.api_key = api_key
         self.model = model
         self.http = http
         self.retry_delay = retry_delay
+        self.timeout = timeout
+        self.fallbacks = fallbacks  # None = modelele de rezervă obișnuite; () = doar modelul dat
+        self.last_model: str | None = None
 
     def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMReply:
         body = to_gemini(system, messages, tools)
         post = self.http.post if self.http else httpx.post
         # 503 = modelul e suprasolicitat: încă două încercări, apoi modelul următor; 429 = limita (gratuită) a modelului
         # pe minut — fiecare model are limita lui, deci se trece imediat pe următorul; la final, o pauză și o reluare
-        models = list(dict.fromkeys([self.model, FALLBACK_MODEL, *RATE_LIMIT_MODELS]))
+        extra = (FALLBACK_MODEL, *RATE_LIMIT_MODELS) if self.fallbacks is None else self.fallbacks
+        models = list(dict.fromkeys([self.model, *extra]))
         resp = None
         model = self.model
         try:
@@ -199,7 +204,8 @@ class GeminiClient:
                 for model in models:
                     for attempt in range(3):
                         try:
-                            resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=120)
+                            resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key},
+                                        timeout=self.timeout)  # fmt: skip
                         except httpx.TimeoutException:
                             resp = None
                             break
@@ -229,6 +235,7 @@ class GeminiClient:
                 raise LLMError("Gemini este suprasolicitat acum (HTTP 503). Încercați peste un minut.")
             resp.raise_for_status()
             data = resp.json()
+            self.last_model = model
         except httpx.HTTPStatusError as exc:
             detail = google_error(exc.response)
             hint = "Verificați cheia și modelul." if exc.response.status_code in (400, 401, 403, 404) else "Încercați din nou."

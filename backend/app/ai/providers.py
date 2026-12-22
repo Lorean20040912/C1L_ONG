@@ -110,6 +110,11 @@ PROMPT = "Citește documentul contabil și apelează fill_fields cu toate datele
 
 def consistency_problem(f: dict[str, Any]) -> str | None:
     """Verificarea citirii: suma rândurilor (cu TVA sau fără) trebuie să dea totalul facturii; altfel motivul, pentru recitire."""
+    from datetime import date as _d
+
+    when = str(f.get("doc_date") or "")
+    if when[:4].isdigit() and not (_d.today().year - 1 <= int(when[:4]) <= _d.today().year):
+        return f"Anul datei citite ({when}) pare greșit: recitiți data facturii (de obicei anul curent sau trecut)."
     lines = [ln for ln in f.get("lines") or [] if isinstance(ln, dict)]
     total = f.get("total_amount")
     if not lines:
@@ -140,8 +145,12 @@ def consistency_problem(f: dict[str, Any]) -> str | None:
 
 
 class AnthropicReader:
-    def __init__(self, llm: LLMClient):
+    """`strong` = un model mai puternic (Gemini 3.8 Flash), folosit doar când citirea și recitirea modelului de bază nu ies
+    la socoteală (sume, an): pe cheia gratuită are puține cereri pe zi, așa că se păstrează pentru cazurile grele."""
+
+    def __init__(self, llm: LLMClient, strong: LLMClient | None = None):
         self.llm = llm
+        self.strong = strong
 
     def read(self, content: bytes, mime_type: str) -> dict[str, Any]:
         block_type = "document" if mime_type == "application/pdf" else "image"
@@ -151,11 +160,12 @@ class AnthropicReader:
         ]  # fmt: skip
         fields: dict[str, Any] = {}
         problem: str | None = ""
-        for attempt in range(2):
+        for attempt in range(3 if self.strong else 2):
+            llm = self.strong if attempt == 2 else self.llm
             msg = blocks if attempt == 0 else blocks + [{"type": "text", "text": f"{problem} Recitește cu atenție TOATE rândurile "
                                                             "tabelului (cantitate, preț, valori) și totalurile, apoi apelează fill_fields."}]  # fmt: skip
             try:
-                reply = self.llm.complete(SYSTEM, [{"role": "user", "content": msg}], [FIELDS_TOOL])
+                reply = llm.complete(SYSTEM, [{"role": "user", "content": msg}], [FIELDS_TOOL])
             except LLMError as exc:
                 if fields:
                     return fields
@@ -374,13 +384,40 @@ def docint_to_fields(result: dict) -> dict[str, Any]:
         "doc_number": number or None,
         "doc_date": date_value,
         "currency": _checked_currency(_currency(f.get("InvoiceTotal"), f.get("AmountDue"), f.get("SubTotal")), content, idno),
-        "total_amount": _amount(f.get("InvoiceTotal")),
+        "total_amount": _total(f, lines),
         "vat_total": _amount(f.get("TotalTax")),
+        "supplier_vat_code": _vat_code(content, idno),
         "vat_breakdown": breakdown,
         "lines": lines,
         "confidence": docs[0].get("confidence"),
     }
     return _clean(fields)
+
+
+def _total(f: dict, lines: list[dict]) -> float | None:
+    """Totalul facturii: „InvoiceTotal”; altfel „AmountDue” sau „SubTotal” + TVA (facturile fără TVA n-au total separat)."""
+    for v in (_amount(f.get("InvoiceTotal")), _amount(f.get("AmountDue"))):
+        if v:
+            return v
+    sub = _amount(f.get("SubTotal"))
+    if sub:
+        return round(sub + (_amount(f.get("TotalTax")) or 0), 2)
+    amounts = [ln.get("amount") for ln in lines]
+    if amounts and all(isinstance(a, (int, float)) for a in amounts):  # rândurile fără TVA, fără total citit
+        return round(sum(amounts) + (_amount(f.get("TotalTax")) or 0), 2)
+    return None
+
+
+def _vat_code(content: str, idno: str) -> str | None:
+    """Codul TVA al furnizorului (7 cifre) — pe factura fiscală stă după IDNO: „c.f./nr.TVA 1014600023579 / 0307804”."""
+    if len(idno) != 13:
+        return None
+    i = content.find(idno)
+    if i < 0:
+        return None
+    # între IDNO și cod pot sta contul IBAN și banca (multe cifre): codul e cel de 7 cifre de după „НДС” / „TVA”
+    m = re.search(r"^\s*/\s*(\d{7})(?!\d)", content[i + 13:]) or re.search(r"(?:НДС|TVA)[^\d]{0,12}(\d{7})(?!\d)", content[i + 13:i + 250])
+    return m.group(1) if m else None
 
 
 _DATE_RE = re.compile(r"(?<!\d)(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](20\d{2})(?!\d)")
@@ -401,7 +438,10 @@ def _checked_currency(code: str | None, content: str, idno: str) -> str | None:
     """Modelul ghicește uneori valuta (ex. RUB pentru „lei”): valuta străină se păstrează doar dacă apare în text;
     altfel, la „lei”/MDL sau furnizor moldovenesc (IDNO din 13 cifre), MDL."""
     up = content.upper()
-    if code and code.upper() != "MDL" and any(sym in up for sym in _SYMBOLS.get(code.upper(), (code.upper(),))):
+    def present(sym: str) -> bool:  # „RON” ca cuvânt, nu în „ELECTRONICĂ” (semnătura electronică)
+        return sym in up if not sym.isalpha() else re.search(rf"(?<![A-ZĂÂÎȘȚА-Я]){sym}(?![A-ZĂÂÎȘȚА-Я])", up) is not None
+
+    if code and code.upper() != "MDL" and any(present(sym) for sym in _SYMBOLS.get(code.upper(), (code.upper(),))):
         return code.upper()
     if "MDL" in up or re.search(r"\bLEI\b", up) or len(idno) == 13 or code:
         return "MDL"
@@ -423,7 +463,7 @@ def _rate(text: str | None) -> float | None:
 
 class AzureDocIntReader:
     def __init__(
-        self, endpoint: str, key: str, client: httpx.Client | None = None, poll_seconds: float = 1.0, max_polls: int = 60
+        self, endpoint: str, key: str, client: httpx.Client | None = None, poll_seconds: float = 2.0, max_polls: int = 60
     ):
         self.endpoint = endpoint.rstrip("/")
         self.key = key
@@ -431,19 +471,34 @@ class AzureDocIntReader:
         self.poll_seconds = poll_seconds
         self.max_polls = max_polls
 
+    def _call(self, send) -> httpx.Response:
+        """429 = limita pe minut (nivelul gratuit F0): se așteaptă cât spune serverul (Retry-After), de cel mult 3 ori."""
+        resp = send()
+        for _ in range(3):
+            if resp.status_code != 429:
+                break
+            try:
+                wait = float(resp.headers.get("Retry-After") or 20)
+            except ValueError:
+                wait = 20.0
+            time.sleep(min(wait, 60) if self.poll_seconds else 0)
+            resp = send()
+        return resp
+
     def read(self, content: bytes, mime_type: str) -> dict[str, Any]:
         headers = {"Ocp-Apim-Subscription-Key": self.key}
         url = f"{self.endpoint}/documentintelligence/documentModels/prebuilt-invoice:analyze"
         try:
-            resp = self.client.post(
-                url, params={"api-version": "2024-11-30"}, json={"base64Source": base64.b64encode(content).decode()}, headers=headers
-            )
+            body = {"base64Source": base64.b64encode(content).decode()}
+            resp = self._call(lambda: self.client.post(url, params={"api-version": "2024-11-30"}, json=body, headers=headers))
             resp.raise_for_status()
             operation = resp.headers.get("Operation-Location")
             if not operation:
                 raise AIError("Document Intelligence nu a întors adresa rezultatului.")
+            # nivelul gratuit F0 numără și verificările rezultatului (puține cereri pe minut): prima după câteva secunde
+            time.sleep(self.poll_seconds * 3)
             for _ in range(self.max_polls):
-                poll = self.client.get(operation, headers=headers)
+                poll = self._call(lambda: self.client.get(operation, headers=headers))
                 poll.raise_for_status()
                 data = poll.json()
                 status_ = data.get("status")
@@ -488,7 +543,11 @@ def reader_for(provider: str, settings, anthropic_client=None, http: httpx.Clien
             raise AINotConfigured("Recunoașterea AI prin Gemini nu este configurată (lipsește GEMINI_API_KEY); completați câmpurile manual")
         from app.assistant.llm import GeminiClient
 
-        return AnthropicReader(GeminiClient(settings.gemini_api_key, getattr(settings, "gemini_model", "gemini-3.5-flash-lite"), http))
+        model = getattr(settings, "gemini_model", "gemini-3.5-flash-lite")
+        strong = getattr(settings, "gemini_strong_model", None)
+        return AnthropicReader(GeminiClient(settings.gemini_api_key, model, http),
+                               GeminiClient(settings.gemini_api_key, strong, http, timeout=300, fallbacks=("gemini-3.6-flash",))
+                               if strong and strong != model else None)  # fmt: skip
     if provider == "azure_openai":
         missing = [
             name

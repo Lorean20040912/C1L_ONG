@@ -193,7 +193,9 @@ def extract_fields(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
     if not raw:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "AI nu a putut citi documentul; completați manual")
-    fields = {k: v for k, v in raw.items() if v not in (None, "")}
+    from app.ai.invoice_lines import normalize_fields
+
+    fields = normalize_fields({k: v for k, v in raw.items() if v not in (None, "")})
     prev = sf.ai_fields or {}
     # la o nouă citire, valorile puse anterior tot de AI (necorectate de om) se înlocuiesc
     if doc.currency and doc.currency == prev.get("currency"):

@@ -198,6 +198,10 @@ def classify(
         return Decision(FIXED_ASSET, f"Bun durabil după AI, cu valoarea unitară > {threshold} lei: mijloc fix.", "medium")
     if trade and ai_kind in (None, GOODS, MATERIAL):
         return Decision(GOODS, "Firma are comerț: bunul se primește ca marfă pentru revânzare.", "medium")
+    if ai_kind == GOODS and not trade:
+        # fără activitate de comerț bunul nu se revinde: se consumă în activitate (materiale) — ca în 1C, cont 211
+        return Decision(MATERIAL, "Bun citit ca marfă, dar firma nu are comerț (Setări → funcționalități): materiale — "
+                                  "verificați.", "medium")  # fmt: skip
     if ai_kind in KINDS:
         return Decision(ai_kind, f"După citirea AI: {LABELS[ai_kind]}.", "medium")
     if over:
