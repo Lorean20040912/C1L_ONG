@@ -161,3 +161,21 @@ arată CNAS pe linia aleasă.
 
 Calculul nu mai plătește dublu: zilele de concediu / boală / absență se scad și din pontajul validat, iar
 pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți pontajul”.
+
+## 7. Facturi din poze / PDF și asistentul AI
+
+### Documente scanate → factură primită (**Achiziții → Documente scanate (AI)**)
+1. Încărcați poza sau PDF-ul, apăsați „Citește cu AI”. Se citesc furnizorul, IDNO, codul TVA, seria, numărul, data, totalul, TVA pe cote și toate rândurile. Dacă rândurile nu dau totalul, AI recitește automat o dată; dacă tot nu se potrivesc, apare un avertisment.
+2. „Factură din scan” creează factura primită. Fiecare rând primește felul lui, cu motivul scris alături:
+   - **mijloc fix** (123): bun durabil cu valoarea unitară ≥ pragul din *Setări verificări* (implicit 12 000 lei, ca în Codul fiscal art. 26¹; poate fi coborât în politica contabilă, de ex. 6 000 lei). La neplătitorul de TVA, TVA intră în valoare;
+   - **OMVSD** (213): unelte, inventar, mobilier, tehnică sub prag;
+   - **materiale** (211): consumabile (hârtie, cartușe, combustibil, piese, materiale de construcție);
+   - **mărfuri** (217): la firmele cu comerț (cu amănuntul / ridicata), bunurile de revânzare;
+   - **servicii**: chirie, comunicații, energie, transport, reparații — la cheltuieli.
+   Bunurile (materiale, mărfuri) se caută în nomenclator după denumire (și cu mici greșeli de citire); cele noi se adaugă automat. „Verificați” marchează rândurile nesigure.
+3. Bifa **„un rând pe cotă de TVA”**: factura se adună doar pe cote (ex. 7 000 lei cu TVA 8% și 5 000 lei cu TVA 20%), fără poziții în nomenclator — cum lucrează des plătitorii de TVA.
+
+### Asistentul (butonul „Asistent” sau **Principal → Asistent AI**)
+- Răspunde din datele organizației (solduri, facturi, cote fiscale, setări).
+- **Propune modificări**, aplicate doar la clic pe „Aplică”: factura primită neînregistrată (număr, dată, cantitate, preț, cota TVA, felul rândului, rânduri noi / șterse), pragul mijloacelor fixe și alte setări de calcul, cote fiscale noi (cu temeiul legal), aspectul interfeței (culoare, mărimea literelor, densitate, locul butoanelor, tema întunecată — și din *Setări personale*).
+- **Noutăți fiscale**: asistentul caută pe internet (SFS, Monitorul Fiscal, MF, legis.md) și le pune în widgetul „Noutăți fiscale” de pe pagina inițială. Contabilul-șef citește rezumatul și sursa, apoi „Am citit, accept” — cotele propuse intră în program de la data intrării în vigoare (cota veche se închide automat) — sau „Ignoră”.

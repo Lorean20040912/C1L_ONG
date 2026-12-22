@@ -389,6 +389,14 @@ def _stock_item(db: Session, org_id: uuid.UUID, items: dict, name: str, unit: st
     key = norm(name)
     if key in items:
         return items[key].id
+    # aceeași denumire citită cu mici diferențe (o literă, diacritice, un spațiu) — același bun
+    import difflib
+
+    digits = re.findall(r"\d+", key)
+    close = [c for c in difflib.get_close_matches(key, list(items), n=3, cutoff=0.93) if re.findall(r"\d+", c) == digits]
+    if close:  # cifrele (model, gramaj, dimensiuni) trebuie să fie aceleași
+        items[key] = items[close[0]]
+        return items[close[0]].id
     acc = db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == KIND_ACCOUNT[kind]))
     n = db.scalar(select(func.count()).select_from(StockItem).where(StockItem.organization_id == org_id)) or 0
     while True:

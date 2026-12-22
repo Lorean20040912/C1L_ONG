@@ -15,6 +15,8 @@ from app.core.config import get_settings
 API_URL = "https://api.anthropic.com/v1/messages"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
+# modele cu limită proprie (nivelul gratuit are o limită pe minut pentru fiecare model)
+RATE_LIMIT_MODELS = ("gemini-3.5-flash", "gemini-3.6-flash")
 
 
 class LLMNotConfigured(Exception):
@@ -172,21 +174,42 @@ class GeminiClient:
 
     def complete(self, system: str, messages: list[dict], tools: list[dict]) -> LLMReply:
         body = to_gemini(system, messages, tools)
+        post = self.http.post if self.http else httpx.post
+        # 503 = modelul e suprasolicitat: încă două încercări, apoi modelul următor; 429 = limita (gratuită) a modelului
+        # pe minut — fiecare model are limita lui, deci se trece imediat pe următorul; la final, o pauză și o reluare
+        models = list(dict.fromkeys([self.model, FALLBACK_MODEL, *RATE_LIMIT_MODELS]))
+        resp = None
         model = self.model
         try:
-            post = self.http.post if self.http else httpx.post
-            # 503 = modelul e suprasolicitat la Google: încă două încercări, apoi modelul de rezervă (lite)
-            models = [self.model] * 3 + ([FALLBACK_MODEL] if self.model != FALLBACK_MODEL else [])
-            for i, model in enumerate(models):
-                try:
-                    resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=120)
-                except httpx.TimeoutException:
-                    if i == len(models) - 1:
-                        raise
-                    continue
-                if resp.status_code not in (500, 503) or i == len(models) - 1:
+            for round_ in range(2):
+                limited = False
+                for model in models:
+                    for attempt in range(3):
+                        try:
+                            resp = post(GEMINI_URL.format(model=model), json=body, headers={"x-goog-api-key": self.api_key}, timeout=120)
+                        except httpx.TimeoutException:
+                            resp = None
+                            break
+                        if resp.status_code in (500, 503) and attempt < 2:
+                            time.sleep(self.retry_delay * (attempt + 1))
+                            continue
+                        break
+                    if resp is None:
+                        continue
+                    if resp.status_code == 429:
+                        limited = True
+                        continue
+                    if resp.status_code in (500, 503, 404) and model != models[-1]:
+                        continue  # 404: modelul de rezervă nu există pentru cheia dată
                     break
-                time.sleep(self.retry_delay * (i + 1))
+                else:
+                    if limited and round_ == 0:
+                        time.sleep(self.retry_delay * 10)
+                        continue
+                if resp is not None and resp.status_code != 429:
+                    break
+            if resp is None:
+                raise LLMError("Serviciul AI nu a răspuns. Încercați din nou.")
             if resp.status_code == 429:
                 raise LLMError("Limita gratuită Gemini a fost atinsă. Încercați peste un minut.")
             if resp.status_code in (500, 503):

@@ -75,6 +75,15 @@ def test_scan_fel_rand_si_nomenclator(client, db, ctx):
     db.refresh(inv2)
     assert inv2.lines[0].stock_item_id == item.id
     assert db.query(StockItem).filter_by(organization_id=org.id).count() == 1
+    # o literă citită greșit — același bun; alt gramaj — bun nou
+    typo = dict(MIXED[2], description="Hârtie A4 80 g/m², top 500 fille")
+    other = dict(MIXED[2], description="Hârtie A4 90 g/m², top 500 file")
+    url3, sid3, doc3 = _scan(client, db, base, h, org, [typo, other], "1920.00", number="7003")
+    assert client.post(f"{url3}/{sid3}/to-invoice", headers=h).status_code == 200
+    inv3 = db.scalar(select(Invoice).where(Invoice.document_id == doc3.id))
+    db.refresh(inv3)
+    ids = [ln.stock_item_id for ln in sorted(inv3.lines, key=lambda x: x.position)]
+    assert ids[0] == item.id and ids[1] != item.id
 
 
 def test_scan_un_rand_pe_cota_tva(client, db, ctx):

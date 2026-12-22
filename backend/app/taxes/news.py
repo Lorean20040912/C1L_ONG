@@ -98,7 +98,10 @@ def search(db: Session, query: str | None = None, limit: int = 6, http: httpx.Cl
                            categories=" | ".join(CATEGORIES), codes=codes)  # fmt: skip
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "tools": [{"google_search": {}}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192}}  # fmt: skip
-    models = [getattr(s, "gemini_model", None) or "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+    from app.assistant.llm import FALLBACK_MODEL, RATE_LIMIT_MODELS
+
+    models = [getattr(s, "gemini_model", None) or FALLBACK_MODEL, "gemini-3.5-flash", FALLBACK_MODEL, *RATE_LIMIT_MODELS]
+    limited = False
     post = http.post if http else httpx.post
     data = None
     for model in dict.fromkeys(models):
@@ -109,8 +112,9 @@ def search(db: Session, query: str | None = None, limit: int = 6, http: httpx.Cl
         if resp.status_code == 200:
             data = resp.json()
             break
-        if resp.status_code == 429:
-            raise NewsError("Limita Gemini a fost atinsă; încercați peste un minut.")
+        limited = limited or resp.status_code == 429  # fiecare model are limita lui: se încearcă următorul
+    if data is None and limited:
+        raise NewsError("Limita Gemini a fost atinsă; încercați peste un minut.")
     if data is None:
         raise NewsError("Căutarea pe internet nu a răspuns; încercați din nou.")
     cand = (data.get("candidates") or [{}])[0]

@@ -182,3 +182,21 @@ def test_gemini_semnatura_gandirii_se_trimite_inapoi_cu_apelul():
                            {"role": "assistant", "content": [{"type": "tool_use", "id": call.id, "name": call.name,
                                                               "input": call.input, "signature": call.signature}]}], [])  # fmt: skip
     assert body["contents"][1]["parts"][0]["thoughtSignature"] == "SIG"
+
+
+def test_gemini_429_trece_pe_alt_model_cu_limita_proprie():
+    import httpx
+
+    from app.assistant.llm import GeminiClient
+
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path.split("/")[-1].split(":")[0])
+        if seen[-1] == "gemini-3.5-flash":
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+        return httpx.Response(429, json={"error": {"code": 429}})
+
+    c = GeminiClient("k", "gemini-3.5-flash-lite", http=httpx.Client(transport=httpx.MockTransport(handler)), retry_delay=0)
+    assert c.complete("s", [{"role": "user", "content": "x"}], []).text == "ok"
+    assert seen == ["gemini-3.5-flash-lite", "gemini-3.5-flash"]

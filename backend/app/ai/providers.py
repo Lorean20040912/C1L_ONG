@@ -108,6 +108,35 @@ SYSTEM = (
 PROMPT = "Citește documentul contabil și apelează fill_fields cu toate datele găsite (toate rândurile)."
 
 
+def consistency_problem(f: dict[str, Any]) -> str | None:
+    """Verificarea citirii: suma rândurilor (cu TVA sau fără) trebuie să dea totalul facturii; altfel motivul, pentru recitire."""
+    lines = [ln for ln in f.get("lines") or [] if isinstance(ln, dict)]
+    total = f.get("total_amount")
+    if not lines or not isinstance(total, (int, float)) or total <= 0:
+        return None
+
+    def num(v):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    gross = [num(ln.get("gross_amount")) for ln in lines]
+    net = [num(ln.get("net_amount")) for ln in lines]
+    plain = [num(ln.get("amount")) for ln in lines]
+    vat = num(f.get("vat_total")) or 0.0
+    tol = max(1.0, 0.01 * len(lines))
+    sums = []
+    if all(g is not None for g in gross):
+        sums.append(sum(gross))
+    if all(n is not None for n in net):
+        sums += [sum(net), sum(net) + vat]
+    if all(a is not None for a in plain):
+        sums += [sum(plain), sum(plain) + vat]
+    if not sums or any(abs(x - total) <= tol for x in sums):
+        return None
+    if any(not str(ln.get("description") or "").strip() for ln in lines):
+        return "Unele rânduri nu au denumire."
+    return f"Suma rândurilor citite ({round(sums[0], 2)}) nu dă totalul facturii ({total}): un rând lipsește sau e citit greșit."
+
+
 class AnthropicReader:
     def __init__(self, llm: LLMClient):
         self.llm = llm
@@ -118,12 +147,25 @@ class AnthropicReader:
             {"type": block_type, "source": {"type": "base64", "media_type": mime_type, "data": base64.b64encode(content).decode()}},
             {"type": "text", "text": PROMPT},
         ]  # fmt: skip
-        try:
-            reply = self.llm.complete(SYSTEM, [{"role": "user", "content": blocks}], [FIELDS_TOOL])
-        except LLMError as exc:
-            raise AIError(str(exc)) from None
-        call = next((c for c in reply.tool_calls if c.name == "fill_fields"), None)
-        return dict(call.input) if call else {}
+        fields: dict[str, Any] = {}
+        problem: str | None = ""
+        for attempt in range(2):
+            msg = blocks if attempt == 0 else blocks + [{"type": "text", "text": f"{problem} Recitește cu atenție TOATE rândurile "
+                                                            "tabelului (cantitate, preț, valori) și totalurile, apoi apelează fill_fields."}]  # fmt: skip
+            try:
+                reply = self.llm.complete(SYSTEM, [{"role": "user", "content": msg}], [FIELDS_TOOL])
+            except LLMError as exc:
+                if fields:
+                    return fields
+                raise AIError(str(exc)) from None
+            call = next((c for c in reply.tool_calls if c.name == "fill_fields"), None)
+            got = dict(call.input) if call else {}
+            if not fields or (got and not consistency_problem(got)):
+                fields = got or fields
+            problem = consistency_problem(fields)
+            if not problem:
+                break
+        return fields
 
 
 # ───────────────────────── Azure OpenAI ─────────────────────────
