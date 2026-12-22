@@ -200,3 +200,16 @@ def test_gemini_429_trece_pe_alt_model_cu_limita_proprie():
     c = GeminiClient("k", "gemini-3.5-flash-lite", http=httpx.Client(transport=httpx.MockTransport(handler)), retry_delay=0)
     assert c.complete("s", [{"role": "user", "content": "x"}], []).text == "ok"
     assert seen == ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+
+
+def test_gemini_limita_zilnica_mesaj_clar():
+    import httpx
+    import pytest
+
+    from app.assistant.llm import GeminiClient, LLMError
+
+    body = {"error": {"code": 429, "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}
+    c = GeminiClient("k", "gemini-3.5-flash-lite", http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(429, json=body))),
+                     retry_delay=0)
+    with pytest.raises(LLMError, match="zilnică"):
+        c.complete("s", [{"role": "user", "content": "x"}], [])

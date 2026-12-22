@@ -16,7 +16,7 @@ API_URL = "https://api.anthropic.com/v1/messages"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 # modele cu limită proprie (nivelul gratuit are o limită pe minut pentru fiecare model)
-RATE_LIMIT_MODELS = ("gemini-3.5-flash", "gemini-3.6-flash")
+RATE_LIMIT_MODELS = ("gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash")
 
 
 class LLMNotConfigured(Exception):
@@ -144,6 +144,19 @@ def google_error(resp: httpx.Response) -> str:
     return text[:400]
 
 
+def rate_limit_message(resp: httpx.Response) -> str:
+    """Limita pe minut trece repede; cea zilnică (nivelul gratuit: un număr de cereri pe zi pentru fiecare model) se
+    reia la miezul nopții ora Pacificului, adică la 10:00 ora Moldovei (și iarna, și vara)."""
+    try:
+        text = json.dumps(resp.json())
+    except ValueError:
+        text = ""
+    if "PerDay" in text:
+        return ("Limita zilnică gratuită Gemini a fost atinsă (toate modelele). Se reia mâine în jurul orei 10:00 (ora "
+                "Moldovei); pentru lucru intens folosiți o cheie Gemini cu plată sau ANTHROPIC_API_KEY.")
+    return "Limita gratuită Gemini a fost atinsă. Încercați peste un minut."
+
+
 def from_gemini(data: dict) -> LLMReply:
     reply = LLMReply()
     try:
@@ -211,7 +224,7 @@ class GeminiClient:
             if resp is None:
                 raise LLMError("Serviciul AI nu a răspuns. Încercați din nou.")
             if resp.status_code == 429:
-                raise LLMError("Limita gratuită Gemini a fost atinsă. Încercați peste un minut.")
+                raise LLMError(rate_limit_message(resp))
             if resp.status_code in (500, 503):
                 raise LLMError("Gemini este suprasolicitat acum (HTTP 503). Încercați peste un minut.")
             resp.raise_for_status()

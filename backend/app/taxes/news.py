@@ -112,9 +112,12 @@ def search(db: Session, query: str | None = None, limit: int = 6, http: httpx.Cl
         if resp.status_code == 200:
             data = resp.json()
             break
-        limited = limited or resp.status_code == 429  # fiecare model are limita lui: se încearcă următorul
-    if data is None and limited:
-        raise NewsError("Limita Gemini a fost atinsă; încercați peste un minut.")
+        if resp.status_code == 429:  # fiecare model are limita lui: se încearcă următorul
+            limited = resp
+    if data is None and limited is not False:
+        from app.assistant.llm import rate_limit_message
+
+        raise NewsError(rate_limit_message(limited))
     if data is None:
         raise NewsError("Căutarea pe internet nu a răspuns; încercați din nou.")
     cand = (data.get("candidates") or [{}])[0]
