@@ -209,3 +209,12 @@ Din rapoartele de producție înregistrate: fiecare produs cu cantitatea, costul
 ### Facturi primite din e-Factura (**Bancă și casă → e-Factura**)
 Cu utilizatorul API e-Factura salvat, facturile primite se preiau singure în fiecare zi (sau „Preia acum”). Tabelul „Facturi primite din e-Factura” arată furnizorul, suma și starea: *gata de înregistrat* sau *de verificat* (rânduri fără cont — primesc contul implicit). Bifați și **„Înregistrează bifatele”**; cea care nu se poate înregistra rămâne, cu motivul (ex. la ONG lipsește linia de buget). După înregistrare apar la *Plăți de făcut*. Semnarea facturii de cumpărător (MSign) și refuzul se fac în portalul e-Factura: semnătura electronică nu poate fi pusă de program fără acordul SFS pentru integrarea automată.
 
+### Salariile lunii (**Salarii și personal → Salariile lunii**)
+Un singur ecran pe lună, cu pașii bifați pe rând: 1) angajații și contractele, 2) pontajul, 3) **Calculează** (calculul și înregistrarea salariului), 4) plățile — tabelul arată pentru salariul net, impozitul pe venit, CNAS și CNAM cât e calculat, cât e deja în ordine de plată și cât a rămas; **„Fă ordinele de plată”** face ordinele cumulate pentru tot ce a rămas (impozitele la Trezorerie, cu IBAN-ul pe fiecare impozit din fișa contrapartidei „Ministerul Finanțelor / Trezoreria”), apoi *Export ordine de plată* pentru bancă; 5) IPC21, cu termenul (25 a lunii următoare). Apăsat a doua oară, nu dublează ordinele.
+
+### Potrivirea încasărilor (**Vânzări → Potrivirea încasărilor**)
+Încasările de la clienți din extras sau casă care nu sunt legate de facturi. Programul propune factura: întâi cea al cărei număr apare în destinația plății, apoi cea cu exact aceeași sumă, apoi cele mai vechi facturi neachitate ale clientului. Bifați și **„Leagă bifatele”** — facturile devin achitate (sau cu rest), iar suma rămasă se păstrează ca avans și se propune la următoarea factură a clientului. Legarea nu schimbă înregistrările contabile; schimbă doar starea facturilor, clienții întârziați de pe panou și răspunsul asistentului „a plătit clientul?”.
+
+### Legătura cu e-Factura (utilizatorul API)
+Utilizatorul și parola API create în portalul e-Factura se scriu doar în program: **Bancă și casă → e-Factura → Legătura API** (parola se păstrează criptată), mediul *producție* pentru facturile reale (*test* — pentru utilizatorul de test), apoi **Salvează** și **Preia acum**. Nu le trimiteți nimănui pe chat sau e-mail.
+

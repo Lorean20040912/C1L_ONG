@@ -45,6 +45,8 @@ from app.localtax.router import router as localtax_router
 from app.grants.admin_router import router as grants_admin_router
 from app.grants.cost_budgets import router as cost_budgets_router
 from app.depozit.cost_report import router as production_cost_router
+from app.payroll.month_flow import router as payroll_month_router
+from app.sales.matching import router as receipt_matching_router
 from app.grants.advanced_router import router as grants_advanced_router
 from app.grants.allocation_router import router as allocation_router
 from app.grants.distribution import router as distribution_router
@@ -98,6 +100,8 @@ from app.stocks.router import router as stocks_router  # noqa: E402
 app.include_router(stocks_router)
 app.include_router(cost_budgets_router)
 app.include_router(production_cost_router)
+app.include_router(payroll_month_router)
+app.include_router(receipt_matching_router)
 from app.depozit.router import router as depozit_router  # noqa: E402
 
 app.include_router(depozit_router)

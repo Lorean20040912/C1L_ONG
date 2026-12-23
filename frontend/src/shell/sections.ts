@@ -75,6 +75,7 @@ export const SECTIONS: Section[] = [
         "Comerț cu amănuntul",
         "Încasări pe cont",
         "Încasări numerar",
+        "Potrivirea încasărilor",
       ],
       Rapoarte: [
         "Sold clienți",
@@ -170,6 +171,7 @@ export const SECTIONS: Section[] = [
     title: "Salarii și personal",
     groups: {
       Documente: [
+        "Salariile lunii",
         "Angajare",
         "Cadre: angajare, transfer, concediere",
         "Pontaj (tabel de pontaj)",
