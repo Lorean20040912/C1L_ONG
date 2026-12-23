@@ -116,3 +116,146 @@ def invoice_budget_warnings(db: Session, org: uuid.UUID, invoice_ids: list[uuid.
             if msg not in out[doc_id]:
                 out[doc_id].append(msg)
     return dict(out)
+
+
+# ───────────── importul bugetului din Excel / CSV ─────────────
+
+NAME_HEADERS = ("articol", "articolul", "denumire", "denumirea", "cheltuieli", "categorie", "categoria", "статья", "наименование")
+TOTAL_HEADERS = ("buget", "bugetul", "suma", "total", "plan", "anual", "pe an", "сумма", "бюджет", "итого", "план")
+MONTHS = (("ian", "янв"), ("feb", "фев"), ("mar", "мар"), ("apr", "апр"), ("mai", "май"), ("iun", "июн"),
+          ("iul", "июл"), ("aug", "авг"), ("sep", "сен"), ("oct", "окт"), ("noi", "ноя", "nov"), ("dec", "дек"))  # fmt: skip
+
+
+def _amount(v) -> Decimal | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float, Decimal)):
+        return Decimal(str(v)).quantize(Decimal("0.01"))
+    s = str(v).strip().replace("\u00a0", "").replace(" ", "").replace("lei", "").replace("MDL", "")
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".") if s.rfind(",") > s.rfind(".") else s.replace(",", "")
+    else:
+        s = s.replace(",", ".")
+    try:
+        return Decimal(s).quantize(Decimal("0.01"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def parse_budget_table(file_name: str, content: bytes) -> tuple[list[tuple[str, Decimal]], list[str]]:
+    """Tabelul de buget: o coloană cu articolul și fie o coloană cu suma pe an, fie 12 coloane pe luni (se adună).
+    Rândurile „Total” și cele fără sumă se sar. Întoarce [(articol, sumă)] și observațiile."""
+    import csv
+    import io
+
+    from app.onec_import.formats import ImportFormatError, _decode, _norm
+
+    name = (file_name or "").lower()
+    if name.endswith((".xlsx", ".xlsm")) or content[:2] == b"PK":
+        from openpyxl import load_workbook
+
+        try:
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        except Exception:
+            raise ImportFormatError("Fișierul Excel nu poate fi citit (folosiți .xlsx)") from None
+        tables = [[list(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+    else:
+        text = _decode(content)
+        try:
+            delim = csv.Sniffer().sniff(text[:4096], delimiters=";,\t|").delimiter
+        except csv.Error:
+            delim = ";"
+        tables = [[list(r) for r in csv.reader(io.StringIO(text), delimiter=delim)]]
+    for rows in tables:
+        for hi, head in enumerate(rows[:15]):
+            cols = [_norm(c) for c in head]
+            name_col = next((i for i, c in enumerate(cols) if c in NAME_HEADERS or any(c.startswith(h) for h in NAME_HEADERS[:3])), None)
+            if name_col is None:
+                continue
+            month_cols = [i for i, c in enumerate(cols) for m in MONTHS if i != name_col and any(c.startswith(x) for x in m)]
+            total_col = next((i for i, c in enumerate(cols) if i != name_col and (c in TOTAL_HEADERS or any(c.startswith(h) for h in TOTAL_HEADERS[:3]))), None)
+            if total_col is None and len(month_cols) < 2:
+                continue
+            out, notes = [], []
+            for r in rows[hi + 1:]:
+                label = str(r[name_col]).strip() if name_col < len(r) and r[name_col] is not None else ""
+                if not label or _norm(label).startswith(("total", "итого", "всего")):
+                    continue
+                if total_col is not None and total_col < len(r) and _amount(r[total_col]) is not None:
+                    amount = _amount(r[total_col])
+                else:
+                    vals = [_amount(r[i]) for i in month_cols if i < len(r)]
+                    amount = sum((v for v in vals if v is not None), Decimal(0)) if any(v is not None for v in vals) else None
+                if amount is None:
+                    notes.append(f"„{label}”: fără sumă, sărit")
+                    continue
+                if amount < 0:
+                    notes.append(f"„{label}”: sumă negativă, sărit")
+                    continue
+                out.append((label[:200], amount))
+            if out:
+                return out, notes
+    raise ImportFormatError("Nu am găsit tabelul: trebuie o coloană „Articol” și una „Buget” (sau coloane pe luni: ian, feb, …)")
+
+
+class BudgetImportIn(BaseModel):
+    file_name: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=4)
+    year: int = Field(ge=2000, le=2100)
+    apply: bool = Field(default=False, description="false = doar arată ce s-ar importa")
+
+
+class BudgetImportOut(BaseModel):
+    rows: list[dict]
+    notes: list[str]
+    created_items: int
+    applied: bool
+    budgets: list[BudgetRow] = []
+
+
+@router.post("/import", response_model=BudgetImportOut)
+def import_budget(body: BudgetImportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Bugetul pe an din Excel / CSV. Articolul se găsește după denumire (fără diacritice și majuscule); cel nou se
+    creează. Întâi previzualizare (`apply=false`), apoi aplicare; aplicarea înlocuiește bugetul articolelor din fișier."""
+    import base64
+    import binascii
+
+    from app.onec_import.formats import ImportFormatError, _norm
+
+    ctx.require(ADMIN_ROLES)
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul nu este codificat corect") from None
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul depășește 5 MB")
+    try:
+        parsed, notes = parse_budget_table(body.file_name, data)
+    except ImportFormatError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    org = ctx.organization_id
+    items = {_norm(i.name): i for i in db.scalars(select(CostItem).where(CostItem.organization_id == org))}
+    merged: dict[str, tuple[str, Decimal]] = {}
+    for label, amount in parsed:  # același articol de două ori: se adună
+        k = _norm(label)
+        merged[k] = (merged.get(k, (label, Decimal(0)))[0], merged.get(k, (label, Decimal(0)))[1] + amount)
+    rows = [{"name": label, "amount": str(amount), "new": k not in items} for k, (label, amount) in merged.items()]
+    created = sum(r["new"] for r in rows)
+    if not body.apply:
+        return BudgetImportOut(rows=rows, notes=notes, created_items=created, applied=False)
+    for k, (label, amount) in merged.items():
+        item = items.get(k)
+        if item is None:
+            item = CostItem(organization_id=org, name=label)
+            db.add(item)
+            db.flush()
+            items[k] = item
+        b = db.scalar(select(CostBudget).where(CostBudget.organization_id == org, CostBudget.cost_item_id == item.id, CostBudget.year == body.year))
+        if b is None:
+            db.add(CostBudget(organization_id=org, cost_item_id=item.id, year=body.year, amount=amount))
+        else:
+            b.amount = amount
+    write_audit(db, action="import", entity="cost_budgets", entity_id=None, organization_id=org, user_id=ctx.user.id,
+                new_values={"year": body.year, "rows": len(rows), "file": body.file_name})  # fmt: skip
+    db.commit()
+    return BudgetImportOut(rows=rows, notes=notes, created_items=created, applied=True, budgets=budget_rows(db, org, body.year))

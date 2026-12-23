@@ -201,3 +201,5 @@ Toate facturile primite înregistrate și neachitate, de la toți furnizorii. Bi
 ### Bugete pe cheltuieli (**Cataloage → Bugete pe cheltuieli**)
 Pe fiecare articol de cheltuieli (chirie, comunicații, transport…) puneți bugetul pe an. Programul arată cât s-a cheltuit (din facturile și operațiunile cu acel articol, fără TVA), cât a rămas și procentul. La *Plăți de făcut*, factura cu un articol peste buget apare cu ⚠ înainte s-o plătiți.
 
+**Din Excel:** „Din Excel / CSV” → alegeți fișierul → *Previzualizează* → *Importă bugetul pe <an>*. Tabelul are o coloană „Articol” (sau „Denumire”, „Статья”) și una „Buget” / „Suma” pe an — sau 12 coloane pe luni (ian, feb, … dec), care se adună. Rândul „Total” și rândurile fără sumă se sar; articolele noi se creează singure; importul repetat înlocuiește bugetul. *Descarcă șablonul* dă un exemplu gata de completat.
+
