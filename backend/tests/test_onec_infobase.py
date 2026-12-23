@@ -27,7 +27,8 @@ def _ib() -> Infobase:
     ib.catalogs = {"counterparty": [{"guid": CP, "code": "00-1", "name": "Furnizor Demo SRL", "idno": "1099000000011"}],
                    "item": [{"guid": ITEM, "code": "M1", "name": "Hârtie A4"}], "fixed_asset": [], "person": []}  # fmt: skip
     ib.documents = {DOC1: {"type": "ПоступлениеТоваровУслуг", "number": "0001", "date": date(2026, 1, 10)},
-                    DOC2: {"type": "СписаниеСРасчетногоСчета", "number": "0002", "date": date(2026, 1, 20)}}  # fmt: skip
+                    DOC2: {"type": "СписаниеСРасчетногоСчета", "number": "0002", "date": date(2026, 1, 20),
+                          "counterparty": CP, "amount": D("755.00"), "purpose": "Plata pentru hârtie, factura AB 12", "incoming_number": "77"}}  # fmt: skip
     ib.entries = [
         Entry(DOC1, "ПоступлениеТоваровУслуг", date(2026, 1, 10), 1, "211.1", "521.1", D("750.00"), quantity_dt=D("10"),
               content="Hârtie", sub_dt=[("item", ITEM)], sub_ct=[("counterparty", CP)]),
@@ -58,6 +59,23 @@ def test_istoria_se_importa_exact_si_nu_se_dubleaza(db):
     assert again.stats["documents"] == {"created": 0, "skipped": 2, "lines": 0, "zero_amount_lines": 0}
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 3
     assert turnovers(ib)["521.1"] == (D("750.00"), D("750.00"))
+    from app.documents.models import Document
+
+    plata = db.scalar(select(Document).where(Document.organization_id == org.id, Document.doc_number == "0002"))
+    assert plata.counterparty_id is not None and plata.total_amount == D("755.00")
+    texts = {ln.description for ln in lines if ln.document_id == plata.id}
+    assert "Plata pentru hârtie, factura AB 12 (doc. 77)" in texts and "extrabilanțier demo (doc. 77)" in texts
+
+
+def test_coloanele_antetului_dupa_nume():
+    from app.onec_import.infobase import _header_fields
+
+    class M:
+        fields = {"_FLD1": "Контрагент", "_FLD2": "СуммаДокумента", "_FLD3": "НазначениеПлатежа", "_FLD4": "Контрагент"}
+
+    row = {"_FLD1_TYPE": b"", "_FLD1_RTREF": b"", "_FLD1_RRREF": b"", "_FLD2": 1.0, "_FLD3": "x"}
+    assert _header_fields(M(), row) == {"cp": "_FLD1_RRREF", "amount": "_FLD2", "purpose": "_FLD3"}
+    assert _header_fields(M(), {"_FLD4RREF": b""}) == {"cp": "_FLD4RREF"}
 
 
 def test_organizatia_cu_inregistrari_proprii_se_refuza(db):

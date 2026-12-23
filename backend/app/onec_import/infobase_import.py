@@ -152,14 +152,18 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
             if e.amount <= 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță
                 zero_lines += 1
                 continue
+            text_ = e.content or info.get("purpose") or info.get("comment") or RO_TYPES.get(info["type"], info["type"])
+            if info.get("incoming_number") and info["incoming_number"] not in text_:
+                text_ = f"{text_} (doc. {info['incoming_number']})"
             lines.append(LineInput(debit_account_id=dt_acc.id, credit_account_id=ct_acc.id, amount=e.amount, entry_date=e.period,
-                                   quantity=e.quantity_dt or e.quantity_ct, description=(e.content or info["type"])[:500],
+                                   quantity=e.quantity_dt or e.quantity_ct, description=text_[:500],
                                    analytics=analytics))  # fmt: skip
         if not lines:
             continue
         doc = Document(organization_id=org_id, type=DocumentType.other, doc_number=(info["number"] or "1C")[:60],
                        doc_date=info["date"] or entries[0].period, file_name=SOURCE, uploaded_by=user_id,
-                       total_amount=sum((ln.amount for ln in lines), Decimal(0)))  # fmt: skip
+                       counterparty_id=refs.get(("counterparty", info.get("counterparty", ""))),
+                       total_amount=info.get("amount") or sum((ln.amount for ln in lines), Decimal(0)))  # fmt: skip
         db.add(doc)
         db.flush()
         post_document(db, organization_id=org_id, document_id=doc.id, lines=lines, user_id=user_id,

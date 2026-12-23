@@ -246,13 +246,44 @@ def read_infobase(path: Path) -> Infobase:
         for num, refs_set in recorders.items():
             t = f"_DOCUMENT{num}"
             type_name = meta.by_number("Document", num) or "?"
+            head: dict | None = None
             for r in _rows(db, t):
+                if head is None:
+                    head = _header_fields(meta, r)
                 ref = _hx(r["_IDRREF"])
                 if ref in refs_set:
                     when = r.get("_DATE_TIME")
-                    out.documents[guid(ref)] = {"type": type_name, "number": (r.get("_NUMBER") or "").strip(),
-                                                "date": when.date() if when else None, "posted": bool(r.get("_POSTED"))}  # fmt: skip
+                    doc = {"type": type_name, "number": (r.get("_NUMBER") or "").strip(),
+                           "date": when.date() if when else None, "posted": bool(r.get("_POSTED"))}  # fmt: skip
+                    if head.get("cp") and _hx(r.get(head["cp"])) not in ("", EMPTY):
+                        doc["counterparty"] = guid(_hx(r[head["cp"]]))
+                    if head.get("amount") and r.get(head["amount"]):
+                        doc["amount"] = _money(r[head["amount"]])
+                    for key in ("purpose", "comment", "incoming_number"):
+                        if head.get(key) and (r.get(head[key]) or "").strip():
+                            doc[key] = r[head[key]].strip()[:500]
+                    out.documents[guid(ref)] = doc
         return out
+
+
+HEADER = {"cp": "Контрагент", "amount": "СуммаДокумента", "purpose": "НазначениеПлатежа", "comment": "Комментарий",
+          "incoming_number": "НомерВходящегоДокумента"}  # fmt: skip
+
+
+def _header_fields(meta: _Meta, row: dict) -> dict:
+    """Coloanele antetului documentului (partenerul, suma, destinația plății…), după numele din metadate.
+    Partenerul poate fi o referință simplă (`_FLDnRREF`) sau compusă (`_FLDn_RRREF`, alături de tipul ei)."""
+    out = {}
+    for key, name in HEADER.items():
+        for col in row:
+            base = re.sub(r"(_RRREF|RREF|_TYPE|_RTREF)$", "", col)
+            if meta.fields.get(base) == name:
+                if key == "cp":
+                    if col.endswith("RREF") and not col.endswith("_RTREF"):
+                        out[key] = col
+                else:
+                    out[key] = col
+    return out
 
 
 def turnovers(ib: Infobase) -> dict[str, tuple[Decimal, Decimal]]:
