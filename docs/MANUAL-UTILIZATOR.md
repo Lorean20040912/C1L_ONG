@@ -203,3 +203,9 @@ Pe fiecare articol de cheltuieli (chirie, comunicații, transport…) puneți bu
 
 **Din Excel:** „Din Excel / CSV” → alegeți fișierul → *Previzualizează* → *Importă bugetul pe <an>*. Tabelul are o coloană „Articol” (sau „Denumire”, „Статья”) și una „Buget” / „Suma” pe an — sau 12 coloane pe luni (ian, feb, … dec), care se adună. Rândul „Total” și rândurile fără sumă se sar; articolele noi se creează singure; importul repetat înlocuiește bugetul. *Descarcă șablonul* dă un exemplu gata de completat.
 
+### Costul de producție (**Rapoarte → Financiare → Costul de producție**)
+Din rapoartele de producție înregistrate: fiecare produs cu cantitatea, costul total, **costul pe unitate** și abaterea față de prețul planificat (peste 10% e semnalat). Dedesubt — din ce e făcut costul: materiale, salarii și contribuții, amortizare, costuri indirecte, servicii/energie/chirie, cu procente; plus cât a trecut în produse și cât a rămas pe 811 (producție în curs sau nerepartizat). Ca programul să calculeze singur costul, lăsați suma produsului goală în raportul de producție: intră materialele consumate și tot ce s-a adunat pe 811 până la data raportului (salarii, amortizare, energie), împărțit pe produse după cantitate × prețul planificat.
+
+### Facturi primite din e-Factura (**Bancă și casă → e-Factura**)
+Cu utilizatorul API e-Factura salvat, facturile primite se preiau singure în fiecare zi (sau „Preia acum”). Tabelul „Facturi primite din e-Factura” arată furnizorul, suma și starea: *gata de înregistrat* sau *de verificat* (rânduri fără cont — primesc contul implicit). Bifați și **„Înregistrează bifatele”**; cea care nu se poate înregistra rămâne, cu motivul (ex. la ONG lipsește linia de buget). După înregistrare apar la *Plăți de făcut*. Semnarea facturii de cumpărător (MSign) și refuzul se fac în portalul e-Factura: semnătura electronică nu poate fi pusă de program fără acordul SFS pentru integrarea automată.
+

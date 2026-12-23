@@ -133,7 +133,11 @@ export const SECTIONS: Section[] = [
         "Distribuirea stocurilor",
       ],
       Cataloage: ["Nomenclator și prețuri", "Obiecte în exploatare"],
-      Rapoarte: ["Analiza contului", "Verificări contabile"],
+      Rapoarte: [
+        "Costul de producție",
+        "Analiza contului",
+        "Verificări contabile",
+      ],
     },
   },
   {
@@ -303,6 +307,7 @@ export const SECTIONS: Section[] = [
       Financiare: [
         "Bilanț",
         "Cont de profit și pierdere",
+        "Costul de producție",
         "Cartea mare",
         "Balanța de verificare (OSV)",
         "Rulaje pe conturi",

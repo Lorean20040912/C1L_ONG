@@ -22,7 +22,9 @@ function write(key: string, v: unknown) {
 
 export function stars(): string[] {
   const v = read<unknown>(STARS, []);
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === "string")
+    : [];
 }
 
 export function toggleStar(title: string): string[] {

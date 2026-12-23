@@ -1,4 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { api } from "../api/client";
 
 /** Profilul organizației (docs/13): ce secțiuni și ecrane sunt pornite de funcționalitățile ei. */
@@ -17,7 +23,11 @@ export interface ProfileApi {
   refresh: () => void;
 }
 
-const SHOW_ALL: ProfileApi = { sectionVisible: () => true, screenVisible: () => true, refresh: () => {} };
+const SHOW_ALL: ProfileApi = {
+  sectionVisible: () => true,
+  screenVisible: () => true,
+  refresh: () => {},
+};
 
 export const ProfileContext = createContext<ProfileApi>(SHOW_ALL);
 
@@ -43,8 +53,11 @@ export function useProfileLoader(orgId: string): ProfileApi {
 
   if (!profile) return { ...SHOW_ALL, refresh };
   return {
-    sectionVisible: (id) => !profile.gated_sections.includes(id) || profile.visible_sections.includes(id),
-    screenVisible: (t) => !profile.gated_screens.includes(t) || profile.visible_screens.includes(t),
+    sectionVisible: (id) =>
+      !profile.gated_sections.includes(id) ||
+      profile.visible_sections.includes(id),
+    screenVisible: (t) =>
+      !profile.gated_screens.includes(t) || profile.visible_screens.includes(t),
     refresh,
   };
 }

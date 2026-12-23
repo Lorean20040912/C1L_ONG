@@ -3,7 +3,8 @@
 import io
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
@@ -307,3 +308,95 @@ def api_sync(body: SyncIn, ctx: OrgContext = Depends(get_org_context), db: Sessi
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Datele trebuie să fie AAAA-LL-ZZ") from None
     db.commit()
     return {"found": res.found, "imported": res.imported, "skipped": res.skipped, "errors": res.errors}
+
+
+# ───────────── facturile primite din e-Factura: de verificat și de înregistrat ─────────────
+
+
+class ReceivedOut(BaseModel):
+    message_id: uuid.UUID
+    efactura_id: str
+    document_id: uuid.UUID | None
+    doc_number: str | None
+    doc_date: date | None
+    supplier: str | None
+    supplier_idno: str | None
+    total: Decimal | None
+    is_posted: bool
+    lines: int
+    lines_without_account: int
+    synced_at: datetime | None
+
+
+@router.get("/received", response_model=list[ReceivedOut])
+def received(only_open: bool = False, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Facturile venite din e-Factura cu furnizorul, suma și dacă sunt înregistrate; câte rânduri n-au încă cont."""
+    from app.catalogs.models import Counterparty
+    from app.documents.models import Document, Invoice, InvoiceLine
+
+    q = (select(EfacturaMessage, Document, Counterparty).outerjoin(Document, Document.id == EfacturaMessage.document_id)
+         .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+         .where(EfacturaMessage.organization_id == ctx.organization_id, EfacturaMessage.direction == "received")
+         .order_by(Document.doc_date.desc().nulls_last(), EfacturaMessage.efactura_id).limit(500))  # fmt: skip
+    if only_open:
+        q = q.where(Document.is_posted.is_not(True))
+    rows = db.execute(q).all()
+    ids = [d.id for _, d, _ in rows if d is not None]
+    counts: dict[uuid.UUID, tuple[int, int]] = {}
+    if ids:
+        for doc_id, n, missing in db.execute(
+            select(Invoice.document_id, func.count(InvoiceLine.id),
+                   func.count(InvoiceLine.id).filter(InvoiceLine.account_id.is_(None)))
+            .join(InvoiceLine, InvoiceLine.invoice_id == Invoice.id).where(Invoice.document_id.in_(ids)).group_by(Invoice.document_id)
+        ).all():  # fmt: skip
+            counts[doc_id] = (n, missing)
+    out = []
+    for m, d, cp in rows:
+        n, missing = counts.get(d.id, (0, 0)) if d is not None else (0, 0)
+        out.append(ReceivedOut(message_id=m.id, efactura_id=m.efactura_id, document_id=d.id if d else None,
+                               doc_number=d.doc_number if d else None, doc_date=d.doc_date if d else None,
+                               supplier=cp.name if cp else None, supplier_idno=cp.idno if cp else None,
+                               total=d.total_amount if d else None, is_posted=bool(d and d.is_posted), lines=n,
+                               lines_without_account=missing, synced_at=m.synced_at))  # fmt: skip
+    return out
+
+
+class PostReceivedIn(BaseModel):
+    document_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+class PostReceivedOut(BaseModel):
+    posted: int
+    errors: dict[str, str]
+
+
+@router.post("/received/post", response_model=PostReceivedOut)
+def post_received(body: PostReceivedIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Înregistrează dintr-o dată facturile primite bifate; cea cu problemă (ex. rând fără cont) rămâne, cu motivul."""
+    from app.documents.models import Document
+    from app.documents.posting import post_invoice
+    from app.posting.engine import PostingError
+
+    ctx.require(POSTING_ROLES)
+    allowed = set(db.scalars(select(EfacturaMessage.document_id).where(
+        EfacturaMessage.organization_id == ctx.organization_id, EfacturaMessage.direction == "received",
+        EfacturaMessage.document_id.in_(body.document_ids))))  # fmt: skip
+    posted, errors = 0, {}
+    for doc_id in body.document_ids:
+        doc = db.get(Document, doc_id) if doc_id in allowed else None
+        label = f"{doc.doc_number}" if doc else str(doc_id)
+        if doc is None:
+            errors[label] = "nu e o factură primită din e-Factura a organizației"
+            continue
+        if doc.is_posted:
+            continue
+        sp = db.begin_nested()
+        try:
+            post_invoice(db, ctx.organization_id, doc_id, ctx.user.id)
+            sp.commit()
+            posted += 1
+        except PostingError as exc:
+            sp.rollback()
+            errors[label] = str(exc)
+    db.commit()
+    return PostReceivedOut(posted=posted, errors=errors)

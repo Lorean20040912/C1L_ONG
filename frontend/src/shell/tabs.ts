@@ -21,6 +21,7 @@ export type TabKind =
   | "payment-export"
   | "to-pay"
   | "cost-budgets"
+  | "production-cost"
   | "exchange-rates"
   | "members"
   | "periods"
@@ -245,6 +246,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Export ordine de plată": "payment-export",
   "Plăți de făcut": "to-pay",
   "Bugete pe cheltuieli": "cost-budgets",
+  "Costul de producție": "production-cost",
   "Curs BNM": "exchange-rates",
   "Utilizatori și drepturi": "members",
   "Perioade închise": "periods",
