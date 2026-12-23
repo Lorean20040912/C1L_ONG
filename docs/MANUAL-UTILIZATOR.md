@@ -194,3 +194,10 @@ pasul „Salarii” al închiderii lunii afișează avertismentul „refaceți p
 
 ### Panoul conducătorului: banii pe un ecran
 **Pentru conducător** arată dintr-o privire: *Finanțele sunt în ordine?* — banii de azi în bancă și casă, salariile și impozitele de plătit (acoperite sau cât lipsește, procent din sold), facturile neîncasate după termen și declarațiile întârziate; soldul pe fiecare cont bancar (și în valută); clienții care întârzie plata (sumă, zile). Asistentul răspunde la „avem bani destui pentru…?” și „a plătit clientul X?”.
+
+### Plăți de făcut (**Bancă și casă → Plăți de făcut**)
+Toate facturile primite înregistrate și neachitate, de la toți furnizorii. Bifați ce plătiți (suma poate fi parțială), alegeți contul din care plătiți — oricare din conturile firmei, cu soldul lui; dacă bifați mai mult decât soldul, programul vă spune. **„Fă ordinele de plată”** face câte un ordin pe factură, cu destinația completată („Achitarea facturii … din …, inclusiv TVA … lei”) și legat de factură (nu se mai propune a doua oară). Apoi **Export ordine de plată** → fișierul pentru bancă. Coloana IBAN arată furnizorii fără cont bancar salvat.
+
+### Bugete pe cheltuieli (**Cataloage → Bugete pe cheltuieli**)
+Pe fiecare articol de cheltuieli (chirie, comunicații, transport…) puneți bugetul pe an. Programul arată cât s-a cheltuit (din facturile și operațiunile cu acel articol, fără TVA), cât a rămas și procentul. La *Plăți de făcut*, factura cu un articol peste buget apare cu ⚠ înainte s-o plătiți.
+

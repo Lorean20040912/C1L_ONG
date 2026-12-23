@@ -24,6 +24,20 @@ class CostItem(Base):
     designation_category: Mapped[str | None] = mapped_column(String)
 
 
+class CostBudget(Base):
+    """Bugetul anual pe un articol de cheltuieli (și firmele, nu doar ONG-urile): cât e planificat pe an; cheltuitul
+    se ia din înregistrările cu acel articol. Folosit ca „încape sau nu” înainte de plată."""
+
+    __tablename__ = "cost_budgets"
+    __table_args__ = (UniqueConstraint("organization_id", "cost_item_id", "year", name="uq_cost_budgets"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=text("gen_random_uuid()"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    cost_item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cost_items.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+
+
 class Grant(Base):
     __tablename__ = "grants"
 

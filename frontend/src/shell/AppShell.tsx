@@ -96,6 +96,8 @@ import {
 import { MonthCloseScreen } from "../screens/MonthCloseScreen";
 import { PaymentForm } from "../screens/PaymentForm";
 import { PaymentList } from "../screens/PaymentList";
+import { ToPayScreen } from "../screens/bank/ToPayScreen";
+import { CostBudgetsScreen } from "../screens/bank/CostBudgetsScreen";
 import { PostingView } from "../screens/PostingView";
 import { ContractsScreen } from "../screens/payroll/ContractsScreen";
 import { IndividualPayments } from "../screens/payroll/IndividualPayments";
@@ -516,6 +518,10 @@ function Screen({
       return <BankImportScreen />;
     case "payment-export":
       return <PaymentExportScreen />;
+    case "to-pay":
+      return <ToPayScreen />;
+    case "cost-budgets":
+      return <CostBudgetsScreen />;
     case "exchange-rates":
       return <ExchangeRatesScreen />;
     case "members":

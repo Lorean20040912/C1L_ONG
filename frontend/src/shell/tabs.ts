@@ -19,6 +19,8 @@ export type TabKind =
   | "bank-accounts"
   | "bank-import"
   | "payment-export"
+  | "to-pay"
+  | "cost-budgets"
   | "exchange-rates"
   | "members"
   | "periods"
@@ -241,6 +243,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Conturi bancare": "bank-accounts",
   "Import extras bancar": "bank-import",
   "Export ordine de plată": "payment-export",
+  "Plăți de făcut": "to-pay",
+  "Bugete pe cheltuieli": "cost-budgets",
   "Curs BNM": "exchange-rates",
   "Utilizatori și drepturi": "members",
   "Perioade închise": "periods",
@@ -290,7 +294,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Securitatea contului": "security",
   "Jurnal de audit": "audit",
   "Sarcini și termene": "tasks",
-  "Notificări": "notifications",
+  Notificări: "notifications",
   "Calendarul termenelor": "deadline-calendar",
   "Import din 1C": "onec-import",
   "e-Factura": "efactura",
@@ -304,7 +308,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "IT Park": "it-park",
   "Mijloace fixe (din factură)": "asset-invoice",
   "Punere în funcțiune": "commissioning",
-  "Casare": "writeoff",
+  Casare: "writeoff",
   "Amortizarea pe granturi": "grant-depreciation",
   "Achiziții pe granturi": "grant-purchases",
   "Finanțare primită": "funding",
@@ -337,7 +341,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Contabilizarea fiscală TVA": "l6-vat",
   "Casări liniare (OMVSD, anvelope, ANM)": "l6-writeoff",
   "Închiderea anului": "l6-year",
-  "Contrapartide": "counterparties",
+  Contrapartide: "counterparties",
   "Decontări cu contrapartide": "l2-settlements",
   "Fișa contrapartidei": "l2-counterparty",
   "e-Factura emise": "l2-efactura",
@@ -349,7 +353,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Act de verificare a decontărilor": "l2-docs",
   "Act de inventariere a decontărilor": "l2-docs",
   "Facturi de plată de la furnizori": "l2-docs",
-  "Procuri": "l2-docs",
+  Procuri: "l2-docs",
   "Cheltuieli suplimentare": "l2-docs",
   "Mărfuri importate": "l2-docs",
   "Returnări către furnizori": "l2-docs",
@@ -360,7 +364,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Ajustarea comercializării": "l2-docs",
   "Vânzări prin comision": "l2-docs",
   "Comerț cu amănuntul": "l2-docs",
-  "Subdiviziuni": "departments",
+  Subdiviziuni: "departments",
   "Surse de documente (Drive / folder)": "doc-sources",
   "Profiluri bănci": "bank-profiles",
   "Documente scanate (AI)": "scans",
@@ -392,7 +396,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Acte de stoc (intrare / casare)": "stock-docs",
   "Acte de depozit": "depozit-docs",
   "OMVSD și transport": "depozit-omvsd",
-  "Producție": "depozit-productie",
+  Producție: "depozit-productie",
   "Nomenclator și prețuri": "depozit-nomenclator",
   "Obiecte în exploatare": "depozit-assets",
   "Verificări contabile": "verifications",
@@ -436,7 +440,7 @@ export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
   "Act de verificare a decontărilor": { kind: "reconciliation_act" },
   "Act de inventariere a decontărilor": { kind: "inventory_act" },
   "Facturi de plată de la furnizori": { kind: "payment_invoice_in" },
-  "Procuri": { kind: "power_of_attorney" },
+  Procuri: { kind: "power_of_attorney" },
   "Cheltuieli suplimentare": { kind: "additional_costs" },
   "Mărfuri importate": { kind: "import_goods" },
   "Returnări către furnizori": { kind: "supplier_return" },
@@ -476,13 +480,20 @@ export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
 export function tabForLink(title: string, scope = "meniu"): Tab {
   const kind = SCREEN_LINKS[title];
   if (kind === "manual") return { id: newId("manual"), title, kind };
-  if (!kind) return { id: `screen:${scope}:${title}`, title, kind: "placeholder" };
+  if (!kind)
+    return { id: `screen:${scope}:${title}`, title, kind: "placeholder" };
   const params = SCREEN_PARAMS[title];
-  return params ? { id: `${kind}:${Object.values(params).join(":")}`, title, kind, params } : { id: kind, title, kind };
+  return params
+    ? { id: `${kind}:${Object.values(params).join(":")}`, title, kind, params }
+    : { id: kind, title, kind };
 }
 
 export const ADMIN_ROLES: UserRole[] = ["admin", "chief_accountant"];
-export const POSTING_ROLES: UserRole[] = ["admin", "chief_accountant", "accountant"];
+export const POSTING_ROLES: UserRole[] = [
+  "admin",
+  "chief_accountant",
+  "accountant",
+];
 
 export function can(role: UserRole | undefined, roles: UserRole[]): boolean {
   return role !== undefined && roles.includes(role);

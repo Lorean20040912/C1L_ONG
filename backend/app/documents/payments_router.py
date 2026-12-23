@@ -465,6 +465,144 @@ def create_payment(
     return _out(db, doc, order)
 
 
+# ───────────── Plăți de făcut: facturile primite neachitate → ordine de plată, din oricare cont al firmei ─────────────
+
+
+class ToPayInvoice(BaseModel):
+    document_id: uuid.UUID
+    counterparty_id: uuid.UUID
+    counterparty_name: str
+    series: str | None
+    doc_number: str | None
+    doc_date: date | None
+    total: Decimal
+    paid: Decimal
+    remaining: Decimal
+    has_iban: bool
+    budget_warnings: list[str] = []
+
+
+class ToPayAccount(BaseModel):
+    bank_account_id: uuid.UUID
+    label: str
+    currency: str
+    balance: Decimal | None
+
+
+class ToPayOut(BaseModel):
+    invoices: list[ToPayInvoice]
+    accounts: list[ToPayAccount]
+    total: Decimal
+
+
+@router.get("/to-pay", response_model=ToPayOut)
+def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ToPayOut:
+    """Toate facturile primite (înregistrate) cu rest de achitat, de la toți furnizorii, plus conturile firmei cu soldul."""
+    from app.core import crypto
+    from app.l2.models import CounterpartyBankAccount
+    from app.posting.models import AccountTurnover
+    from app.treasury.settlements import _allocated, paid_by_invoice
+
+    org = ctx.organization_id
+    rows = db.execute(
+        select(Document, Invoice.series, Counterparty).join(Invoice, Invoice.document_id == Document.id)
+        .join(Counterparty, Counterparty.id == Document.counterparty_id)
+        .where(Document.organization_id == org, Document.is_posted.is_(True), Document.deletion_mark.is_not(True))
+        .order_by(Document.doc_date, Document.doc_number)
+    ).all()  # fmt: skip
+    paid = paid_by_invoice(db, org, [d.id for d, _, _ in rows])
+    with_iban = set(db.scalars(select(CounterpartyBankAccount.counterparty_id).where(
+        CounterpartyBankAccount.organization_id == org, CounterpartyBankAccount.is_active.is_(True))))  # fmt: skip
+    out = []
+    for d, series, cp in rows:
+        total = d.total_amount or Decimal(0)
+        left = total - _allocated(db, org, invoice_id=d.id)  # include și plățile pregătite, încă neînregistrate
+        if left <= 0:
+            continue
+        out.append(ToPayInvoice(document_id=d.id, counterparty_id=cp.id, counterparty_name=cp.name, series=series, doc_number=d.doc_number,
+                                doc_date=d.doc_date, total=total, paid=paid.get(d.id, Decimal(0)), remaining=left, has_iban=cp.id in with_iban))  # fmt: skip
+    from app.grants.cost_budgets import invoice_budget_warnings
+
+    warn = invoice_budget_warnings(db, org, [i.document_id for i in out])
+    for i in out:
+        i.budget_warnings = warn.get(i.document_id, [])
+    accounts = []
+    for b in db.scalars(select(BankAccount).where(BankAccount.organization_id == org)):
+        bal = None
+        if b.account_id:
+            bal = db.scalar(select(func.coalesce(func.sum(AccountTurnover.debit - AccountTurnover.credit), 0))
+                            .where(AccountTurnover.account_id == b.account_id))  # fmt: skip
+            bal = Decimal(bal)
+        try:
+            iban = crypto.decrypt(b.iban_enc)
+        except Exception:  # noqa: BLE001
+            iban = ""
+        accounts.append(ToPayAccount(bank_account_id=b.id, label=f"{b.bank_name or 'Bancă'} …{iban[-4:]} ({b.currency})",
+                                     currency=b.currency, balance=bal))  # fmt: skip
+    return ToPayOut(invoices=out, accounts=accounts, total=sum((i.remaining for i in out), Decimal(0)))
+
+
+class PayItem(BaseModel):
+    invoice_document_id: uuid.UUID
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=2, description="gol = tot restul")
+
+
+class PayIn(BaseModel):
+    bank_account_id: uuid.UUID
+    doc_date: date
+    items: list[PayItem] = Field(min_length=1, max_length=200)
+
+
+class PayResult(BaseModel):
+    created: list[PaymentOut]
+    errors: list[str]
+
+
+def invoice_purpose(series: str | None, number: str | None, when: date | None, vat: Decimal) -> str:
+    ref = f"{series or ''}{number or ''}".strip() or "fără număr"
+    day_ = when.strftime("%d.%m.%Y") if when else ""
+    tva = f"inclusiv TVA {vat:.2f} lei" if vat > 0 else "fără TVA"
+    return f"Achitarea facturii {ref} din {day_}, {tva}"[:210]
+
+
+@router.post("/to-pay", response_model=PayResult, status_code=status.HTTP_201_CREATED)
+def pay_invoices(body: PayIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> PayResult:
+    """Câte un ordin de plată (nețtrimis, neînregistrat) pe fiecare factură bifată: suma = restul de achitat (sau suma dată),
+    destinația cu numărul facturii și TVA-ul, contul beneficiarului = contul lui principal. Exportul spre bancă se face apoi
+    din lista ordinelor („Fișier pentru bancă”)."""
+    from app.documents.models import InvoiceLine
+    from app.treasury.settlements import _allocated
+
+    ctx.require(POSTING_ROLES)
+    created, errors = [], []
+    for it in body.items:
+        row = db.execute(select(Document, Invoice).join(Invoice, Invoice.document_id == Document.id)
+                         .where(Document.id == it.invoice_document_id, Document.organization_id == ctx.organization_id)).first()  # fmt: skip
+        if row is None:
+            errors.append("Factura nu aparține organizației")
+            continue
+        d, inv = row
+        label = f"{inv.series or ''}{d.doc_number or ''}"
+        left = (d.total_amount or Decimal(0)) - _allocated(db, ctx.organization_id, invoice_id=d.id)
+        amount = it.amount or left
+        if left <= 0 or amount > left:
+            errors.append(f"Factura {label}: restul de achitat este {max(left, Decimal(0)):.2f}")
+            continue
+        net = db.scalar(select(func.coalesce(func.sum(InvoiceLine.amount), 0)).where(InvoiceLine.invoice_id == inv.id))
+        vat = max((d.total_amount or Decimal(0)) - Decimal(net), Decimal(0))
+        if amount < (d.total_amount or amount):  # plată parțială: TVA-ul proporțional
+            vat = (vat * amount / d.total_amount).quantize(Decimal("0.01"))
+        body_one = PaymentIn(direction=PaymentDirection.outgoing, operation="supplier", doc_date=body.doc_date, amount=amount,
+                             purpose=invoice_purpose(inv.series, d.doc_number, d.doc_date, vat), bank_account_id=body.bank_account_id,
+                             counterparty_id=d.counterparty_id, invoice_document_id=d.id)  # fmt: skip
+        try:
+            created.append(create_payment(body_one, ctx, db))
+        except HTTPException as exc:
+            db.rollback()
+            errors.append(f"Factura {label}: {exc.detail}")
+    return PayResult(created=created, errors=errors)
+
+
 @router.get("/{document_id}", response_model=PaymentOut)
 def get_payment(
     document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
@@ -547,4 +685,5 @@ def unpost(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
         db.rollback()
         raise http_error(exc) from None
     db.commit()
+
 

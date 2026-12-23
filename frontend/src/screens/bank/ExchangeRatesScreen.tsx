@@ -18,7 +18,10 @@ export function ExchangeRatesScreen() {
   const allowed = can(role, POSTING_ROLES);
 
   const load = useCallback(
-    () => api<ExchangeRate[]>(`/organizations/${orgId}/exchange-rates`).then(setRows).catch(() => {}),
+    () =>
+      api<ExchangeRate[]>(`/organizations/${orgId}/exchange-rates`)
+        .then(setRows)
+        .catch(() => {}),
     [orgId],
   );
   useEffect(() => {
@@ -28,10 +31,13 @@ export function ExchangeRatesScreen() {
   const fetchBnm = () =>
     run(async () => {
       const list = currencies.split(/[\s,;]+/).filter(Boolean);
-      const res = await api<ExchangeRate[]>(`/organizations/${orgId}/exchange-rates/bnm`, {
-        method: "POST",
-        body: { rate_date: date, currencies: list },
-      });
+      const res = await api<ExchangeRate[]>(
+        `/organizations/${orgId}/exchange-rates/bnm`,
+        {
+          method: "POST",
+          body: { rate_date: date, currencies: list },
+        },
+      );
       await load();
       return `Au fost salvate ${res.length} cursuri BNM la ${day(date)}.`;
     });
@@ -39,10 +45,15 @@ export function ExchangeRatesScreen() {
   const saveManual = () =>
     run(async () => {
       const rate = manualRate.replace(",", ".").trim();
-      if (manualCur.trim().length !== 3 || !(Number(rate) > 0)) throw new Error("Introduceți valuta (3 litere) și cursul");
+      if (manualCur.trim().length !== 3 || !(Number(rate) > 0))
+        throw new Error("Introduceți valuta (3 litere) și cursul");
       await api(`/organizations/${orgId}/exchange-rates`, {
         method: "PUT",
-        body: { currency: manualCur.trim().toUpperCase(), rate_date: date, rate },
+        body: {
+          currency: manualCur.trim().toUpperCase(),
+          rate_date: date,
+          rate,
+        },
       });
       await load();
       setManualRate("");
@@ -56,18 +67,36 @@ export function ExchangeRatesScreen() {
       {allowed && (
         <div className="form">
           <label htmlFor="r-date">Data</label>
-          <input id="r-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input
+            id="r-date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
           <label htmlFor="r-cur">Valute BNM</label>
-          <input id="r-cur" value={currencies} onChange={(e) => setCurrencies(e.target.value)} />
+          <input
+            id="r-cur"
+            value={currencies}
+            onChange={(e) => setCurrencies(e.target.value)}
+          />
           <div className="bar">
             <button className="b primary" disabled={busy} onClick={fetchBnm}>
               Descarcă de la BNM
             </button>
           </div>
           <label htmlFor="r-mc">Manual: valuta</label>
-          <input id="r-mc" value={manualCur} maxLength={3} onChange={(e) => setManualCur(e.target.value)} />
+          <input
+            id="r-mc"
+            value={manualCur}
+            maxLength={3}
+            onChange={(e) => setManualCur(e.target.value)}
+          />
           <label htmlFor="r-mr">Manual: curs</label>
-          <input id="r-mr" value={manualRate} onChange={(e) => setManualRate(e.target.value)} />
+          <input
+            id="r-mr"
+            value={manualRate}
+            onChange={(e) => setManualRate(e.target.value)}
+          />
           <div className="bar">
             <button className="b" disabled={busy} onClick={saveManual}>
               Salvează manual
@@ -89,7 +118,9 @@ export function ExchangeRatesScreen() {
             <tr key={`${r.currency}-${r.rate_date}`}>
               <td>{day(r.rate_date)}</td>
               <td>{r.currency}</td>
-              <td className="num">{Number(r.rate).toFixed(4).replace(".", ",")}</td>
+              <td className="num">
+                {Number(r.rate).toFixed(4).replace(".", ",")}
+              </td>
               <td>{r.source}</td>
             </tr>
           ))}

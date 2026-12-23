@@ -33,6 +33,7 @@ export const SECTIONS: Section[] = [
     title: "Bancă și casă",
     groups: {
       Documente: [
+        "Plăți de făcut",
         "Bancă: încasări și plăți",
         "Transferuri și conversii",
         "Încasări numerar",
@@ -46,7 +47,11 @@ export const SECTIONS: Section[] = [
         "Registru de casă",
         "Extras de cont",
       ],
-      Rapoarte: ["Avansuri nejustificate", "Mișcarea mijloacelor pe articole"],
+      Rapoarte: [
+        "Bugete pe cheltuieli",
+        "Avansuri nejustificate",
+        "Mișcarea mijloacelor pe articole",
+      ],
       Nomenclatoare: ["Valute", "Articole de mișcare", "Conturi bancare"],
       Servicii: [
         "Import extras bancar",
@@ -325,6 +330,7 @@ export const SECTIONS: Section[] = [
         "Fișa contrapartidei",
         "Subdiviziuni",
         "Articole de cheltuieli",
+        "Bugete pe cheltuieli",
       ],
       "Gospodărie țărănească": ["Gospodăria țărănească"],
     },

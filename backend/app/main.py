@@ -43,6 +43,7 @@ from app.l7.regulated import router as l7_regulated_router
 from app.l7.router import router as l7_router
 from app.localtax.router import router as localtax_router
 from app.grants.admin_router import router as grants_admin_router
+from app.grants.cost_budgets import router as cost_budgets_router
 from app.grants.advanced_router import router as grants_advanced_router
 from app.grants.allocation_router import router as allocation_router
 from app.grants.distribution import router as distribution_router
@@ -94,6 +95,7 @@ app.include_router(activity_kinds_router)
 from app.stocks.router import router as stocks_router  # noqa: E402
 
 app.include_router(stocks_router)
+app.include_router(cost_budgets_router)
 from app.depozit.router import router as depozit_router  # noqa: E402
 
 app.include_router(depozit_router)
