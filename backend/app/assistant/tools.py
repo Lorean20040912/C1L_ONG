@@ -69,8 +69,11 @@ TOOLS: list[dict] = [
     },
     {
         "name": "list_tax_rates",
-        "description": "Cotele și sumele fiscale din program (TVA, impozit pe venit, CNAS, CNAM, scutiri), cu perioada și temeiul.",
-        "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}},
+        "description": (
+            "Cotele și sumele fiscale din program, în vigoare azi (TVA, impozit pe venit, CNAS, CNAM, scutiri), cu temeiul. "
+            "code: un cuvânt (TVA, impozit, CNAS, CNAM, scutire) sau gol = toate; istoric=true pentru valorile vechi."
+        ),
+        "input_schema": {"type": "object", "properties": {"code": {"type": "string"}, "istoric": {"type": "boolean"}}},
     },
     {
         "name": "get_settings",
@@ -189,12 +192,24 @@ def _get_invoice(db: Session, ctx: OrgContext, document_id: str, **_: Any) -> di
         return {"error": str(exc)}
 
 
-def _list_tax_rates(db: Session, ctx: OrgContext, code: str = "", **_: Any) -> dict:
+TAX_ALIASES = {"tva": "VAT", "vat": "VAT", "impozit": "INCOME", "venit": "INCOME", "cnas": "CNAS", "cnam": "CNAM",
+               "medical": "CNAM", "social": "CNAS", "scutir": "EXEMPTION", "exempt": "EXEMPTION"}  # fmt: skip
+
+
+def _list_tax_rates(db: Session, ctx: OrgContext, code: str = "", istoric: bool = False, **_: Any) -> dict:
+    from datetime import date
+
+    from sqlalchemy import or_
+
     from app.taxes.models import TaxRate
 
     stmt = select(TaxRate).order_by(TaxRate.code, TaxRate.valid_from)
     if code:
-        stmt = stmt.where(TaxRate.code.ilike(_like(code)))
+        key = next((v for k, v in TAX_ALIASES.items() if k in code.lower()), code)
+        stmt = stmt.where(TaxRate.code.ilike(_like(key)))
+    if not istoric:
+        today = date.today()
+        stmt = stmt.where(TaxRate.valid_from <= today, or_(TaxRate.valid_to.is_(None), TaxRate.valid_to >= today))
     return {"rates": [{"code": r.code, "applies_to": r.applies_to.value if r.applies_to else None, "value": str(r.value.normalize()),
                        "de_la": r.valid_from.isoformat(), "pana_la": r.valid_to.isoformat() if r.valid_to else None,
                        "temei": r.legal_basis} for r in db.scalars(stmt.limit(80))]}  # fmt: skip

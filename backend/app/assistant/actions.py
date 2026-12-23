@@ -41,7 +41,8 @@ ACTION_TOOLS: list[dict] = [
         "name": "propose_sales_invoice",
         "description": (
             "Propune o factură EMISĂ nouă (ciornă, neînregistrată) către un client: clientul după denumire sau IDNO, data, "
-            "rândurile (denumire, cantitate, preț fără TVA sau suma fără TVA, cota TVA 0/8/20). Utilizatorul confirmă cu un "
+            "rândurile (denumire, cantitate, preț fără TVA sau suma fără TVA, cota TVA doar dacă utilizatorul o spune — altfel se ia "
+            "după firmă). Utilizatorul confirmă cu un "
             "buton; apoi o verifică și o înregistrează din „Facturi emise”."
         ),
         "input_schema": {
@@ -371,6 +372,12 @@ def _sales_body(db: Session, ctx: OrgContext, a: dict):
         due = date.fromisoformat(a["due_date"]) if a.get("due_date") else None
     except ValueError:
         raise ActionError("Data trebuie în formatul AAAA-LL-ZZ") from None
+    from app.sales import service as sales_service
+    from app.sales.router import _allowed_rates
+
+    payer = sales_service.vat_payer_on(db, ctx.organization_id, when)
+    allowed = {Decimal(r) for r in _allowed_rates(db, when)} if payer else {Decimal(0)}
+    standard = max(allowed) if payer else Decimal(0)
     lines = []
     for i, ln in enumerate(a.get("lines") or [], 1):
         qty = _dec(ln["quantity"], f"Cantitatea rândului {i}") if ln.get("quantity") not in (None, "") else None
@@ -380,9 +387,15 @@ def _sales_body(db: Session, ctx: OrgContext, a: dict):
             amount = (qty * price).quantize(Decimal("0.01"))
         if amount is None or amount <= 0:
             raise ActionError(f"Rândul {i}: lipsește suma (sau cantitatea și prețul)")
-        vat = _dec(ln.get("vat_rate") or 0, f"Cota TVA a rândului {i}")
-        if vat not in (Decimal(0), Decimal(6), Decimal(8), Decimal(12), Decimal(20)):
-            raise ActionError(f"Rândul {i}: cota TVA {vat}% nu există (0, 6, 8, 12 sau 20)")
+        if ln.get("vat_rate") in (None, ""):
+            vat = standard  # plătitorul: cota standard; neplătitorul: 0
+        else:
+            vat = _dec(ln["vat_rate"], f"Cota TVA a rândului {i}")
+        if not payer and vat > 0:
+            raise ActionError(f"Organizația nu este plătitoare de TVA la {when:%d.%m.%Y}: factura se emite fără TVA")
+        if payer and vat not in allowed:
+            raise ActionError(f"Rândul {i}: cota TVA {vat.normalize():f}% nu se aplică la {when:%d.%m.%Y} "
+                              f"(cotele în vigoare: {', '.join(f'{r.normalize():f}%' for r in sorted(allowed))})")  # fmt: skip
         lines.append(LineIn(description=str(ln.get("description") or "")[:300] or f"Rândul {i}", quantity=qty, unit_price=price,
                             amount=amount, vat_rate=vat))  # fmt: skip
     if not lines:

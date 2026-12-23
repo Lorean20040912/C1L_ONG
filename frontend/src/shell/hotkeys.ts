@@ -1,23 +1,28 @@
 // Tastele ca în 1C (docs/08 §3), aplicate pe fila activă după textul butoanelor, fără a modifica fiecare ecran.
 
 const LABELS: Record<string, RegExp[]> = {
-  save: [/^Salvează$/, /^Salvează(?![\p{L}\p{N}])/u],
+  // doar „Salvează …” simplu: niciodată „… și înregistrează / aprobă / închide” sau „Salvează ca…”
+  save: [
+    /^Salvează$/,
+    /^Salvează(?![\p{L}\p{N}])(?! ca)(?!.*(înregistr|aprob|închide))/u,
+  ],
   postClose: [
     /^Înregistrează și închide$/,
     /^Salvează și înregistrează$/,
     /^Înregistrează$/,
     /^Validează$/,
   ],
+  // Insert: document sau rând nou — nu „Creează copie de rezervă”, „Creează și înregistrează” etc.
   insert: [
     /^Creare$/,
     /^Adaugă$/,
     /^Adaugă rând$/,
+    /^Adaugă linie$/,
     /^Nou(?![\p{L}\p{N}])/u,
-    /^Adaugă(?![\p{L}\p{N}])/u,
-    /^Creează(?![\p{L}\p{N}])/u,
     /^\+/,
   ],
-  copy: [/^Copiază(?![\p{L}\p{N}])/u, /^Copiere(?![\p{L}\p{N}])/u],
+  // F9: copia documentului selectat
+  copy: [/^Copiază \(F9\)$/, /^Copiază$/, /^Copiere$/],
   delete: [/^Marchează pentru ștergere$/, /^Șterge$/],
 };
 

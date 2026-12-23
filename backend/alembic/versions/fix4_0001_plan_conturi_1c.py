@@ -55,7 +55,7 @@ NGO_ADD = [
     ("341.4", "Alte fonduri", P),
 ]
 
-VAT_BASIS = "Codul fiscal, Titlul III (TVA), art. 96; enumerarea СтавкиНДС din configurația 1C" + CHECK
+VAT_BASIS = "Codul fiscal, Titlul III (TVA), art. 96"
 VAT_RATES = [
     ("VAT_STANDARD", 20, "Cota standard TVA 20%. " + VAT_BASIS),
     ("VAT_REDUCED", 8, "Cota redusă TVA 8%. " + VAT_BASIS),

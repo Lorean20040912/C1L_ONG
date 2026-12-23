@@ -96,7 +96,13 @@ export function SalesInvoiceList() {
   );
 
   return (
-    <div onKeyDown={(e) => e.key === "Insert" && editable && create()}>
+    <div
+      onKeyDown={(e) => {
+        if (e.key !== "Insert") return;
+        e.preventDefault();
+        if (editable) create();
+      }}
+    >
       <h1>Facturi emise</h1>
       <div className="bar">
         {editable && (

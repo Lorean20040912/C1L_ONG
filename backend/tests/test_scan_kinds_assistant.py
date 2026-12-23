@@ -50,7 +50,7 @@ MIXED = [
     {"description": "Laptop Lenovo ThinkPad E14", "quantity": 1, "unit_price": 15000, "vat_rate": 20, "net_amount": 15000, "gross_amount": 18000},
     {"description": "Scaun ergonomic de birou", "quantity": 2, "unit_price": 1500, "vat_rate": 20, "net_amount": 3000, "gross_amount": 3600},
     {"description": "Hârtie A4 80 g/m², top 500 file", "quantity": 10, "unit_price": 80, "vat_rate": 20, "net_amount": 800, "gross_amount": 960},
-    {"description": "Servicii de transport", "quantity": 1, "unit_price": 1000, "vat_rate": 20, "net_amount": 1000, "gross_amount": 1200},
+    {"description": "Servicii de curățenie", "quantity": 1, "unit_price": 1000, "vat_rate": 20, "net_amount": 1000, "gross_amount": 1200},
 ]  # fmt: skip
 
 

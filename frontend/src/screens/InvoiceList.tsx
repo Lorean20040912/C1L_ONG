@@ -97,7 +97,10 @@ export function InvoiceList() {
   return (
     <div
       onKeyDown={(e) => {
-        if (e.key === "Insert") create();
+        if (e.key === "Insert") {
+          e.preventDefault(); // altfel și tasta globală deschide încă o filă
+          create();
+        }
       }}
     >
       <h1>Facturi primite</h1>

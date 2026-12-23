@@ -389,3 +389,18 @@ def test_stergerea_dupa_anularea_inregistrarii_si_registrul_tva(api, firm, db):
     db.flush()
     did = api.posted(lines=[dict(description="Servicii", amount="500.00", vat_rate="0")])
     assert db.scalar(select(VatInvoice.id).where(VatInvoice.source_document_id == did)) is None
+
+
+def test_soldurile_in_bloc_ca_pe_factura(api, db):
+    """balances_bulk (potrivirea încasărilor) dă același rest ca balance_of, și după o notă de stornare parțială."""
+    from app.sales import service
+    from app.sales.models import SalesInvoice
+
+    did = api.posted()
+    api.posted(lines=[dict(description="Consultanță", amount="500.00", vat_rate="20")])
+    r = api.c.post(f"{api.base}/invoices/{did}/credit-note", headers=api.h,
+                   json=dict(doc_date="2026-11-15", lines=[dict(description="Retur parțial", amount="250.00", vat_rate="20")]))
+    api.c.post(f"{api.base}/invoices/{r.json()['document_id']}/post", headers=api.h)
+    invs = db.query(SalesInvoice).filter(SalesInvoice.kind == "invoice").all()
+    bulk = service.balances_bulk(db, invs)
+    assert {i.id: service.balance_of(db, i) for i in invs} == bulk and sorted(bulk.values()) == [600, 900]

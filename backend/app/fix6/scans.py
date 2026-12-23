@@ -570,7 +570,7 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
     known, items = _known_items(db, ctx.organization_id)
     plan = build_plan(fields, Decimal(doc.total_amount), payer=payer, threshold=threshold, trade=trade,
-                      group_by_vat=body.group_by_vat, known=known)  # fmt: skip
+                      group_by_vat=body.group_by_vat, known=known, **_transport_opts(db, ctx, doc))  # fmt: skip
     if doc.counterparty_id and any((pl.vat_rate or 0) > 0 for pl in plan.lines):
         # factura are TVA: furnizorul e plătitor (codul TVA citit de pe factură), altfel factura nu s-ar mai putea modifica
         from app.catalogs.models import Counterparty
@@ -637,6 +637,14 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     return out
 
 
+def _transport_opts(db: Session, ctx: OrgContext, doc: Document) -> dict:
+    """Transportul se repartizează pe bunuri doar dacă furnizorul nu are deja o regulă pentru acel rând."""
+    from app.autopost.service import match_rule
+
+    return {"spread_transport": True,
+            "has_rule": lambda desc: match_rule(db, ctx.organization_id, doc.counterparty_id, desc) is not None}  # fmt: skip
+
+
 def _original(db: Session, ctx: OrgContext, doc: Document, line) -> tuple:
     """Cantitatea, prețul și unitatea de pe factura furnizorului pentru rând (din citirea AI), ca factorul ambalajului să se
     aplice mereu față de factură, nu peste o legare anterioară. Rândul schimbat de mână rămâne cu valorile lui."""
@@ -647,7 +655,8 @@ def _original(db: Session, ctx: OrgContext, doc: Document, line) -> tuple:
     fields = (sf.ai_fields if sf else None) or {}
     if fields.get("lines") and doc.doc_date:
         payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
-        plan = build_plan(fields, Decimal(doc.total_amount or 0), payer=payer, threshold=threshold, trade=trade)
+        plan = build_plan(fields, Decimal(doc.total_amount or 0), payer=payer, threshold=threshold, trade=trade,
+                          **_transport_opts(db, ctx, doc))  # fmt: skip
         if 0 <= line.position < len(plan.lines) and norm(plan.lines[line.position].description) == norm(line.description):
             pl = plan.lines[line.position]
             if pl.amount == line.amount:

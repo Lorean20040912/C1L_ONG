@@ -105,7 +105,8 @@ def normalize_fields(fields: dict) -> dict:
 
 
 def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal, trade: bool, group_by_vat: bool = False,
-               known: dict[str, str] | None = None) -> Plan:  # fmt: skip
+               known: dict[str, str] | None = None, spread_transport: bool = False,
+               has_rule=None) -> Plan:  # fmt: skip
     """`known` = denumirea normalizată din nomenclator → felul (după contul bunului)."""
     from app.ai.classify import norm
 
@@ -156,7 +157,8 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         planned = [PlannedLine(f"Factura {fields.get('doc_number') or ''}".strip(), None, None, None, None, total, SERVICE,
                                "Rândurile nu s-au citit: un singur rând pe toată suma — alegeți felul.", "low")]  # fmt: skip
 
-    planned = _spread_transport(planned, warnings)
+    if spread_transport:
+        planned = _spread_transport(planned, warnings, has_rule)
     if group_by_vat:
         planned = _group(planned, trade)
 
@@ -171,18 +173,28 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
     return Plan(planned, warnings)
 
 
-TRANSPORT_RE = re.compile(r"\b(transport\w*|livrar\w*|livrare|deliver\w*|expedier\w*|delivery|shipping|cheltuieli de transport)\b", re.I)
+TRANSPORT_RE = re.compile(r"\b(transport\w*|livrar\w*|deliver\w*|expedier\w*|delivery|shipping)\b", re.I)
+# servicii combinate („Montaj și livrare”): nu sunt doar transport, rămân cum sunt
+OTHER_WORK_RE = re.compile(r"\b(montaj\w*|instal\w*|asambl\w*|repar\w*|mentenan\w*|deservire|proiect\w*|consult\w*)", re.I)
 
 
-def _spread_transport(lines: list[PlannedLine], warnings: list[str]) -> list[PlannedLine]:
+def _spread_transport(lines: list[PlannedLine], warnings: list[str], has_rule=None) -> list[PlannedLine]:
     """Transportul facturat de furnizor odată cu bunurile intră în costul lor de achiziție (SNC „Stocuri”): se
-    repartizează pe materialele / mărfurile cu aceeași cotă TVA, proporțional cu valoarea; TVA pe cote rămâne aceeași."""
+    repartizează pe materialele / mărfurile cu aceeași cotă TVA, proporțional cu valoarea; TVA pe cote rămâne aceeași.
+    Doar când toate celelalte rânduri sunt materiale sau mărfuri (nu MF / OMVSD) și furnizorul nu are o regulă proprie."""
+    transport = [pl for pl in lines if pl.kind == SERVICE and TRANSPORT_RE.search(pl.description)
+                 and not OTHER_WORK_RE.search(pl.description) and not (has_rule and has_rule(pl.description))]  # fmt: skip
     stock = [pl for pl in lines if pl.kind in (MATERIAL, GOODS)]
-    if not stock:
+    if not transport or not stock:
+        return lines
+    others = [pl for pl in lines if pl not in transport and pl.kind != SERVICE]
+    if any(pl.kind not in (MATERIAL, GOODS) for pl in others):
+        warnings.append("Transportul de pe factură ține de costul bunurilor (SNC „Stocuri”); factura are și mijloace fixe / "
+                        "OMVSD — repartizați transportul manual pe rândurile la care se referă.")  # fmt: skip
         return lines
     out = []
     for pl in lines:
-        if pl.kind != SERVICE or not TRANSPORT_RE.search(pl.description):
+        if pl not in transport:
             out.append(pl)
             continue
         same = [x for x in stock if (x.vat_rate or 0) == (pl.vat_rate or 0)]

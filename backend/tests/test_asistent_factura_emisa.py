@@ -27,3 +27,14 @@ def test_propunere_si_creare_factura_emisa(db, firm):  # noqa: F811
         propose(db, ctx, "propose_sales_invoice", {"client": "SRL Client", "lines": [{"description": "x", "amount": 10, "vat_rate": 15}]})
     with pytest.raises(ActionError, match="lipsește suma"):
         propose(db, ctx, "propose_sales_invoice", {"client": "SRL Client", "lines": [{"description": "x"}]})
+
+
+def test_cota_tva_dupa_firma(db, firm):  # noqa: F811
+    ctx = OrgContext(organization_id=firm["org"].id, user=firm["user"], role=UserRole.chief_accountant)
+    one = {"client": "SRL Client", "doc_date": "2026-11-10", "lines": [{"description": "Masă", "amount": 1000}]}
+    assert "TVA 20" in propose(db, ctx, "propose_sales_invoice", one)["summary"]  # plătitor, cota nespusă → standard
+    firm["org"].vat_payer_from = None
+    db.flush()
+    assert "TVA 0" in propose(db, ctx, "propose_sales_invoice", one)["summary"]
+    with pytest.raises(ActionError, match="nu este plătitoare"):
+        propose(db, ctx, "propose_sales_invoice", {**one, "lines": [{"description": "Masă", "amount": 1000, "vat_rate": 20}]})

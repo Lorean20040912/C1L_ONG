@@ -212,9 +212,10 @@ export function PaymentList({ direction: preset }: { direction?: Direction }) {
   return (
     <div
       onKeyDown={(e) => {
-        if (e.key === "Insert")
+        if (e.key === "Insert") {
+          e.preventDefault(); // altfel și tasta globală deschide încă o filă
           create(direction === "incoming" ? "incoming" : "outgoing");
-        else if (e.key === "F9") {
+        } else if (e.key === "F9") {
           e.preventDefault();
           copy();
         }

@@ -151,9 +151,22 @@ def test_transportul_intra_in_costul_bunurilor():
         {"description": "Cant ABS 2mm", "quantity": 100, "unit_price": 12.5, "vat_rate": 20, "net_amount": 1250, "gross_amount": 1500},
         {"description": "Transport", "quantity": 1, "unit_price": 500, "vat_rate": 20, "net_amount": 500, "gross_amount": 600, "kind": "service"},
     ]  # fmt: skip
-    plan = build_plan(_f(lines, 12900, vat=2150), D("12900"), payer=True, threshold=D("12000"), trade=False)
+    kw = {"payer": True, "threshold": D("12000"), "trade": False, "spread_transport": True}
+    assert len(build_plan(_f(lines, 12900, vat=2150), D("12900"), payer=True, threshold=D("12000"), trade=False).lines) == 3
+    plan = build_plan(_f(lines, 12900, vat=2150), D("12900"), **kw)
     assert [(ln.description, ln.amount) for ln in plan.lines] == [("Placă PAL 18mm", D("11326.83")), ("Cant ABS 2mm", D("1573.17"))]
     assert sum(ln.amount for ln in plan.lines) == D("12900") and "repartizat" in plan.warnings[0]
     # factura doar de transport rămâne serviciu
-    only = build_plan(_f(lines[2:], 600, vat=100), D("600"), payer=True, threshold=D("12000"), trade=False)
+    only = build_plan(_f(lines[2:], 600, vat=100), D("600"), **kw)
     assert only.lines[0].kind == SERVICE and not only.warnings
+    # furnizorul are regulă pentru transport: rândul rămâne
+    assert len(build_plan(_f(lines, 12900, vat=2150), D("12900"), **kw, has_rule=lambda d: True).lines) == 3
+    # „Montaj și livrare” nu e doar transport
+    mont = [*lines[:2], {**lines[2], "description": "Montaj și livrare"}]
+    assert len(build_plan(_f(mont, 12900, vat=2150), D("12900"), **kw).lines) == 3
+    # cu un mijloc fix pe factură: nu se repartizează automat, doar avertisment
+    eq = [{"description": "Mașină de frezat CNC", "quantity": 1, "unit_price": 100000, "vat_rate": 20, "net_amount": 100000,
+           "gross_amount": 120000}, {"description": "Șuruburi 4x40", "quantity": 1, "unit_price": 200, "vat_rate": 20,
+           "net_amount": 200, "gross_amount": 240}, lines[2]]  # fmt: skip
+    p3 = build_plan(_f(eq, 120840, vat=20140), D("120840"), **kw)
+    assert len(p3.lines) == 3 and any("manual" in w for w in p3.warnings)

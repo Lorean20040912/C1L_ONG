@@ -9,15 +9,19 @@ import { POSTING_ROLES, can, newId, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { StatusIcon } from "../StatusIcon";
 
-export const KIND_TITLES: Record<TreasuryKind, { list: string; one: string }> = {
-  bank_receipt: { list: "Încasări pe cont", one: "Încasare pe cont" },
-  bank_payment: { list: "Plăți din cont", one: "Plată din cont" },
-  cash_receipt: { list: "Încasări numerar", one: "Încasare în numerar" },
-  cash_payment: { list: "Plăți numerar", one: "Plată în numerar" },
-  advance_report: { list: "Decont de avans", one: "Decont de avans" },
-  service_act: { list: "Servicii primite (acte)", one: "Act de servicii" },
-  bank_transfer: { list: "Transferuri și conversii", one: "Transfer / conversie" },
-};
+export const KIND_TITLES: Record<TreasuryKind, { list: string; one: string }> =
+  {
+    bank_receipt: { list: "Încasări pe cont", one: "Încasare pe cont" },
+    bank_payment: { list: "Plăți din cont", one: "Plată din cont" },
+    cash_receipt: { list: "Încasări numerar", one: "Încasare în numerar" },
+    cash_payment: { list: "Plăți numerar", one: "Plată în numerar" },
+    advance_report: { list: "Decont de avans", one: "Decont de avans" },
+    service_act: { list: "Servicii primite (acte)", one: "Act de servicii" },
+    bank_transfer: {
+      list: "Transferuri și conversii",
+      one: "Transfer / conversie",
+    },
+  };
 
 /** Lista documentelor unui tip (încasări/plăți bancă și casă, deconturi, acte) cu filtre și acțiuni. */
 export function TreasuryList({ kind }: { kind: TreasuryKind }) {
@@ -51,11 +55,28 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
   useEffect(() => onDocumentsChanged("treasury", load), [load]);
 
   const sel = rows?.find((r) => r.document_id === selected);
-  const create = () => openTab({ id: newId("tr"), title: `${titles.one} (nou)`, kind: "treasury-doc", params: { kind } });
+  const create = () =>
+    openTab({
+      id: newId("tr"),
+      title: `${titles.one} (nou)`,
+      kind: "treasury-doc",
+      params: { kind },
+    });
   const open = (r: TreasuryDoc) =>
-    openTab({ id: `tr:${r.document_id}`, title: `${titles.one} ${r.doc_number ?? ""}`, kind: "treasury-doc", params: { kind, documentId: r.document_id } });
+    openTab({
+      id: `tr:${r.document_id}`,
+      title: `${titles.one} ${r.doc_number ?? ""}`,
+      kind: "treasury-doc",
+      params: { kind, documentId: r.document_id },
+    });
   const dtkt = () =>
-    sel && openTab({ id: `dtkt:${sel.document_id}`, title: `Dt/Kt: ${sel.doc_number ?? ""}`, kind: "dtkt", params: { route: "treasury/docs", documentId: sel.document_id } });
+    sel &&
+    openTab({
+      id: `dtkt:${sel.document_id}`,
+      title: `Dt/Kt: ${sel.doc_number ?? ""}`,
+      kind: "dtkt",
+      params: { route: "treasury/docs", documentId: sel.document_id },
+    });
   const act = (path: "post" | "unpost", done: string) =>
     run(async () => {
       if (!sel) throw new Error("Alegeți un document");
@@ -66,7 +87,10 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
   const remove = () =>
     run(async () => {
       if (!sel) throw new Error("Alegeți un document");
-      if (sel.is_posted) throw new Error("Documentul este înregistrat; anulați întâi înregistrarea");
+      if (sel.is_posted)
+        throw new Error(
+          "Documentul este înregistrat; anulați întâi înregistrarea",
+        );
       if (!window.confirm(`Ștergeți documentul ${sel.doc_number}?`)) return;
       await api(`${base}/docs/${sel.document_id}`, { method: "DELETE" });
       setSelected(null);
@@ -74,11 +98,20 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
       return "Documentul a fost șters.";
     });
 
-  const total = useMemo(() => (rows ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0), [rows]);
+  const total = useMemo(
+    () => (rows ?? []).reduce((s, r) => s + Number(r.amount ?? 0), 0),
+    [rows],
+  );
   const party = (r: TreasuryDoc) => r.counterparty_name ?? r.person_name ?? "";
 
   return (
-    <div onKeyDown={(e) => e.key === "Insert" && editable && create()}>
+    <div
+      onKeyDown={(e) => {
+        if (e.key !== "Insert") return;
+        e.preventDefault();
+        if (editable) create();
+      }}
+    >
       <h1>{titles.list}</h1>
       <div className="bar">
         {editable && (
@@ -91,13 +124,25 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
         </button>
         {editable && (
           <>
-            <button className="b" onClick={() => act("post", "Documentul a fost înregistrat.")} disabled={!sel || busy || !!sel.is_posted}>
+            <button
+              className="b"
+              onClick={() => act("post", "Documentul a fost înregistrat.")}
+              disabled={!sel || busy || !!sel.is_posted}
+            >
               Înregistrează
             </button>
-            <button className="b" onClick={() => act("unpost", "Înregistrarea a fost anulată.")} disabled={!sel || busy || !sel.is_posted}>
+            <button
+              className="b"
+              onClick={() => act("unpost", "Înregistrarea a fost anulată.")}
+              disabled={!sel || busy || !sel.is_posted}
+            >
               Anulează înregistrarea
             </button>
-            <button className="b" onClick={remove} disabled={!sel || busy || !!sel.is_posted}>
+            <button
+              className="b"
+              onClick={remove}
+              disabled={!sel || busy || !!sel.is_posted}
+            >
               Șterge
             </button>
           </>
@@ -111,18 +156,36 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
       </div>
       <div className="bar">
         <label>
-          De la <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          De la{" "}
+          <input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
         </label>
         <label>
-          Până la <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          Până la{" "}
+          <input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+          />
         </label>
-        <select aria-label="Starea" value={state} onChange={(e) => setState(e.target.value)}>
+        <select
+          aria-label="Starea"
+          value={state}
+          onChange={(e) => setState(e.target.value)}
+        >
           <option value="">Toate</option>
           <option value="posted">Înregistrate</option>
           <option value="draft">Neînregistrate</option>
         </select>
         {hasBank && (
-          <select aria-label="Cont bancar" value={bank} onChange={(e) => setBank(e.target.value)}>
+          <select
+            aria-label="Cont bancar"
+            value={bank}
+            onChange={(e) => setBank(e.target.value)}
+          >
             <option value="">Toate conturile</option>
             {catalogs.bankAccounts.map((b) => (
               <option key={b.id} value={b.id}>
@@ -131,7 +194,12 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
             ))}
           </select>
         )}
-        <input aria-label="Căutare" placeholder="Număr, contrapartidă, destinație…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          aria-label="Căutare"
+          placeholder="Număr, contrapartidă, destinație…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
       </div>
       <Messages error={error} info={info} />
       {rows === null && !error && <p className="muted">Se încarcă…</p>}
@@ -142,8 +210,12 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
               <th style={{ width: 24 }} />
               <th>Număr</th>
               <th>Data</th>
-              {kind !== "advance_report" && kind !== "service_act" && <th>Operațiunea</th>}
-              <th>{kind === "advance_report" ? "Persoana" : "Contrapartidă"}</th>
+              {kind !== "advance_report" && kind !== "service_act" && (
+                <th>Operațiunea</th>
+              )}
+              <th>
+                {kind === "advance_report" ? "Persoana" : "Contrapartidă"}
+              </th>
               <th className="num">Suma</th>
               <th>Valuta</th>
               <th>{kind === "advance_report" ? "Scopul" : "Destinația"}</th>
@@ -165,7 +237,9 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
                 </td>
                 <td>{r.doc_number}</td>
                 <td>{day(r.doc_date)}</td>
-                {kind !== "advance_report" && kind !== "service_act" && <td>{r.operation_label}</td>}
+                {kind !== "advance_report" && kind !== "service_act" && (
+                  <td>{r.operation_label}</td>
+                )}
                 <td>{party(r)}</td>
                 <td className="num">{money(r.amount)}</td>
                 <td>{r.currency}</td>
@@ -175,7 +249,8 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={8} className="muted">
-                  Nu sunt documente pentru filtrele alese.{editable ? " Apăsați „Creare” sau Insert." : ""}
+                  Nu sunt documente pentru filtrele alese.
+                  {editable ? " Apăsați „Creare” sau Insert." : ""}
                 </td>
               </tr>
             )}
@@ -183,7 +258,11 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
           {rows.length > 0 && (
             <tfoot>
               <tr>
-                <td colSpan={kind === "advance_report" || kind === "service_act" ? 4 : 5}>
+                <td
+                  colSpan={
+                    kind === "advance_report" || kind === "service_act" ? 4 : 5
+                  }
+                >
                   <b>Total ({rows.length})</b>
                 </td>
                 <td className="num">
@@ -196,7 +275,8 @@ export function TreasuryList({ kind }: { kind: TreasuryKind }) {
         </table>
       )}
       <p className="footer-note">
-        Dublu clic deschide documentul · <span className="kbd">Insert</span> document nou
+        Dublu clic deschide documentul · <span className="kbd">Insert</span>{" "}
+        document nou
       </p>
     </div>
   );
