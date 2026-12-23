@@ -142,3 +142,18 @@ def test_produsele_alimentare_nu_sunt_bunuri_durabile():
     assert d.kind == "material"
     assert classify("Crenvurști din carne de vită și porc, pentru cuptor", D("75"), trade=True).kind == "goods"
     assert classify("Carnet de note A5", D("20"), trade=False).kind != "goods"
+
+
+def test_transportul_intra_in_costul_bunurilor():
+    """PAL 10 800 + cant 1 500 + transport 600 (TVA 20%): transportul se repartizează proporțional pe bunuri (SNC „Stocuri”)."""
+    lines = [
+        {"description": "Placă PAL 18mm", "quantity": 20, "unit_price": 450, "vat_rate": 20, "net_amount": 9000, "gross_amount": 10800},
+        {"description": "Cant ABS 2mm", "quantity": 100, "unit_price": 12.5, "vat_rate": 20, "net_amount": 1250, "gross_amount": 1500},
+        {"description": "Transport", "quantity": 1, "unit_price": 500, "vat_rate": 20, "net_amount": 500, "gross_amount": 600, "kind": "service"},
+    ]  # fmt: skip
+    plan = build_plan(_f(lines, 12900, vat=2150), D("12900"), payer=True, threshold=D("12000"), trade=False)
+    assert [(ln.description, ln.amount) for ln in plan.lines] == [("Placă PAL 18mm", D("11326.83")), ("Cant ABS 2mm", D("1573.17"))]
+    assert sum(ln.amount for ln in plan.lines) == D("12900") and "repartizat" in plan.warnings[0]
+    # factura doar de transport rămâne serviciu
+    only = build_plan(_f(lines[2:], 600, vat=100), D("600"), payer=True, threshold=D("12000"), trade=False)
+    assert only.lines[0].kind == SERVICE and not only.warnings

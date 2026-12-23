@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useActivityKinds } from "../api/activityKinds";
 import { ActivityKindSelect } from "./ActivityKindSelect";
@@ -30,13 +30,22 @@ const empty = (): Row => ({
 
 /** Operațiune contabilă manuală: rânduri Dt/Kt scrise direct (corecții, solduri, cazuri fără document dedicat). */
 export function ManualOperation({ tabId }: { tabId: string }) {
-  const { orgId, closeTab } = useShell();
+  const { orgId, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [number, setNumber] = useState("");
   const [date, setDate] = useState(today());
   const [rows, setRows] = useState<Row[]>([empty()]);
   const [posted, setPosted] = useState(false);
   const { busy, error, info, run } = useAction();
+  // fila arată „*” și cere confirmare la închidere cât timp operațiunea completată nu e înregistrată
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    updateTab(tabId, { dirty: !posted });
+  }, [number, date, rows, posted, tabId, updateTab]);
   const { kinds } = useActivityKinds(orgId);
   const defaultKind = kinds.find((k) => k.is_default)?.id ?? "";
   const accounts = catalogs.accounts.filter((a) => !a.is_group);

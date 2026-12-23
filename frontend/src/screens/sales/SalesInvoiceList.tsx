@@ -45,11 +45,12 @@ export function SalesInvoiceList() {
   const sel = rows?.find((r) => r.document_id === selected);
   const label = (r: SalesListItem) =>
     `${r.kind_label} ${r.series} ${r.number}`.replace("  ", " ");
-  const create = () =>
+  const create = (copyFrom?: string) =>
     openTab({
       id: newId("sales"),
-      title: "Factură emisă (nouă)",
+      title: copyFrom ? "Factură emisă (copie)" : "Factură emisă (nouă)",
       kind: "sales-invoice",
+      ...(copyFrom ? { params: { copyFrom } } : {}),
     });
   const open = (r: SalesListItem) =>
     openTab({
@@ -99,9 +100,19 @@ export function SalesInvoiceList() {
       <h1>Facturi emise</h1>
       <div className="bar">
         {editable && (
-          <button className="b primary" onClick={create}>
-            Creare
-          </button>
+          <>
+            <button className="b primary" onClick={() => create()}>
+              Creare
+            </button>
+            <button
+              className="b"
+              onClick={() => sel && create(sel.document_id)}
+              disabled={!sel || sel.kind !== "invoice"}
+              title="Factură nouă după cea selectată (F9)"
+            >
+              Copiază (F9)
+            </button>
+          </>
         )}
         <button className="b" onClick={() => sel && open(sel)} disabled={!sel}>
           Deschide

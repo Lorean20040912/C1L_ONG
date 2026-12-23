@@ -491,7 +491,13 @@ function Screen({
     case "invoice-list":
       return <InvoiceList />;
     case "invoice":
-      return <InvoiceForm tabId={tab.id} documentId={p.documentId} />;
+      return (
+        <InvoiceForm
+          tabId={tab.id}
+          documentId={p.documentId}
+          copyFrom={p.copyFrom}
+        />
+      );
     case "payment-list":
       return <PaymentList />;
     case "payment":
@@ -857,7 +863,13 @@ function Screen({
     case "sales-invoices":
       return <SalesInvoiceList />;
     case "sales-invoice":
-      return <SalesInvoiceForm tabId={tab.id} documentId={p.documentId} />;
+      return (
+        <SalesInvoiceForm
+          tabId={tab.id}
+          documentId={p.documentId}
+          copyFrom={p.copyFrom}
+        />
+      );
     case "customer-balances":
       return <CustomerBalances />;
     case "received-invoices":

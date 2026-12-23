@@ -41,9 +41,12 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function SalesInvoiceForm({
   tabId,
   documentId: initialId,
+  copyFrom,
 }: {
   tabId: string;
   documentId?: string;
+  /** F9: factura nouă după cea selectată (număr automat, data de azi, neînregistrată) */
+  copyFrom?: string;
 }) {
   const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -107,6 +110,9 @@ export function SalesInvoiceForm({
   const credit = inv?.kind === "credit_note";
   const ro = posted || cancelled || busy || !editable;
   const touch = () => setDirty(true);
+  useEffect(() => {
+    updateTab(currentTab, { dirty });
+  }, [dirty, currentTab, updateTab]);
 
   const fill = useCallback((i: SalesInvoice) => {
     setInv(i);
@@ -185,6 +191,29 @@ export function SalesInvoiceForm({
       (e: Error) => setError(e.message),
     );
   }, [base, initialId, fill, loadReceipts, setError]);
+
+  useEffect(() => {
+    if (!copyFrom || initialId) return;
+    api<SalesInvoice>(`${base}/invoices/${copyFrom}`).then(
+      (i) => {
+        seriesSet.current = true;
+        setSeries(i.series);
+        setNumber("");
+        setDocDate(today());
+        setDueDate("");
+        setClientId(i.counterparty_id ?? "");
+        setCurrency(i.currency ?? "MDL");
+        setRate("");
+        setNotes(i.notes ?? "");
+        setRows(
+          i.lines.filter(() => i.kind === "invoice").map((l) => ({ ...l })),
+        );
+        setVersion(null);
+        setDirty(true);
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, [base, copyFrom, initialId, setError]);
 
   const totals = useMemo(() => {
     let net = 0;

@@ -156,6 +156,7 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         planned = [PlannedLine(f"Factura {fields.get('doc_number') or ''}".strip(), None, None, None, None, total, SERVICE,
                                "Rândurile nu s-au citit: un singur rând pe toată suma — alegeți felul.", "low")]  # fmt: skip
 
+    planned = _spread_transport(planned, warnings)
     if group_by_vat:
         planned = _group(planned, trade)
 
@@ -168,6 +169,42 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         warnings.append(f"Suma rândurilor diferă de totalul facturii cu {diff} lei — verificați rândurile.")
     _check_vat(fields, planned, warnings)
     return Plan(planned, warnings)
+
+
+TRANSPORT_RE = re.compile(r"\b(transport\w*|livrar\w*|livrare|deliver\w*|expedier\w*|delivery|shipping|cheltuieli de transport)\b", re.I)
+
+
+def _spread_transport(lines: list[PlannedLine], warnings: list[str]) -> list[PlannedLine]:
+    """Transportul facturat de furnizor odată cu bunurile intră în costul lor de achiziție (SNC „Stocuri”): se
+    repartizează pe materialele / mărfurile cu aceeași cotă TVA, proporțional cu valoarea; TVA pe cote rămâne aceeași."""
+    stock = [pl for pl in lines if pl.kind in (MATERIAL, GOODS)]
+    if not stock:
+        return lines
+    out = []
+    for pl in lines:
+        if pl.kind != SERVICE or not TRANSPORT_RE.search(pl.description):
+            out.append(pl)
+            continue
+        same = [x for x in stock if (x.vat_rate or 0) == (pl.vat_rate or 0)]
+        base = sum((x.amount for x in same), Decimal(0))
+        if not same or base <= 0:
+            warnings.append(f"„{pl.description}” {pl.amount} lei: transportul la achiziție intră în costul bunurilor "
+                            "(SNC „Stocuri”), dar bunurile au altă cotă TVA — alegeți contul (de regulă 211 / 217).")  # fmt: skip
+            out.append(pl)
+            continue
+        left = pl.amount
+        for i, x in enumerate(same):
+            part = left if i == len(same) - 1 else (pl.amount * x.amount / base).quantize(CENT, ROUND_HALF_UP)
+            left -= part
+            x.amount += part
+            if x.quantity:
+                k = 1 + (x.vat_rate or Decimal(0)) / 100
+                x.unit_price = (x.amount / k / x.quantity).quantize(Decimal("0.0001"), ROUND_HALF_UP)
+            x.reason = f"{x.reason} Include transportul repartizat: {part} lei."
+        warnings.append(f"„{pl.description}” {pl.amount} lei a fost repartizat pe {len(same)} bunuri, proporțional cu "
+                        "valoarea (costul de achiziție al stocurilor include transportul, SNC „Stocuri”). Dacă transportul "
+                        "nu ține de aceste bunuri, corectați sumele rândurilor în factură.")  # fmt: skip
+    return out
 
 
 def _from_breakdown(fields: dict, trade: bool) -> list[PlannedLine]:

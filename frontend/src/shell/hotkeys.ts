@@ -1,7 +1,7 @@
 // Tastele ca în 1C (docs/08 §3), aplicate pe fila activă după textul butoanelor, fără a modifica fiecare ecran.
 
 const LABELS: Record<string, RegExp[]> = {
-  save: [/^Salvează$/, /^Salvează\b/],
+  save: [/^Salvează$/, /^Salvează(?![\p{L}\p{N}])/u],
   postClose: [
     /^Înregistrează și închide$/,
     /^Salvează și înregistrează$/,
@@ -12,12 +12,12 @@ const LABELS: Record<string, RegExp[]> = {
     /^Creare$/,
     /^Adaugă$/,
     /^Adaugă rând$/,
-    /^Nou\b/,
-    /^Adaugă\b/,
-    /^Creează\b/,
+    /^Nou(?![\p{L}\p{N}])/u,
+    /^Adaugă(?![\p{L}\p{N}])/u,
+    /^Creează(?![\p{L}\p{N}])/u,
     /^\+/,
   ],
-  copy: [/^Copiază\b/, /^Copiere\b/],
+  copy: [/^Copiază(?![\p{L}\p{N}])/u, /^Copiere(?![\p{L}\p{N}])/u],
   delete: [/^Marchează pentru ștergere$/, /^Șterge$/],
 };
 

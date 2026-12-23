@@ -33,11 +33,12 @@ export function InvoiceList() {
   useEffect(load, [load]);
   useEffect(() => onDocumentsChanged("invoices", load), [load]);
 
-  const create = () =>
+  const create = (copyFrom?: string) =>
     openTab({
       id: newId("invoice"),
-      title: "Factură primită (nouă)",
+      title: copyFrom ? "Factură primită (copie)" : "Factură primită (nouă)",
       kind: "invoice",
+      ...(copyFrom ? { params: { copyFrom } } : {}),
     });
   const open = (r: InvoiceListItem) =>
     openTab({
@@ -101,8 +102,16 @@ export function InvoiceList() {
     >
       <h1>Facturi primite</h1>
       <div className="bar">
-        <button className="b primary" onClick={create}>
+        <button className="b primary" onClick={() => create()}>
           Creare
+        </button>
+        <button
+          className="b"
+          onClick={() => selected && create(selected)}
+          disabled={!selected}
+          title="Factură nouă după cea selectată (F9)"
+        >
+          Copiază (F9)
         </button>
         <button className="b" onClick={unpost} disabled={!sel?.is_posted}>
           Anulează înregistrarea

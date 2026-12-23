@@ -85,9 +85,12 @@ const KIND_TAG: Record<LineKind, string> = {
 export function InvoiceForm({
   tabId,
   documentId: initialId,
+  copyFrom,
 }: {
   tabId: string;
   documentId?: string;
+  /** F9: factura nouă după cea selectată (fără număr, cu data de azi, neînregistrată) */
+  copyFrom?: string;
 }) {
   const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -135,6 +138,26 @@ export function InvoiceForm({
       .then(fill)
       .catch((e: Error) => setError(e.message));
   }, [base, initialId, fill]);
+
+  useEffect(() => {
+    if (!copyFrom || initialId) return;
+    api<Invoice>(`${base}/${copyFrom}`)
+      .then((inv) => {
+        fill({
+          ...inv,
+          doc_number: "",
+          doc_date: today(),
+          is_posted: false,
+          lines: inv.lines.map((l) => ({ ...l, fixed_asset_id: null })),
+        });
+        setVersion(null);
+        setDirty(true);
+        setInfo(
+          "Copie: completați numărul facturii furnizorului și verificați data și rândurile.",
+        );
+      })
+      .catch((e: Error) => setError(e.message));
+  }, [base, copyFrom, initialId, fill]);
 
   useEffect(() => {
     api<{ id: string; code: string; name: string; is_active: boolean }[]>(
