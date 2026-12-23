@@ -24,6 +24,7 @@ export type TabKind =
   | "production-cost"
   | "salary-month"
   | "receipt-matching"
+  | "feedback"
   | "exchange-rates"
   | "members"
   | "periods"
@@ -251,6 +252,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Costul de producție": "production-cost",
   "Salariile lunii": "salary-month",
   "Potrivirea încasărilor": "receipt-matching",
+  "Observații de la testare": "feedback",
   "Curs BNM": "exchange-rates",
   "Utilizatori și drepturi": "members",
   "Perioade închise": "periods",

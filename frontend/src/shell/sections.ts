@@ -364,7 +364,11 @@ export const SECTIONS: Section[] = [
         "Drepturi pe roluri",
         "Setări personale",
       ],
-      Service: ["Service și administrare", "Copie de rezervă și restabilire"],
+      Service: [
+        "Service și administrare",
+        "Copie de rezervă și restabilire",
+        "Observații de la testare",
+      ],
       Tipar: [
         "Machete de tipar",
         "Variante de rapoarte",

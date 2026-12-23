@@ -89,8 +89,9 @@ def suggestions(db: Session, org: uuid.UUID, date_from: date | None = None, date
     ).all()  # fmt: skip
     open_left: dict[uuid.UUID, Decimal] = {}
     by_client: dict[uuid.UUID, list[tuple[SalesInvoice, Document]]] = {}
+    balances = service.balances_bulk(db, [inv for inv, _ in inv_rows])
     for inv, idoc in inv_rows:
-        bal = service.balance_of(db, inv)
+        bal = balances[inv.id]
         if bal > 0:
             open_left[inv.id] = bal
             by_client.setdefault(idoc.counterparty_id, []).append((inv, idoc))

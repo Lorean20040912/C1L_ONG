@@ -295,3 +295,26 @@ def entry_count(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> int:
             EntryLine.organization_id == org_id, EntryLine.document_id == document_id
         )
     ) or 0
+
+
+def balances_bulk(db: Session, invoices: list[SalesInvoice]) -> dict[uuid.UUID, Decimal]:
+    """Restul de încasat pentru multe facturi deodată (aceeași regulă ca balance_of, fără interogări pe factură)."""
+    from sqlalchemy.orm import selectinload
+
+    ids = [i.id for i in invoices]
+    if not ids:
+        return {}
+    gross = {i.id: totals(i).gross for i in db.scalars(select(SalesInvoice).options(selectinload(SalesInvoice.lines))
+                                                       .where(SalesInvoice.id.in_(ids)))}  # fmt: skip
+    notes = db.scalars(select(SalesInvoice).options(selectinload(SalesInvoice.lines)).join(Document, Document.id == SalesInvoice.document_id)
+                       .where(SalesInvoice.storno_of_id.in_(ids), SalesInvoice.status == "active", Document.is_posted.is_(True))).all()  # fmt: skip
+    credited: dict[uuid.UUID, Decimal] = {}
+    for n in notes:
+        credited[n.storno_of_id] = credited.get(n.storno_of_id, Decimal(0)) + totals(n).gross
+    settled = dict(db.execute(
+        select(SalesSettlement.sales_invoice_id, func.sum(SalesSettlement.amount))
+        .join(Document, Document.id == SalesSettlement.receipt_document_id)
+        .where(SalesSettlement.sales_invoice_id.in_(ids), Document.is_posted.is_(True), Document.deletion_mark.is_not(True))
+        .group_by(SalesSettlement.sales_invoice_id)).all())  # fmt: skip
+    return {i: gross[i] - credited.get(i, Decimal(0)) - Decimal(settled.get(i) or 0) for i in ids}
+

@@ -101,6 +101,7 @@ import { CostBudgetsScreen } from "../screens/bank/CostBudgetsScreen";
 import { ProductionCostScreen } from "../screens/depozit/ProductionCostScreen";
 import { SalaryMonthScreen } from "../screens/payroll/SalaryMonthScreen";
 import { ReceiptMatchingScreen } from "../screens/sales/ReceiptMatchingScreen";
+import { FeedbackListScreen } from "../screens/feedback/FeedbackListScreen";
 import { PostingView } from "../screens/PostingView";
 import { ContractsScreen } from "../screens/payroll/ContractsScreen";
 import { IndividualPayments } from "../screens/payroll/IndividualPayments";
@@ -531,6 +532,8 @@ function Screen({
       return <SalaryMonthScreen />;
     case "receipt-matching":
       return <ReceiptMatchingScreen />;
+    case "feedback":
+      return <FeedbackListScreen />;
     case "exchange-rates":
       return <ExchangeRatesScreen />;
     case "members":

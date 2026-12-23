@@ -501,7 +501,7 @@ def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get
     from app.core import crypto
     from app.l2.models import CounterpartyBankAccount
     from app.posting.models import AccountTurnover
-    from app.treasury.settlements import _allocated, paid_by_invoice
+    from app.treasury.settlements import paid_by_invoice
 
     org = ctx.organization_id
     rows = db.execute(
@@ -513,10 +513,15 @@ def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get
     paid = paid_by_invoice(db, org, [d.id for d, _, _ in rows])
     with_iban = set(db.scalars(select(CounterpartyBankAccount.counterparty_id).where(
         CounterpartyBankAccount.organization_id == org, CounterpartyBankAccount.is_active.is_(True))))  # fmt: skip
+    from app.treasury.models import InvoiceSettlement
+
+    # include și plățile pregătite, încă neînregistrate — o singură interogare pentru toate facturile
+    allocated = dict(db.execute(select(InvoiceSettlement.invoice_document_id, func.sum(InvoiceSettlement.amount))
+                                .where(InvoiceSettlement.organization_id == org).group_by(InvoiceSettlement.invoice_document_id)).all())  # fmt: skip
     out = []
     for d, series, cp in rows:
         total = d.total_amount or Decimal(0)
-        left = total - _allocated(db, org, invoice_id=d.id)  # include și plățile pregătite, încă neînregistrate
+        left = total - Decimal(allocated.get(d.id) or 0)
         if left <= 0:
             continue
         out.append(ToPayInvoice(document_id=d.id, counterparty_id=cp.id, counterparty_name=cp.name, series=series, doc_number=d.doc_number,

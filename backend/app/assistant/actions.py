@@ -38,6 +38,27 @@ SETTINGS = {
 
 ACTION_TOOLS: list[dict] = [
     {
+        "name": "propose_sales_invoice",
+        "description": (
+            "Propune o factură EMISĂ nouă (ciornă, neînregistrată) către un client: clientul după denumire sau IDNO, data, "
+            "rândurile (denumire, cantitate, preț fără TVA sau suma fără TVA, cota TVA 0/8/20). Utilizatorul confirmă cu un "
+            "buton; apoi o verifică și o înregistrează din „Facturi emise”."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "client": {"type": "string", "description": "denumirea (sau o parte) ori IDNO-ul clientului"},
+                "doc_date": {"type": "string", "description": "AAAA-LL-ZZ; gol = azi"},
+                "due_date": {"type": "string", "description": "AAAA-LL-ZZ, termenul de plată"},
+                "lines": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {
+                    "description": {"type": "string"}, "quantity": {"type": "number"}, "unit_price": {"type": "number"},
+                    "amount": {"type": "number", "description": "fără TVA"}, "vat_rate": {"type": "number"}},
+                    "required": ["description"]}},
+            },
+            "required": ["client", "lines"],
+        },  # fmt: skip
+    },
+    {
         "name": "propose_invoice_change",
         "description": (
             "Propune modificarea unei facturi primite NEÎNREGISTRATE (număr, dată, rânduri: denumire, cantitate, preț, "
@@ -326,6 +347,52 @@ def _current_ui(db: Session, ctx: OrgContext) -> dict:
 # ───────────────────────── propunere / aplicare ─────────────────────────
 
 
+def _sales_body(db: Session, ctx: OrgContext, a: dict):
+    """Clientul găsit și corpul facturii emise; erori clare dacă lipsesc date."""
+    from sqlalchemy import func, or_
+
+    from app.catalogs.models import Counterparty
+    from app.sales.router import InvoiceIn, LineIn
+
+    q = str(a.get("client") or "").strip()
+    if not q:
+        raise ActionError("Spuneți clientul (denumirea sau IDNO)")
+    found = db.scalars(select(Counterparty).where(Counterparty.organization_id == ctx.organization_id,
+                                                  or_(Counterparty.idno == q, func.lower(Counterparty.name).contains(q.lower())))
+                       .order_by(Counterparty.name).limit(6)).all()  # fmt: skip
+    if not found:
+        raise ActionError(f"Nu am găsit clientul „{q}” în contrapartide")
+    if len(found) > 1 and not any(c.idno == q or c.name.lower() == q.lower() for c in found):
+        raise ActionError("Sunt mai mulți clienți potriviți: " + "; ".join(f"{c.name} ({c.idno or 'fără IDNO'})" for c in found)
+                          + ". Precizați care.")  # fmt: skip
+    cp = next((c for c in found if c.idno == q or c.name.lower() == q.lower()), found[0])
+    try:
+        when = date.fromisoformat(a["doc_date"]) if a.get("doc_date") else date.today()
+        due = date.fromisoformat(a["due_date"]) if a.get("due_date") else None
+    except ValueError:
+        raise ActionError("Data trebuie în formatul AAAA-LL-ZZ") from None
+    lines = []
+    for i, ln in enumerate(a.get("lines") or [], 1):
+        qty = _dec(ln["quantity"], f"Cantitatea rândului {i}") if ln.get("quantity") not in (None, "") else None
+        price = _dec(ln["unit_price"], f"Prețul rândului {i}") if ln.get("unit_price") not in (None, "") else None
+        amount = _dec(ln["amount"], f"Suma rândului {i}") if ln.get("amount") not in (None, "") else None
+        if amount is None and qty is not None and price is not None:
+            amount = (qty * price).quantize(Decimal("0.01"))
+        if amount is None or amount <= 0:
+            raise ActionError(f"Rândul {i}: lipsește suma (sau cantitatea și prețul)")
+        vat = _dec(ln.get("vat_rate") or 0, f"Cota TVA a rândului {i}")
+        if vat not in (Decimal(0), Decimal(6), Decimal(8), Decimal(12), Decimal(20)):
+            raise ActionError(f"Rândul {i}: cota TVA {vat}% nu există (0, 6, 8, 12 sau 20)")
+        lines.append(LineIn(description=str(ln.get("description") or "")[:300] or f"Rândul {i}", quantity=qty, unit_price=price,
+                            amount=amount, vat_rate=vat))  # fmt: skip
+    if not lines:
+        raise ActionError("Factura are nevoie de cel puțin un rând")
+    body = InvoiceIn(doc_date=when, due_date=due, counterparty_id=cp.id, lines=lines)
+    net = sum((ln.amount for ln in lines), Decimal(0))
+    vat_total = sum(((ln.amount * ln.vat_rate / 100).quantize(Decimal("0.01")) for ln in lines), Decimal(0))
+    return cp, body, net, vat_total
+
+
 def propose(db: Session, ctx: OrgContext, name: str, a: dict) -> dict:
     """Verifică propunerea și întoarce rezumatul (fără să schimbe ceva). Ridică ActionError cu motivul."""
     if name == "propose_invoice_change":
@@ -333,6 +400,12 @@ def propose(db: Session, ctx: OrgContext, name: str, a: dict) -> dict:
         inv, body, changes, total = _new_invoice_body(db, ctx, a)
         return {"summary": f"Factura {inv.doc_number} ({inv.counterparty_name or ''}): " + "; ".join(changes) +
                            f". Total: {inv.total_amount} → {total} lei.", "payload": a}  # fmt: skip
+    if name == "propose_sales_invoice":
+        ctx.require(POSTING_ROLES)
+        cp, body, net, vat = _sales_body(db, ctx, a)
+        rows = "; ".join(f"{ln.description} {ln.amount} lei + TVA {ln.vat_rate}%" for ln in body.lines)
+        return {"summary": f"Factură emisă (ciornă) către {cp.name} din {body.doc_date:%d.%m.%Y}: {rows}. "
+                           f"Total {net + vat} lei (TVA {vat}).", "payload": a}  # fmt: skip
     if name == "propose_ui_change":
         vals = _ui_values(a)
         cur = _current_ui(db, ctx)
@@ -379,6 +452,16 @@ def propose(db: Session, ctx: OrgContext, name: str, a: dict) -> dict:
 
 def apply(db: Session, ctx: OrgContext, name: str, payload: dict) -> dict:
     """Aplică propunerea confirmată de utilizator, cu drepturile lui. Întoarce ce s-a schimbat și ce trebuie reîncărcat."""
+    if name == "propose_sales_invoice":
+        from app.sales.router import create_invoice
+
+        cp, body, net, vat = _sales_body(db, ctx, payload)
+        try:
+            out = create_invoice(body, ctx=ctx, db=db)
+        except HTTPException as exc:
+            raise ActionError(str(exc.detail)) from None
+        return {"done": f"Factura emisă {out.series}{out.number} către {cp.name} a fost creată ca ciornă ({net + vat} lei). "
+                        "Verificați-o și înregistrați-o din „Facturi emise”.", "reload": "document"}  # fmt: skip
     if name == "propose_invoice_change":
         from app.documents.invoices_router import update_invoice
 
