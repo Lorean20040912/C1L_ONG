@@ -99,9 +99,13 @@ def test_scutirea_majorata_2026_si_valorile_2025_pastrate(db):
         return calc.rate_in_force(db, code, ContractType.cim, on).value
 
     assert rate("MAJOR_PERSONAL_EXEMPTION_YEAR", date(2026, 3, 1)) == D(34620)
-    assert rate("MAJOR_PERSONAL_EXEMPTION_YEAR", date(2025, 12, 31)) == D(30000)
+    # valorile SFS: 2025 = 2026 (34 620 / 21 780), 2024 = 31 500 / 19 800 / 27 000
+    assert rate("MAJOR_PERSONAL_EXEMPTION_YEAR", date(2025, 12, 31)) == D(34620)
+    assert rate("MAJOR_PERSONAL_EXEMPTION_YEAR", date(2024, 6, 1)) == D(31500)
+    assert rate("PERSONAL_EXEMPTION_YEAR", date(2024, 6, 1)) == D(27000)
     assert rate("DISABLED_DEPENDENT_EXEMPTION_YEAR", date(2026, 1, 1)) == D(21780)
-    assert rate("DISABLED_DEPENDENT_EXEMPTION_YEAR", date(2025, 6, 1)) == D(30000)
+    assert rate("DISABLED_DEPENDENT_EXEMPTION_YEAR", date(2025, 6, 1)) == D(21780)
+    assert rate("DISABLED_DEPENDENT_EXEMPTION_YEAR", date(2024, 6, 1)) == D(19800)
     assert rate("SPOUSE_EXEMPTION_YEAR", date(2026, 1, 1)) == D(21780)
     assert rate("EXEMPTION_INCOME_CEILING", date(2026, 1, 1)) == D(360000)
     assert rate("DEPENDENT_INCOME_CEILING", date(2026, 1, 1)) == D(12400)

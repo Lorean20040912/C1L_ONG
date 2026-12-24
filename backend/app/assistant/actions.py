@@ -416,7 +416,7 @@ def propose(db: Session, ctx: OrgContext, name: str, a: dict) -> dict:
     if name == "propose_sales_invoice":
         ctx.require(POSTING_ROLES)
         cp, body, net, vat = _sales_body(db, ctx, a)
-        rows = "; ".join(f"{ln.description} {ln.amount} lei + TVA {ln.vat_rate}%" for ln in body.lines)
+        rows = "; ".join(f"{ln.description} {ln.amount} lei + TVA {ln.vat_rate.normalize():f}%" for ln in body.lines)
         return {"summary": f"Factură emisă (ciornă) către {cp.name} din {body.doc_date:%d.%m.%Y}: {rows}. "
                            f"Total {net + vat} lei (TVA {vat}).", "payload": a}  # fmt: skip
     if name == "propose_ui_change":
