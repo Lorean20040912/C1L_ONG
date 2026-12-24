@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api/client";
+import { api, openFile } from "../api/client";
 import type {
   Counterparty,
   Invoice,
@@ -447,6 +447,22 @@ export function PaymentForm({
         <button className="b" onClick={onDtKt} disabled={busy}>
           Dt/Kt
         </button>
+        <button
+          className="b"
+          disabled={busy || !documentId}
+          title={
+            documentId
+              ? "Ordinul pentru tipar și semnături"
+              : "Salvați întâi ordinul"
+          }
+          onClick={() =>
+            openFile(
+              `/organizations/${orgId}/payment-orders/${documentId}/print`,
+            ).catch((e: Error) => setError(e.message))
+          }
+        >
+          Tipărește
+        </button>
         {documentId && direction === "outgoing" && (
           <button
             className="b"
@@ -468,7 +484,11 @@ export function PaymentForm({
           {error}
         </div>
       )}
-      {info && <div className="hint" role="status">{info}</div>}
+      {info && (
+        <div className="hint" role="status">
+          {info}
+        </div>
+      )}
       {grouped && !posted && (
         <div className="hint">
           Plata cumulată din „Calcul salariu”: suma și destinația vin din

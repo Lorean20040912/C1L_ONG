@@ -31,6 +31,8 @@ def test_facturile_neachitate_devin_ordine(api, ong):
     assert out["created"][0]["invoice_document_id"] == f1
     left = {i["doc_number"]: i["remaining"] for i in api.c.get(url, headers=api.h).json()["invoices"]}
     assert left == {"F-11": "200.00"}  # F-10 rezervată complet de ordinul pregătit
+    pr = api.c.get(f"/organizations/{ong['org'].id}/payment-orders/{out['created'][0]['document_id']}/print", headers=api.h)
+    assert pr.status_code == 200 and "ORDIN DE PLATĂ" in pr.text and "1 000,00" in pr.text and "Achitarea facturii F-10" in pr.text
     again = api.c.post(url, headers=api.h, json={"bank_account_id": str(ong["bank"].id), "doc_date": "2026-10-30",
                                                  "items": [{"invoice_document_id": f2, "amount": "500.00"}]}).json()  # fmt: skip
     assert again["created"] == [] and "restul de achitat este 200.00" in again["errors"][0]

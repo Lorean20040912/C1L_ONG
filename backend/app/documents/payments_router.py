@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -606,6 +607,42 @@ def pay_invoices(body: PayIn, ctx: OrgContext = Depends(get_org_context), db: Se
             db.rollback()
             errors.append(f"Factura {label}: {exc.detail}")
     return PayResult(created=created, errors=errors)
+
+
+@router.get("/{document_id}/print", response_class=HTMLResponse)
+def print_payment(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> HTMLResponse:
+    """Ordinul de plată pentru tipar: plătitorul, beneficiarul, suma în cifre și în litere, destinația. Banca primește
+    ordinul în format electronic; foaia tipărită e pentru dosarul contabil și semnături."""
+    from html import escape
+
+    from app.bank.models import BankAccount
+    from app.cashfin.router import _fmt, _page
+    from app.cashfin.words import amount_words
+    from app.workspaces.models import Organization
+
+    doc, po = _get(db, ctx, document_id)
+    org = db.get(Organization, ctx.organization_id)
+    bank = db.get(BankAccount, po.bank_account_id) if po.bank_account_id else None
+    cp = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
+    cur = doc.currency or "MDL"
+    amount = doc.total_amount or Decimal(0)
+    payer = [org.name if org else "", f"IDNO {org.idno}" if org else "", bank.iban if bank else "", (bank.bank_name or "") if bank else ""]
+    from app.l2.models import CounterpartyBankAccount
+
+    cba = db.get(CounterpartyBankAccount, po.counterparty_bank_account_id) if po.counterparty_bank_account_id else None
+    ben_idno = po.beneficiary_idno or (cp.idno if cp else None)
+    ben = [po.beneficiary_name or (cp.name if cp else ""), f"IDNO {ben_idno}" if ben_idno else "",
+           po.beneficiary_iban or (cba.iban if cba else ""), (cba.bank_name or "") if cba else ""]  # fmt: skip
+    cell = lambda xs: "<br>".join(escape(x) for x in xs if x)  # noqa: E731
+    body = (f"<h1>ORDIN DE PLATĂ nr. {escape(doc.doc_number or '')} din {doc.doc_date:%d.%m.%Y}"
+            f"{' — URGENT' if po.is_urgent else ''}</h1><table>"
+            f"<tr><td>Plătitor</td><td>{cell(payer)}</td></tr>"
+            f"<tr><td>Beneficiar</td><td>{cell(ben)}</td></tr>"
+            f"<tr><td>Suma</td><td><b>{_fmt(amount)} {escape(cur)}</b></td></tr>"
+            f"<tr><td>Suma în litere</td><td>{escape(amount_words(amount, cur))}</td></tr>"
+            f"<tr><td>Destinația plății</td><td>{escape(po.purpose or '')}</td></tr></table>"
+            "<p>Conducător: ____________ &nbsp; Contabil-șef: ____________ &nbsp; L.Ș.</p>")  # fmt: skip
+    return _page(f"Ordin de plată {doc.doc_number or ''}", body)
 
 
 @router.get("/{document_id}", response_model=PaymentOut)
