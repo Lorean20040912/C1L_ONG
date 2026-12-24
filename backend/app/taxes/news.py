@@ -44,7 +44,7 @@ Răspunde DOAR cu un tablou JSON (fără alt text), maxim {limit} elemente, fiec
   "effective_from": "AAAA-LL-ZZ sau null",
   "source_url": "adresa paginii sursă",
   "source_title": "numele sursei",
-  "rates": [{{"code": cod din lista de mai jos, "applies_to": "cim" | "civil" | null, "value": număr, "valid_from": "AAAA-LL-ZZ"}}]}}
+  "rates": [{{"code": cod din lista de mai jos (o cotă TVA nouă, care nu e în listă: cod nou VAT_<NUME>, ex. VAT_HORECA), "applies_to": "cim" | "civil" | null, "value": număr, "valid_from": "AAAA-LL-ZZ"}}]}}
 
 Codurile de cote cunoscute de program (valoarea lor actuală): {codes}.
 Pune în "rates" DOAR schimbările sigure ale acestor coduri, confirmate de sursă; altfel "rates": []. Nu inventa."""
@@ -159,7 +159,7 @@ Răspunde DOAR cu un tablou JSON (fără alt text), maxim {limit} elemente, fiec
 {{"title": "titlu scurt în română", "summary": "2-4 propoziții cu cuvintele tale, doar din textul dat; cifrele exacte",
   "category": unul din {categories}, "effective_from": "AAAA-LL-ZZ sau null", "source_url": adresa publicației,
   "source_title": "Ministerul Finanțelor",
-  "rates": [{{"code": cod din lista de mai jos, "applies_to": "cim" | "civil" | null, "value": număr, "valid_from": "AAAA-LL-ZZ"}}]}}
+  "rates": [{{"code": cod din lista de mai jos (o cotă TVA nouă, care nu e în listă: cod nou VAT_<NUME>, ex. VAT_HORECA), "applies_to": "cim" | "civil" | null, "value": număr, "valid_from": "AAAA-LL-ZZ"}}]}}
 Codurile de cote cunoscute (valoarea actuală): {codes}. Pune în "rates" DOAR ce scrie clar în text; altfel []. Nu inventa.
 Dacă nicio publicație nu e relevantă, răspunde []."""
 
@@ -238,7 +238,20 @@ def clean_rates(db: Session, rates) -> list[dict]:
     codes = {c for c, _ in known}
     out = []
     for r in rates if isinstance(rates, list) else []:
-        if not isinstance(r, dict) or r.get("code") not in codes:
+        if not isinstance(r, dict):
+            continue
+        # o cotă TVA nouă (ex. VAT_HORECA 12%) se poate introduce, cu cod propriu; alte coduri doar dacă există deja
+        new_vat = r.get("code") not in codes and bool(re.fullmatch(r"VAT_[A-Z0-9_]{2,30}", str(r.get("code") or "")))
+        if r.get("code") not in codes and not new_vat:
+            continue
+        if new_vat:
+            try:
+                v = Decimal(str(r.get("value")))
+            except (InvalidOperation, ValueError):
+                continue
+            when = _date(r.get("valid_from"))
+            if when is not None and Decimal(0) <= v <= Decimal(30):
+                out.append({"code": r["code"], "applies_to": None, "value": str(v), "valid_from": when.isoformat(), "current": None})
             continue
         applies = r.get("applies_to") if r.get("applies_to") in ("cim", "civil") else None
         variants = [a for c, a in known if c == r["code"]]

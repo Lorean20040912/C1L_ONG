@@ -115,7 +115,8 @@ ACTION_TOOLS: list[dict] = [
         "name": "propose_tax_rate",
         "description": (
             "Propune o cotă / sumă fiscală nouă (formula de calcul a salariilor, TVA, rețineri) de la o dată: codul "
-            "din list_tax_rates, valoarea, data intrării în vigoare și temeiul legal (obligatoriu, cu sursa)."
+            "din list_tax_rates (pentru o cotă TVA nouă: cod nou VAT_<NUME>, ex. VAT_HORECA), valoarea, data intrării în vigoare "
+            "și temeiul legal (obligatoriu, cu sursa)."
         ),
         "input_schema": {
             "type": "object",
