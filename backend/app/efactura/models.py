@@ -33,7 +33,7 @@ class EfacturaApiSettings(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
     username: Mapped[str] = mapped_column(String)
     password_enc: Mapped[str] = mapped_column(Text)
-    url: Mapped[str] = mapped_column(String, server_default=text("'https://api-test.fisc.md/Service.svc'"))
+    url: Mapped[str] = mapped_column(String, server_default=text("'https://efactura-api.sfs.md/Service.svc'"))
     auto_sync: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     last_status: Mapped[str | None] = mapped_column(String)

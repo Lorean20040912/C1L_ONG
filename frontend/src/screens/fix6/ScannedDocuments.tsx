@@ -494,6 +494,30 @@ export function ScannedDocuments() {
   const locked = sel?.status === "validated";
   const invoiceMade = !!kinds && kinds.scanId === sel?.id;
   const isInvoiceType = ["invoice", "e_invoice", "act"].includes(form.type);
+  const checks = sel ? scanChecks(sel.ai_fields, form, !!sel.new_supplier) : [];
+  const step1Done = checks.every((c) => c.ok);
+  // câmpul schimbat față de ce s-a citit de pe factură: galben, cu valoarea citită; câmpul gol obligatoriu: roșu
+  const mark = (
+    key: "doc_number" | "doc_date" | "total_amount" | "currency",
+  ) => {
+    const v = form[key].trim();
+    const a = sel?.ai_fields?.[key];
+    if (!v && key !== "currency")
+      return {
+        className: key === "total_amount" ? "num missing" : "missing",
+        title: "Obligatoriu",
+      };
+    const same =
+      a === undefined || a === null || a === ""
+        ? true
+        : key === "total_amount"
+          ? Math.abs(Number(a) - Number(parseAmount(v) ?? NaN)) < 0.005
+          : String(a).trim().toUpperCase() === v.toUpperCase();
+    const base = key === "total_amount" ? "num" : "";
+    return same
+      ? { className: base }
+      : { className: `${base} changed`, title: `De pe factură: ${String(a)}` };
+  };
   const postInvoice = (s: Scan) =>
     run(async () => {
       await api(`/organizations/${orgId}/invoices/${s.id}/post`, {
@@ -677,348 +701,369 @@ export function ScannedDocuments() {
               )}
             </div>
 
-            <h3 className="step">1. Verificați datele facturii</h3>
-            {sel.new_supplier && editable && !locked && (
-              <div className="hint keep">
-                Furnizor nou, nu e în catalog: <b>{sel.new_supplier.name}</b>{" "}
-                {sel.new_supplier.idno
-                  ? `(IDNO ${sel.new_supplier.idno})`
-                  : "(fără IDNO)"}
-                .{" "}
-                <button
-                  className="b primary"
-                  disabled={busy}
-                  onClick={() => addSupplier(sel)}
-                >
-                  Adaugă furnizorul
-                </button>
-              </div>
-            )}
-            <div className="form">
-              <label htmlFor="sc-type">Tipul</label>
-              <select
-                id="sc-type"
-                value={form.type}
-                disabled={!editable || locked}
-                onChange={(e) => setForm({ ...form, type: e.target.value })}
-              >
-                {Object.entries(TYPES).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="sc-cp">Furnizorul</label>
-              <select
-                id="sc-cp"
-                value={form.counterparty_id}
-                disabled={!editable || locked}
-                onChange={(e) =>
-                  setForm({ ...form, counterparty_id: e.target.value })
-                }
-              >
-                <option value="">— alegeți —</option>
-                {catalogs.counterparties.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.idno ?? ""}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="sc-nr">Număr</label>
-              <input
-                id="sc-nr"
-                value={form.doc_number}
-                disabled={!editable || locked}
-                onChange={(e) =>
-                  setForm({ ...form, doc_number: e.target.value })
-                }
-              />
-              <label htmlFor="sc-date">Data</label>
-              <input
-                id="sc-date"
-                type="date"
-                value={form.doc_date}
-                disabled={!editable || locked}
-                onChange={(e) => setForm({ ...form, doc_date: e.target.value })}
-              />
-              <label htmlFor="sc-sum">Suma</label>
-              <input
-                id="sc-sum"
-                className="num"
-                value={form.total_amount}
-                disabled={!editable || locked}
-                onChange={(e) =>
-                  setForm({ ...form, total_amount: e.target.value })
-                }
-              />
-              <label htmlFor="sc-cur">Valuta</label>
-              <input
-                id="sc-cur"
-                value={form.currency}
-                maxLength={3}
-                disabled={!editable || locked}
-                onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              />
-            </div>
-            {Array.isArray(sel.ai_fields?.lines) &&
-              (sel.ai_fields!.lines as AiLine[]).length > 0 &&
-              !kinds && (
-                <>
-                  <table className="grid" style={{ marginTop: 6 }}>
-                    <thead>
-                      <tr>
-                        <th>Poziția</th>
-                        <th>Cant.</th>
-                        <th>U.m.</th>
-                        <th>Preț</th>
-                        <th>TVA %</th>
-                        <th>Suma cu TVA</th>
-                        <th>Felul (AI)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(sel.ai_fields.lines as AiLine[]).map((l, i) => (
-                        <tr key={i}>
-                          <td>{l.description}</td>
-                          <td className="num">{l.quantity ?? ""}</td>
-                          <td>{l.unit ?? ""}</td>
-                          <td className="num">{l.unit_price ?? ""}</td>
-                          <td className="num">{l.vat_rate ?? ""}</td>
-                          <td className="num">
-                            {l.gross_amount ?? l.amount ?? ""}
-                          </td>
-                          <td>
-                            {l.kind ? (KIND_LABELS[l.kind] ?? l.kind) : ""}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      {(() => {
-                        const ls = sel.ai_fields!.lines as AiLine[];
-                        const g = ls.reduce(
-                          (s, l) => s + Number(l.gross_amount ?? l.amount ?? 0),
-                          0,
-                        );
-                        const n = ls.reduce(
-                          (s, l) =>
-                            s +
-                            Number(
-                              l.net_amount ?? l.gross_amount ?? l.amount ?? 0,
-                            ),
-                          0,
-                        );
-                        return (
-                          <tr>
-                            <td colSpan={5}>
-                              <b>Total</b> · fără TVA {money(n.toFixed(2))} ·
-                              TVA {money((g - n).toFixed(2))}
-                            </td>
-                            <td className="num">
-                              <b>{money(g.toFixed(2))}</b>
-                            </td>
-                            <td />
-                          </tr>
-                        );
-                      })()}
-                    </tfoot>
-                  </table>
-                </>
+            <ol className="stepper">
+              <li className={step1Done ? "done" : "now"}>
+                <span>{step1Done ? "✓" : "1"}</span>Date verificate
+              </li>
+              <li className={invoiceMade ? "done" : step1Done ? "now" : ""}>
+                <span>{invoiceMade ? "✓" : "2"}</span>Factura creată
+              </li>
+              <li className={sel.is_posted ? "done" : invoiceMade ? "now" : ""}>
+                <span>{sel.is_posted ? "✓" : "3"}</span>Înregistrată
+              </li>
+            </ol>
+            <div className="scard">
+              <h3 className="step">1. Verificați datele facturii</h3>
+              {sel.new_supplier && editable && !locked && (
+                <div className="hint keep">
+                  Furnizor nou, nu e în catalog: <b>{sel.new_supplier.name}</b>{" "}
+                  {sel.new_supplier.idno
+                    ? `(IDNO ${sel.new_supplier.idno})`
+                    : "(fără IDNO)"}
+                  .{" "}
+                  <button
+                    className="b primary"
+                    disabled={busy}
+                    onClick={() => addSupplier(sel)}
+                  >
+                    Adaugă furnizorul
+                  </button>
+                </div>
               )}
-            {sel.ai_fields && (
-              <details className="muted">
-                <summary>Tot ce a citit AI</summary>
-                {Object.entries(sel.ai_fields)
-                  .filter(
-                    ([k]) =>
-                      !["lines", "vat_breakdown", "confidence"].includes(k),
-                  )
-                  .map(([k, v]) => `${AI_LABELS[k] ?? k}: ${String(v)}`)
-                  .join("; ")}
-              </details>
-            )}
-
-            {(() => {
-              const checks = scanChecks(
-                sel.ai_fields,
-                form,
-                !!sel.new_supplier,
-              );
-              if (!checks.length) return null;
-              const bad = checks.filter((c) => !c.ok).length;
-              return (
-                <div
-                  className={
-                    bad ? "scan-checks warn-box" : "scan-checks ok-box"
+              <div className="form">
+                <label htmlFor="sc-type">Tipul</label>
+                <select
+                  id="sc-type"
+                  value={form.type}
+                  disabled={!editable || locked}
+                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                >
+                  {Object.entries(TYPES).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="sc-cp">Furnizorul</label>
+                <select
+                  id="sc-cp"
+                  className={form.counterparty_id ? "" : "missing"}
+                  value={form.counterparty_id}
+                  disabled={!editable || locked}
+                  onChange={(e) =>
+                    setForm({ ...form, counterparty_id: e.target.value })
                   }
                 >
-                  <b>
-                    {bad
-                      ? `Verificare: ${bad} de corectat`
-                      : "Verificare: totul se potrivește"}
-                  </b>
-                  {checks.map((c) => (
-                    <div key={c.text}>
-                      {c.ok ? "✓" : "⚠"} {c.text}
-                    </div>
+                  <option value="">— alegeți —</option>
+                  {catalogs.counterparties.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.idno ?? ""}
+                    </option>
                   ))}
-                </div>
-              );
-            })()}
-            {isInvoiceType && (
-              <>
-                <h3 className="step">2. Factura: felul rândurilor</h3>
-                {!kinds && (
-                  <div className="muted">
-                    Apăsați „Creează factura”: programul împarte rândurile în
-                    mărfuri, materiale, servicii sau mijloace fixe și arată
-                    înregistrările contabile.
-                  </div>
-                )}
-                {kinds && (
+                </select>
+                <label htmlFor="sc-nr">Număr</label>
+                <input
+                  id="sc-nr"
+                  {...mark("doc_number")}
+                  value={form.doc_number}
+                  disabled={!editable || locked}
+                  onChange={(e) =>
+                    setForm({ ...form, doc_number: e.target.value })
+                  }
+                />
+                <label htmlFor="sc-date">Data</label>
+                <input
+                  id="sc-date"
+                  {...mark("doc_date")}
+                  type="date"
+                  value={form.doc_date}
+                  disabled={!editable || locked}
+                  onChange={(e) =>
+                    setForm({ ...form, doc_date: e.target.value })
+                  }
+                />
+                <label htmlFor="sc-sum">Suma</label>
+                <input
+                  id="sc-sum"
+                  {...mark("total_amount")}
+                  value={form.total_amount}
+                  disabled={!editable || locked}
+                  onChange={(e) =>
+                    setForm({ ...form, total_amount: e.target.value })
+                  }
+                />
+                <label htmlFor="sc-cur">Valuta</label>
+                <input
+                  id="sc-cur"
+                  {...mark("currency")}
+                  value={form.currency}
+                  maxLength={3}
+                  disabled={!editable || locked}
+                  onChange={(e) =>
+                    setForm({ ...form, currency: e.target.value })
+                  }
+                />
+              </div>
+              {Array.isArray(sel.ai_fields?.lines) &&
+                (sel.ai_fields!.lines as AiLine[]).length > 0 &&
+                !kinds && (
                   <>
-                    {kinds.warnings.map((w) => (
-                      <div key={w} className="warn">
-                        ⚠ {w}
-                      </div>
-                    ))}
                     <table className="grid" style={{ marginTop: 6 }}>
                       <thead>
                         <tr>
                           <th>Poziția</th>
-                          <th>Felul</th>
+                          <th>Cant.</th>
+                          <th>U.m.</th>
+                          <th>Preț</th>
                           <th>TVA %</th>
                           <th>Suma cu TVA</th>
-                          <th>Nomenclator</th>
+                          <th>Felul (AI)</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {kinds.rows.map((k) => (
-                          <tr key={k.line}>
-                            <td>{k.description}</td>
-                            <td>
-                              <span title={k.reason}>
-                                {KIND_LABELS[k.kind] ?? k.kind}
-                              </span>
-                              {k.confidence !== "high" && (
-                                <span className="late"> (verificați)</span>
-                              )}
+                        {(sel.ai_fields.lines as AiLine[]).map((l, i) => (
+                          <tr key={i}>
+                            <td>{l.description}</td>
+                            <td className="num">{l.quantity ?? ""}</td>
+                            <td>{l.unit ?? ""}</td>
+                            <td className="num">{l.unit_price ?? ""}</td>
+                            <td className="num">{l.vat_rate ?? ""}</td>
+                            <td className="num">
+                              {l.gross_amount ?? l.amount ?? ""}
                             </td>
-                            <td className="num">{k.vat_rate ?? ""}</td>
-                            <td className="num">{money(k.amount)}</td>
                             <td>
-                              {k.item ? (
-                                <>
-                                  {k.item.name}
-                                  {k.matched_by && (
-                                    <span
-                                      className={
-                                        k.matched_by === "nou"
-                                          ? "late"
-                                          : "muted"
-                                      }
-                                    >
-                                      {" "}
-                                      ({MATCHED[k.matched_by]})
-                                    </span>
-                                  )}
-                                  <div style={{ marginTop: 3 }}>
-                                    <select
-                                      aria-label="Alt bun din nomenclator"
-                                      value={pick[k.line]?.id ?? ""}
-                                      onChange={(e) =>
-                                        setPick((p) => ({
-                                          ...p,
-                                          [k.line]: {
-                                            id: e.target.value,
-                                            factor:
-                                              p[k.line]?.factor ??
-                                              k.factor ??
-                                              "1",
-                                          },
-                                        }))
-                                      }
-                                    >
-                                      <option value="">— alt bun —</option>
-                                      {[
-                                        ...(found[k.line] ?? []),
-                                        ...(k.candidates ?? []),
-                                      ]
-                                        .filter(
-                                          (c, i, a) =>
-                                            a.findIndex(
-                                              (x) => x.id === c.id,
-                                            ) === i && c.id !== k.item?.id,
-                                        )
-                                        .map((c) => (
-                                          <option key={c.id} value={c.id}>
-                                            {c.name} ({c.unit}){" "}
-                                            {c.score !== undefined
-                                              ? `${c.score}%`
-                                              : ""}
-                                          </option>
-                                        ))}
-                                    </select>{" "}
-                                    <button
-                                      className="b"
-                                      disabled={busy}
-                                      onClick={() => searchItems(k)}
-                                    >
-                                      Caută
-                                    </button>
-                                    {pick[k.line]?.id && (
-                                      <>
-                                        {" "}
-                                        1 unitate de pe factură ={" "}
-                                        <input
-                                          aria-label="Unități de evidență într-o unitate de pe factură"
-                                          style={{ width: 50 }}
-                                          value={pick[k.line].factor}
-                                          onChange={(e) =>
-                                            setPick((p) => ({
-                                              ...p,
-                                              [k.line]: {
-                                                ...p[k.line],
-                                                factor: e.target.value,
-                                              },
-                                            }))
-                                          }
-                                        />{" "}
-                                        <button
-                                          className="b primary"
-                                          disabled={busy}
-                                          onClick={() => matchLine(k)}
-                                        >
-                                          Leagă
-                                        </button>
-                                      </>
-                                    )}
-                                  </div>
-                                </>
-                              ) : (
-                                <span className="muted">—</span>
-                              )}
+                              {l.kind ? (KIND_LABELS[l.kind] ?? l.kind) : ""}
                             </td>
                           </tr>
                         ))}
                       </tbody>
+                      <tfoot>
+                        {(() => {
+                          const ls = sel.ai_fields!.lines as AiLine[];
+                          const g = ls.reduce(
+                            (s, l) =>
+                              s + Number(l.gross_amount ?? l.amount ?? 0),
+                            0,
+                          );
+                          const n = ls.reduce(
+                            (s, l) =>
+                              s +
+                              Number(
+                                l.net_amount ?? l.gross_amount ?? l.amount ?? 0,
+                              ),
+                            0,
+                          );
+                          return (
+                            <tr>
+                              <td colSpan={5}>
+                                <b>Total</b> · fără TVA {money(n.toFixed(2))} ·
+                                TVA {money((g - n).toFixed(2))}
+                              </td>
+                              <td className="num">
+                                <b>{money(g.toFixed(2))}</b>
+                              </td>
+                              <td />
+                            </tr>
+                          );
+                        })()}
+                      </tfoot>
                     </table>
                   </>
                 )}
-                <h3 className="step">3. Înregistrările contabile</h3>
-                {kinds ? (
-                  <PostingView
-                    key={`${sel.id}-${sel.is_posted}`}
-                    route="invoices"
-                    documentId={sel.id}
-                    title={sel.file_name ?? ""}
-                    compact
-                  />
-                ) : (
-                  <div className="muted">
-                    Apar aici după „Creează factura”, înainte de înregistrare.
+              {sel.ai_fields && (
+                <details className="muted">
+                  <summary>Tot ce a citit AI</summary>
+                  {Object.entries(sel.ai_fields)
+                    .filter(
+                      ([k]) =>
+                        !["lines", "vat_breakdown", "confidence"].includes(k),
+                    )
+                    .map(([k, v]) => `${AI_LABELS[k] ?? k}: ${String(v)}`)
+                    .join("; ")}
+                </details>
+              )}
+
+              {(() => {
+                if (!checks.length) return null;
+                const bad = checks.filter((c) => !c.ok).length;
+                return (
+                  <div
+                    className={
+                      bad ? "scan-checks warn-box" : "scan-checks ok-box"
+                    }
+                  >
+                    <b>
+                      {bad
+                        ? `Verificare: ${bad} de corectat`
+                        : "Verificare: totul se potrivește"}
+                    </b>
+                    {checks.map((c) => (
+                      <div key={c.text}>
+                        {c.ok ? "✓" : "⚠"} {c.text}
+                      </div>
+                    ))}
                   </div>
-                )}
+                );
+              })()}
+            </div>
+            {isInvoiceType && (
+              <>
+                <div className="scard">
+                  <h3 className="step">2. Factura: felul rândurilor</h3>
+                  {!kinds && (
+                    <div className="muted">
+                      Apăsați „Creează factura”: programul împarte rândurile în
+                      mărfuri, materiale, servicii sau mijloace fixe și arată
+                      înregistrările contabile.
+                    </div>
+                  )}
+                  {kinds && (
+                    <>
+                      {kinds.warnings.map((w) => (
+                        <div key={w} className="warn">
+                          ⚠ {w}
+                        </div>
+                      ))}
+                      <table className="grid" style={{ marginTop: 6 }}>
+                        <thead>
+                          <tr>
+                            <th>Poziția</th>
+                            <th>Felul</th>
+                            <th>TVA %</th>
+                            <th>Suma cu TVA</th>
+                            <th>Nomenclator</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {kinds.rows.map((k) => (
+                            <tr key={k.line}>
+                              <td>{k.description}</td>
+                              <td>
+                                <span title={k.reason}>
+                                  {KIND_LABELS[k.kind] ?? k.kind}
+                                </span>
+                                {k.confidence !== "high" && (
+                                  <span className="late"> (verificați)</span>
+                                )}
+                              </td>
+                              <td className="num">{k.vat_rate ?? ""}</td>
+                              <td className="num">{money(k.amount)}</td>
+                              <td>
+                                {k.item ? (
+                                  <>
+                                    {k.item.name}
+                                    {k.matched_by && (
+                                      <span
+                                        className={
+                                          k.matched_by === "nou"
+                                            ? "late"
+                                            : "muted"
+                                        }
+                                      >
+                                        {" "}
+                                        ({MATCHED[k.matched_by]})
+                                      </span>
+                                    )}
+                                    <div style={{ marginTop: 3 }}>
+                                      <select
+                                        aria-label="Alt bun din nomenclator"
+                                        value={pick[k.line]?.id ?? ""}
+                                        onChange={(e) =>
+                                          setPick((p) => ({
+                                            ...p,
+                                            [k.line]: {
+                                              id: e.target.value,
+                                              factor:
+                                                p[k.line]?.factor ??
+                                                k.factor ??
+                                                "1",
+                                            },
+                                          }))
+                                        }
+                                      >
+                                        <option value="">— alt bun —</option>
+                                        {[
+                                          ...(found[k.line] ?? []),
+                                          ...(k.candidates ?? []),
+                                        ]
+                                          .filter(
+                                            (c, i, a) =>
+                                              a.findIndex(
+                                                (x) => x.id === c.id,
+                                              ) === i && c.id !== k.item?.id,
+                                          )
+                                          .map((c) => (
+                                            <option key={c.id} value={c.id}>
+                                              {c.name} ({c.unit}){" "}
+                                              {c.score !== undefined
+                                                ? `${c.score}%`
+                                                : ""}
+                                            </option>
+                                          ))}
+                                      </select>{" "}
+                                      <button
+                                        className="b"
+                                        disabled={busy}
+                                        onClick={() => searchItems(k)}
+                                      >
+                                        Caută
+                                      </button>
+                                      {pick[k.line]?.id && (
+                                        <>
+                                          {" "}
+                                          1 unitate de pe factură ={" "}
+                                          <input
+                                            aria-label="Unități de evidență într-o unitate de pe factură"
+                                            style={{ width: 50 }}
+                                            value={pick[k.line].factor}
+                                            onChange={(e) =>
+                                              setPick((p) => ({
+                                                ...p,
+                                                [k.line]: {
+                                                  ...p[k.line],
+                                                  factor: e.target.value,
+                                                },
+                                              }))
+                                            }
+                                          />{" "}
+                                          <button
+                                            className="b primary"
+                                            disabled={busy}
+                                            onClick={() => matchLine(k)}
+                                          >
+                                            Leagă
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
+                  )}
+                </div>
+                <div className="scard">
+                  <h3 className="step">3. Înregistrările contabile</h3>
+                  {kinds ? (
+                    <PostingView
+                      key={`${sel.id}-${sel.is_posted}`}
+                      route="invoices"
+                      documentId={sel.id}
+                      title={sel.file_name ?? ""}
+                      compact
+                    />
+                  ) : (
+                    <div className="muted">
+                      Apar aici după „Creează factura”, înainte de înregistrare.
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
@@ -1030,19 +1075,19 @@ export function ScannedDocuments() {
                     <>
                       {!kinds ? (
                         <button
-                          className="b primary"
+                          className="b primary big"
                           onClick={() => toInvoice(sel)}
                           disabled={busy}
                         >
-                          Creează factura
+                          Creează factura →
                         </button>
                       ) : (
                         <button
-                          className="b primary"
+                          className="b primary big"
                           onClick={() => postInvoice(sel)}
                           disabled={busy}
                         >
-                          Înregistrează
+                          ✓ Înregistrează
                         </button>
                       )}
                       {!kinds && (

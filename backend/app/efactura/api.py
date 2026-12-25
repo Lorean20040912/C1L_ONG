@@ -1,8 +1,9 @@
 """Clientul API al SIA „e-Factura” (SFS), varianta semiautomatizată.
 
 Din ghidul SFS: serviciu WCF (SOAP 1.1, basicHttpBinding, securitate TransportWithMessageCredential) — HTTPS și
-utilizatorul API + parola în antetul WS-Security (UsernameToken) la fiecare apel. Adresa de test din ghid:
-https://api-test.fisc.md/Service.svc, contractul `E_FacturaService.IService`. Utilizatorul API îl creează
+utilizatorul API + parola în antetul WS-Security (UsernameToken, cu Timestamp) la fiecare apel. Adresa
+serviciului: https://efactura-api.sfs.md/Service.svc, contractul `IService` (http://tempuri.org/), datele în
+spațiul `AX.EFactura.Model.ApiModel`; câmpurile în ordinea din WSDL, cu RequestId primul. Utilizatorul API îl creează
 directorul în e-Factura: Setări → Utilizatorii companiei → „Creează un utilizator API”.
 Semnarea, anularea și respingerea se fac apoi manual, în interfața web e-Factura (metoda semiautomatizată).
 
@@ -13,15 +14,19 @@ serviciului le declară altfel; răspunsurile se citesc după numele local al el
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
 import httpx
 
-TEST_URL = "https://api-test.fisc.md/Service.svc"
+PROD_URL = "https://efactura-api.sfs.md/Service.svc"
+TEST_URL = PROD_URL  # nume vechi; SFS nu publică altă adresă API
+# adresele puse înainte în program, care nu există în DNS
+OLD_URLS = ("https://api-test.fisc.md/Service.svc", "https://api.fisc.md/Service.svc")
 SERVICE_NS = "http://tempuri.org/"
 CONTRACT = "IService"
-DATA_NS = "http://schemas.datacontract.org/2004/07/E_FacturaService"
+DATA_NS = "http://schemas.datacontract.org/2004/07/AX.EFactura.Model.ApiModel"
+WSU = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
 WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
 PWD_TEXT = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText"
 
@@ -76,15 +81,20 @@ class EfacturaClient:
                  data_ns: str = DATA_NS, http: httpx.Client | None = None, timeout: float = 60):  # fmt: skip
         if not username or not password:
             raise EfacturaApiError("Lipsește utilizatorul API e-Factura sau parola")
-        self.username, self.password, self.url = username, password, url
+        self.username, self.password = username, password
+        self.url = PROD_URL if url in OLD_URLS else url
         self.service_ns, self.data_ns = service_ns, data_ns
         self.http = http or httpx.Client(timeout=timeout)
 
     def envelope(self, op: str, request: dict) -> str:
         body = "".join(_value(k, v) for k, v in request.items())
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        created, expires = now.strftime("%Y-%m-%dT%H:%M:%SZ"), (now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return (
             '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
-            f'<s:Header><o:Security s:mustUnderstand="1" xmlns:o="{WSSE}"><o:UsernameToken>'
+            f'<s:Header><o:Security xmlns:o="{WSSE}" xmlns:u="{WSU}">'
+            f'<u:Timestamp u:Id="TS"><u:Created>{created}</u:Created><u:Expires>{expires}</u:Expires></u:Timestamp>'
+            '<o:UsernameToken u:Id="UsernameToken">'
             f"<o:Username>{escape(self.username)}</o:Username>"
             f'<o:Password Type="{PWD_TEXT}">{escape(self.password)}</o:Password>'
             "</o:UsernameToken></o:Security></s:Header>"
@@ -112,7 +122,7 @@ class EfacturaClient:
         if result is None:
             raise EfacturaApiError(f"Răspunsul e-Factura nu conține {op}Result (HTTP {r.status_code})")
         status = _text(result, "Status")
-        if status == "3":
+        if status is not None and status != "2":  # 2 = executat cu succes
             raise EfacturaApiError(_text(result, "ErrorMessage") or _text(result, "Message") or "Eroare la executare în e-Factura")
         return result
 
@@ -133,7 +143,7 @@ class EfacturaClient:
             params["InvoiceStatus"] = status
         params["IssuedOn"] = {"EndDate": datetime.combine(date_to, datetime.max.time().replace(microsecond=0)),
                               "StartDate": datetime.combine(date_from, datetime.min.time())}  # fmt: skip
-        result = self.call("SearchInvoices", {"ActorRole": role, "Parameters": params, "RequestId": str(uuid.uuid4())})
+        result = self.call("SearchInvoices", {"RequestId": str(uuid.uuid4()), "ActorRole": role, "Parameters": params})
         return self._invoices(result)
 
     def xml_by_seria_number(self, items: list[tuple[str, str]]) -> list[RemoteInvoice]:
@@ -142,8 +152,8 @@ class EfacturaClient:
         return self._invoices(result)
 
     def post_invoices(self, xml: str, *, signed: bool = False) -> dict:
-        result = self.call("PostInvoices", {"ActorRole": ROLE_SUPPLIER, "InvoicesXml": xml,
-                                            "InvoicesXmlStatus": "1" if signed else "0", "RequestId": str(uuid.uuid4())})  # fmt: skip
+        result = self.call("PostInvoices", {"RequestId": str(uuid.uuid4()), "ActorRole": ROLE_SUPPLIER, "InvoicesXml": xml,
+                                            "InvoicesXmlStatus": "1" if signed else "0"})  # fmt: skip
         return {"total": int(_text(result, "TotalInvoices") or 0), "posted": int(_text(result, "TotalInvoicesPosted") or 0),
                 "error": _text(result, "ErrorMessage")}  # fmt: skip
 

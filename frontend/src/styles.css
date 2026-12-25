@@ -1487,3 +1487,19 @@ html.ui-dark canvas {
 .scan-checks { margin: 10px 0; padding: 8px 10px; border-radius: 4px; line-height: 1.6; }
 .scan-checks.warn-box { background: #fff8e1; border: 1px solid #f0c36d; }
 .scan-checks.ok-box { background: #eefbf1; border: 1px solid #9bd3a8; }
+/* pașii facturii scanate */
+.stepper { display: flex; gap: 0; list-style: none; padding: 0; margin: 8px 0 14px; counter-reset: s; }
+.stepper li { flex: 1; display: flex; align-items: center; gap: 8px; color: #8a94a0; font-weight: 600; position: relative; }
+.stepper li:not(:last-child)::after { content: ""; flex: 1; height: 2px; background: #d8dee4; margin: 0 10px; }
+.stepper li span { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #e9edf1; color: #57606a; flex: none; }
+.stepper li.now { color: #1f2328; }
+.stepper li.now span { background: #f5c518; color: #1f2328; }
+.stepper li.done { color: #1a7f37; }
+.stepper li.done span { background: #1a7f37; color: #fff; }
+.stepper li.done:not(:last-child)::after { background: #1a7f37; }
+.scard { background: #fff; border: 1px solid #e1e6eb; border-radius: 8px; padding: 6px 14px 12px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.scard h3.step { border-bottom: none; margin-top: 8px; }
+.scan-work input.changed, .scan-work select.changed { background: #fff6cc; border-color: #e0b400; }
+.scan-work input.missing, .scan-work select.missing { border-color: #cf222e; background: #fff5f5; }
+.b.big { font-size: 16px; padding: 9px 22px; border-radius: 6px; }
+.scan-view { border-radius: 8px; overflow: hidden; }

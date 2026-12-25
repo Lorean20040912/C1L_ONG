@@ -220,7 +220,7 @@ def outbox(status_filter: str | None = None, ctx: OrgContext = Depends(get_org_c
 class ApiSettingsIn(BaseModel):
     username: str = Field(min_length=1, max_length=200)
     password: str | None = Field(default=None, max_length=500)  # gol = rămâne parola salvată
-    url: str = Field(default="https://api-test.fisc.md/Service.svc", pattern=r"^https://[^\s]+$")
+    url: str = Field(default="https://efactura-api.sfs.md/Service.svc", pattern=r"^https://[^\s]+$")
     auto_sync: bool = True
 
 

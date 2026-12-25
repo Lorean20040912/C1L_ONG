@@ -97,3 +97,13 @@ def test_eroare_de_autentificare():
     c = EfacturaClient("api-user", "gresit", http=httpx.Client(transport=_transport([])))
     with pytest.raises(EfacturaApiError, match="Autentificarea"):
         c.post_invoices("<Documents/>")
+
+
+def test_formatul_cererii_ca_serviciul_sfs():
+    from app.efactura.api import PROD_URL, EfacturaClient
+
+    c = EfacturaClient("utilizator", "parola", "https://api-test.fisc.md/Service.svc")
+    assert c.url == PROD_URL == "https://efactura-api.sfs.md/Service.svc"
+    env = c.envelope("SearchInvoices", {"RequestId": "r1", "ActorRole": 2, "Parameters": {}})
+    assert "AX.EFactura.Model.ApiModel" in env and "<u:Timestamp" in env and "<o:Username>utilizator</o:Username>" in env
+    assert env.index("<d:RequestId>") < env.index("<d:ActorRole>")
