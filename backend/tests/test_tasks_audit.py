@@ -99,7 +99,17 @@ def test_template_due_date_clamps_to_month_end():
     assert template_due_date("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=31", date(2026, 11, 1)) is None
 
 
-def test_calendar_sync_creates_and_closes_tasks(client, db):
+def test_calendar_sync_creates_and_closes_tasks(client, db, monkeypatch):
+    # data fixă (10 noiembrie): la ONG fără salariați termenul 5-CON pe trimestrul III (25.10) intră în fereastră;
+    # pe 25 decembrie, de exemplu, nu e niciun termen apropiat și testul n-ar avea ce verifica
+    import app.tasks.router as tasks_router
+
+    class _Day(date):
+        @classmethod
+        def today(cls):
+            return date(date.today().year, 11, 10)
+
+    monkeypatch.setattr(tasks_router, "date", _Day)
     u = make_user(db, "cal@x.md")
     org = make_org(db, u, "Org Cal")
     org.created_at = datetime(date.today().year - 1, 1, 1)  # activitate de mai mult timp → termene în calendar

@@ -108,7 +108,7 @@ def create_supplier(doc_id: uuid.UUID, body: SupplierIn, ctx: OrgContext = Depen
     if cp is None:
         sf = db.get(ScannedFile, doc.id)
         vat = re.sub(r"\D", "", str(((sf.ai_fields or {}) if sf else {}).get("supplier_vat_code") or ""))
-        cp = Counterparty(organization_id=ctx.organization_id, name=body.name.strip(), idno=body.idno, kind="supplier",
+        cp = Counterparty(organization_id=ctx.organization_id, name=body.name.replace('\\"', '"').strip(), idno=body.idno, kind="supplier",
                           is_resident=True, country="MD", vat_code=vat if len(vat) == 7 else None)  # fmt: skip
         db.add(cp)
         db.flush()

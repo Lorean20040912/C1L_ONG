@@ -94,9 +94,27 @@ def _fix_quantity(q, p, net, gross, payer, no, warnings) -> Decimal | None:
     return q
 
 
+def _unescape(text: str) -> str:
+    return text.replace('\\"', '"').replace("\\'", "'").replace("\\\\", "\\").strip()
+
+
 def normalize_fields(fields: dict) -> dict:
     """Seria lipită de număr („EBX000123456” cu seria „EBX”): numărul fără serie, ca în e-Factura."""
     f = dict(fields)
+    # ghilimelele scăpate din JSON („S.R.L. \\"A TEHNO\\"”) se curăță în denumiri
+    for k in ("supplier_name", "buyer_name"):
+        if isinstance(f.get(k), str):
+            f[k] = _unescape(f[k])
+    if isinstance(f.get("lines"), list):
+        f["lines"] = [{**r, "name": _unescape(r["name"])} if isinstance(r, dict) and isinstance(r.get("name"), str) else r
+                      for r in f["lines"]]  # fmt: skip
+    # factura fiscală din e-Factura (seria EB…) sau furnizorul moldovenesc: valuta ruble/grivne/lei românești e o
+    # ghicire a modelului pentru „lei”; EUR/USD rămân (contracte în valută)
+    cur = str(f.get("currency") or "").upper()
+    if cur in ("RUB", "UAH", "RON", "BYN", "KZT") and (
+            re.fullmatch(r"EB[A-Z]", str(f.get("series") or "").strip().upper())
+            or re.fullmatch(r"\d{13}", str(f.get("supplier_idno") or "").strip())):
+        f["currency"] = "MDL"
     series = str(f.get("series") or "").strip().upper()
     number = str(f.get("doc_number") or "").replace(" ", "").strip()
     if series and number.upper().startswith(series) and len(number) > len(series):

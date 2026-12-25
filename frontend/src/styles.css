@@ -1474,3 +1474,16 @@ html.ui-dark canvas {
 .boss-health small {
   color: #666;
 }
+
+/* Documente scanate: scanul în stânga, datele și înregistrările în dreapta */
+.scan-split { display: grid; grid-template-columns: minmax(320px, 45%) 1fr; gap: 16px; align-items: start; margin-top: 12px; }
+.scan-view { position: sticky; top: 8px; height: calc(100vh - 140px); border: 1px solid #d0d7de; background: #f6f8fa; display: flex; align-items: center; justify-content: center; }
+.scan-view iframe { width: 100%; height: 100%; border: 0; }
+.scan-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.scan-work h3.step { margin: 18px 0 6px; font-size: 15px; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
+.scan-work .scan-actions { position: sticky; bottom: 0; background: #fff; padding: 8px 230px 8px 0; border-top: 1px solid #e5e7eb; margin-top: 14px; }
+.scan-work .ok { color: #1a7f37; }
+@media (max-width: 1100px) { .scan-split { grid-template-columns: 1fr; } .scan-view { position: static; height: 60vh; } }
+.scan-checks { margin: 10px 0; padding: 8px 10px; border-radius: 4px; line-height: 1.6; }
+.scan-checks.warn-box { background: #fff8e1; border: 1px solid #f0c36d; }
+.scan-checks.ok-box { background: #eefbf1; border: 1px solid #9bd3a8; }

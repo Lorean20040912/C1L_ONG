@@ -318,6 +318,26 @@ export async function downloadFile(
 }
 
 /** Deschide un fișier protejat (ex. un scan) într-o filă nouă a browserului, cu jetonul de acces. */
+/** Fișierul de la API ca adresă locală (blob:), pentru afișare în pagină; adresa se eliberează cu URL.revokeObjectURL. */
+export async function fileUrl(
+  path: string,
+): Promise<{ url: string; type: string }> {
+  const send = () => {
+    const token = read(ACCESS);
+    return fetch(`${BASE}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  };
+  let res = await send();
+  if (res.status === 401) {
+    refreshing ??= refreshTokens().finally(() => (refreshing = null));
+    if (await refreshing) res = await send();
+  }
+  if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  const blob = await res.blob();
+  return { url: URL.createObjectURL(blob), type: blob.type };
+}
+
 export async function openFile(path: string): Promise<void> {
   const send = () => {
     const token = read(ACCESS);

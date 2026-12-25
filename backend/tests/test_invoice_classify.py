@@ -170,3 +170,14 @@ def test_transportul_intra_in_costul_bunurilor():
            "net_amount": 200, "gross_amount": 240}, lines[2]]  # fmt: skip
     p3 = build_plan(_f(eq, 120840, vat=20140), D("120840"), **kw)
     assert len(p3.lines) == 3 and any("manual" in w for w in p3.warnings)
+
+
+def test_curatare_ghilimele_si_valuta_ghicita():
+    from app.ai.invoice_lines import normalize_fields
+
+    f = normalize_fields({"supplier_name": 'S.R.L. \\"A TEHNO DISTRIBUȚIE\\"', "series": "EBL", "doc_number": "EBL000995263",
+                          "currency": "RUB", "lines": [{"name": 'Cablu \\"5E\\"', "amount": 10}]})  # fmt: skip
+    assert f["supplier_name"] == 'S.R.L. "A TEHNO DISTRIBUȚIE"' and f["lines"][0]["name"] == 'Cablu "5E"'
+    assert f["currency"] == "MDL" and f["doc_number"] == "000995263"
+    assert normalize_fields({"currency": "EUR", "supplier_idno": "1099000000011"})["currency"] == "EUR"
+    assert normalize_fields({"currency": "RUB", "supplier_idno": "7701234567"})["currency"] == "RUB"
