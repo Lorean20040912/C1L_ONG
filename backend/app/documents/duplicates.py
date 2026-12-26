@@ -21,14 +21,19 @@ def _norm(value: str | None) -> str:
 LEAD = re.compile(r"^\s*([^\W\d_]+)[\s\-/№.]*")
 
 
+ZEROS = re.compile(r"^([^\W\d_]*)0+(?=\d)")
+
+
 def _key(value: str | None) -> str:
-    """„S-77”, „S 77” și seria S + nr. 77 sunt același număr; separatorii dintre cifre rămân („1/12” ≠ „11/2”)."""
-    return re.sub(r"\s+", "", LEAD.sub(r"\1", value or "")).casefold()
+    """„S-77”, „S 77”, „S077” și seria S + nr. 77 sunt același număr (e-Factura scrie „EBP000685705”, scanul citește
+    „EBP 685705”); separatorii dintre cifre rămân („1/12” ≠ „11/2”)."""
+    return ZEROS.sub(r"\1", re.sub(r"\s+", "", LEAD.sub(r"\1", value or ""))).casefold()
 
 
 def _sql_key(expr):
     lead = func.regexp_replace(expr, r"^\s*([[:alpha:]]+)[-[:space:]/№.]*", r"\1")
-    return func.lower(func.regexp_replace(lead, r"\s+", "", "g"))
+    flat = func.regexp_replace(lead, r"\s+", "", "g")
+    return func.lower(func.regexp_replace(flat, r"^([[:alpha:]]*)0+([0-9])", r"\1\2"))
 
 
 def duplicate_invoice(db: Session, *, organization_id: uuid.UUID, counterparty_id: uuid.UUID | None, doc_number: str | None,
@@ -45,7 +50,8 @@ def duplicate_invoice(db: Session, *, organization_id: uuid.UUID, counterparty_i
                        else_=ScannedFile.ai_fields["series"].astext)  # fmt: skip
     q = (select(Document).outerjoin(Invoice, Invoice.document_id == Document.id)
          .outerjoin(ScannedFile, ScannedFile.document_id == Document.id)
-         .where(Document.organization_id == organization_id, Document.counterparty_id == counterparty_id,
+         .where(Document.organization_id == organization_id,
+                Document.counterparty_id == counterparty_id,
                 Document.type.in_(PURCHASE_TYPES), Document.deletion_mark.is_not(True),
                 Document.status != DocumentStatus.rejected,
                 # seria + numărul salvat; și numărul vechi salvat cu seria lipită („EBX000123456”)

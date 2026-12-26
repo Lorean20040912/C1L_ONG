@@ -83,7 +83,7 @@ def test_preluarea_zilnica_importa_si_aplica_regula(db, client):
     msg = db.scalar(select(EfacturaMessage).where(EfacturaMessage.organization_id == org.id))
     doc = db.get(Document, msg.document_id)
     inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
-    assert doc.doc_number == "EAA1234567" and doc.total_amount == Decimal("1560.00")
+    assert doc.doc_number == "1234567" and db.scalar(select(Invoice.series).where(Invoice.document_id == doc.id)) == "EAA" and doc.total_amount == Decimal("1560.00")
     assert {ln.account_id for ln in inv.lines} == {acc["713"].id}
     assert s.synced_until == date(2026, 12, 8) and s.last_status == "ok"
     # a doua rulare nu dublează

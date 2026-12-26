@@ -85,3 +85,14 @@ def test_numarul_vechi_cu_seria_lipita_e_tot_dublura(client, env):
     assert client.post(url, json=body(acc, a, number="EBX000123456"), headers=h).status_code == 201  # salvat demult așa
     assert client.post(url, json=body(acc, a, number="000123456", series="EBX"), headers=h).status_code == 409
     assert client.post(url, json=body(acc, a, number="000123456", series="EBY"), headers=h).status_code == 201
+
+
+def test_efactura_cu_zerouri_si_scanul_aceluiasi_furnizor(client, env):
+    """e-Factura scrie „EBP000685705”; scanul citește „EBP 685705”: e aceeași factură. Altă cifră — factură nouă."""
+    user, org, acc, a, b, h, base = env
+    url = f"{base}/invoices"
+    assert client.post(url, json=body(acc, a, number="EBP000685705"), headers=h).status_code == 201
+    for variant in ("EBP 685705", "ebp-0685705", "EBP685705"):
+        r = client.post(url, json=body(acc, a, number=variant, day="2026-05-02"), headers=h)
+        assert r.status_code == 409, (variant, r.text)
+    assert client.post(url, json=body(acc, a, number="EBP685706"), headers=h).status_code == 201

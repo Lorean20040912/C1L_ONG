@@ -186,12 +186,15 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
     dup = duplicate_invoice(db, organization_id=organization_id, counterparty_id=cp.id, doc_number=p.number, doc_date=p.issue_date)
     if dup is not None:
         raise EfacturaError(duplicate_message(db, dup, p.number, p.issue_date))
-    doc = Document(organization_id=organization_id, type=DocumentType.invoice, doc_number=p.number, doc_date=p.issue_date,
+    # seria în câmpul ei, numărul fără serie (ca la introducerea manuală și la scanare)
+    series = seria if seria and (p.number or "").upper().startswith(seria.upper()) else None
+    number_only = (p.number or "")[len(series):] if series else p.number
+    doc = Document(organization_id=organization_id, type=DocumentType.invoice, doc_number=number_only, doc_date=p.issue_date,
                    counterparty_id=cp.id, total_amount=sum((ln.amount for ln in p.lines), Decimal(0)),
                    currency=p.currency, uploaded_by=user_id)  # fmt: skip
     db.add(doc)
     db.flush()
-    invoice = Invoice(document_id=doc.id, e_invoice_id=p.efactura_id)
+    invoice = Invoice(document_id=doc.id, e_invoice_id=p.efactura_id, series=series)
     invoice.lines = [
         InvoiceLine(position=i, description=ln.description, quantity=ln.quantity, unit=ln.unit, unit_price=ln.unit_price,
                     vat_rate=ln.vat_rate, amount=ln.amount)  # fmt: skip
