@@ -400,3 +400,104 @@ def post_received(body: PostReceivedIn, ctx: OrgContext = Depends(get_org_contex
             errors[label] = str(exc)
     db.commit()
     return PostReceivedOut(posted=posted, errors=errors)
+
+
+# ───────────── facturile din portal: listă pe perioadă, previzualizare, preluarea celor alese ─────────────
+
+
+class RemoteIn(BaseModel):
+    role: str = Field(pattern=r"^(buyer|supplier)$")  # buyer = facturi primite, supplier = facturi emise
+    date_from: date
+    date_to: date
+
+
+class RemoteImportIn(RemoteIn):
+    items: list[str] = Field(min_length=1, max_length=200)  # „seria|număr”
+
+
+def _remote_client(db: Session, ctx: OrgContext):
+    from app.efactura.models import EfacturaApiSettings
+    from app.efactura.sync import client_for
+
+    s = db.get(EfacturaApiSettings, ctx.organization_id)
+    if s is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Conectați întâi e-Factura: utilizatorul API și parola")
+    return client_for(s)
+
+
+@router.post("/remote")
+def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Facturile din e-Factura pe perioada aleasă, cu datele citite din XML și semnul „deja în program”."""
+    from app.efactura.api import ROLE_BUYER, ROLE_SUPPLIER, EfacturaApiError
+    from app.efactura.remote import describe, fetch
+
+    if body.date_to < body.date_from or (body.date_to - body.date_from).days > 400:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți o perioadă de cel mult un an")
+    role = ROLE_BUYER if body.role == "buyer" else ROLE_SUPPLIER
+    try:
+        items = fetch(_remote_client(db, ctx), role, body.date_from, body.date_to)
+    except EfacturaApiError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    org = db.get(Organization, ctx.organization_id)
+    rows = describe(db, ctx.organization_id, org.idno, role, items)
+    other = [r for r in rows if r["other_company"]]
+    warning = None
+    if other and len(other) == len(rows):
+        ids = {r["buyer_idno"] if body.role == "buyer" else r["supplier_idno"] for r in other}
+        warning = (f"Facturile sunt ale firmei cu IDNO {', '.join(sorted(i for i in ids if i))}, iar baza deschisă are IDNO "
+                   f"{org.idno or '—'}. Deschideți baza acelei firme (sau creați-o) și conectați e-Factura acolo.")
+    return {"rows": rows, "warning": warning, "org_idno": org.idno}
+
+
+@router.post("/remote/import")
+def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Preia facturile alese: primite → facturi primite (conturile după regula furnizorului); emise → facturi de vânzare."""
+    from app.efactura.api import ROLE_BUYER, EfacturaApiError
+    from app.efactura.remote import Fetched, describe
+    from app.efactura import sfs
+
+    ctx.require(POSTING_ROLES)
+    pairs = [tuple(x.split("|", 1)) for x in body.items if "|" in x]
+    client = _remote_client(db, ctx)
+    out = {"imported": 0, "skipped": 0, "errors": []}
+    org = db.get(Organization, ctx.organization_id)
+    role = ROLE_BUYER if body.role == "buyer" else 1
+    try:
+        got = []
+        for i in range(0, len(pairs), 20):
+            got += client.xml_by_seria_number(pairs[i:i + 20])
+    except EfacturaApiError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    for rem in got:
+        full = f"{rem.seria}{rem.number}"
+        if not rem.xml:
+            out["errors"].append(f"{full}: {rem.message or 'fără XML'}")
+            continue
+        try:
+            parsed = sfs.parse(rem.xml, rem.seria, rem.number)[0]
+        except sfs.SfsFormatError as exc:
+            out["errors"].append(f"{full}: {exc}")
+            continue
+        f = Fetched(rem, parsed)
+        if describe(db, ctx.organization_id, org.idno, role, [f])[0]["imported"]:
+            out["skipped"] += 1
+            continue
+        sp = db.begin_nested()
+        try:
+            if body.role == "buyer":
+                import_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, text=rem.xml, seria=rem.seria, number=rem.number)
+            else:
+                from app.efactura.remote import import_issued
+
+                import_issued(db, ctx, f)
+            sp.commit()
+            out["imported"] += 1
+        except (EfacturaError, HTTPException, ValueError) as exc:
+            sp.rollback()
+            msg = getattr(exc, "detail", None) or str(exc)
+            if "deja" in str(msg):
+                out["skipped"] += 1
+            else:
+                out["errors"].append(f"{full}: {msg}")
+    db.commit()
+    return out

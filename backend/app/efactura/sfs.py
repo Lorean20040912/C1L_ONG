@@ -38,6 +38,7 @@ class SfsInvoice:
     buyer_idno: str | None
     delivery_date: date | None
     seria: str | None = None
+    buyer_name: str | None = None
     number: str | None = None
     external_id: str | None = None
     rows: list[SfsRow] = field(default_factory=list)
@@ -104,6 +105,7 @@ def parse(text: str, seria: str | None = None, number: str | None = None) -> lis
             supplier_idno=(sup.get("IDNO") if sup is not None else None),
             supplier_name=(sup.get("Title") or sup.get("Name")) if sup is not None else None,
             buyer_idno=buy.get("IDNO") if buy is not None else None,
+            buyer_name=(buy.get("Title") or buy.get("Name")) if buy is not None else None,
             delivery_date=_date((_child(info, "DeliveryDate").text or "").strip() if _child(info, "DeliveryDate") is not None else None),
             seria=doc.get("Seria") or info.get("Seria") or seria,
             number=doc.get("Number") or info.get("Number") or number,

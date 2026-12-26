@@ -226,3 +226,48 @@ class GoogleDriveStorage(StorageBackend):
 
         walk(self._ensure(parts), "", 0)
         return out
+
+    # ───────── răsfoirea Drive-ului (alegerea fișierelor de preluat și a folderului de salvare) ─────────
+
+    def browse(self, folder: str | None) -> dict:
+        """Conținutul unui folder: subfolderele, apoi fișierele (PDF, poze, XML), cu calea până la rădăcină.
+        `folder` = None / "root" → „Drive-ul meu”; "shared" → „Partajate cu mine”."""
+        fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink,iconLink)"
+        if folder == "shared":
+            q, path, cur = "sharedWithMe = true and trashed = false", [{"id": "shared", "name": "Partajate cu mine"}], {"id": "shared", "name": "Partajate cu mine"}
+        else:
+            fid = folder or "root"
+            q = f"'{self._q(fid)}' in parents and trashed = false"
+            cur = self._json("GET", f"{API}/{urllib.parse.quote(fid)}?fields=id,name,parents,mimeType&supportsAllDrives=true")
+            if cur.get("mimeType") and cur["mimeType"] != FOLDER_MIME:
+                raise StorageError("Elementul ales nu este un folder")
+            path = [{"id": cur["id"], "name": "Drive-ul meu" if fid == "root" else cur.get("name", "")}]
+            parent = (cur.get("parents") or [None])[0]
+            for _ in range(12):  # calea până la rădăcină
+                if not parent:
+                    break
+                p = self._json("GET", f"{API}/{urllib.parse.quote(parent)}?fields=id,name,parents&supportsAllDrives=true")
+                is_root = not p.get("parents")
+                path.insert(0, {"id": "root" if is_root else p["id"], "name": "Drive-ul meu" if is_root else p.get("name", "")})
+                parent = (p.get("parents") or [None])[0]
+        items, token = [], None
+        while len(items) < 1000:
+            params = {"q": q, "fields": fields, "pageSize": "200", "orderBy": "folder,name", "supportsAllDrives": "true",
+                      "includeItemsFromAllDrives": "true"}  # fmt: skip
+            if token:
+                params["pageToken"] = token
+            res = self._json("GET", f"{API}?{urllib.parse.urlencode(params)}")
+            for f in res.get("files") or []:
+                mime = f.get("mimeType", "")
+                if mime != FOLDER_MIME and mime.startswith("application/vnd.google-apps"):
+                    continue  # documentele Google (Docs, Sheets) nu sunt facturi scanate
+                items.append({"id": f["id"], "name": f.get("name", ""), "mime": mime, "is_folder": mime == FOLDER_MIME,
+                              "size": int(f["size"]) if f.get("size") else None, "modified": f.get("modifiedTime"),
+                              "thumbnail": f.get("thumbnailLink")})  # fmt: skip
+            token = res.get("nextPageToken")
+            if not token:
+                break
+        return {"folder": {"id": cur.get("id", folder), "name": path[-1]["name"]}, "path": path, "items": items}
+
+    def meta(self, file_id: str) -> dict:
+        return self._json("GET", f"{API}/{urllib.parse.quote(file_id)}?fields=id,name,mimeType,size&supportsAllDrives=true")

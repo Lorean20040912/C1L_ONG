@@ -14,7 +14,6 @@ from app.efactura.models import EfacturaApiSettings, EfacturaMessage
 from app.efactura.service import EfacturaError, import_invoice
 
 DRAFT, CANCELLED = 0, 5
-FIRST_SYNC_DAYS = 31
 OVERLAP_DAYS = 3  # facturile semnate cu întârziere: fereastra se suprapune câteva zile
 
 
@@ -62,7 +61,8 @@ def sync_received(db: Session, org: uuid.UUID, client: EfacturaClient, date_from
 
 def run_for(db: Session, settings: EfacturaApiSettings, today: date | None = None, http=None) -> SyncResult:
     today = today or date.today()
-    start = (settings.synced_until - timedelta(days=OVERLAP_DAYS)) if settings.synced_until else today - timedelta(days=FIRST_SYNC_DAYS)
+    # prima preluare: de la începutul anului trecut (facturile vechi se pot prelua și pe perioadă aleasă)
+    start = (settings.synced_until - timedelta(days=OVERLAP_DAYS)) if settings.synced_until else date(today.year - 1, 1, 1)
     settings.last_sync_at = datetime.now()
     try:
         res = sync_received(db, settings.organization_id, client_for(settings, http), start, today)

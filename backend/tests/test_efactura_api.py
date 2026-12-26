@@ -107,3 +107,46 @@ def test_formatul_cererii_ca_serviciul_sfs():
     env = c.envelope("SearchInvoices", {"RequestId": "r1", "ActorRole": 2, "Parameters": {}})
     assert "AX.EFactura.Model.ApiModel" in env and "<u:Timestamp" in env and "<o:Username>utilizator</o:Username>" in env
     assert env.index("<d:RequestId>") < env.index("<d:ActorRole>")
+
+
+def _transport_role(role: int):
+    def handler(request: httpx.Request) -> httpx.Response:
+        body, action = request.content.decode(), request.headers["SOAPAction"]
+        if "SearchInvoices" in action:
+            assert f"<d:ActorRole>{role}</d:ActorRole>" in body and "<d:IssuedOn>" in body
+            return httpx.Response(200, content=_soap("SearchInvoices",
+                "<a:Status>2</a:Status><a:Results><a:Invoice><a:Seria>EAA</a:Seria><a:Number>1234567</a:Number>"
+                "<a:InvoiceStatus>3</a:InvoiceStatus></a:Invoice></a:Results>"))
+        from xml.sax.saxutils import escape
+        return httpx.Response(200, content=_soap("GetInvoicesBySeriaNumber",
+            f"<a:Status>2</a:Status><a:Results><a:XmlInvoice><a:XML>{escape(SFS_XML)}</a:XML><a:Seria>EAA</a:Seria>"
+            "<a:Number>1234567</a:Number><a:InvoiceStatus>3</a:InvoiceStatus></a:XmlInvoice></a:Results>"))
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.parametrize("role,code,idno", [("buyer", 2, "1012620000000"), ("supplier", 1, "1002600000052")])
+def test_facturile_din_portal_lista_si_preluarea(db, client, monkeypatch, role, code, idno):
+    import app.efactura.sync as sync_mod
+
+    user = make_user(db, f"rem-{role}@test.md")
+    org = make_org(db, user, f"Firma {role}")
+    make_accounts(db, org, "211", "221", "521", "534", "611", "713")
+    org.idno, org.vat_payer_from = idno, date(2020, 1, 1)
+    db.add(EfacturaApiSettings(organization_id=org.id, username="api-user", password_enc=encrypt("secret")))
+    db.flush()
+    monkeypatch.setattr(sync_mod, "client_for", lambda s, http=None: EfacturaClient("api-user", "secret", http=httpx.Client(transport=_transport_role(code))))
+    h, base = auth_headers(user), f"/organizations/{org.id}/efactura/remote"
+    period = {"role": role, "date_from": "2026-01-01", "date_to": "2026-12-31"}
+    out = client.post(base, json=period, headers=h).json()
+    [row] = out["rows"]
+    assert row["full"] == "EAA1234567" and row["total"] == "1560.00" and len(row["rows"]) == 2
+    assert not row["imported"] and not row["other_company"] and out["warning"] is None
+    r = client.post(f"{base}/import", json={**period, "items": ["EAA|1234567"]}, headers=h).json()
+    assert r["imported"] == 1, r
+    assert client.post(base, json=period, headers=h).json()["rows"][0]["imported"]
+    again = client.post(f"{base}/import", json={**period, "items": ["EAA|1234567"]}, headers=h).json()
+    assert again["imported"] == 0 and again["skipped"] == 1
+    # baza altei firme: avertisment clar
+    org.idno = "1099000000099"
+    db.flush()
+    assert "IDNO" in client.post(base, json=period, headers=h).json()["warning"]
