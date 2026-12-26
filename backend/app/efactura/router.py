@@ -431,7 +431,7 @@ def _remote_client(db: Session, ctx: OrgContext):
 def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Facturile din e-Factura pe perioada aleasă, cu datele citite din XML și semnul „deja în program”."""
     from app.efactura.api import ROLE_BUYER, ROLE_SUPPLIER, EfacturaApiError
-    from app.efactura.remote import describe, fetch
+    from app.efactura.remote import INVOICE_STATUS, describe, fetch
 
     if body.date_to < body.date_from or (body.date_to - body.date_from).days > 400:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți o perioadă de cel mult un an")
@@ -450,9 +450,17 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
                    f"{org.idno or '—'}. Ele nu se pot prelua aici: deschideți baza acelei firme (sau creați-o) și conectați "
                    "e-Factura acolo.")  # fmt: skip
     # lista goală: răspunsul brut al căutării (fără parolă), ca să se vadă ce a întors e-Factura
+    attempts = [{**a, "status_label": INVOICE_STATUS.get(a["status"], str(a["status"])) + ("" if a["dated"] else " (fără dată)")}
+                for a in getattr(client, "attempts", [])]  # fmt: skip
     diag = getattr(client, "search_diag", None) if not rows else None
+    if diag is not None:
+        diag = {**diag, "attempts": attempts}
+    incomplete = None
+    if getattr(client, "incomplete", False):
+        bad = ", ".join(a["status_label"] for a in attempts if a["error"])
+        incomplete = f"Lista poate fi incompletă: e-Factura a dat eroare la căutarea facturilor cu statutul {bad}. Încercați din nou peste câteva minute."
     return {"rows": rows, "warning": warning, "org_idno": org.idno, "org_name": org.name, "truncated": truncated,
-            "other_idno": ids[0] if ids else None, "diagnostic": diag}  # fmt: skip
+            "other_idno": ids[0] if ids else None, "diagnostic": diag, "incomplete": incomplete}  # fmt: skip
 
 
 @router.post("/remote/import")
@@ -485,8 +493,8 @@ def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_contex
             out["errors"].append(f"{full}: {exc}")
             continue
         f = Fetched(rem, parsed)
-        if rem.status == 5:
-            out["errors"].append(f"{full}: factura e anulată de furnizor")
+        if rem.status in (2, 5):
+            out["errors"].append(f"{full}: factura e {'refuzată de cumpărător' if rem.status == 2 else 'anulată de furnizor'}")
             continue
         if other_company(org.idno, role, parsed):
             out["errors"].append(f"{full}: e a firmei cu IDNO {other_company(org.idno, role, parsed)}, nu a celei deschise")

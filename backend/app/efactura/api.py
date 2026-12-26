@@ -90,6 +90,8 @@ class EfacturaClient:
         self.service_ns, self.data_ns = service_ns, data_ns
         self.http = http or httpx.Client(timeout=timeout)
         self.last: dict | None = None  # ultimul schimb (fără parolă), pentru diagnostic când lista vine goală
+        self.attempts: list[dict] = []  # căutările făcute: statut, câte facturi, eroare
+        self.incomplete = False
 
     def envelope(self, op: str, request: dict) -> str:
         body = "".join(_value(k, v) for k, v in request.items())
@@ -148,27 +150,40 @@ class EfacturaClient:
         return out
 
     def search(self, *, role: int, date_from: date, date_to: date, status: int | None = None) -> list[RemoteInvoice]:
-        """Fără statut: câte o căutare pe fiecare statut (în SIA, statutul lipsă înseamnă 0 = Draft → listă goală)."""
-        if status is None:
-            seen: dict[tuple[str, str], RemoteInvoice] = {}
-            first = None
-            for st in SEARCH_STATUSES:
-                try:
-                    found = self.search(role=role, date_from=date_from, date_to=date_to, status=st)
-                except EfacturaApiError:
-                    if st in (7, 1, 8, 3):  # statutele de bază din ghid: eroarea se arată
-                        raise
-                    continue
-                for inv in found:
-                    if inv.status is None:
-                        inv.status = st
-                    seen.setdefault((inv.seria, inv.number), inv)
-                first = first or self.last
-            self.last = first if not seen else self.last
-            return list(seen.values())
+        """Fără statut: câte o căutare pe fiecare statut (în SIA, statutul lipsă înseamnă 0 = Draft → listă goală),
+        plus „Semnat de furnizor” fără dată (căutarea după dată le scapă uneori). Fiecare încercare rămâne în `attempts`;
+        o eroare la un statut nu pierde ce s-a găsit la celelalte (`incomplete`). Toate cu eroare → eroarea se ridică."""
+        if status is not None:
+            return self._search_one(role, date_from, date_to, status, dated=True)
+        self.attempts: list[dict] = []
+        seen: dict[tuple[str, str], RemoteInvoice] = {}
+        first_ok = None
+        first_err: EfacturaApiError | None = None
+        for st, dated in [(st, True) for st in SEARCH_STATUSES] + [(1, False)]:
+            try:
+                found = self._search_one(role, date_from, date_to, st, dated=dated)
+            except EfacturaApiError as exc:
+                first_err = first_err or exc
+                self.attempts.append({"status": st, "dated": dated, "count": 0, "error": str(exc)[:300]})
+                continue
+            first_ok = first_ok or self.last
+            self.attempts.append({"status": st, "dated": dated, "count": len(found), "error": None})
+            for inv in found:
+                if inv.status is None:
+                    inv.status = st
+                seen.setdefault((inv.seria, inv.number), inv)
+        if first_ok is None and first_err is not None:
+            raise first_err
+        self.incomplete = any(a["error"] for a in self.attempts)
+        if first_ok is not None:
+            self.last = first_ok
+        return list(seen.values())
+
+    def _search_one(self, role: int, date_from: date, date_to: date, status: int, *, dated: bool) -> list[RemoteInvoice]:
         params: dict = {"InvoiceStatus": status}
-        params["IssuedOn"] = {"EndDate": datetime.combine(date_to, datetime.max.time().replace(microsecond=0)),
-                              "StartDate": datetime.combine(date_from, datetime.min.time())}  # fmt: skip
+        if dated:
+            params["IssuedOn"] = {"EndDate": datetime.combine(date_to, datetime.max.time().replace(microsecond=0)),
+                                  "StartDate": datetime.combine(date_from, datetime.min.time())}  # fmt: skip
         result = self.call("SearchInvoices", {"RequestId": str(uuid.uuid4()), "ActorRole": role, "Parameters": params})
         return self._invoices(result)
 

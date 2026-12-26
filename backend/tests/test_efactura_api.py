@@ -114,7 +114,7 @@ def _transport_role(role: int):
     def handler(request: httpx.Request) -> httpx.Response:
         body, action = request.content.decode(), request.headers["SOAPAction"]
         if "SearchInvoices" in action:
-            assert f"<d:ActorRole>{role}</d:ActorRole>" in body and "<d:IssuedOn>" in body
+            assert f"<d:ActorRole>{role}</d:ActorRole>" in body and ("<d:IssuedOn>" in body or "<d:InvoiceStatus>1<" in body)
             return httpx.Response(200, content=_soap("SearchInvoices",
                 "<a:Status>2</a:Status><a:Results><a:Invoice><a:Seria>EAA</a:Seria><a:Number>1234567</a:Number>"
                 "<a:InvoiceStatus>3</a:InvoiceStatus></a:Invoice></a:Results>"))
@@ -171,16 +171,20 @@ def test_prima_preluare_si_firma_straina(db, client):
     assert run_for(db, s, today=date(2026, 12, 9), http=httpx.Client(transport=_transport(seen))).imported == 1
 
 
-def test_lista_goala_incearca_celalalt_rol_si_arata_diagnosticul(db, client, monkeypatch):
-    """Căutarea „cumpărător” goală: se încearcă și celălalt cod; rămân doar facturile unde firma e cumpărătorul.
-    Când tot nu e nimic, răspunsul brut (fără parolă) vine în `diagnostic`."""
+def test_cautarea_pe_statute_eroare_partiala_si_diagnostic(db, client, monkeypatch):
+    """Facturile vin din statutul „Acceptat”; eroarea la „Arhivat” nu pierde lista, ci o marchează incompletă.
+    Când nu vine nimic, `diagnostic` are răspunsul brut (fără parolă) și fiecare încercare."""
     import app.efactura.sync as sync_mod
     from xml.sax.saxutils import escape
+
+    mode = {"empty": False}
 
     def handler(request: httpx.Request) -> httpx.Response:
         body, action = request.content.decode(), request.headers["SOAPAction"]
         if "SearchInvoices" in action:
-            if "<d:ActorRole>2</d:ActorRole>" in body:
+            if "<d:InvoiceStatus>6</d:InvoiceStatus>" in body:
+                return httpx.Response(500, content=b"<s:Envelope><s:Body><s:Fault><faultstring>busy</faultstring></s:Fault></s:Body></s:Envelope>")
+            if mode["empty"] or "<d:InvoiceStatus>3</d:InvoiceStatus>" not in body:
                 return httpx.Response(200, content=_soap("SearchInvoices", "<a:Status>2</a:Status><a:Results />"))
             return httpx.Response(200, content=_soap("SearchInvoices",
                 "<a:Status>2</a:Status><a:Results><a:Invoice><a:Seria>EAA</a:Seria><a:Number>1234567</a:Number>"
@@ -201,11 +205,13 @@ def test_lista_goala_incearca_celalalt_rol_si_arata_diagnosticul(db, client, mon
     period = {"role": "buyer", "date_from": "2026-01-01", "date_to": "2026-12-31"}
     out = client.post(base, json=period, headers=h).json()
     assert [r["full"] for r in out["rows"]] == ["EAA1234567"] and out["diagnostic"] is None
-    org.idno = "1099000000099"  # firma nu e cumpărătorul: nimic, dar cu diagnostic fără parolă
-    db.flush()
+    assert "Arhivat" in out["incomplete"]
+    mode["empty"] = True
     out = client.post(base, json=period, headers=h).json()
-    assert out["rows"] == [] and out["diagnostic"]["operation"] == "SearchInvoices"
-    assert "secret" not in str(out["diagnostic"])
+    d = out["diagnostic"]
+    assert out["rows"] == [] and d["operation"] == "SearchInvoices" and "secret" not in str(d)
+    tried = {(a["status"], a["dated"]): a for a in d["attempts"]}
+    assert tried[(3, True)]["count"] == 0 and tried[(6, True)]["error"] and (1, False) in tried
 
 
 def test_cautarea_trimite_statutul_pentru_fiecare_stare():

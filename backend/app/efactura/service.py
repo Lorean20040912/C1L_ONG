@@ -183,7 +183,8 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
         cp = Counterparty(organization_id=organization_id, name=p.supplier_name, idno=p.supplier_idno, vat_code=p.supplier_vat)
         db.add(cp)
         db.flush()
-    dup = duplicate_invoice(db, organization_id=organization_id, counterparty_id=cp.id, doc_number=p.number, doc_date=p.issue_date)
+    dup = duplicate_invoice(db, organization_id=organization_id, counterparty_id=cp.id, doc_number=p.number, doc_date=p.issue_date,
+                           total=sum((ln.amount for ln in p.lines), Decimal(0)))  # fmt: skip
     if dup is not None:
         raise EfacturaError(duplicate_message(db, dup, p.number, p.issue_date))
     # seria în câmpul ei, numărul fără serie (ca la introducerea manuală și la scanare)

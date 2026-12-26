@@ -13,7 +13,7 @@ from app.efactura.api import ROLE_BUYER, EfacturaApiError, EfacturaClient
 from app.efactura.models import EfacturaApiSettings, EfacturaMessage
 from app.efactura.service import EfacturaError, import_invoice
 
-DRAFT, CANCELLED = 0, 5
+DRAFT, REFUSED, CANCELLED = 0, 2, 5
 OVERLAP_DAYS = 3  # facturile semnate cu întârziere: fereastra se suprapune câteva zile
 
 
@@ -33,7 +33,7 @@ def sync_received(db: Session, org: uuid.UUID, client: EfacturaClient, date_from
                   user_id=None) -> SyncResult:  # fmt: skip
     res = SyncResult()
     remote = [r for r in client.search(role=ROLE_BUYER, date_from=date_from, date_to=date_to)
-              if r.status not in (DRAFT, CANCELLED) and r.seria and r.number]  # fmt: skip
+              if r.status not in (DRAFT, CANCELLED, REFUSED) and r.seria and r.number]  # fmt: skip
     res.found = len(remote)
     known = set(db.scalars(select(EfacturaMessage.efactura_id).where(EfacturaMessage.organization_id == org,
                                                                       EfacturaMessage.direction == "received")))  # fmt: skip

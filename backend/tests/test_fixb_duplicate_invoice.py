@@ -96,3 +96,33 @@ def test_efactura_cu_zerouri_si_scanul_aceluiasi_furnizor(client, env):
         r = client.post(url, json=body(acc, a, number=variant, day="2026-05-02"), headers=h)
         assert r.status_code == 409, (variant, r.text)
     assert client.post(url, json=body(acc, a, number="EBP685706"), headers=h).status_code == 201
+
+
+def test_seria_fiscala_la_alt_furnizor_si_alt_an(client, env, db):
+    """Scanul a creat furnizorul fără IDNO (altă fișă) sau n-are furnizor; e-Factura vine cu data din ianuarie:
+    seria fiscală lungă e aceeași factură dacă suma e aceeași. În ambele ordini."""
+    from decimal import Decimal
+
+    from app.documents.duplicates import duplicate_invoice
+    from app.documents.models import Document
+
+    user, org, acc, a, b, h, base = env
+    url = f"{base}/invoices"
+    c = Counterparty(organization_id=org.id, name="FURNIZOR A (din scan, fără IDNO)")
+    db.add(c)
+    db.flush()
+    r = client.post(url, json=body(acc, c, number="EBP 685705", day="2026-12-30"), headers=h)
+    assert r.status_code == 201, r.text
+    total = db.get(Document, r.json()["document_id"]).total_amount
+    kw = dict(organization_id=org.id, doc_number="EBP000685705", doc_date=__import__("datetime").date(2027, 1, 3))
+    assert duplicate_invoice(db, counterparty_id=a.id, total=total, **kw) is not None
+    assert duplicate_invoice(db, counterparty_id=None, total=None, **kw) is not None
+    assert duplicate_invoice(db, counterparty_id=a.id, total=Decimal(total) + 50, **kw) is None
+    # ordinea inversă: întâi „e-Factura” la furnizorul cu IDNO, apoi scanul pe fișa fără IDNO
+    assert client.post(url, json=body(acc, a, number="EBX000000777"), headers=h).status_code == 201
+    assert client.post(url, json=body(acc, c, number="EBX 777001", day="2026-04-01"), headers=h).status_code == 201  # alt număr
+    dup = client.post(url, json=body(acc, c, number="EBX 0000777", day="2026-04-01"), headers=h)
+    assert dup.status_code == 409, dup.text
+    # număr scurt obișnuit (nu serie fiscală): la alt furnizor e altă factură
+    assert client.post(url, json=body(acc, a, number="F-5"), headers=h).status_code == 201
+    assert client.post(url, json=body(acc, c, number="F-5"), headers=h).status_code == 201

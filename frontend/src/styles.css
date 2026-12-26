@@ -1759,3 +1759,6 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
 
 .ef-diag { padding: 10px; display: flex; flex-direction: column; gap: 6px; height: 100%; }
 .ef-diag pre { flex: 1; overflow: auto; background: #fff; border: 1px solid var(--line); padding: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all; margin: 0; }
+
+.ef-tries { margin: 8px 0; padding-left: 18px; font-size: 12.5px; columns: 2; }
+.ef-tries li { break-inside: avoid; }

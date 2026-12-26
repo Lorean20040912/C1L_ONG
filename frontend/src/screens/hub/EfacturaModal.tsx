@@ -49,7 +49,16 @@ export interface RemoteOut {
     http_status: number;
     request: string;
     response: string;
+    attempts?: {
+      status: number;
+      status_label: string;
+      dated: boolean;
+      count: number;
+      error: string | null;
+    }[];
   } | null;
+  /** o parte din căutări a dat eroare: lista poate fi incompletă */
+  incomplete?: string | null;
 }
 
 export function isoDay(d: Date): string {
@@ -253,6 +262,9 @@ export function EfacturaModal({
                 )}
               </div>
             )}
+            {out?.incomplete && (
+              <div className="msg info">⚠ {out.incomplete}</div>
+            )}
             {out?.truncated && (
               <div className="msg info">
                 Sunt prea multe facturi pe perioadă: se arată primele 300.
@@ -353,6 +365,20 @@ export function EfacturaModal({
                       >
                         ⧉ Copiază cererea și răspunsul
                       </button>
+                      {!!out.diagnostic.attempts?.length && (
+                        <ul className="ef-tries">
+                          {out.diagnostic.attempts.map((a) => (
+                            <li key={`${a.status}-${a.dated}`}>
+                              {a.status_label}:{" "}
+                              {a.error ? (
+                                <span className="neg">eroare — {a.error}</span>
+                              ) : (
+                                `${a.count} facturi`
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       <pre>
                         {`HTTP ${out.diagnostic.http_status} · ${out.diagnostic.operation}\n\n`}
                         {out.diagnostic.response}

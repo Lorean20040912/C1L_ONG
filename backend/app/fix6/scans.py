@@ -364,7 +364,8 @@ def _refuse_duplicate(db: Session, doc: Document) -> None:
     sf = db.get(ScannedFile, doc.id)
     series = scan_series(sf.ai_fields if sf else None)
     dup = duplicate_invoice(db, organization_id=doc.organization_id, counterparty_id=doc.counterparty_id,
-                            doc_number=doc.doc_number, doc_date=doc.doc_date, series=series, exclude_id=doc.id)  # fmt: skip
+                            doc_number=doc.doc_number, doc_date=doc.doc_date, series=series, exclude_id=doc.id,
+                            total=doc.total_amount)  # fmt: skip
     if dup is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, duplicate_message(db, dup, full_number(db.scalar(select(Invoice.series).where(Invoice.document_id == dup.id)), dup.doc_number) or "", doc.doc_date))
 
