@@ -15,6 +15,7 @@ Formulele sunt reguli `ffx.*` (migrarea ffx_0001); conturile se aleg în Setări
 """
 
 import uuid
+from app.catalogs.subaccounts import family_ids
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -413,7 +414,7 @@ def funder_currency_balance(
     """(sold MDL, sold în valută) al finanțatorului pe contul valutar."""
     fx = configured_account(db, organization_id, on_date, "ffx_bank_fx")
     row = analytic_balance(
-        db, organization_id, [fx.id], SubcontoType.financing_source, [funder_id], upto=on_date,
+        db, organization_id, family_ids(db, organization_id, fx.code), SubcontoType.financing_source, [funder_id], upto=on_date,
         exclude_document=exclude_document,
     ).get((funder_id, currency), [Decimal(0)] * 4)  # fmt: skip
     return row[0] - row[1], row[2] - row[3]
@@ -532,7 +533,7 @@ def revaluation_plan(
     plan = RevaluationPlan(year=year, month=month, entry_date=end)
     fx = configured_account(db, organization_id, end, "ffx_bank_fx")
     balances = analytic_balance(
-        db, organization_id, [fx.id], SubcontoType.financing_source, upto=end, exclude_document=exclude_document
+        db, organization_id, family_ids(db, organization_id, fx.code), SubcontoType.financing_source, upto=end, exclude_document=exclude_document
     )
     funders = {f.id: f for f in db.scalars(select(Funder).where(Funder.organization_id == organization_id))}
     rates: dict[str, Decimal | None] = {}
@@ -1148,7 +1149,8 @@ def control_figures(db: Session, organization_id: uuid.UUID, on_date: date | Non
     )
     fx_ids = list(
         db.scalars(
-            select(Account.id).where(Account.organization_id == organization_id, Account.code == cfg["acc_bank_fx"])
+            select(Account.id).where(Account.organization_id == organization_id, or_(
+                Account.code == cfg["acc_bank_fx"], Account.code.like(f"{cfg['acc_bank_fx']}.%")))
         )
     )
     source = analytic_balance(db, organization_id, source_ids, SubcontoType.financing_source, upto=on_date) if source_ids else {}

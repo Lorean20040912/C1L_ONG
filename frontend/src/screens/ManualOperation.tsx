@@ -1,3 +1,4 @@
+import { AccountOptions } from "../lib/accountOptions";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useActivityKinds } from "../api/activityKinds";
@@ -159,11 +160,7 @@ export function ManualOperation({ tabId }: { tabId: string }) {
                     onChange={(e) => set(r.key, { [side]: e.target.value })}
                   >
                     <option value="">—</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id} title={a.name}>
-                        {a.code}
-                      </option>
-                    ))}
+                    <AccountOptions accounts={accounts} names={false} />
                   </select>
                 </td>
               ))}

@@ -1755,3 +1755,4 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
   box-shadow: 0 4px 14px rgba(0, 0, 0, .18); transition: transform .15s, box-shadow .15s;
 }
 .ai-fab:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, .22); }
+.sub-hint { display: block; font-size: .85em; color: #8a6d00; margin-top: 2px; }

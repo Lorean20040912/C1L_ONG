@@ -1,3 +1,4 @@
+import { AccountOptions } from "../../lib/accountOptions";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, openFile } from "../../api/client";
 import type { Person } from "../../api/payroll";
@@ -158,6 +159,7 @@ export function TreasuryForm({
   useEffect(() => {
     if (kind === "advance_report" && !accountId && accounts.length) {
       const pick =
+        accounts.find((a) => a.code === "226.1") ??
         accounts.find((a) => a.code === "226") ??
         accounts.find((a) => a.code === "224");
       if (pick) setAccountId(pick.id);
@@ -788,11 +790,7 @@ export function TreasuryForm({
               onChange={(e) => (touch(), setAccountId(e.target.value))}
             >
               <option value="">— alegeți —</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} {a.name}
-                </option>
-              ))}
+              <AccountOptions accounts={accounts} />
             </select>
           </>
         )}
@@ -958,11 +956,7 @@ export function TreasuryForm({
                       }
                     >
                       <option value="">— după regulă —</option>
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} {a.name}
-                        </option>
-                      ))}
+                      <AccountOptions accounts={accounts} />
                     </select>
                   </td>
                   {catalogs.grants.length > 0 && (

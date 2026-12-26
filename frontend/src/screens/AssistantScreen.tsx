@@ -91,12 +91,23 @@ function Rich({ text }: { text: string }) {
 export function AssistantScreen({
   compact = false,
   onNew,
+  conversation,
+  onConversation,
 }: {
   compact?: boolean;
   onNew?: (reset: () => void) => void;
+  /** conversația de continuat (deschisă din asistentul plutitor) */
+  conversation?: string;
+  onConversation?: (id: string | null) => void;
 }) {
   const { orgId } = useShell();
-  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationId, setConversationIdState] = useState<string | null>(
+    conversation ?? null,
+  );
+  const setConversationId = (id: string | null) => {
+    setConversationIdState(id);
+    onConversation?.(id);
+  };
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -113,6 +124,18 @@ export function AssistantScreen({
     setText("");
     input.current?.focus();
   }
+  useEffect(() => {
+    if (!conversation) return;
+    api<Message[]>(`${base}/conversations/${conversation}/messages`)
+      .then((list) =>
+        setMessages(
+          list.filter((m) => m.role === "user" || m.role === "assistant"),
+        ),
+      )
+      .catch(() => setMessages([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation]);
+
   useEffect(() => {
     onNew?.(reset);
     input.current?.focus();
@@ -169,6 +192,7 @@ export function AssistantScreen({
     if (!content || busy) return;
     setBusy(true);
     setError(null);
+    const tempId = -Date.now();
     try {
       let id = conversationId;
       if (!id) {
@@ -182,7 +206,7 @@ export function AssistantScreen({
       }
       setMessages((m) => [
         ...m,
-        { id: -Date.now(), role: "user", content, tool_calls: null },
+        { id: tempId, role: "user", content, tool_calls: null },
       ]);
       setText("");
       const answer = await api<Message>(
@@ -194,7 +218,7 @@ export function AssistantScreen({
       );
       setMessages((m) => [...m, answer]);
     } catch (e) {
-      setMessages((m) => m.filter((x) => x.id >= 0));
+      setMessages((m) => m.filter((x) => x.id !== tempId));
       setText(content);
       setError((e as Error).message);
     } finally {
@@ -208,8 +232,6 @@ export function AssistantScreen({
     setCopied(m.id);
     setTimeout(() => setCopied(null), 1500);
   }
-
-  const lastUser = [...messages].reverse().find((m) => m.role === "user");
 
   return (
     <div className={`ai ${compact ? "ai-compact" : "ai-full"}`}>
@@ -363,8 +385,8 @@ export function AssistantScreen({
         {error && (
           <div className="ai-error" role="alert">
             <span>⚠ {error}</span>
-            {lastUser?.content && !busy && (
-              <button className="b" onClick={() => send(text || undefined)}>
+            {text.trim() && !busy && (
+              <button className="b" onClick={() => send()}>
                 ↻ Încearcă din nou
               </button>
             )}

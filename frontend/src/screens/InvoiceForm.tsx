@@ -1,3 +1,4 @@
+import { AccountOptions } from "../lib/accountOptions";
 import { joinNumber, splitNumber } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
 import { useDocumentActivityKind } from "../api/activityKinds";
@@ -745,11 +746,7 @@ export function InvoiceForm({
                       }
                     >
                       <option value="">după regulă</option>
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id} title={a.name}>
-                          {a.code}
-                        </option>
-                      ))}
+                      <AccountOptions accounts={accounts} names={false} />
                     </select>
                   </td>
                 )}

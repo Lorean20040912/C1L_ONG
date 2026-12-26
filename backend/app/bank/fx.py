@@ -33,6 +33,13 @@ from app.posting.rules import OperationInput, build_lines
 CENT = Decimal("0.01")
 
 
+def currency_account_ids(db: Session, organization_id: uuid.UUID) -> list[uuid.UUID]:
+    """Conturile monetare în valută: marcate `is_currency` sau subconturi ale unui cont marcat (243 → 243.1)."""
+    rows = db.execute(select(Account.id, Account.code, Account.is_currency).where(Account.organization_id == organization_id)).all()
+    marked = {c for _, c, f in rows if f}
+    return [i for i, c, f in rows if f or c.split(".")[0] in marked]
+
+
 def _balances(db: Session, organization_id: uuid.UUID, end, exclude_document: uuid.UUID | None) -> dict:
     """(cont, grant, valută) → [sold MDL, sold valută] din rândurile cu valută până la `end`."""
     balances: dict[tuple, list[Decimal]] = defaultdict(lambda: [Decimal(0), Decimal(0)])
@@ -45,7 +52,7 @@ def _balances(db: Session, organization_id: uuid.UUID, end, exclude_document: uu
                 EntryLine.entry_date <= end,
                 EntryLine.currency.is_not(None),
                 EntryLine.currency != BASE_CURRENCY,
-                Account.is_currency.is_(True),
+                Account.id.in_(currency_account_ids(db, organization_id)),
             )
         )
         if exclude_document is not None:

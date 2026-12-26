@@ -76,12 +76,12 @@ OPS: dict[str, dict[str, OpDef]] = {
         "salary": OpDef("Salarii", ("bank_payment", "salary"), "K", needs=("bank",), analytics=("D", "person"),
                         optional=("person", "grant")),
         "social": OpDef("Contribuții sociale / medicale", ("bank_payment", "social"), "K", needs=("bank",),
-                        optional=("grant",)),
-        "budget": OpDef("Plăți către buget", ("bank_payment", "budget"), "K", needs=("bank",), optional=("grant",)),
+                        optional=("grant", "account")),
+        "budget": OpDef("Plăți către buget", ("bank_payment", "budget"), "K", needs=("bank",), optional=("grant", "account")),
         "grant_refund": OpDef("Restituire grant către donator", ("payment_order", "grant_refund"), "K",
                               needs=("bank", "grant")),
         "bank_fee": OpDef("Comision bancar", None, "K", needs=("bank", "account"), explicit="D", optional=("grant",),
-                          default_account="713"),
+                          default_account="713.5"),
         "customer_refund": OpDef("Returnare către cumpărător", None, "K", needs=("bank", "counterparty", "account"),
                                  analytics=("D", "counterparty"), explicit="D", default_account="221"),
         "loan_repay": OpDef("Rambursare împrumut", None, "K", needs=("bank", "account"), explicit="D",
@@ -266,6 +266,14 @@ def _money_rows(c: _Ctx) -> list[Row]:
         analytics.append(AnalyticsInput(side=opdef.bank, subconto_type=SubcontoType.bank_account, ref_id=bank.id))
     description = td.purpose
     fx = dict(currency=currency if currency_amount is not None else None, currency_amount=currency_amount)
+    if opdef.rule and opdef.rule[1] in ("budget", "social"):
+        # datoria achitată pe subcontul ei (534.2, 533.1 …): contul ales sau după destinația plății
+        from app.catalogs.subaccounts import tax_subaccount
+
+        if td.account_id:
+            debit_id = td.account_id
+        elif (sub := tax_subaccount(td.purpose, opdef.rule[1])) is not None:
+            debit_id = c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code == sub))
     if opdef.rule:
         op = OperationInput(operation=opdef.rule[1], amount=amount, grant_id=grant_id, budget_line_id=td.budget_line_id,
                             description=description,
@@ -277,6 +285,9 @@ def _money_rows(c: _Ctx) -> list[Row]:
     if account is None and opdef.default_account:
         account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org,
                                                        Account.code == opdef.default_account))
+        if account is None and "." in opdef.default_account:  # planul fără subcont: contul sintetic
+            account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org,
+                                                           Account.code == opdef.default_account.split(".")[0]))
     if account is None:
         raise PostingError("Alegeți contul contabil al contrapartidei")
     other = c.db.get(Account, account)

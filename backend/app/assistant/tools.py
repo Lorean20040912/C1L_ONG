@@ -115,7 +115,8 @@ def _list_accounts(db: Session, ctx: OrgContext, query: str = "", **_: Any) -> d
 def _get_trial_balance(db: Session, ctx: OrgContext, date_from: str, date_to: str, **_: Any) -> dict:
     result = trial_balance(date_from=date.fromisoformat(date_from), date_to=date.fromisoformat(date_to), ctx=ctx, db=db)
     rows = [
-        {"cont": r.code, "denumire": r.name, "sold_final_debit": str(r.closing_debit), "sold_final_credit": str(r.closing_credit),
+        {"cont": r.code, "denumire": r.name + (" (total sintetic = suma subconturilor, nu se adună)" if r.synthetic else ""),
+         "sold_final_debit": str(r.closing_debit), "sold_final_credit": str(r.closing_credit),
          "rulaj_debit": str(r.turnover_debit), "rulaj_credit": str(r.turnover_credit)}
         for r in result.rows[:LIMIT]
     ]

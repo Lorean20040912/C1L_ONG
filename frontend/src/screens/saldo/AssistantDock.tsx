@@ -10,6 +10,8 @@ export function AssistantDock() {
   const [open, setOpen] = useState(false);
   const [wide, setWide] = useState(false);
   const reset = useRef<() => void>(() => {});
+  const convo = useRef<string | null>(null);
+  const [mounted, setMounted] = useState(false);
   const [status, setStatus] = useState<{
     ready: boolean;
     engine: string | null;
@@ -24,8 +26,19 @@ export function AssistantDock() {
   }, [open, orgId]);
 
   useEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      // Esc închide doar când lucrați în asistent (nu meniurile / dialogurile paginii)
+      if (
+        e.key === "Escape" &&
+        (e.target as HTMLElement)?.closest?.(".ai-panel")
+      )
+        setOpen(false);
+    };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [open]);
@@ -33,8 +46,12 @@ export function AssistantDock() {
   if (!orgId) return null;
   return (
     <div className="ai-dock">
-      {open && (
-        <div className={`ai-panel ${wide ? "wide" : ""}`} role="dialog">
+      {mounted && (
+        <div
+          className={`ai-panel ${wide ? "wide" : ""}`}
+          role="dialog"
+          hidden={!open}
+        >
           <div className="ai-head">
             <span className="ai-avatar" aria-hidden>
               ✦
@@ -77,6 +94,9 @@ export function AssistantDock() {
                   id: "assistant",
                   title: "Asistent",
                   kind: "assistant",
+                  params: convo.current
+                    ? { conversation: convo.current }
+                    : undefined,
                 });
               }}
             >
@@ -95,6 +115,9 @@ export function AssistantDock() {
             compact
             onNew={(r) => {
               reset.current = r;
+            }}
+            onConversation={(id) => {
+              convo.current = id;
             }}
           />
         </div>

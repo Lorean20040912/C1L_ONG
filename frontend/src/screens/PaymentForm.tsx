@@ -1,3 +1,4 @@
+import { AccountOptions, SubaccountHint } from "../lib/accountOptions";
 import { accountByCode } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
 import { api, openFile } from "../api/client";
@@ -710,14 +711,12 @@ export function PaymentForm({
               onChange={(e) => (touch(), setAccountId(e.target.value))}
             >
               <option value="">— alegeți —</option>
-              {catalogs.accounts
-                .filter((a) => !a.is_group)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} {a.name}
-                  </option>
-                ))}
+              <AccountOptions accounts={catalogs.accounts} />
             </select>
+            <SubaccountHint
+              accounts={catalogs.accounts}
+              id={accountId || defaultAccount?.id}
+            />
           </>
         )}
         {(wants("grant") || (direction === "incoming" && !op)) &&

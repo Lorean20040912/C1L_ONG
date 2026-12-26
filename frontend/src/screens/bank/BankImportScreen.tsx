@@ -1,3 +1,4 @@
+import { AccountOptions, SubaccountHint } from "../../lib/accountOptions";
 import { accountByCode } from "../../lib/invoiceNumber";
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../../api/client";
@@ -988,14 +989,12 @@ function Editor({
               onChange={(e) => set({ acc: e.target.value })}
             >
               <option value="">—</option>
-              {catalogs.accounts
-                .filter((a) => !a.is_group)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} {a.name}
-                  </option>
-                ))}
+              <AccountOptions accounts={catalogs.accounts} />
             </select>
+            <SubaccountHint
+              accounts={catalogs.accounts}
+              id={c.acc || (changedOp ? def : t.account_id || def)}
+            />
           </label>
         )}
         {catalogs.grants.length > 0 && (

@@ -45,7 +45,7 @@ def test_ordin_cu_operatiune_numar_automat_si_jurnal(client, db):
 
     ops = client.get(f"{base}/operations", headers=h).json()
     fee = next(o for o in ops["outgoing"] if o["code"] == "bank_fee")
-    assert fee["default_account"] == "713" and fee["explicit"] == "D"
+    assert fee["default_account"] == "713.5" and fee["explicit"] == "D"
     assert {o["code"] for o in ops["incoming"]} >= {"customer", "pos_card", "interest", "other"}
 
     assert client.get(f"{base}/next-number", headers=h).json()["doc_number"] == "1"

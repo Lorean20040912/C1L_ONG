@@ -507,7 +507,11 @@ def _stock_item(db: Session, org_id: uuid.UUID, items: dict, name: str, unit: st
     if close:  # cifrele (model, gramaj, dimensiuni) trebuie să fie aceleași
         items[key] = items[close[0]]
         return items[close[0]].id
-    acc = db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == KIND_ACCOUNT[kind]))
+    from app.catalogs.subaccounts import DEFAULT_SUB
+
+    base = KIND_ACCOUNT[kind]
+    acc = (db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == DEFAULT_SUB.get(base, "-")))
+           or db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == base)))  # fmt: skip
     n = db.scalar(select(func.count()).select_from(StockItem).where(StockItem.organization_id == org_id)) or 0
     while True:
         n += 1

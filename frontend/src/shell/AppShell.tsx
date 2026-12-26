@@ -663,7 +663,12 @@ function Screen({
     case "storage":
       return <StorageScreen />;
     case "assistant":
-      return <AssistantScreen />;
+      return (
+        <AssistantScreen
+          key={p.conversation ?? "new"}
+          conversation={p.conversation}
+        />
+      );
     case "tax-settlements":
       return <TaxSettlements />;
     case "timesheet":
