@@ -263,3 +263,17 @@ def test_accept_refuz_anulare_din_program(db, client, monkeypatch):
     assert "<d:InvoicesComments><d:InvoiceComment><d:Comment>Preț greșit</d:Comment><d:Number>" in sent[-1][1]
     client.post(url, json={"action": "cancel", "items": ["EAA|000000777"], "comment": "Dublură"}, headers=h)
     assert sent[-1][0] == "PostCanceledInvoices"
+
+
+def test_xml_in_campul_xml_cu_litere_mici():
+    """SFS trimite conținutul în `Xml` (nu `XML`)."""
+    from xml.sax.saxutils import escape
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_soap("GetInvoicesBySeriaNumber",
+            f"<a:Status>2</a:Status><a:Results><a:XmlInvoice><a:Number>000000777</a:Number><a:Seria>EAA</a:Seria>"
+            f"<a:Xml>{escape(SFS_XML)}</a:Xml></a:XmlInvoice></a:Results>"))  # fmt: skip
+
+    c = EfacturaClient("u", "p", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    got = c.xml_by_seria_number([("EAA", "000000777")])
+    assert got[0].xml and "<" in got[0].xml

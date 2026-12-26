@@ -59,6 +59,8 @@ def preview(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
     t = turnovers(ib)
     no_idnp = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
     foreign = _foreign_entries(db, org_id)
+    one_dt = sum((e.amount for e in ib.entries if e.debit and not e.credit), Decimal(0))
+    one_kt = sum((e.amount for e in ib.entries if e.credit and not e.debit), Decimal(0))
     return {
         "organizations": [o["name"] for o in ib.organizations],
         "accounts": {"total": len(ib.accounts), "new": sum(a["code"] not in existing for a in ib.accounts)},
@@ -67,7 +69,9 @@ def preview(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
         "persons_without_idnp": len(no_idnp),
         "documents": len(ib.documents), "entries": len(ib.entries),
         "period": [min(periods).isoformat(), max(periods).isoformat()] if periods else None,
-        "debit": str(sum((v[0] for v in t.values()), Decimal(0))), "credit": str(sum((v[1] for v in t.values()), Decimal(0))),
+        "debit": str(sum((v[0] for v in t.values()), Decimal(0)) - one_dt), "credit": str(sum((v[1] for v in t.values()), Decimal(0)) - one_kt),
+        # conturile extrabilanțiere (МЦ.02, X01…) au înregistrări pe o singură parte: separat, ca Dt = Kt să se vadă
+        "off_balance": str(one_dt + one_kt),
         "by_type": sorted(((RO_TYPES.get(k, k), v) for k, v in _count(d["type"] for d in ib.documents.values()).items()), key=lambda x: -x[1])[:20],
         "foreign_entries": foreign,
         "ok": foreign == 0 and len(ib.organizations) <= 1 and bool(ib.entries),
@@ -149,7 +153,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
                          for side, subs in (("D", e.sub_dt), ("K", e.sub_ct)) for kind, ref in subs if (kind, ref) in refs]  # fmt: skip
             lost_subconto += sum((k, ref) not in refs for subs in (e.sub_dt, e.sub_ct) for k, ref in subs)
             currency_lines += bool(e.currency_dt or e.currency_ct)
-            if e.amount <= 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță
+            if e.amount == 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță; negativ = storno în roșu
                 zero_lines += 1
                 continue
             text_ = e.content or info.get("purpose") or info.get("comment") or RO_TYPES.get(info["type"], info["type"])
@@ -167,7 +171,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
         db.add(doc)
         db.flush()
         post_document(db, organization_id=org_id, document_id=doc.id, lines=lines, user_id=user_id,
-                      rule_refs=[f"import 1C: {info['type']}"])  # fmt: skip
+                      rule_refs=[f"import 1C: {info['type']}"], allow_storno=True)  # fmt: skip
         _remember(db, org_id, run, onec_type, g, "documents", doc.id)
         done += 1
         lines_total += len(lines)

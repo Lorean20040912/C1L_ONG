@@ -224,8 +224,10 @@ def post_document(
     lines: list[LineInput],
     user_id: uuid.UUID | None,
     rule_refs: list[str] | None = None,
+    allow_storno: bool = False,
 ) -> list[EntryLine]:
-    """Înregistrează documentul. Un document deja înregistrat se reînregistrează
+    """Înregistrează documentul. `allow_storno`: sume negative (stornare în roșu), doar la importul istoriei din 1C,
+    ca rulajele să iasă exact ca acolo. Un document deja înregistrat se reînregistrează
     (înregistrările vechi se șterg întâi, ca la „Провести” repetat în 1C).
 
     `rule_refs` — regulile din posting_rules care au generat rândurile (id și
@@ -240,7 +242,7 @@ def post_document(
     total_debit = total_credit = Decimal(0)
     for i, line in enumerate(lines, start=1):
         amount = Decimal(line.amount)
-        if amount <= 0 or amount != amount.quantize(CENT):
+        if (amount == 0 or (amount < 0 and not allow_storno)) or amount != amount.quantize(CENT):
             raise PostingError(f"Rândul {i}: suma trebuie să fie pozitivă, cu cel mult 2 zecimale")
         entry_date = line.entry_date or doc.doc_date
         if entry_date is None:

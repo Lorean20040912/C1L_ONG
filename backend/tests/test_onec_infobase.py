@@ -140,3 +140,23 @@ def test_import_in_organizatie_noua_creata_normal(client, db):
     assert run.stats["documents"]["created"] == 2
     assert {"211", "521", "242"} <= {a.code for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
     assert run.stats["accounts"]["created"] == len({"211.1", "521.1", "242.1", "313.1", "211", "521", "242"} - have)
+
+
+def test_storno_in_rosu_se_pastreaza_ca_in_1c(db):
+    """1C are rânduri cu sumă negativă (stornare în roșu): se importă negative, ca rulajele să iasă exact."""
+    user = make_user(db, "ib1c-storno@exemplu.md")
+    org = make_org(db, user, "SRL Storno")
+    ib = _ib()
+    ib.entries.append(Entry(DOC1, "ПоступлениеТоваровУслуг", date(2026, 1, 10), 2, "211.1", "521.1", D("-50.00"), content="corecție"))
+    run = run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    assert run.stats["documents"]["zero_amount_lines"] == 0
+    lines = list(db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)))
+    assert sorted(ln.amount for ln in lines) == [D("-50.00"), D("5.00"), D("750.00"), D("750.00")]
+    assert turnovers(ib)["211.1"] == (D("700.00"), D("0"))
+
+
+def test_campul_vb_din_platformele_noi():
+    """Platformele 8.3 noi au câmpuri „VB” (binar de lungime variabilă): 2 octeți lungimea + datele."""
+    from app.onec_import.onec1cd.reader import calc_field_size
+
+    assert calc_field_size("VB", 16) == 18

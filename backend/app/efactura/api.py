@@ -145,7 +145,7 @@ class EfacturaClient:
             for inv in node:
                 st = _text(inv, "InvoiceStatus")
                 out.append(RemoteInvoice(seria=_text(inv, "Seria") or "", number=_text(inv, "Number") or "",
-                                         status=int(st) if st and st.isdigit() else None, xml=_text(inv, "XML"),
+                                         status=int(st) if st and st.isdigit() else None, xml=_text(inv, "Xml") or _text(inv, "XML"),
                                          message=_text(inv, "Message")))  # fmt: skip
         return out
 

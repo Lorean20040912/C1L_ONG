@@ -425,6 +425,29 @@ export function EfacturaModal({
                         </span>
                       </div>
                       <RemotePreview r={view} />
+                      {view.error && out?.diagnostic && (
+                        <div className="ef-diag">
+                          <b>Conținutul facturii nu a venit din e-Factura.</b>
+                          <p className="muted">
+                            Copiați răspunsul și trimiteți-l programatorului —
+                            parola nu e inclusă.
+                          </p>
+                          <button
+                            className="b"
+                            onClick={() =>
+                              void navigator.clipboard?.writeText(
+                                JSON.stringify(out.diagnostic, null, 2),
+                              )
+                            }
+                          >
+                            ⧉ Copiază cererea și răspunsul
+                          </button>
+                          <pre>
+                            {`HTTP ${out.diagnostic.http_status} · ${out.diagnostic.operation}\n\n`}
+                            {out.diagnostic.response.slice(0, 6000)}
+                          </pre>
+                        </div>
+                      )}
                     </>
                   ) : out && !out.rows.length && out.diagnostic ? (
                     <div className="ef-diag">

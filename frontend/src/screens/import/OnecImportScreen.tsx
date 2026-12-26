@@ -48,6 +48,7 @@ interface InfobasePreview {
   period: [string, string] | null;
   debit: string;
   credit: string;
+  off_balance?: string;
   by_type: [string, number][];
   foreign_entries: number;
   ok: boolean;
@@ -221,7 +222,7 @@ export function OnecImportScreen() {
               <tbody>
                 <tr><td>Organizația din 1C</td><td>{ib.organizations.join(", ") || "—"}</td></tr>
                 <tr><td>Perioada</td><td>{ib.period ? `${day(ib.period[0])} – ${day(ib.period[1])}` : "—"}</td></tr>
-                <tr><td>Documente / înregistrări</td><td>{ib.documents} / {ib.entries} · Dt {money(ib.debit)} / Kt {money(ib.credit)}</td></tr>
+                <tr><td>Documente / înregistrări</td><td>{ib.documents} / {ib.entries} · Dt {money(ib.debit)} / Kt {money(ib.credit)}{ib.off_balance && Number(ib.off_balance) ? ` · extrabilanțier (o singură parte) ${money(ib.off_balance)}` : ""}</td></tr>
                 <tr><td>Conturi</td><td>{ib.accounts.total} ({ib.accounts.new} noi)</td></tr>
                 <tr><td>Parteneri · bunuri · mijloace fixe · persoane</td><td>{ib.counterparties} · {ib.items} · {ib.fixed_assets} · {ib.persons}{ib.persons_without_idnp ? ` (${ib.persons_without_idnp} fără IDNP — nu se aduc)` : ""}</td></tr>
                 <tr><td>Documentele 1C</td><td>{ib.by_type.map(([t, n]) => `${t}: ${n}`).join(" · ")}</td></tr>

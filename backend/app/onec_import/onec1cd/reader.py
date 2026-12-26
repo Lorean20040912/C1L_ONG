@@ -137,6 +137,9 @@ def calc_field_size(field_type, length):
         return length * 2
     elif field_type == 'NVC':
         return length * 2 + 2
+    elif field_type == 'VB':
+        # binar de lungime variabilă (platforme 8.3 noi): 2 octeți lungimea + `length` octeți
+        return length + 2
     elif field_type == 'RV':
         return 16
     elif field_type == 'NT':
@@ -513,6 +516,9 @@ class Row(object):
             return buffer.decode('utf-16')
         elif field.type == 'NVC':
             return nvc_to_string(buffer)
+        elif field.type == 'VB':
+            size = unpack('H', buffer[:2])[0]
+            return bytes(buffer[2:2 + min(size, field.length)])
         elif field.type == 'RV':
             return '.'.join(str(i) for i in unpack('4i', buffer))
         elif field.type in ['NT', 'I']:

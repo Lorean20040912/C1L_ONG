@@ -460,6 +460,8 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
     attempts = [{**a, "status_label": INVOICE_STATUS.get(a["status"], str(a["status"])) + ("" if a["dated"] else " (fără dată)")}
                 for a in getattr(client, "attempts", [])]  # fmt: skip
     diag = getattr(client, "search_diag", None) if not rows else None
+    if rows and all(r.get("error") for r in rows):  # găsite, dar fără conținut: răspunsul cererii XML
+        diag = getattr(client, "last", None)
     if diag is not None:
         diag = {**diag, "attempts": attempts}
     incomplete = None
