@@ -6,6 +6,11 @@ import { OriginalButton } from "../../components/OriginalButton";
 import type { DocSource, Scan } from "../../api/fix6";
 import { refreshCatalogs, useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
+import {
+  type ExtractResult,
+  extractAll,
+  extractText,
+} from "../../lib/extractAll";
 import { useAction } from "../../lib/useAction";
 import { useVatPayer } from "../../lib/useVatPayer";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
@@ -106,6 +111,7 @@ interface DriveInbox {
   errors: string[];
   left: number;
   split?: number;
+  document_ids: string[];
 }
 
 /** Verificarea datelor introduse cu ce s-a citit de pe factură: totaluri, TVA pe rânduri, câmpuri schimbate. */
@@ -326,9 +332,16 @@ export function ScannedDocuments({
           problems.push(`${f.name}: depășește ${isPdf ? 50 : 10} MB`);
           continue;
         }
-        if (isPdf) setWait(f.name);
+        if (isPdf)
+          setWait(
+            `Se încarcă „${f.name}”: PDF-ul cu mai multe facturi se împarte în facturi… poate dura câteva minute.`,
+          );
         try {
-          const r = await api<{ id: string; parts?: string[] | null }>(base, {
+          const r = await api<{
+            id: string;
+            parts?: string[] | null;
+            split_warning?: string | null;
+          }>(base, {
             method: "POST",
             body: {
               file_name: f.name,
@@ -338,10 +351,19 @@ export function ScannedDocuments({
             },
           });
           ok += r.parts?.length || 1;
-          if (r.parts && r.parts.length > 1)
-            splits.push(
-              `PDF-ul „${f.name}” a fost împărțit în ${r.parts.length} facturi`,
+          if (r.parts && r.parts.length > 1) {
+            // facturile din pachet se citesc pe loc, una după alta (altfel ar trebui deschisă fiecare)
+            const x = await extractAll(base, r.parts, (k, n) =>
+              setWait(
+                `„${f.name}” a fost împărțit în ${n} facturi; se citește ${k} din ${n}… poate dura câteva minute.`,
+              ),
             );
+            splits.push(
+              `PDF-ul „${f.name}” a fost împărțit în ${r.parts.length} facturi, ` +
+                extractText(r.parts.length, x) +
+                (r.split_warning ? ` (${r.split_warning})` : ""),
+            );
+          }
         } catch (e) {
           problems.push(`${f.name}: ${(e as Error).message}`);
         } finally {
@@ -352,10 +374,7 @@ export function ScannedDocuments({
       load();
       const head = [`${ok} documente încărcate`, ...splits].join(". ");
       if (problems.length) throw new Error(`${head}. ${problems.join("; ")}`);
-      return (
-        `${head}.` +
-        (splits.length ? " Fiecare se citește cu „Citește cu AI”." : "")
-      );
+      return `${head}.`;
     });
 
   const patchBody = () => {
@@ -629,10 +648,31 @@ export function ScannedDocuments({
                 title="Ia facturile puse în Google Drive, în folderul „De încărcat” (pe luni sau grămadă), și le recunoaște cu AI"
                 onClick={() =>
                   run(async () => {
-                    const r = await api<DriveInbox>(`${base}/drive-inbox`, {
-                      method: "POST",
-                    });
+                    setWait(
+                      "Se preiau facturile din Drive; PDF-urile cu mai multe facturi se împart… poate dura câteva minute.",
+                    );
+                    let r: DriveInbox;
+                    let x: ExtractResult | null = null;
+                    try {
+                      r = await api<DriveInbox>(
+                        `${base}/drive-inbox?extract=false`,
+                        { method: "POST" },
+                      );
+                      load();
+                      x = await extractAll(base, r.document_ids, (k, n) =>
+                        setWait(
+                          `Se citesc cu AI facturile preluate: ${k} din ${n}…`,
+                        ),
+                      );
+                    } finally {
+                      setWait(null);
+                    }
                     load();
+                    r.recognized = x.read;
+                    if (x.stopped)
+                      r.errors.push(
+                        `AI: ${x.stopped} (restul se citesc din listă)`,
+                      );
                     const parts = [
                       `${r.imported} preluate din Drive`,
                       r.split ? `${r.split} PDF-uri împărțite în facturi` : "",
@@ -660,12 +700,7 @@ export function ScannedDocuments({
               Actualizează
             </button>
           </div>
-          {wait && (
-            <div className="msg info">
-              Se încarcă „{wait}”: PDF-ul cu mai multe facturi se împarte și se
-              citește… poate dura câteva minute.
-            </div>
-          )}
+          {wait && <div className="msg info">{wait}</div>}
           <Messages error={error} info={info} />
           <table className="grid">
             <thead>

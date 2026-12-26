@@ -74,6 +74,7 @@ class ScanOut(BaseModel):
     new_supplier: dict | None = None
     # PDF-ul cu mai multe facturi împărțit la încărcare: documentele create, în ordinea paginilor (primul = acesta)
     parts: list[uuid.UUID] | None = None
+    split_warning: str | None = None
 
 
 class ScanIn(BaseModel):
@@ -201,13 +202,23 @@ def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Se
     if body.source_id and db.scalar(select(DocumentSource.id).where(DocumentSource.id == body.source_id,
                                     DocumentSource.organization_id == ctx.organization_id)) is None:  # fmt: skip
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Sursa nu aparține organizației")
-    docs = create_scans(db, ctx.organization_id, ctx.user.id, data, body.file_name, body.mime_type, body.source_id, reader=reader)
+    from app.fix6.split import SplitAIError, SplitError
+
+    warnings: list[str] = []
+    try:
+        docs = create_scans(db, ctx.organization_id, ctx.user.id, data, body.file_name, body.mime_type, body.source_id,
+                            reader=reader, warnings=warnings)  # fmt: skip
+    except SplitAIError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"PDF-ul nu a putut fi împărțit în facturi: {exc} Încercați mai târziu.") from None
+    except SplitError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     if docs is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Acest fișier a fost deja încărcat")
     db.commit()
     out = _out(db, docs[0])
     if len(docs) > 1:
         out.parts = [d.id for d in docs]
+    out.split_warning = "; ".join(warnings) or None
     return out
 
 
@@ -217,11 +228,12 @@ def _known(db: Session, org_id: uuid.UUID, digest: str) -> bool:
 
 def create_scans(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, data: bytes, file_name: str, mime: str,
                  source_id: uuid.UUID | None = None, *, keep_original: bool = True, reader=None,
-                 note: str | None = None) -> list[Document] | None:  # fmt: skip
+                 note: str | None = None, warnings: list[str] | None = None) -> list[Document] | None:  # fmt: skip
     """Documentele scanate din fișier: unul, sau câte unul pe factură dacă PDF-ul are mai multe (vezi `split_pdf`).
     None dacă același fișier (după conținut) a fost deja încărcat — verificat înainte de împărțire, ca reîncărcarea să
     nu consume cereri AI. Toate părțile intră în aceeași tranzacție (fără commit), ca să nu rămână un pachet pe jumătate.
-    Primul document poartă amprenta fișierului întreg; celelalte, amprenta fișierului + paginile lor."""
+    Primul document poartă amprenta fișierului întreg; celelalte, amprenta fișierului + paginile lor.
+    `SplitError` (din `split_pdf`) trece mai departe: nu s-a salvat nimic."""
     from datetime import timedelta
 
     from app.fix6.split import part_name, split_pdf
@@ -231,6 +243,10 @@ def create_scans(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, data
         return None
     parts = split_pdf(data, reader, mime)
     split = len(parts) > 1
+    loose = [p.pages[0] for p in parts if p.ungrouped]
+    if split and loose and warnings is not None:
+        warnings.append(f"„{file_name}”: paginile de la {loose[0] + 1} nu au putut fi grupate pe facturi (AI-ul nu a "
+                        "răspuns): fiecare e un document separat, verificați-le")  # fmt: skip
     docs = []
     for k, part in enumerate(parts):
         sha = digest if k == 0 else hashlib.sha256(f"{digest}:{','.join(map(str, part.pages))}".encode()).hexdigest()
@@ -279,14 +295,15 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
         files = backend.list_files(INBOX, skip=DONE)
     except StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
-    reader = None
-    if extract:
-        try:
-            reader = get_invoice_reader()
-        except AINotConfigured:
-            reader = None
+    from app.fix6.split import SplitError
+
+    try:
+        split_reader = get_invoice_reader()  # și pentru împărțirea PDF-urilor cu mai multe facturi
+    except AINotConfigured:
+        split_reader = None
+    reader = split_reader if extract else None
     out = {"found": len(files), "imported": 0, "recognized": 0, "duplicates": 0, "skipped": [], "errors": [], "left": 0,
-           "files": 0, "split": 0}
+           "files": 0, "split": 0, "document_ids": []}
     todo = []
     for rid, rel in files:
         ext = "." + rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
@@ -298,6 +315,7 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
     # după atingerea pragului nu se mai ia altul
     done = 0
     ai_error = None
+    ai_fails = 0  # erori AI la rând: după două, restul rămân de citit (cota s-a terminat / serviciul e căzut)
     for rid, rel, mime in todo:
         if out["imported"] >= INBOX_BATCH:
             break
@@ -309,7 +327,15 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
                 out["errors"].append(f"{rel}: {too_big(mime)}")
                 continue
             # originalul e deja în Drive
-            docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name[:200], mime, keep_original=False, reader=reader)
+            warnings: list[str] = []
+            try:
+                docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name[:200], mime, keep_original=False,
+                                    reader=split_reader, warnings=warnings)  # fmt: skip
+            except SplitError as exc:
+                db.rollback()
+                out["errors"].append(f"{rel}: {exc}")  # fișierul rămâne în „De încărcat”, se reia data viitoare
+                continue
+            out["errors"] += warnings
             if docs is None:
                 out["duplicates"] += 1
             else:
@@ -317,24 +343,26 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
                 out["files"] += 1
                 out["imported"] += len(docs)
                 out["split"] += len(docs) > 1
+                out["document_ids"] += [str(d.id) for d in docs]
                 for doc in docs:
                     if reader is None or ai_error:
                         continue
                     try:
                         extract_fields(doc.id, ctx, db, reader)
                         out["recognized"] += 1
+                        ai_fails = 0
                     except HTTPException as exc:
                         db.rollback()
-                        if exc.status_code == status.HTTP_502_BAD_GATEWAY:
-                            ai_error = str(exc.detail)  # AI-ul nu răspunde (cota): restul rămân de citit, fără alte cereri
-                        else:
-                            out["errors"].append(f"{doc.file_name}: {exc.detail}")
+                        out["errors"].append(f"{doc.file_name}: {exc.detail}")
+                        ai_fails = ai_fails + 1 if exc.status_code == status.HTTP_502_BAD_GATEWAY else 0
+                        if ai_fails >= 2:
+                            ai_error = str(exc.detail)
             backend.move(rid, [*INBOX, DONE, *(folder.split("/") if folder else [])], name)
         except StorageError as exc:
             db.rollback()
             out["errors"].append(f"{rel}: {exc}")
     if ai_error:
-        out["errors"].append(f"AI: {ai_error} Documentele rămase se citesc din listă (Recunoaște).")
+        out["errors"].append("AI-ul nu mai răspunde: documentele rămase se citesc din listă („Citește cu AI”).")
     out["left"] = len(todo) - done
     db.commit()
     return out

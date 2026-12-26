@@ -193,6 +193,7 @@ def sync_source(db: Session, source_id: uuid.UUID, *, user_id: uuid.UUID | None 
 def _scan(db: Session, source: DocumentSource, conn: SourceConnector, res: SyncResult, user_id: uuid.UUID | None) -> None:
     from app.ai.providers import AINotConfigured, get_invoice_reader
     from app.fix6.scans import create_scans
+    from app.fix6.split import SplitError
 
     try:
         reader = get_invoice_reader()  # doar pentru împărțirea PDF-urilor cu mai multe facturi; citirea rămâne la contabil
@@ -220,8 +221,13 @@ def _scan(db: Session, source: DocumentSource, conn: SourceConnector, res: SyncR
             res.failed += 1
             res.errors.append(f"{rf.name}: nu poate fi citit")
             continue
-        docs = create_scans(db, source.organization_id, user_id, data, os.path.basename(rf.name)[:200], rf.mime, source.id,
-                            reader=reader, note=f"sincronizat din „{source.name}”")  # fmt: skip
+        try:
+            docs = create_scans(db, source.organization_id, user_id, data, os.path.basename(rf.name)[:200], rf.mime, source.id,
+                                reader=reader, note=f"sincronizat din „{source.name}”", warnings=res.errors)  # fmt: skip
+        except SplitError as exc:
+            res.failed += 1  # nu s-a salvat nimic: se reia la următoarea sincronizare
+            res.errors.append(f"{rf.name}: {exc}")
+            continue
         if docs is None:
             res.duplicates += 1
             continue

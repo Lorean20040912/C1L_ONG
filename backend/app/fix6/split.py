@@ -27,11 +27,21 @@ MIN_TEXT = 40  # caractere (litere / cifre) de la care pagina „are text”
 _PDFIUM = threading.Lock()  # PDFium nu e sigur pentru fire multiple (endpoint-urile rulează în threadpool)
 
 
+class SplitError(Exception):
+    """PDF-ul nu se poate împărți acum (prea multe pagini, AI-ul nu răspunde de la prima cerere): nu se salvează nimic,
+    ca fișierul să poată fi încărcat din nou mai târziu."""
+
+
+class SplitAIError(SplitError):
+    """AI-ul n-a răspuns la primul lot de pagini (cota zilnică, serviciul căzut)."""
+
+
 @dataclass
 class Part:
     data: bytes
     pages: list[int]  # indicii paginilor din fișierul original, de la 0
     number: str | None = None  # seria + numărul văzute la împărțire (doar informativ)
+    ungrouped: bool = False  # AI-ul s-a oprit înainte de pagină: pagina e document separat, negrupată
 
 
 @dataclass
@@ -141,6 +151,14 @@ def _render(pdf, i: int) -> bytes:
     return out.getvalue()
 
 
+def _looks_blank(pdf, i: int) -> bool:
+    """Verificarea locală a paginii „goale” spuse de AI: aproape fără pixeli închiși. Altfel pagina se păstrează
+    (o factură scoasă din greșeală s-ar pierde fără urmă)."""
+    img = pdf[i].render(scale=0.25, grayscale=True).to_pil().convert("L")
+    hist = img.histogram()
+    return sum(hist[:160]) <= 0.004 * max(1, img.width * img.height)
+
+
 def _as_int(v) -> int | None:
     try:
         return int(v) if v is not None and not isinstance(v, bool) else None
@@ -158,37 +176,61 @@ def _head_from(p: dict, i: int) -> Head:
 
 
 def ai_heads(pdf, llm, n: int) -> list[Head]:
-    """Capetele paginilor de la AI, în loturi. La o eroare AI-ul nu se mai cheamă: paginile rămase sunt „necunoscute”."""
+    """Capetele paginilor de la AI, în loturi. Dacă primul lot nu primește răspuns: `SplitAIError` (nu se salvează
+    nimic). La o eroare mai târziu AI-ul nu se mai cheamă: paginile rămase sunt „necunoscute” (câte un document)."""
     heads: list[Head] = []
     prev = ""
     for start in range(0, n, BATCH):
         idx = list(range(start, min(n, start + BATCH)))
+        images: dict[int, bytes] = {}
         with _PDFIUM:
-            images = [_render(pdf, i) for i in idx]
+            for i in idx:
+                try:
+                    images[i] = _render(pdf, i)
+                except Exception:  # noqa: BLE001 - pagina care nu se desenează rămâne document separat
+                    pass
         blocks: list[dict] = []
         if prev:
             blocks.append({"type": "text", "text": f"Pagina precedentă ({start}): {prev}."})
-        for i, img in zip(idx, images, strict=True):
-            blocks.append({"type": "text", "text": f"Pagina {i + 1}:"})
-            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(img).decode()}})
-        blocks.append({"type": "text", "text": f"Apelează page_heads cu câte un element pentru paginile {idx[0] + 1}–{idx[-1] + 1}."})
-        try:
-            reply = llm.complete(SYSTEM, [{"role": "user", "content": blocks}], [PAGE_TOOL])
-        except LLMError:
-            reply = None
-        call = next((c for c in reply.tool_calls if c.name == "page_heads"), None) if reply else None
-        if call is None:
+        for i in idx:
+            if i in images:
+                blocks.append({"type": "text", "text": f"Pagina {i + 1}:"})
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                           "data": base64.b64encode(images[i]).decode()}})  # fmt: skip
+        shown = [i for i in idx if i in images]
+        call, why = None, "AI-ul nu a răspuns la împărțirea PDF-ului."
+        if shown:
+            blocks.append({"type": "text", "text": f"Apelează page_heads cu câte un element pentru paginile {shown[0] + 1}–{shown[-1] + 1}."})
+            try:
+                reply = llm.complete(SYSTEM, [{"role": "user", "content": blocks}], [PAGE_TOOL])
+                call = next((c for c in reply.tool_calls if c.name == "page_heads"), None)
+            except LLMError as exc:
+                why = str(exc)
+        if call is None and shown:
+            if not heads:
+                raise SplitAIError(why)
             heads += [Head(page=i, unknown=True) for i in range(start, n)]
             return heads
         got: dict[int, dict] = {}
-        items = [p for p in (call.input or {}).get("pages") or [] if isinstance(p, dict)]
+        items = [p for p in ((call.input or {}).get("pages") or [] if call else []) if isinstance(p, dict)]
+        numbered = any((_as_int(p.get("page")) or 0) - 1 in shown for p in items)
         for k, p in enumerate(items):
             num = _as_int(p.get("page"))
-            i = num - 1 if num is not None and num - 1 in idx else (idx[k] if k < len(idx) and num is None else None)
+            if numbered:
+                i = num - 1 if num is not None and num - 1 in shown else None
+            else:  # modelul a numerotat altfel (1–8 la fiecare lot): după poziție, dacă numărul se potrivește
+                i = shown[k] if len(items) == len(shown) else None
             if i is not None:
                 got.setdefault(i, p)
         for i in idx:
-            heads.append(_head_from(got[i], i) if i in got else Head(page=i, unknown=True))
+            h = _head_from(got[i], i) if i in got else Head(page=i, unknown=True)
+            if h.blank:
+                with _PDFIUM:
+                    try:
+                        h.blank = _looks_blank(pdf, i)
+                    except Exception:  # noqa: BLE001
+                        h.blank = False
+            heads.append(h)
         last = heads[-1]
         prev = ("goală" if last.blank else "necunoscută" if last.unknown else
                 f"documentul {last.number or 'fără număr'}" + (f", pagina {last.page_x}" if last.page_x else ""))  # fmt: skip
@@ -257,7 +299,8 @@ def _build(pdf, pages: list[int]) -> bytes:
 
 def split_pdf(data: bytes, reader=None, mime: str = "application/pdf") -> list[Part]:
     """Părțile PDF-ului, câte una pe factură. O singură parte (cu fișierul neschimbat) când nu e nimic de împărțit:
-    nu e PDF, are o pagină, nu se poate deschide sau toate paginile sunt același document."""
+    nu e PDF, are o pagină, nu se poate deschide sau toate paginile sunt același document. `SplitError` când nu se
+    poate împărți acum (peste MAX_PAGES pagini, AI-ul nu răspunde deloc): atunci nu se salvează nimic."""
     whole = [Part(data=data, pages=[])]
     if mime != "application/pdf" or not data.startswith(b"%PDF"):
         return whole
@@ -267,38 +310,38 @@ def split_pdf(data: bytes, reader=None, mime: str = "application/pdf") -> list[P
         with _PDFIUM:
             pdf = pdfium.PdfDocument(data)
             n = len(pdf)
-            if n <= 1 or n > MAX_PAGES:
-                return whole
-            texts = []
-            for i in range(n):
-                tp = pdf[i].get_textpage()
-                texts.append(tp.get_text_range() or "")
+            texts = [] if n <= 1 or n > MAX_PAGES else [pdf[i].get_textpage().get_text_range() or "" for i in range(n)]
     except Exception:  # noqa: BLE001 - PDF stricat / criptat: se păstrează întreg, ca până acum
         return whole
+    if n <= 1:
+        return whole
+    if n > MAX_PAGES:
+        raise SplitError(f"PDF-ul are {n} pagini (cel mult {MAX_PAGES}): împărțiți-l în fișiere mai mici, de exemplu pe luni.")
     heads = text_heads(texts)
     if heads is None:
         llm = getattr(reader, "llm", None)
         if llm is not None:
-            try:
-                heads = ai_heads(pdf, llm, n)
-            except Exception:  # noqa: BLE001 - o pagină care nu se poate desena / răspuns ciudat: fișierul rămâne întreg
-                return whole
-        elif reader is not None and n > 5:
-            # furnizorul nu poate împărți (Azure): un pachet mare se ia pagină cu pagină, altfel s-ar citi doar începutul
-            heads = [Head(page=i, unknown=True) for i in range(n)]
+            heads = ai_heads(pdf, llm, n)
         elif any(find_number(t) for t in texts):
             heads = [Head(page=i, number=find_number(t), new_document=bool(find_number(t)), page_x=find_page_x(t))
                      for i, t in enumerate(texts)]  # fmt: skip
+        elif reader is not None and n > 5:
+            # furnizorul nu poate împărți (Azure): un pachet mare se ia pagină cu pagină, altfel s-ar citi doar începutul
+            heads = [Head(page=i, unknown=True) for i in range(n)]
         else:
             return whole
     groups = group(heads)
     if len(groups) <= 1:
         return whole
     parts = []
-    with _PDFIUM:
-        for g in groups:
-            pages = [h.page for h in g]
-            parts.append(Part(data=_build(pdf, pages), pages=pages, number=next((h.number for h in g if h.number), None)))
+    try:
+        with _PDFIUM:
+            for g in groups:
+                pages = [h.page for h in g]
+                parts.append(Part(data=_build(pdf, pages), pages=pages, number=next((h.number for h in g if h.number), None),
+                                  ungrouped=all(h.unknown for h in g)))  # fmt: skip
+    except Exception:  # noqa: BLE001 - o parte nu se poate construi: fișierul rămâne întreg
+        return whole
     return parts
 
 

@@ -3,6 +3,7 @@ la scanurile doar imagine, cu AI pe loturi de pagini. Date fictive."""
 
 import base64
 import io
+import uuid
 
 import pypdfium2 as pdfium
 import pytest
@@ -253,3 +254,66 @@ def test_split_preluarea_din_drive_numara_facturile(client, db, env, monkeypatch
     rest = client.post(f"{base}/scanned-documents/drive-inbox", headers=h).json()
     assert (rest["imported"], rest["left"]) == (1, 0)
     assert len(client.get(f"{base}/scanned-documents", headers=h).json()) == 4
+
+
+def test_split_ai_numeroteaza_altfel_paginile_se_iau_dupa_pozitie():
+    first = [{"page": i, "new_document": i == 1, "number": "21" if i == 1 else None} for i in range(1, 9)]
+    second = [{"page": 1, "new_document": True, "number": "22"}, {"page": 2, "page_x": 2}]  # 1–2 în loc de 9–10
+    parts = split_pdf(image_pdf(10), AnthropicReader(FakeLLM([first, second])))
+    assert [p.pages for p in parts] == [list(range(8)), [8, 9]]
+
+
+def test_split_ai_cade_de_la_inceput_nu_salveaza_nimic_si_se_poate_reincerca(client, env):
+    user, org, acc, cp, h, base = env
+    data = image_pdf(3)
+    app.dependency_overrides[scans.optional_reader] = lambda: AnthropicReader(FakeLLM([LLMError("Limita zilnică gratuită Gemini a fost atinsă.")]))
+    r = upload(client, base, h, data)
+    assert r.status_code == 502 and "Limita zilnică" in r.json()["detail"]
+    assert client.get(f"{base}/scanned-documents", headers=h).json() == []
+    llm = FakeLLM([[{"page": 1, "new_document": True, "number": "31"}, {"page": 2, "new_document": True, "number": "32"},
+                    {"page": 3, "page_x": 2}]])  # fmt: skip
+    app.dependency_overrides[scans.optional_reader] = lambda: AnthropicReader(llm)
+    again = upload(client, base, h, data)
+    assert again.status_code == 201 and len(again.json()["parts"]) == 2
+
+
+def test_split_ai_cade_la_mijloc_avertizeaza_la_incarcare(client, env):
+    user, org, acc, cp, h, base = env
+    llm = FakeLLM([[{"page": i, "new_document": True, "number": str(40 + i)} for i in range(1, 9)], LLMError("Gemini nu răspunde.")])
+    app.dependency_overrides[scans.optional_reader] = lambda: AnthropicReader(llm)
+    out = upload(client, base, h, image_pdf(10)).json()
+    assert len(out["parts"]) == 10 and "de la 9" in out["split_warning"]
+
+
+def test_split_drive_fara_citire_tot_imparte(client, db, env, monkeypatch):
+    user, org, acc, cp, h, base = env
+    mem = InMemoryStorage()
+    monkeypatch.setattr(service, "_factory_override", lambda conn: mem)
+    monkeypatch.setattr(service, "dispatcher", lambda *_: None)
+    db.add(StorageConnection(organization_id=org.id, provider="google_drive", name="Drive", is_active=True, is_default=True))
+    db.flush()
+    mem.put("De încărcat/pachet.pdf", image_pdf(3))
+    llm = FakeLLM([[{"page": 1, "new_document": True, "number": "51"}, {"page": 2, "new_document": True, "number": "52"},
+                    {"page": 3, "new_document": True, "number": "53"}]])  # fmt: skip
+    monkeypatch.setattr(scans, "get_invoice_reader", lambda: AnthropicReader(llm))
+    out = client.post(f"{base}/scanned-documents/drive-inbox?extract=false", headers=h).json()
+    assert (out["imported"], out["split"], out["recognized"], len(out["document_ids"])) == (3, 1, 0, 3), out
+    assert llm.calls == ["page_heads"]
+
+
+def test_split_sincronizarea_sursei_creeaza_cate_un_document(client, db, env, tmp_path, monkeypatch):
+    from app.core.config import get_settings
+    from app.fix6.sync import sync_source
+
+    user, org, acc, cp, h, base = env
+    root = tmp_path / "scanari"
+    (root / "org").mkdir(parents=True)
+    monkeypatch.setattr(get_settings(), "document_sync_root", str(root))
+    (root / "org" / "pachet.pdf").write_bytes(text_pdf(INVOICES))
+    src = client.post(f"{base}/document-sources", headers=h,
+                      json={"kind": "server_folder", "name": "Scanări", "location": str(root / "org")}).json()  # fmt: skip
+    res = sync_source(db, uuid.UUID(src["id"]))
+    assert (res.added, res.duplicates, res.failed) == (3, 0, 0), res.errors
+    assert sync_source(db, uuid.UUID(src["id"])).duplicates == 1  # același pachet: nu se ia de două ori
+    names = sorted(s["file_name"] for s in client.get(f"{base}/scanned-documents", headers=h).json())
+    assert names == ["pachet — factura 1 (pag. 1).pdf", "pachet — factura 2 (pag. 2-3).pdf", "pachet — factura 3 (pag. 4).pdf"]

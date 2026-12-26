@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
+import { extractAll, extractText } from "../../lib/extractAll";
 import { useShell } from "../../shell/tabs";
 
 const MIME: Record<string, string> = {
@@ -59,7 +60,11 @@ export function LocalModal({
           `Se încarcă ${i + 1} din ${good.length}: ${f.name} — PDF-ul cu mai multe facturi se împarte și se citește, poate dura câteva minute…`,
         );
       try {
-        const doc = await api<{ id: string; parts?: string[] | null }>(base, {
+        const doc = await api<{
+          id: string;
+          parts?: string[] | null;
+          split_warning?: string | null;
+        }>(base, {
           method: "POST",
           body: {
             file_name: f.name,
@@ -68,36 +73,22 @@ export function LocalModal({
           },
         });
         const ids = doc.parts?.length ? doc.parts : [doc.id];
-        let read = 0;
-        let aiError = "";
-        for (let k = 0; k < ids.length && !aiError; k++) {
-          if (ids.length > 1)
+        const r = await extractAll(base, ids, (k, n) => {
+          if (n > 1)
             setProgress(
-              `${f.name}: împărțit în ${ids.length} facturi, se citește ${k + 1} din ${ids.length}…`,
+              `${f.name}: împărțit în ${n} facturi, se citește ${k} din ${n}…`,
             );
-          try {
-            await api(`${base}/${ids[k]}/extract`, { method: "POST" });
-            read += 1;
-          } catch (e) {
-            aiError = (e as Error).message;
-          }
-        }
+        });
         const split =
           ids.length > 1
             ? `PDF-ul a fost împărțit în ${ids.length} facturi; `
-            : "";
-        if (!aiError)
-          add(
-            true,
-            ids.length > 1
-              ? `${split}toate citite de AI`
-              : "încărcată și citită de AI",
-          );
-        else
-          add(
-            true,
-            `${split || "încărcată; "}citite ${read} din ${ids.length}; AI: ${aiError}`,
-          );
+            : "încărcată; ";
+        add(
+          true,
+          split +
+            extractText(ids.length, r) +
+            (doc.split_warning ? `. ${doc.split_warning}` : ""),
+        );
       } catch (e) {
         add(false, (e as Error).message);
       }

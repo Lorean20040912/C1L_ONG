@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
+import { extractAll, extractText } from "../../lib/extractAll";
 import { day } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { FilePreview } from "./FilePreview";
@@ -115,40 +116,27 @@ export function DriveModal({
           body: { file_ids: [f.id], extract: false },
         });
         const ids = r.document_ids ?? [];
-        let read = 0;
-        let aiError = "";
-        for (let k = 0; k < ids.length && !aiError; k++) {
-          if (ids.length > 1)
-            setProgress(
-              `${f.name}: împărțit în ${ids.length} facturi, se citește ${k + 1} din ${ids.length}…`,
-            );
-          try {
-            await api(
-              `/organizations/${orgId}/scanned-documents/${ids[k]}/extract`,
-              {
-                method: "POST",
-              },
-            );
-            read += 1;
-          } catch (e) {
-            aiError = (e as Error).message;
-          }
-        }
+        const x = await extractAll(
+          `/organizations/${orgId}/scanned-documents`,
+          ids,
+          (k, n) => {
+            if (n > 1)
+              setProgress(
+                `${f.name}: împărțit în ${n} facturi, se citește ${k} din ${n}…`,
+              );
+          },
+        );
         const split =
           ids.length > 1
             ? `PDF-ul a fost împărțit în ${ids.length} facturi; `
-            : "";
+            : "preluată; ";
         const text = r.duplicates
           ? "era deja în program"
-          : r.errors.length
+          : !ids.length
             ? r.errors.join("; ")
-            : !aiError
-              ? split
-                ? `${split}toate citite de AI`
-                : "preluată și citită de AI"
-              : read
-                ? `${split}citite ${read} din ${ids.length}; AI: ${aiError}`
-                : `${split || "preluată; "}AI: ${aiError}`;
+            : split +
+              extractText(ids.length, x) +
+              (r.errors.length ? `. ${r.errors.join("; ")}` : "");
         setLog((l) => [
           ...l,
           { name: f.name, ok: !r.errors.length || !!r.imported, text },

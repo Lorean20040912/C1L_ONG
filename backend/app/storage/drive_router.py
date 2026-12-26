@@ -92,6 +92,7 @@ def import_files(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
     Originalele rămân unde sunt în Drive."""
     from app.ai.providers import AINotConfigured, get_invoice_reader
     from app.fix6.scans import create_scans, extract_fields, max_bytes, too_big
+    from app.fix6.split import SplitError
 
     ctx.require(POSTING_ROLES)
     _, backend = _drive(db, ctx)
@@ -117,7 +118,15 @@ def import_files(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
         if not data or len(data) > max_bytes(mime):
             out["errors"].append(f"{name}: {too_big(mime)}")
             continue
-        docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name, mime, keep_original=False, reader=split_reader)
+        warnings: list[str] = []
+        try:
+            docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name, mime, keep_original=False,
+                                reader=split_reader, warnings=warnings)  # fmt: skip
+        except SplitError as exc:
+            db.rollback()
+            out["errors"].append(f"{name}: {exc}")
+            continue
+        out["errors"] += warnings
         if docs is None:
             out["duplicates"] += 1
             continue
