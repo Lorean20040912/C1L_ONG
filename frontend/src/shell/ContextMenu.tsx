@@ -75,6 +75,7 @@ export function ContextMenu({ active }: { active: string }) {
 
   useEffect(() => {
     const onMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return; // lista are meniul ei (paginile de documente)
       const target = e.target as HTMLElement | null;
       const root = document.querySelector<HTMLElement>(`[data-tab="${CSS.escape(active)}"]`);
       if (!target || !root || !root.contains(target) || isTyping(target) || e.shiftKey) return; // Shift+click-dreapta = meniul browserului

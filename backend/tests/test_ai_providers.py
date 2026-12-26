@@ -183,7 +183,7 @@ def test_ruta_de_recunoastere_foloseste_furnizorul_ales(client, db, ctx, monkeyp
     )
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)
     assert r.status_code == 200, r.text
-    assert r.json()["doc_number"] == "123" and r.json()["currency"] == "MDL"
+    assert r.json()["doc_number"] == "AB123" and r.json()["currency"] == "MDL"
     monkeypatch.setattr(providers, "get_settings", lambda: settings(azure_openai_endpoint=None))
     monkeypatch.setattr(providers, "reader_for", real)
     r = client.post(f"{url}/{scan['id']}/extract", headers=h)

@@ -1,3 +1,16 @@
+import {
+  KeysHint,
+  SEP,
+  listKeyDown,
+  useRowMenu,
+  type MenuItem,
+} from "../../components/ListKit";
+import { basedOn, type BaseKind } from "../../components/basedOn";
+import {
+  PeriodPicker,
+  period,
+  type Period,
+} from "../../components/PeriodPicker";
 import { useCallback, useEffect, useState } from "react";
 import { api, openFile } from "../../api/client";
 import { day, money } from "../../lib/format";
@@ -14,7 +27,6 @@ import {
 } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { PostingView } from "../PostingView";
-import { isoDay, monthsAgo } from "./EfacturaModal";
 
 export type Area = "money" | "stock" | "all";
 interface Row {
@@ -23,6 +35,7 @@ interface Row {
   number: string | null;
   date: string | null;
   partner: string | null;
+  partner_id?: string | null;
   amount: string | null;
   currency: string;
   posted: boolean;
@@ -61,16 +74,6 @@ const ONE: Record<Row["state"], string> = {
   marked: "Marcat pentru ștergere",
 };
 const docs = (n: number) => (n === 1 ? "1 document" : `${n} documente`);
-const PERIODS = [
-  {
-    id: "m1",
-    label: "Luna aceasta",
-    from: () => isoDay(new Date()).slice(0, 8) + "01",
-  },
-  { id: "m3", label: "3 luni", from: () => monthsAgo(3) },
-  { id: "m12", label: "12 luni", from: () => monthsAgo(12) },
-  { id: "all", label: "Toate", from: () => "" },
-];
 const tr = (kind: string, title: string): Tab => ({
   id: newId("tr"),
   title,
@@ -230,7 +233,7 @@ export function DocHub({ area }: { area: Area }) {
   const [data, setData] = useState<Hub | null>(null);
   const [state, setState] = useState("");
   const [kind, setKind] = useState("");
-  const [period, setPeriod] = useState("m3");
+  const [range, setRange] = useState<Period>(() => period("m3"));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -239,15 +242,15 @@ export function DocHub({ area }: { area: Area }) {
 
   const load = useCallback(() => {
     const qs = new URLSearchParams({ area });
-    const from = PERIODS.find((p) => p.id === period)?.from() ?? "";
-    if (from) qs.set("date_from", from);
+    if (range.from) qs.set("date_from", range.from);
+    if (range.to) qs.set("date_to", range.to);
     if (q.trim()) qs.set("q", q.trim());
     if (state) qs.set("state", state);
     if (kind) qs.set("kind", kind);
     api<Hub>(`${base}/doc-hub?${qs}`)
       .then(setData)
       .catch((e: Error) => setError(e.message));
-  }, [base, area, period, q, state, kind, setError]);
+  }, [base, area, range, q, state, kind, setError]);
   useEffect(load, [load]);
   useEffect(() => {
     const offs = [
@@ -380,6 +383,183 @@ export function DocHub({ area }: { area: Area }) {
   const counts = data?.counts ?? {};
   const kinds = Object.entries(data?.kinds ?? {});
 
+  // meniul de la click-dreapta și tastele: acțiunile documentului ales, ca în 1C
+  const rmenu = useRowMenu();
+  const baseKind = (r: Row): BaseKind =>
+    r.open.kind === "invoice"
+      ? "purchase"
+      : r.open.kind === "sales-invoice"
+        ? "sales"
+        : (
+              [
+                "bank_payment",
+                "bank_receipt",
+                "cash_payment",
+                "cash_receipt",
+              ] as string[]
+            ).includes(r.kind)
+          ? (r.kind as BaseKind)
+          : "other";
+  // Del / meniul: pe documentele bifate dacă rândul ales e printre ele, altfel doar pe rândul ales
+  const targets = (r: Row) =>
+    checked.has(r.id) && checked.size > 1 ? picked : [r];
+  const newItems = (): MenuItem[] =>
+    cfg.tiles.map((t) => ({
+      icon: t.icon,
+      label: t.title,
+      run: () => openTab(t.tab()),
+    }));
+  const itemsFor = (r: Row): (MenuItem | false)[] => {
+    const many = checked.size > 1 && checked.has(r.id);
+    const list = many ? picked : [r];
+    const n = many ? ` (${list.length})` : "";
+    return [
+      !many && {
+        icon: "📂",
+        label: "Deschide",
+        key: "Enter",
+        run: () => openRow(r),
+      },
+      editable && {
+        icon: "＋",
+        label: "Document nou",
+        key: "Ins",
+        sub: newItems(),
+      },
+      SEP,
+      editable &&
+        !!r.route &&
+        list.some((x) => !x.posted && !x.marked) && {
+          icon: "✓",
+          label: `Înregistrează${n}`,
+          key: "Ctrl+Enter",
+          run: () =>
+            bulk(
+              list.filter((x) => !x.posted && !x.marked),
+              "post",
+            ),
+        },
+      editable &&
+        !!r.route &&
+        list.some((x) => x.posted) && {
+          icon: "↶",
+          label: `Anulează înregistrarea${n}`,
+          key: "Ctrl+⌫",
+          run: () =>
+            bulk(
+              list.filter((x) => x.posted),
+              "unpost",
+            ),
+        },
+      !many && {
+        icon: "Dt",
+        label: "Formulele (Dt/Kt)",
+        run: () => setSel(r.id),
+      },
+      SEP,
+      editable &&
+        !many && {
+          icon: "⇢",
+          label: "Creează pe baza",
+          sub: basedOn(
+            {
+              kind: baseKind(r),
+              id: r.id,
+              number: r.number,
+              date: r.date,
+              partnerId: r.partner_id ?? null,
+              amount: r.amount,
+              copy: r.open.kind === "payment",
+            },
+            openTab,
+          ),
+        },
+      !many &&
+        !!r.print && {
+          icon: "🖨",
+          label: "Tipărește",
+          run: () =>
+            void run(async () => void (await openFile(`${base}/${r.print}`))),
+        },
+      !many && {
+        icon: "⧉",
+        label: "Copiază numărul și suma",
+        run: () =>
+          void navigator.clipboard?.writeText(
+            `${r.kind_label} nr. ${r.number ?? ""} din ${day(r.date)}, ${r.partner ?? ""}, ${money(r.amount)} ${r.currency}`,
+          ),
+      },
+      SEP,
+      editable &&
+        list.some((x) => !x.marked && x.delete) && {
+          icon: "🗑",
+          label: `Șterge (marchează pentru ștergere)${n}`,
+          key: "Del",
+          danger: true,
+          run: () => remove(list.filter((x) => !x.marked)),
+        },
+      editable &&
+        list.some((x) => x.marked) && {
+          icon: "↺",
+          label: `Readu (scoate marcajul)${n}`,
+          key: "Del",
+          run: () =>
+            bulk(
+              list.filter((x) => x.marked),
+              "unmark",
+            ),
+        },
+      editable &&
+        can(role, ADMIN_ROLES) &&
+        list.some((x) => x.marked) && {
+          icon: "✖",
+          label: `Șterge definitiv${n}`,
+          danger: true,
+          run: () => purge(list.filter((x) => x.marked)),
+        },
+    ];
+  };
+  const keys = listKeyDown({
+    ids: rows.map((r) => r.id),
+    sel,
+    setSel,
+    open: () => row && openRow(row),
+    remove: () => {
+      if (!editable || !row) return;
+      const list = targets(row);
+      if (list.every((x) => x.marked)) bulk(list, "unmark");
+      else remove(list.filter((x) => !x.marked));
+    },
+    toggle: () =>
+      row &&
+      setChecked((c) => {
+        const n = new Set(c);
+        if (n.has(row.id)) n.delete(row.id);
+        else n.add(row.id);
+        return n;
+      }),
+    checkAll: () => setChecked(new Set(rows.map((r) => r.id))),
+    insert: editable ? () => rmenu.show(260, 260, newItems()) : undefined,
+    copy:
+      editable && row && row.open.kind === "payment"
+        ? () =>
+            openTab({
+              id: newId("payment"),
+              title: "Plată (nouă)",
+              kind: "payment",
+              params: { copyFrom: row.id },
+            })
+        : undefined,
+    post: () =>
+      editable &&
+      row?.route &&
+      !row.posted &&
+      !row.marked &&
+      bulk([row], "post"),
+    unpost: () => editable && row?.route && row.posted && bulk([row], "unpost"),
+    menu: (x, y) => row && rmenu.show(x, y, itemsFor(row)),
+  });
+
   return (
     <div className="hub">
       <div className="hub-head">
@@ -442,17 +622,7 @@ export function DocHub({ area }: { area: Area }) {
           </select>
         )}
         <span className="grow" />
-        <div className="chips small" aria-label="Perioada">
-          {PERIODS.map((p) => (
-            <button
-              key={p.id}
-              className={period === p.id ? "on" : ""}
-              onClick={() => setPeriod(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <PeriodPicker value={range} onChange={setRange} />
         <input
           className="search"
           placeholder="🔍 Caută: număr, partener, destinație"
@@ -469,7 +639,8 @@ export function DocHub({ area }: { area: Area }) {
       )}
       <Messages error={error} info={info} />
 
-      <div className="hub-list">
+      <div className="hub-list" tabIndex={0} onKeyDown={keys}>
+        {rmenu.node}
         <table className="grid hub-grid">
           <thead>
             <tr>
@@ -511,8 +682,14 @@ export function DocHub({ area }: { area: Area }) {
                 <tr
                   key={r.id}
                   className={`${sel === r.id ? "sel" : ""}${r.marked ? " marked" : ""}`}
+                  data-row={r.id}
                   onClick={() => setSel(r.id)}
                   onDoubleClick={() => openRow(r)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setSel(r.id);
+                    rmenu.show(e.clientX, e.clientY, itemsFor(r));
+                  }}
                 >
                   <td onClick={(e) => e.stopPropagation()}>
                     <input
@@ -579,6 +756,7 @@ export function DocHub({ area }: { area: Area }) {
           </tbody>
         </table>
       </div>
+      {!!rows.length && <KeysHint />}
       {data?.truncated && (
         <p className="muted">
           Se arată primele 1000; alegeți o perioadă mai scurtă.

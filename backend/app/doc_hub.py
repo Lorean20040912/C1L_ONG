@@ -27,7 +27,7 @@ STOCK_LABELS = {"intake": "Intrare în stoc", "writeoff": "Casare / decontare di
 def _base(doc: Document, partner: str | None) -> dict:
     return {
         "id": str(doc.id), "op_id": str(doc.id), "number": doc.doc_number, "date": doc.doc_date.isoformat() if doc.doc_date else None,
-        "partner": partner, "amount": str(doc.total_amount) if doc.total_amount is not None else None,
+        "partner": partner, "partner_id": str(doc.counterparty_id) if doc.counterparty_id else None, "amount": str(doc.total_amount) if doc.total_amount is not None else None,
         "currency": doc.currency or "MDL", "posted": bool(doc.is_posted), "marked": bool(doc.deletion_mark),
         "state": "marked" if doc.deletion_mark else ("posted" if doc.is_posted else "unposted"),
         "delete": "mark",  # mark = la „Marcate pentru ștergere”; direct = se șterge pe loc; None = nu se șterge de aici
@@ -44,7 +44,11 @@ def _filters(query, date_from, date_to, q, extra_like=()):
         query = query.where(Document.doc_date <= date_to)
     if q and q.strip():
         like = f"%{q.strip()}%"
-        query = query.where(or_(Document.doc_number.ilike(like), Counterparty.name.ilike(like), *[c.ilike(like) for c in extra_like]))
+        from app.fix6.scans import split_number
+
+        digits = f"%{split_number(q)[1]}%"  # „EAA1234567” găsește și numărul salvat fără serie
+        query = query.where(or_(Document.doc_number.ilike(like), Document.doc_number.ilike(digits), Counterparty.name.ilike(like),
+                                *[c.ilike(like) for c in extra_like]))  # fmt: skip
     return query.order_by(Document.doc_date.desc().nulls_last(), Document.doc_number.desc()).limit(LIMIT + 1)
 
 

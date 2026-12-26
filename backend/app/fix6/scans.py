@@ -20,7 +20,7 @@ from app.catalogs.models import Counterparty
 from app.core.db import get_db
 from app.core.enums import DocumentStatus, DocumentType
 from app.documents.duplicates import PURCHASE_TYPES, duplicate_invoice, duplicate_message
-from app.documents.models import Document
+from app.documents.models import Document, Invoice
 from app.fix6.models import DocumentSource, ScannedFile
 from app.storage.service import reconcile_document, register_document
 
@@ -73,12 +73,36 @@ class ScanPatch(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 
+SERIES_RE = re.compile(r"([A-Za-zĂÂÎȘȚăâîșțŞşŢţ]+)[\s\-/№.]*(\d.*)")
+
+
+def split_number(text: str | None) -> tuple[str | None, str | None]:
+    """„EAA 1234567” → („EAA”, „1234567”): pe factura din Moldova seria (literele) stă înaintea numărului."""
+    t = (text or "").strip()
+    m = SERIES_RE.fullmatch(t)
+    return (m.group(1).upper(), m.group(2).strip()) if m else (None, t or None)
+
+
+def full_number(series: str | None, number: str | None) -> str | None:
+    """Seria și numărul împreună, cum sunt tipărite pe factură (fără a dubla seria deja lipită)."""
+    if not number:
+        return number
+    return f"{series}{number}" if series and not number.upper().startswith(series.upper()) else number
+
+
+def scan_series(fields: dict | None) -> str | None:
+    """Seria facturii: cea scrisă de contabil („series_set”), altfel cea citită de AI."""
+    f = fields or {}
+    return (f.get("series_set") or None) if "series_set" in f else f.get("series")
+
+
 def _out(db: Session, doc: Document) -> ScanOut:
     sf = db.get(ScannedFile, doc.id)
     cp = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
     return ScanOut(
         id=doc.id, file_name=doc.file_name, mime_type=doc.mime_type, status=doc.status, type=doc.type,
-        counterparty_id=doc.counterparty_id, counterparty=cp.name if cp else None, doc_number=doc.doc_number,
+        counterparty_id=doc.counterparty_id, counterparty=cp.name if cp else None,
+        doc_number=full_number(scan_series(sf.ai_fields if sf else None), doc.doc_number),
         doc_date=doc.doc_date, total_amount=doc.total_amount, currency=doc.currency,
         source_id=sf.source_id if sf else None, ai_fields=sf.ai_fields if sf else None, ai_at=sf.ai_at if sf else None,
         is_posted=bool(doc.is_posted), new_supplier=_new_supplier(doc, sf),
@@ -278,7 +302,7 @@ def extract_fields(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
         doc.currency = None
     if doc.doc_date and str(doc.doc_date) == str(prev.get("doc_date")):
         doc.doc_date = None
-    sf.ai_fields = fields
+    sf.ai_fields = {**fields, "series_set": prev["series_set"]} if "series_set" in prev else fields  # seria scrisă de om rămâne
     sf.ai_at = datetime.now(timezone.utc)
     if not doc.doc_number and fields.get("doc_number"):
         doc.doc_number = str(fields["doc_number"])[:50]
@@ -317,6 +341,12 @@ def patch_scan(doc_id: uuid.UUID, body: ScanPatch, ctx: OrgContext = Depends(get
     cp_id = changes.get("counterparty_id")
     if cp_id and db.scalar(select(Counterparty.id).where(Counterparty.id == cp_id, Counterparty.organization_id == ctx.organization_id)) is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contrapartida nu aparține organizației")
+    if "doc_number" in changes:
+        # contabilul scrie numărul cum e pe factură („EAA1234567”): seria se păstrează separat, pentru registrul TVA
+        series, changes["doc_number"] = split_number(changes["doc_number"])
+        sf = db.get(ScannedFile, doc.id)
+        if sf is not None:
+            sf.ai_fields = {**(sf.ai_fields or {}), "series_set": series or ""}
     for k, v in changes.items():
         setattr(doc, k, v.upper() if k == "currency" and v else v)
     _refuse_duplicate(db, doc)
@@ -331,10 +361,12 @@ def _refuse_duplicate(db: Session, doc: Document) -> None:
     """Factura din scan cu același număr, furnizor și an ca una existentă se refuză (ca la introducerea manuală)."""
     if doc.type not in PURCHASE_TYPES:
         return
+    sf = db.get(ScannedFile, doc.id)
+    series = scan_series(sf.ai_fields if sf else None)
     dup = duplicate_invoice(db, organization_id=doc.organization_id, counterparty_id=doc.counterparty_id,
-                            doc_number=doc.doc_number, doc_date=doc.doc_date, exclude_id=doc.id)  # fmt: skip
+                            doc_number=doc.doc_number, doc_date=doc.doc_date, series=series, exclude_id=doc.id)  # fmt: skip
     if dup is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, duplicate_message(db, dup, doc.doc_number or "", doc.doc_date))
+        raise HTTPException(status.HTTP_409_CONFLICT, duplicate_message(db, dup, full_number(db.scalar(select(Invoice.series).where(Invoice.document_id == dup.id)), dup.doc_number) or "", doc.doc_date))
 
 
 def _missing(doc: Document) -> list[str]:
@@ -585,7 +617,7 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
             else:
                 plan.warnings.append(f"Factura are TVA, dar furnizorul „{cp.name}” nu e plătitor de TVA în catalog / registru: "
                                      "completați codul TVA în fișa lui sau puneți rândurile „Fără TVA”.")  # fmt: skip
-    invoice = Invoice(document_id=doc.id, series=(str(fields["series"])[:10] if fields.get("series") else None))
+    invoice = Invoice(document_id=doc.id, series=(str(scan_series(fields))[:10] if scan_series(fields) else None))
     lines = []
     from app.ai.classify import LABELS, norm
 

@@ -523,6 +523,7 @@ function Screen({
           invoiceId={p.invoiceId}
           direction={p.direction}
           copyFrom={p.copyFrom}
+          prefill={p.prefill}
         />
       );
     case "budget":
@@ -873,6 +874,7 @@ function Screen({
           tabId={tab.id}
           kind={p.kind as TreasuryKind}
           documentId={p.documentId}
+          prefill={p.prefill}
         />
       );
     case "sales-invoices":

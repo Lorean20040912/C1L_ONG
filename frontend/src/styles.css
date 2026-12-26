@@ -1602,3 +1602,48 @@ html.ui-dark canvas {
 .pill.st-marked { background: #ffebe9; color: #a40e26; }
 .b.danger { background: #cf222e; color: #fff; border-color: #a40e26; }
 .del-bar { justify-content: flex-end; margin-bottom: 6px; }
+.period-picker { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.period-range { display: flex; gap: 10px; align-items: center; }
+.period-range input { font-size: 15px; padding: 4px 6px; }
+/* importul extrasului: pași, sumar, rânduri, corectarea rândului */
+.import-steps { display: flex; gap: 18px; list-style: none; padding: 0; margin: 6px 0 12px; flex-wrap: wrap; }
+.import-steps li { display: flex; align-items: center; gap: 8px; color: #57606a; }
+.import-steps li span { width: 26px; height: 26px; border-radius: 13px; background: #e3e8ee; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
+.import-steps li.now { color: #1f2328; font-weight: 600; }
+.import-steps li.now span { background: #f5c518; }
+.import-steps li.done span { background: #3a8f4e; color: #fff; }
+.review-sum { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.review-sum > div { background: #fff; border: 1px solid #d8dee4; border-radius: 8px; padding: 8px 14px; min-width: 120px; }
+.review-sum small { display: block; color: #57606a; }
+.review-sum b { font-size: 20px; }
+.review-sum .in { color: #116329; }
+.review-sum .out { color: #a40e26; }
+.review-sum .warn { border-color: #d4a72c; background: #fff8c5; }
+.review-grid tr { cursor: pointer; }
+.review-grid tr.row-warn td { background: #fff8f0; }
+.review-grid tr.review-edit > td { background: #f6f8fa; cursor: default; padding: 12px; }
+.review-editor { display: flex; flex-direction: column; gap: 10px; }
+.review-info { display: flex; gap: 24px; flex-wrap: wrap; }
+.review-info small, .review-fields label { color: #57606a; font-size: 13px; }
+.review-info .grow { flex: 1; min-width: 260px; }
+.review-fields { display: flex; gap: 14px; flex-wrap: wrap; }
+.review-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
+.review-fields select, .review-fields input { font-size: 15px; padding: 5px; color: #1f2328; }
+.error-text { color: #a40e26; }
+.pill.st-ready { background: #dafbe1; color: #116329; }
+.review-info small { display: block; }
+/* meniul rândului din liste: pictograme, taste, submeniul „Creează pe baza” */
+.rowmenu { border-radius: 8px; padding: 4px; min-width: 280px; }
+.rowmenu .ctxitem { position: relative; }
+.rowmenu button { justify-content: flex-start; align-items: center; border-radius: 5px; padding: 6px 10px; font-size: 14px; }
+.rowmenu button .ico { width: 22px; text-align: center; color: #57606a; font-size: 13px; }
+.rowmenu button .lbl { flex: 1; text-align: left; }
+.rowmenu button .arrow { color: #888; }
+.rowmenu button.focus { background: #fbeea0; }
+.rowmenu button.danger .lbl { color: #a40e26; }
+.ctxsub { position: absolute; left: 100%; top: -4px; border-radius: 8px; padding: 4px; min-width: 280px; }
+.ctxsub.left { left: auto; right: 100%; }
+.hub-list:focus { outline: 2px solid #f5c518; outline-offset: -2px; }
+.hub-list:focus tr.sel td { background: #fbeea0; }
+.keys-hint { color: #6e7781; font-size: 12px; margin: 6px 2px; }
+.keys-hint kbd { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px; padding: 0 4px; font-size: 11px; }

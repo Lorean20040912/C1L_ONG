@@ -43,18 +43,24 @@ def _purchase(db: Session, org, date_from, date_to, q) -> list[dict]:
         query = query.where(or_(Document.doc_date <= date_to, Document.doc_date.is_(None)))
     if q and q.strip():
         like = f"%{q.strip()}%"
-        query = query.where(or_(Document.doc_number.ilike(like), Counterparty.name.ilike(like), Counterparty.idno.ilike(like),
-                                Document.file_name.ilike(like)))  # fmt: skip
+        from app.fix6.scans import split_number
+
+        digits = f"%{split_number(q)[1]}%"  # „EAA1234567” găsește și numărul salvat fără serie
+        query = query.where(or_(Document.doc_number.ilike(like), Document.doc_number.ilike(digits), Counterparty.name.ilike(like),
+                                Counterparty.idno.ilike(like), Document.file_name.ilike(like)))  # fmt: skip
     rows = db.execute(query.order_by(Document.doc_date.desc().nulls_first(), Document.created_at.desc()).limit(800)).all()
     ids = [d.id for d, *_ in rows]
-    scans = set(db.scalars(select(ScannedFile.document_id).where(ScannedFile.document_id.in_(ids)))) if ids else set()
+    from app.fix6.scans import full_number, scan_series
+
+    scan_fields = dict(db.execute(select(ScannedFile.document_id, ScannedFile.ai_fields).where(ScannedFile.document_id.in_(ids))).all()) if ids else {}
+    scans = set(scan_fields)
     ef = {m.document_id: m.status for m in db.scalars(select(EfacturaMessage).where(EfacturaMessage.document_id.in_(ids)))} if ids else {}
     out = []
     for d, partner, series, inv_id in rows:
         state = "marked" if d.deletion_mark else ("posted" if d.is_posted else ("unposted" if inv_id else "draft"))
         out.append({
-            "id": str(d.id), "number": (f"{series or ''}{d.doc_number or ''}" if series and d.doc_number and not d.doc_number.startswith(series) else d.doc_number),
-            "date": d.doc_date.isoformat() if d.doc_date else None, "partner": partner, "total": str(d.total_amount) if d.total_amount is not None else None,
+            "id": str(d.id), "number": full_number(series if inv_id else scan_series(scan_fields.get(d.id)), d.doc_number),
+            "date": d.doc_date.isoformat() if d.doc_date else None, "partner": partner, "partner_id": str(d.counterparty_id) if d.counterparty_id else None, "total": str(d.total_amount) if d.total_amount is not None else None,
             "currency": d.currency or "MDL", "state": state, "state_label": STATES["purchase"][state],
             "source": "efactura" if d.id in ef else ("scan" if d.id in scans else "manual"),
             "has_file": d.id in scans, "file_name": d.file_name, "is_invoice": inv_id is not None,

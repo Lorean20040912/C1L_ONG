@@ -41,10 +41,12 @@ export function TreasuryForm({
   tabId,
   kind,
   documentId: initialId,
+  prefill,
 }: {
   tabId: string;
   kind: TreasuryKind;
   documentId?: string;
+  prefill?: string;
 }) {
   const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -115,6 +117,16 @@ export function TreasuryForm({
       () => setCfItems([]),
     );
   }, [base, kind, orgId]);
+
+  // „Creează pe baza”: partenerul, suma, destinația și operația vin din documentul de bază
+  useEffect(() => {
+    if (!prefill || initialId) return;
+    const f = JSON.parse(prefill) as Record<string, string>;
+    if (f.counterpartyId) setCounterpartyId(f.counterpartyId);
+    if (f.amount) setAmount(String(Number(f.amount)));
+    if (f.purpose) setPurpose(f.purpose);
+    if (f.operation) setOperation(f.operation);
+  }, [prefill, initialId]);
 
   const op = meta.find((o) => o.code === operation);
   const wants = (field: string) =>

@@ -1,3 +1,4 @@
+import { joinNumber } from "../../lib/invoiceNumber";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fileUrl, openFile } from "../../api/client";
 import { PostingView } from "../PostingView";
@@ -191,7 +192,13 @@ function scanChecks(
           text: `${label} schimbat manual (de pe factură s-a citit: ${String(a)}).`,
         });
     };
-    diff("Numărul", ai.doc_number, form.doc_number);
+    diff(
+      "Numărul",
+      ai.doc_number
+        ? joinNumber(ai.series as string | null, String(ai.doc_number))
+        : ai.doc_number,
+      form.doc_number,
+    );
     diff("Data", ai.doc_date, form.doc_date);
     diff("Valuta", ai.currency, form.currency);
     if (
@@ -507,7 +514,12 @@ export function ScannedDocuments({
     key: "doc_number" | "doc_date" | "total_amount" | "currency",
   ) => {
     const v = form[key].trim();
-    const a = sel?.ai_fields?.[key];
+    const raw = sel?.ai_fields?.[key];
+    // numărul citit de AI vine fără serie; pe ecran se compară cu seria lipită, cum e tipărit pe factură
+    const a =
+      key === "doc_number" && raw
+        ? joinNumber(sel?.ai_fields?.series as string | null, String(raw))
+        : raw;
     if (!v && key !== "currency")
       return {
         className: key === "total_amount" ? "num missing" : "missing",
@@ -778,7 +790,7 @@ export function ScannedDocuments({
                     </option>
                   ))}
                 </select>
-                <label htmlFor="sc-nr">Număr</label>
+                <label htmlFor="sc-nr">Seria și numărul</label>
                 <input
                   id="sc-nr"
                   {...mark("doc_number")}

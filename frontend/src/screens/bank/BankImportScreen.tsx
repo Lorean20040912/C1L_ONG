@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api } from "../../api/client";
-import type { BankFormat, BankImport, BankPostResult } from "../../api/types";
+import type {
+  BankFormat,
+  BankImport,
+  BankPostResult,
+  BankTransaction,
+} from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
@@ -103,6 +108,24 @@ export function BankImportScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
 
+  // un singur cont / o singură bancă: se aleg singure; altfel se ține minte formatul folosit ultima dată pe cont
+  useEffect(() => {
+    if (!accountId && catalogs.bankAccounts.length === 1)
+      setAccountId(catalogs.bankAccounts[0].id);
+  }, [catalogs.bankAccounts, accountId]);
+  useEffect(() => {
+    if (formatId || !formats.length) return;
+    const last = accountId
+      ? localStorage.getItem(`contahub.bankfmt.${accountId}`)
+      : null;
+    if (last && formats.some((f) => f.id === last)) setFormatId(last);
+    else if (formats.length === 1) setFormatId(formats[0].id);
+  }, [formats, accountId, formatId]);
+  useEffect(() => {
+    if (accountId && formatId)
+      localStorage.setItem(`contahub.bankfmt.${accountId}`, formatId);
+  }, [accountId, formatId]);
+
   const send = (dryRun: boolean) =>
     run(async () => {
       if (!accountId || !formatId || !file)
@@ -121,10 +144,21 @@ export function BankImportScreen() {
         },
       );
       setResult(res);
-      if (!dryRun) loadHistory();
+      setChoice({});
+      setPicked({});
+      if (!dryRun) {
+        loadHistory();
+        // rândurile rămân ciorne: se arată imediat, gata de verificat
+        if (res.id && !res.dry_run)
+          setResult(
+            await api<BankImport>(
+              `/organizations/${orgId}/bank-imports/${res.id}`,
+            ),
+          );
+      }
       return dryRun
-        ? `Previzualizare: ${res.rows_created} rânduri noi, ${res.rows_skipped} duplicate.`
-        : `Importat: ${res.rows_created} rânduri noi, ${res.rows_skipped} sărite (duplicate), ${res.rows_failed} cu erori.`;
+        ? `Fișierul se citește bine: ${res.rows_created} rânduri noi, ${res.rows_skipped} existau deja. Nimic nu s-a salvat.`
+        : `Extrasul e încărcat: ${res.rows_created} rânduri noi${res.rows_skipped ? `, ${res.rows_skipped} existau deja` : ""}${res.rows_failed ? `, ${res.rows_failed} cu erori` : ""}. Verificați-le mai jos.`;
     });
 
   const sendBatch = (dryRun: boolean) =>
@@ -164,11 +198,15 @@ export function BankImportScreen() {
       setPicked({});
     });
 
-  const act = (kind: "post" | "unpost") =>
+  const act = (kind: "post" | "unpost", only?: string[]) =>
     run(async () => {
       if (!result) return;
       const ids = result.transactions
-        .filter((t) => picked[t.id] && t.is_posted === (kind === "unpost"))
+        .filter(
+          (t) =>
+            (only ? only.includes(t.id) : picked[t.id]) &&
+            t.is_posted === (kind === "unpost"),
+        )
         .map((t) => t.id);
       if (ids.length === 0)
         throw new Error(
@@ -202,44 +240,71 @@ export function BankImportScreen() {
       );
       setResult(fresh);
       setPicked({});
+      if (kind === "post") {
+        const okIds = new Set(
+          out.filter((r) => r.ok).map((r) => r.transaction_id),
+        );
+        setChoice((c) =>
+          Object.fromEntries(Object.entries(c).filter(([k]) => !okIds.has(k))),
+        );
+      }
       if (failed.length) throw new Error(failed.map((f) => f.error).join("; "));
-      return `${out.length} rânduri ${kind === "post" ? "înregistrate" : "anulate"}.`;
+      const n = out.length - failed.length;
+      return `${n === 1 ? "1 rând" : `${n} rânduri`} ${kind === "post" ? (n === 1 ? "înregistrat" : "înregistrate") : "cu înregistrarea anulată"}.`;
     });
+  const postIds = (ids: string[]) => act("post", ids);
 
   const saved = result && !result.dry_run;
   return (
     <>
       <h1>Import extras bancar</h1>
+      <ol className="import-steps">
+        <li className={result || batch ? "done" : "now"}>
+          <span>1</span>Alegeți contul și fișierul
+        </li>
+        <li className={saved ? "now" : ""}>
+          <span>2</span>Verificați rândurile (corectați ce e cu ⚠)
+        </li>
+        <li
+          className={
+            saved && result.transactions.every((t) => t.is_posted) ? "done" : ""
+          }
+        >
+          <span>3</span>Înregistrați
+        </li>
+      </ol>
       <Messages error={error} info={info} />
       {allowed && (
-        <div className="form">
-          <label htmlFor="i-acc">Cont bancar</label>
+        <div className="form import-form">
+          <label htmlFor="i-acc">Contul bancar</label>
           <select
             id="i-acc"
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
           >
-            <option value="" />
+            <option value="">— alegeți —</option>
             {catalogs.bankAccounts.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.iban} {b.bank_name ?? ""}
+                {b.bank_name ?? ""} {b.iban} ({b.currency})
               </option>
             ))}
           </select>
-          <label htmlFor="i-fmt">Format</label>
+          <label htmlFor="i-fmt">Banca (formatul fișierului)</label>
           <select
             id="i-fmt"
             value={formatId}
             onChange={(e) => setFormatId(e.target.value)}
           >
-            <option value="" />
+            <option value="">— alegeți —</option>
             {formats.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.bank_name} ({f.file_type})
               </option>
             ))}
           </select>
-          <label htmlFor="i-file">Fișier (unul sau mai multe)</label>
+          <label htmlFor="i-file">
+            Fișierul extrasului (unul sau mai multe)
+          </label>
           <input
             id="i-file"
             type="file"
@@ -252,29 +317,42 @@ export function BankImportScreen() {
           />
           <div className="bar full">
             <button
-              className="b"
-              disabled={busy}
-              onClick={() =>
-                batchFiles.length > 1 ? sendBatch(true) : send(true)
+              className="b primary big"
+              disabled={
+                busy ||
+                !accountId ||
+                !formatId ||
+                (!file && batchFiles.length === 0)
               }
-            >
-              Previzualizare
-            </button>
-            <button
-              className="b primary"
-              disabled={busy}
               onClick={() =>
                 batchFiles.length > 1 ? sendBatch(false) : send(false)
               }
             >
-              Importă
+              ⤓ Încarcă extrasul și arată rândurile
             </button>
+            <button
+              className="b"
+              disabled={busy}
+              title="Citește fișierul fără să salveze nimic: vedeți ce ar intra"
+              onClick={() =>
+                batchFiles.length > 1 ? sendBatch(true) : send(true)
+              }
+            >
+              Doar verifică fișierul
+            </button>
+            <span className="muted small">
+              Rândurile intră ca ciorne: nimic nu ajunge în contabilitate până
+              nu apăsați „Înregistrează”. Același extras încărcat a doua oară nu
+              se dublează.
+            </span>
           </div>
         </div>
       )}
       {batch && (
         <section>
-          <h2>{batch.dry_run ? "Previzualizare lot" : "Raportul lotului"}</h2>
+          <h2>
+            {batch.dry_run ? "Verificarea fișierelor" : "Fișierele încărcate"}
+          </h2>
           <table className="grid">
             <thead>
               <tr>
@@ -283,7 +361,7 @@ export function BankImportScreen() {
                 <th>Perioada</th>
                 <th className="num">Rânduri</th>
                 <th className="num">Noi</th>
-                <th className="num">Duplicate</th>
+                <th className="num">Existau deja</th>
                 <th className="num">Erori</th>
                 <th className="num">Sold inițial</th>
                 <th className="num">Sold final</th>
@@ -335,279 +413,28 @@ export function BankImportScreen() {
               ))}
             </tbody>
           </table>
+          {!batch.dry_run && (
+            <p className="muted">
+              Deschideți fiecare extras din „Importuri anterioare” de mai jos ca
+              să-i verificați și înregistrați rândurile.
+            </p>
+          )}
         </section>
       )}
       {result && (
-        <section>
-          <h2>{result.dry_run ? "Previzualizare" : "Rezultat"}</h2>
-          {result.errors.length > 0 && (
-            <div className="error">
-              {result.errors
-                .map((e) => (typeof e === "string" ? e : JSON.stringify(e)))
-                .join("; ")}
-            </div>
-          )}
-          <table className="grid">
-            <thead>
-              <tr>
-                {saved && allowed && (
-                  <th>
-                    <Checkbox
-                      aria-label="Bifează toate rândurile"
-                      title="Bifează toate"
-                      checked={
-                        result.transactions.length > 0 &&
-                        result.transactions.every((t) => picked[t.id])
-                      }
-                      onChange={(e) =>
-                        setPicked(
-                          Object.fromEntries(
-                            result.transactions.map((t) => [
-                              t.id,
-                              e.target.checked,
-                            ]),
-                          ),
-                        )
-                      }
-                    />
-                  </th>
-                )}
-                <th>Data</th>
-                <th>Nr.</th>
-                <th>D/C</th>
-                <th title="Numele plătitorului / beneficiarului, așa cum e scris în extras">
-                  Din extras
-                </th>
-                <th className="num">Suma</th>
-                <th>Valuta</th>
-                <th>Destinația</th>
-                {!saved && <th>Potrivire</th>}
-                {saved && allowed && (
-                  <>
-                    <th>Operațiunea</th>
-                    <th title="Contul corespondent: se completează singur după operațiune; îl puteți schimba">
-                      Cont corespondent
-                    </th>
-                    <th>Dt</th>
-                    <th>Kt</th>
-                    <th title="Firma sau persoana din catalogul programului căreia i se atribuie plata (subcontoul). Se găsește singură după IDNO / IBAN; dacă lipsește, alegeți-o">
-                      Contrapartida (catalog) ⓘ
-                    </th>
-                    {catalogs.grants.length > 0 && <th>Grant</th>}
-                    <th>Curs</th>
-                    <th>Stare</th>
-                  </>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {result.transactions.map((t) => (
-                <tr key={t.id}>
-                  {saved && allowed && (
-                    <td>
-                      <Checkbox
-                        aria-label="Alege rândul"
-                        checked={!!picked[t.id]}
-                        onChange={(e) =>
-                          setPicked({ ...picked, [t.id]: e.target.checked })
-                        }
-                      />
-                    </td>
-                  )}
-                  <td>{day(t.tx_date)}</td>
-                  <td>{t.doc_number}</td>
-                  <td>{t.direction === "outgoing" ? "Plată" : "Încasare"}</td>
-                  <td>{t.counterparty_name}</td>
-                  <td className="num">{money(t.amount)}</td>
-                  <td>{t.currency}</td>
-                  <td>{t.purpose}</td>
-                  {!saved && (
-                    <td>{t.match ? (MATCH[t.match] ?? t.match) : ""}</td>
-                  )}
-                  {saved && allowed && (
-                    <>
-                      <td>
-                        <select
-                          aria-label="Operațiunea"
-                          disabled={t.is_posted}
-                          value={choice[t.id]?.op ?? t.operation ?? ""}
-                          onChange={(e) =>
-                            setChoice({
-                              ...choice,
-                              [t.id]: {
-                                ...choice[t.id],
-                                op: e.target.value,
-                                acc: "",
-                              },
-                            })
-                          }
-                        >
-                          {!t.operation && (
-                            <option value="">
-                              furnizor / tranșă (implicit)
-                            </option>
-                          )}
-                          {(ops[t.direction] ?? []).map((o) => (
-                            <option key={o.code} value={o.code}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        {(() => {
-                          const code = choice[t.id]?.op ?? t.operation ?? "";
-                          const op = (ops[t.direction] ?? []).find(
-                            (o) => o.code === code,
-                          );
-                          if (!op?.explicit)
-                            return <span className="muted">după regulă</span>;
-                          const def =
-                            catalogs.accounts.find(
-                              (a) => a.code === op.default_account,
-                            )?.id ?? "";
-                          const changedOp =
-                            choice[t.id]?.op !== undefined &&
-                            choice[t.id]?.op !== t.operation;
-                          return (
-                            <select
-                              aria-label="Cont corespondent"
-                              disabled={t.is_posted}
-                              value={
-                                choice[t.id]?.acc ||
-                                (changedOp ? def : t.account_id || def)
-                              }
-                              onChange={(e) =>
-                                setChoice({
-                                  ...choice,
-                                  [t.id]: {
-                                    ...choice[t.id],
-                                    acc: e.target.value,
-                                  },
-                                })
-                              }
-                            >
-                              <option value="">—</option>
-                              {catalogs.accounts
-                                .filter((a) => !a.is_group)
-                                .map((a) => (
-                                  <option key={a.id} value={a.id}>
-                                    {a.code} {a.name}
-                                  </option>
-                                ))}
-                            </select>
-                          );
-                        })()}
-                      </td>
-                      <td>
-                        <b>
-                          {choice[t.id]?.op || choice[t.id]?.acc
-                            ? "…"
-                            : t.debit_account}
-                        </b>
-                      </td>
-                      <td>
-                        <b>
-                          {choice[t.id]?.op || choice[t.id]?.acc
-                            ? "…"
-                            : t.credit_account}
-                        </b>
-                        {t.posting_error && !t.is_posted && (
-                          <div className="bad" title={t.posting_error}>
-                            ⚠ {t.posting_error}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <select
-                          aria-label="Contrapartidă"
-                          disabled={t.is_posted}
-                          value={choice[t.id]?.cp ?? t.counterparty_id ?? ""}
-                          onChange={(e) =>
-                            setChoice({
-                              ...choice,
-                              [t.id]: { ...choice[t.id], cp: e.target.value },
-                            })
-                          }
-                        >
-                          <option value="" />
-                          {catalogs.counterparties.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      {catalogs.grants.length > 0 && (
-                        <td>
-                          <select
-                            aria-label="Grant"
-                            disabled={t.is_posted}
-                            value={choice[t.id]?.grant ?? t.grant_id ?? ""}
-                            onChange={(e) =>
-                              setChoice({
-                                ...choice,
-                                [t.id]: {
-                                  ...choice[t.id],
-                                  grant: e.target.value,
-                                },
-                              })
-                            }
-                          >
-                            <option value="" />
-                            {catalogs.grants.map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.code}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      )}
-                      <td>
-                        {t.currency && t.currency !== "MDL" && !t.is_posted && (
-                          <input
-                            aria-label="Curs BNM"
-                            size={7}
-                            placeholder="curs BNM"
-                            value={choice[t.id]?.rate ?? ""}
-                            onChange={(e) =>
-                              setChoice({
-                                ...choice,
-                                [t.id]: {
-                                  ...choice[t.id],
-                                  rate: e.target.value,
-                                },
-                              })
-                            }
-                          />
-                        )}
-                      </td>
-                      <td>{t.is_posted ? "înregistrat" : "ciornă"}</td>
-                    </>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {saved && allowed && (
-            <div className="bar">
-              <button
-                className="b primary"
-                disabled={busy}
-                onClick={() => act("post")}
-              >
-                Înregistrează rândurile bifate
-              </button>
-              <button
-                className="b"
-                disabled={busy}
-                onClick={() => act("unpost")}
-              >
-                Anulează înregistrarea
-              </button>
-            </div>
-          )}
-        </section>
+        <Review
+          result={result}
+          saved={!!saved}
+          allowed={allowed}
+          busy={busy}
+          ops={ops}
+          choice={choice}
+          setChoice={setChoice}
+          picked={picked}
+          setPicked={setPicked}
+          post={postIds}
+          unpost={(ids) => act("unpost", ids)}
+        />
       )}
       <section>
         <h2>Importuri anterioare</h2>
@@ -648,5 +475,582 @@ export function BankImportScreen() {
         </table>
       </section>
     </>
+  );
+}
+
+type Choice = {
+  grant?: string;
+  cp?: string;
+  rate?: string;
+  op?: string;
+  acc?: string;
+};
+type Filter = "all" | "check" | "ready" | "posted";
+
+/** Verificarea extrasului: sumar, filtre, rânduri scurte și corectarea rândului ales chiar sub el. */
+function Review({
+  result,
+  saved,
+  allowed,
+  busy,
+  ops,
+  choice,
+  setChoice,
+  picked,
+  setPicked,
+  post,
+  unpost,
+}: {
+  result: BankImport;
+  saved: boolean;
+  allowed: boolean;
+  busy: boolean;
+  ops: Record<string, PayOp[]>;
+  choice: Record<string, Choice>;
+  setChoice: (c: Record<string, Choice>) => void;
+  picked: Record<string, boolean>;
+  setPicked: (p: Record<string, boolean>) => void;
+  post: (ids: string[]) => Promise<void>;
+  unpost: (ids: string[]) => Promise<void>;
+}) {
+  const { orgId } = useShell();
+  const { catalogs } = useCatalogs(orgId);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const tx = result.transactions;
+  const cpName = (id: string | null | undefined) =>
+    catalogs.counterparties.find((c) => c.id === id)?.name;
+  const changed = (t: BankTransaction) => {
+    const c = choice[t.id];
+    return !!c && Object.values(c).some((v) => v !== undefined && v !== "");
+  };
+  // partenerul lipsă se cere doar unde operația are nevoie de el (furnizor, client, avans etc.)
+  const needsCp = (t: BankTransaction) => {
+    const code = choice[t.id]?.op ?? t.operation ?? "";
+    const op = (ops[t.direction] ?? []).find((o) => o.code === code);
+    return code === "" || !!op?.needs.includes("counterparty");
+  };
+  const noCp = (t: BankTransaction) =>
+    needsCp(t) && !(choice[t.id]?.cp ?? t.counterparty_id);
+  const isCheck = (t: BankTransaction) =>
+    !t.is_posted &&
+    (noCp(t) ||
+      (!changed(t) &&
+        (!!t.posting_error || !t.debit_account || !t.credit_account)));
+  const isReady = (t: BankTransaction) => !t.is_posted && !isCheck(t);
+  const count = {
+    all: tx.length,
+    check: tx.filter(isCheck).length,
+    ready: tx.filter(isReady).length,
+    posted: tx.filter((t) => t.is_posted).length,
+  };
+  const sum = (dir: string) =>
+    String(
+      tx
+        .filter((t) => t.direction === dir)
+        .reduce((s, t) => s + Number(t.amount || 0), 0),
+    );
+  const norm = (x: string | null | undefined) =>
+    (x ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  const shown = tx.filter(
+    (t) =>
+      (filter === "all" ||
+        (filter === "check" && isCheck(t)) ||
+        (filter === "ready" && isReady(t)) ||
+        (filter === "posted" && t.is_posted)) &&
+      (!q.trim() ||
+        norm(
+          `${t.doc_number} ${t.counterparty_name} ${cpName(t.counterparty_id)} ${t.purpose} ${t.amount}`,
+        ).includes(norm(q.trim()))),
+  );
+  const set = (id: string, patch: Choice) =>
+    setChoice({ ...choice, [id]: { ...choice[id], ...patch } });
+  const next = (id: string) => {
+    const i = shown.findIndex((t) => t.id === id);
+    const n = shown.slice(i + 1).find((t) => !t.is_posted);
+    setOpen(n?.id ?? null);
+  };
+  const ready = tx.filter(isReady).map((t) => t.id);
+  const pickedIds = tx.filter((t) => picked[t.id]).map((t) => t.id);
+
+  if (!saved)
+    return (
+      <section>
+        <h2>Ce conține fișierul (nimic nu s-a salvat)</h2>
+        {result.errors.length > 0 && (
+          <div className="error">
+            {result.errors
+              .map((e) => (typeof e === "string" ? e : JSON.stringify(e)))
+              .join("; ")}
+          </div>
+        )}
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Nr.</th>
+              <th>Partener (din extras)</th>
+              <th>Destinația</th>
+              <th className="num">Încasare</th>
+              <th className="num">Plată</th>
+              <th>Legătura găsită</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tx.map((t) => (
+              <tr key={t.id}>
+                <td>{day(t.tx_date)}</td>
+                <td>{t.doc_number}</td>
+                <td>{t.counterparty_name}</td>
+                <td className="ellipsis" title={t.purpose ?? ""}>
+                  {t.purpose}
+                </td>
+                <td className="num in">
+                  {t.direction === "incoming" ? money(t.amount) : ""}
+                </td>
+                <td className="num out">
+                  {t.direction === "outgoing" ? money(t.amount) : ""}
+                </td>
+                <td className="muted">
+                  {t.match ? (MATCH[t.match] ?? t.match) : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    );
+
+  return (
+    <section className="bank-review">
+      <h2>
+        {result.file_name ?? "Extras"}{" "}
+        <span className="muted small">— verificați și înregistrați</span>
+      </h2>
+      {result.errors.length > 0 && (
+        <div className="error">
+          Rânduri care nu s-au putut citi:{" "}
+          {result.errors
+            .map((e) => (typeof e === "string" ? e : JSON.stringify(e)))
+            .join("; ")}
+        </div>
+      )}
+      <div className="review-sum">
+        <div>
+          <small>Rânduri</small>
+          <b>{tx.length}</b>
+        </div>
+        <div>
+          <small>Încasări</small>
+          <b className="in">{money(sum("incoming"))}</b>
+        </div>
+        <div>
+          <small>Plăți</small>
+          <b className="out">{money(sum("outgoing"))}</b>
+        </div>
+        <div className={count.check ? "warn" : ""}>
+          <small>De verificat</small>
+          <b>{count.check}</b>
+        </div>
+        <div>
+          <small>Gata de înregistrat</small>
+          <b>{count.ready}</b>
+        </div>
+        <div>
+          <small>Înregistrate</small>
+          <b>{count.posted}</b>
+        </div>
+      </div>
+      <div className="hub-filters">
+        <div className="chips">
+          {(
+            [
+              ["all", "Toate"],
+              ["check", "⚠ De verificat"],
+              ["ready", "✓ Gata"],
+              ["posted", "Înregistrate"],
+            ] as [Filter, string][]
+          ).map(([k, l]) => (
+            <button
+              key={k}
+              className={filter === k ? "on" : ""}
+              onClick={() => setFilter(k)}
+            >
+              {l} <b>{count[k]}</b>
+            </button>
+          ))}
+        </div>
+        <span className="grow" />
+        <input
+          className="search"
+          placeholder="🔍 Caută: partener, destinație, sumă"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          aria-label="Caută în extras"
+        />
+      </div>
+      {allowed && (
+        <div className="bar">
+          <button
+            className="b primary big"
+            disabled={busy || !ready.length}
+            onClick={() => post(ready)}
+          >
+            ✓ Înregistrează toate cele gata ({ready.length})
+          </button>
+          {pickedIds.length > 0 && (
+            <>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => post(pickedIds)}
+              >
+                Înregistrează bifatele ({pickedIds.length})
+              </button>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => unpost(pickedIds)}
+              >
+                Anulează înregistrarea bifatelor
+              </button>
+            </>
+          )}
+          <span className="muted small">
+            Apăsați pe un rând ca să-l vedeți întreg și să-l corectați.
+          </span>
+        </div>
+      )}
+      <table className="grid hub-grid review-grid">
+        <thead>
+          <tr>
+            {allowed && (
+              <th style={{ width: 28 }}>
+                <Checkbox
+                  aria-label="Bifează toate rândurile afișate"
+                  checked={shown.length > 0 && shown.every((t) => picked[t.id])}
+                  onChange={(e) =>
+                    setPicked({
+                      ...picked,
+                      ...Object.fromEntries(
+                        shown.map((t) => [t.id, e.target.checked]),
+                      ),
+                    })
+                  }
+                />
+              </th>
+            )}
+            <th>Data</th>
+            <th>Partener</th>
+            <th>Destinația plății</th>
+            <th className="num">Încasare</th>
+            <th className="num">Plată</th>
+            <th>Formula</th>
+            <th>Starea</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((t) => {
+            const name = cpName(choice[t.id]?.cp ?? t.counterparty_id);
+            const st = t.is_posted
+              ? ["posted", "Înregistrat"]
+              : changed(t)
+                ? ["draft", "Corectat"]
+                : isCheck(t)
+                  ? ["marked", "⚠ De verificat"]
+                  : ["ready", "✓ Gata"];
+            return (
+              <Fragment key={t.id}>
+                <tr
+                  className={`${open === t.id ? "sel" : ""} ${isCheck(t) ? "row-warn" : ""}`}
+                  onClick={() => setOpen(open === t.id ? null : t.id)}
+                >
+                  {allowed && (
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        aria-label="Alege rândul"
+                        checked={!!picked[t.id]}
+                        onChange={(e) =>
+                          setPicked({ ...picked, [t.id]: e.target.checked })
+                        }
+                      />
+                    </td>
+                  )}
+                  <td>
+                    {day(t.tx_date)}
+                    {t.doc_number && (
+                      <div className="muted small">nr. {t.doc_number}</div>
+                    )}
+                  </td>
+                  <td>
+                    {name ? (
+                      <b>{name}</b>
+                    ) : !needsCp(t) ? (
+                      <span className="muted">
+                        {t.counterparty_name || "—"}
+                      </span>
+                    ) : (
+                      <span className="error-text">
+                        ⚠ {t.counterparty_name || "fără nume"}
+                      </span>
+                    )}
+                    {name &&
+                      t.counterparty_name &&
+                      norm(name) !== norm(t.counterparty_name) && (
+                        <div className="muted small">
+                          în extras: {t.counterparty_name}
+                        </div>
+                      )}
+                  </td>
+                  <td className="ellipsis" title={t.purpose ?? ""}>
+                    {t.purpose}
+                  </td>
+                  <td className="num in">
+                    {t.direction === "incoming" ? money(t.amount) : ""}
+                    {t.direction === "incoming" &&
+                    t.currency &&
+                    t.currency !== "MDL"
+                      ? ` ${t.currency}`
+                      : ""}
+                  </td>
+                  <td className="num out">
+                    {t.direction === "outgoing" ? money(t.amount) : ""}
+                    {t.direction === "outgoing" &&
+                    t.currency &&
+                    t.currency !== "MDL"
+                      ? ` ${t.currency}`
+                      : ""}
+                  </td>
+                  <td>
+                    {changed(t) ? (
+                      <span className="muted small">
+                        se calculează la înregistrare
+                      </span>
+                    ) : t.debit_account && t.credit_account ? (
+                      <b>
+                        Dt {t.debit_account} → Kt {t.credit_account}
+                      </b>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                    {t.posting_error && !t.is_posted && !changed(t) && (
+                      <div className="error-text small">
+                        ⚠ {t.posting_error}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    <span className={`pill st-${st[0]}`}>{st[1]}</span>
+                  </td>
+                </tr>
+                {open === t.id && (
+                  <tr className="review-edit">
+                    <td colSpan={allowed ? 8 : 7}>
+                      <Editor
+                        t={t}
+                        c={choice[t.id] ?? {}}
+                        ops={ops[t.direction] ?? []}
+                        allowed={allowed}
+                        busy={busy}
+                        set={(patch) => set(t.id, patch)}
+                        reset={() => {
+                          const n = { ...choice };
+                          delete n[t.id];
+                          setChoice(n);
+                        }}
+                        post={async () => {
+                          await post([t.id]);
+                          next(t.id);
+                        }}
+                        unpost={() => unpost([t.id])}
+                        skip={() => next(t.id)}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+          {!shown.length && (
+            <tr>
+              <td colSpan={8} className="empty">
+                {filter === "check"
+                  ? "Nimic de verificat. 👍"
+                  : "Nu sunt rânduri."}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Editor({
+  t,
+  c,
+  ops,
+  allowed,
+  busy,
+  set,
+  reset,
+  post,
+  unpost,
+  skip,
+}: {
+  t: BankTransaction;
+  c: Choice;
+  ops: PayOp[];
+  allowed: boolean;
+  busy: boolean;
+  set: (p: Choice) => void;
+  reset: () => void;
+  post: () => Promise<void>;
+  unpost: () => Promise<void>;
+  skip: () => void;
+}) {
+  const { orgId } = useShell();
+  const { catalogs } = useCatalogs(orgId);
+  const code = c.op ?? t.operation ?? "";
+  const op = ops.find((o) => o.code === code);
+  const def =
+    catalogs.accounts.find((a) => a.code === op?.default_account)?.id ?? "";
+  const changedOp = c.op !== undefined && c.op !== t.operation;
+  const ro = !allowed || t.is_posted;
+  return (
+    <div className="review-editor">
+      <div className="review-info">
+        <div>
+          <small>
+            {t.direction === "outgoing" ? "Plată" : "Încasare"} din{" "}
+            {day(t.tx_date)}
+          </small>
+          <br />
+          <b className="big">
+            {money(t.amount)} {t.currency ?? "MDL"}
+          </b>
+        </div>
+        <div>
+          <small>Partenerul, cum e scris în extras</small>
+          <div>{t.counterparty_name || "—"}</div>
+          {t.counterparty_iban && (
+            <div className="muted small">IBAN {t.counterparty_iban}</div>
+          )}
+        </div>
+        <div className="grow">
+          <small>Destinația plății (tot textul)</small>
+          <div>{t.purpose || "—"}</div>
+        </div>
+      </div>
+      <div className="review-fields">
+        <label>
+          Ce fel de plată e
+          <select
+            value={code}
+            disabled={ro}
+            onChange={(e) => set({ op: e.target.value, acc: "" })}
+          >
+            {!t.operation && (
+              <option value="">furnizor / client (obișnuit)</option>
+            )}
+            {ops.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Partenerul din catalog
+          <select
+            value={c.cp ?? t.counterparty_id ?? ""}
+            disabled={ro}
+            onChange={(e) => set({ cp: e.target.value })}
+          >
+            <option value="">— alegeți —</option>
+            {catalogs.counterparties.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {op?.explicit && (
+          <label>
+            Contul corespondent
+            <select
+              value={c.acc || (changedOp ? def : t.account_id || def)}
+              disabled={ro}
+              onChange={(e) => set({ acc: e.target.value })}
+            >
+              <option value="">—</option>
+              {catalogs.accounts
+                .filter((a) => !a.is_group)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.code} {a.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        {catalogs.grants.length > 0 && (
+          <label>
+            Grantul
+            <select
+              value={c.grant ?? t.grant_id ?? ""}
+              disabled={ro}
+              onChange={(e) => set({ grant: e.target.value })}
+            >
+              <option value="" />
+              {catalogs.grants.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.code}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {t.currency && t.currency !== "MDL" && (
+          <label>
+            Cursul BNM
+            <input
+              placeholder="ex. 19,2500"
+              value={c.rate ?? ""}
+              disabled={ro}
+              onChange={(e) => set({ rate: e.target.value.replace(",", ".") })}
+            />
+          </label>
+        )}
+      </div>
+      {t.posting_error && !t.is_posted && (
+        <p className="error-text">⚠ {t.posting_error}</p>
+      )}
+      {allowed && (
+        <div className="bar">
+          {!t.is_posted ? (
+            <button className="b primary big" disabled={busy} onClick={post}>
+              ✓ Înregistrează rândul și treci la următorul
+            </button>
+          ) : (
+            <button className="b" disabled={busy} onClick={unpost}>
+              Anulează înregistrarea
+            </button>
+          )}
+          <button className="b" onClick={skip}>
+            Următorul ▸
+          </button>
+          {!t.is_posted && Object.keys(c).length > 0 && (
+            <button className="b" onClick={reset}>
+              ↺ Renunță la corecturi
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

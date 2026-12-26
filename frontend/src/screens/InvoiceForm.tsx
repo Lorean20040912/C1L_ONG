@@ -1,3 +1,4 @@
+import { joinNumber, splitNumber } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
 import { useDocumentActivityKind } from "../api/activityKinds";
 import { api } from "../api/client";
@@ -98,7 +99,6 @@ export function InvoiceForm({
   const activity = useDocumentActivityKind(orgId, documentId);
   const [currentTab, setCurrentTab] = useState(tabId);
   const [docNumber, setDocNumber] = useState("");
-  const [series, setSeries] = useState("");
   const [docDate, setDocDate] = useState(today());
   const [counterpartyId, setCounterpartyId] = useState("");
   const [extraCounterparties, setExtraCounterparties] = useState<
@@ -122,8 +122,7 @@ export function InvoiceForm({
   const base = `/organizations/${orgId}/invoices`;
 
   const fill = useCallback((inv: Invoice) => {
-    setDocNumber(inv.doc_number ?? "");
-    setSeries(inv.series ?? "");
+    setDocNumber(joinNumber(inv.series, inv.doc_number));
     setDocDate(inv.doc_date ?? today());
     setCounterpartyId(inv.counterparty_id ?? "");
     setRows(inv.lines.length ? inv.lines.map(toRow) : [emptyRow()]);
@@ -213,8 +212,8 @@ export function InvoiceForm({
     if (!counterpartyId) throw new Error("Alegeți furnizorul");
     if (lines.length === 0) throw new Error("Adăugați cel puțin un rând");
     return {
-      doc_number: docNumber.trim(),
-      series: series.trim() || null,
+      doc_number: splitNumber(docNumber).number,
+      series: splitNumber(docNumber).series,
       doc_date: docDate,
       counterparty_id: counterpartyId,
       version,
@@ -260,7 +259,7 @@ export function InvoiceForm({
       setDocumentId(inv.document_id);
     }
     updateTab(documentId ? currentTab : `invoice:${inv.document_id}`, {
-      title: `Factură primită ${inv.doc_number}`,
+      title: `Factură primită ${joinNumber(inv.series, inv.doc_number)}`,
     });
     notifyDocumentsChanged("invoices");
     return inv.document_id;
@@ -504,24 +503,14 @@ export function InvoiceForm({
             setCounterpartyId(cp.id);
           }}
         />
-        <label htmlFor={`${tabId}-nr`}>Numărul facturii (seria, nr.)</label>
-        <div className="pair">
-          <input
-            id={`${tabId}-series`}
-            aria-label="Seria"
-            placeholder="Seria"
-            value={series}
-            disabled={ro}
-            onChange={(e) => (touch(), setSeries(e.target.value))}
-            style={{ width: 70 }}
-          />
-          <input
-            id={`${tabId}-nr`}
-            value={docNumber}
-            disabled={ro}
-            onChange={(e) => (touch(), setDocNumber(e.target.value))}
-          />
-        </div>
+        <label htmlFor={`${tabId}-nr`}>Seria și numărul facturii</label>
+        <input
+          id={`${tabId}-nr`}
+          placeholder="ex. EAA1234567 — cu literele de la început"
+          value={docNumber}
+          disabled={ro}
+          onChange={(e) => (touch(), setDocNumber(e.target.value))}
+        />
         <label htmlFor={`${tabId}-date`}>Data facturii</label>
         <input
           id={`${tabId}-date`}

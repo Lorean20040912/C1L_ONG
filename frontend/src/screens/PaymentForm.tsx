@@ -52,12 +52,14 @@ export function PaymentForm({
   invoiceId,
   direction: initialDirection,
   copyFrom,
+  prefill,
 }: {
   tabId: string;
   documentId?: string;
   invoiceId?: string;
   direction?: string;
   copyFrom?: string;
+  prefill?: string;
 }) {
   const { orgId, role, openTab, closeTab, updateTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -198,6 +200,16 @@ export function PaymentForm({
           "contul bancar",
           bankCode,
         );
+
+  // „Creează pe baza”: partenerul, suma și destinația vin din documentul de bază
+  useEffect(() => {
+    if (!prefill || initialId) return;
+    const f = JSON.parse(prefill) as Record<string, string>;
+    if (f.counterpartyId) setCounterpartyId(f.counterpartyId);
+    if (f.amount) setAmount(money(f.amount));
+    if (f.purpose) setPurpose(f.purpose);
+    setDirty(true);
+  }, [prefill, initialId]);
 
   // „Plătește” din factură: furnizorul, suma și destinația vin din factură
   useEffect(() => {

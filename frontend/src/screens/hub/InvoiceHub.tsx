@@ -1,3 +1,8 @@
+import {
+  PeriodPicker,
+  period,
+  type Period,
+} from "../../components/PeriodPicker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, downloadFile } from "../../api/client";
 import { day, money } from "../../lib/format";
@@ -76,16 +81,6 @@ const ONE: Record<string, string> = {
 };
 const num = (v: string | null | undefined) =>
   v === null || v === undefined || v === "" ? "" : String(Number(v));
-const PERIODS: { id: string; label: string; from: () => string }[] = [
-  {
-    id: "m1",
-    label: "Luna aceasta",
-    from: () => isoDay(new Date()).slice(0, 8) + "01",
-  },
-  { id: "m3", label: "3 luni", from: () => monthsAgo(3) },
-  { id: "m12", label: "12 luni", from: () => monthsAgo(12) },
-  { id: "all", label: "Toate", from: () => "" },
-];
 
 /** Pagina unică a facturilor: toate facturile de cumpărare (sau de vânzare), oricum au intrat — scanate, din
  *  e-Factura, din Google Drive, de mână — cu previzualizare și pașii de verificare și înregistrare alături. */
@@ -101,7 +96,7 @@ export function InvoiceHub({
   const [data, setData] = useState<Hub | null>(null);
   const [state, setState] = useState(initialState);
   useEffect(() => setState(initialState), [initialState]);
-  const [period, setPeriod] = useState("m12");
+  const [range, setRange] = useState<Period>(() => period("m12"));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -114,14 +109,14 @@ export function InvoiceHub({
 
   const load = useCallback(() => {
     const qs = new URLSearchParams({ side });
-    const from = PERIODS.find((p) => p.id === period)?.from() ?? "";
-    if (from) qs.set("date_from", from);
+    if (range.from) qs.set("date_from", range.from);
+    if (range.to) qs.set("date_to", range.to);
     if (q.trim()) qs.set("q", q.trim());
     if (state) qs.set("state", state);
     api<Hub>(`/organizations/${orgId}/invoice-hub?${qs}`)
       .then(setData)
       .catch((e: Error) => setError(e.message));
-  }, [orgId, side, period, q, state, setError]);
+  }, [orgId, side, range, q, state, setError]);
   useEffect(load, [load]);
   useEffect(
     () => onDocumentsChanged(side === "purchase" ? "invoices" : "sales", load),
@@ -306,17 +301,7 @@ export function InvoiceHub({
           ))}
         </div>
         <span className="grow" />
-        <div className="chips small" aria-label="Perioada">
-          {PERIODS.map((p) => (
-            <button
-              key={p.id}
-              className={period === p.id ? "on" : ""}
-              onClick={() => setPeriod(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <PeriodPicker value={range} onChange={setRange} />
         <input
           className="search"
           placeholder="🔍 Caută: număr, partener, IDNO"

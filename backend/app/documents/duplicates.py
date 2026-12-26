@@ -1,9 +1,10 @@
 """Facturile primite: același număr (și serie) de la același furnizor în același an nu se admite de două ori."""
 
+import re
 import uuid
 from datetime import date
 
-from sqlalchemy import extract, func, select
+from sqlalchemy import and_, case, extract, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.catalogs.models import Counterparty
@@ -17,24 +18,40 @@ def _norm(value: str | None) -> str:
     return " ".join((value or "").split()).casefold()
 
 
+def _key(value: str | None) -> str:
+    """Numărul fără spații, cratime, puncte: „S-77”, „S 77” și seria S + nr. 77 sunt același număr."""
+    return re.sub(r"[\W_]", "", value or "").casefold()
+
+
+def _sql_key(expr):
+    return func.lower(func.regexp_replace(expr, "[^[:alnum:]]", "", "g"))
+
+
 def duplicate_invoice(db: Session, *, organization_id: uuid.UUID, counterparty_id: uuid.UUID | None, doc_number: str | None,
                       doc_date: date | None, series: str | None = None, exclude_id: uuid.UUID | None = None) -> Document | None:
-    """Documentul existent cu același furnizor, număr (fără deosebire de litere/spații), serie și an, dacă există."""
+    """Documentul existent cu același furnizor, aceeași serie și număr (fără deosebire de litere, spații, cratime) și an."""
     if not counterparty_id or not _norm(doc_number) or doc_date is None:
         return None
-    q = (select(Document, Invoice.series).outerjoin(Invoice, Invoice.document_id == Document.id)
+    number = doc_number or ""
+    full = _key(number if series and number.upper().startswith(series.upper()) else f"{series or ''}{number}")
+    from app.fix6.models import ScannedFile
+
+    # seria documentului scanat (încă fără factură): cea scrisă de contabil, altfel cea citită de AI
+    scan_series = case((ScannedFile.ai_fields.has_key("series_set"), ScannedFile.ai_fields["series_set"].astext),
+                       else_=ScannedFile.ai_fields["series"].astext)  # fmt: skip
+    q = (select(Document).outerjoin(Invoice, Invoice.document_id == Document.id)
+         .outerjoin(ScannedFile, ScannedFile.document_id == Document.id)
          .where(Document.organization_id == organization_id, Document.counterparty_id == counterparty_id,
                 Document.type.in_(PURCHASE_TYPES), Document.deletion_mark.is_not(True),
                 Document.status != DocumentStatus.rejected,
-                # și numărul vechi salvat cu seria lipită („EBX000123456” = seria EBX, nr. 000123456)
-                func.lower(func.trim(Document.doc_number)).in_({_norm(doc_number), _norm(f"{series or ''}{doc_number}")}),
+                # seria + numărul salvat; și numărul vechi salvat cu seria lipită („EBX000123456”)
+                or_(_sql_key(func.concat(Invoice.series, Document.doc_number)) == full,
+                    _sql_key(func.coalesce(Document.doc_number, "")) == full,
+                    and_(Invoice.document_id.is_(None), _sql_key(func.concat(scan_series, Document.doc_number)) == full)),
                 extract("year", Document.doc_date) == doc_date.year))  # fmt: skip
     if exclude_id:
         q = q.where(Document.id != exclude_id)
-    for doc, other_series in db.execute(q):
-        if _norm(other_series) == _norm(series) or _norm(doc.doc_number) == _norm(f"{series or ''}{doc_number}"):
-            return doc
-    return None
+    return db.scalars(q.limit(1)).first()
 
 
 def duplicate_message(db: Session, doc: Document, doc_number: str, doc_date: date) -> str:
