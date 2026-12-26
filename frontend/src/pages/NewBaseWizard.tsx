@@ -23,11 +23,22 @@ const ACTIVITIES: Record<string, string> = {
   grants: "Granturi / activitate necomercială",
 };
 const REGIMES: Record<string, string> = {
-  general: "Regim general",
-  ivao_sme: "Impozit pe venitul din activitatea operațională (IMM)",
-  gt: "Regimul GȚ",
-  ngo: "Regimul ONG",
-  independent_activity: "Activitate independentă",
+  general: "Regim general — impozit pe venit 12% din profit",
+  ivao_sme: "IMM — impozit 4% din venituri (fără TVA)",
+  gt: "Gospodărie țărănească — impozit pe venit 7%",
+  ngo: "ONG — scutire de impozit pe venit (cu condiții)",
+  independent_activity: "Activitate independentă (persoană fizică)",
+};
+/** Explicația regimului, pe înțelesul oricui (temeiul din Codul fiscal). */
+const REGIME_HINT: Record<string, string> = {
+  general:
+    "Impozitul se calculează din profit (venituri minus cheltuieli deductibile), cota 12% — Codul fiscal art. 15 lit. b). Pentru firmele plătitoare de TVA sau care nu întrunesc condițiile IMM.",
+  ivao_sme:
+    "„Impozitul pe venitul din activitatea operațională”: 4% din toate veniturile din vânzări, fără a scădea cheltuielile (Codul fiscal, regimul IVAO). Se aplică firmelor mici neînregistrate ca plătitori de TVA; nu se aplică dacă veniturile din consultanță depășesc 60% din vânzări.",
+  gt: "Impozit pe venit 7% din venitul impozabil al gospodăriei — Codul fiscal art. 15 lit. c).",
+  ngo: "Organizația necomercială înregistrată este scutită de impozit pe venit dacă respectă condițiile din Codul fiscal; veniturile din activitatea economică nestatutară se impozitează.",
+  independent_activity:
+    "Persoană fizică ce desfășoară activitate independentă — regimul din Codul fiscal cap. 10². Evidența în partidă simplă (registru-jurnal).",
 };
 const SOURCES: Record<string, string> = { empty: "Bază goală", excel_import: "Import din fișiere Excel" };
 
@@ -203,6 +214,7 @@ export function NewBaseWizard({ onCreated, initialIdno = "" }: { onCreated: (ws:
                     </option>
                   ))}
                 </select>
+                {REGIME_HINT[regime] && <p className="muted small">{REGIME_HINT[regime]}</p>}
               </div>
               <div className="field">
                 <label>Vor fi pornite:</label>

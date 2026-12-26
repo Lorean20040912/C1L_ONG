@@ -212,7 +212,7 @@ export function PolicyScreen() {
               onChange={(e) => setRegime(e.target.value)}
             >
               <option value="general">general</option>
-              <option value="imm4">IMM — impozit 4%</option>
+              <option value="imm4">IMM — impozit 4% din venituri (IVAO)</option>
             </select>
             <span />
             <Checkbox
