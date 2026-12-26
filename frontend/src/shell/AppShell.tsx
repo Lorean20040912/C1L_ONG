@@ -706,7 +706,7 @@ function Screen({
     case "asset-invoice":
       return <AssetsFromInvoice />;
     case "commissioning":
-      return <Commissioning />;
+      return <Commissioning initialAsset={p.assetId} />;
     case "funders":
       return <FundersScreen />;
     case "funding-receipt":
@@ -730,7 +730,7 @@ function Screen({
     case "control-figures":
       return <ControlFiguresScreen />;
     case "writeoff":
-      return <Writeoff />;
+      return <Writeoff initialAsset={p.assetId} />;
     case "grant-depreciation":
       return <GrantDepreciation />;
     case "grant-purchases":

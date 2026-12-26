@@ -332,6 +332,11 @@ def deletion_mark(
     doc = _document(db, ctx, document_id)
     if body.mark and doc.is_posted:
         raise HTTPException(status.HTTP_409_CONFLICT, "Documentul e înregistrat; anulați înregistrarea înainte de marcare")
+    if body.mark:
+        from app.sales.models import SalesInvoice
+
+        if db.scalar(select(SalesInvoice.id).where(SalesInvoice.document_id == doc.id)) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Factura de vânzare nu se marchează: cea neînregistrată se șterge, cea înregistrată se anulează din fișa ei (numărul rămâne în registru)")
     doc.deletion_mark = body.mark
     write_audit(
         db, action="mark_deletion" if body.mark else "unmark_deletion", entity="documents", entity_id=doc.id,

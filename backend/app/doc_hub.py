@@ -3,6 +3,7 @@
 și pe ce cale se înregistrează. Marcarea și ștergerea definitivă folosesc rutele comune (`/documents/{id}/deletion-mark`,
 `/service/marked/delete`)."""
 
+import uuid
 from datetime import date
 from decimal import Decimal
 
@@ -25,10 +26,11 @@ STOCK_LABELS = {"intake": "Intrare în stoc", "writeoff": "Casare / decontare di
 
 def _base(doc: Document, partner: str | None) -> dict:
     return {
-        "id": str(doc.id), "number": doc.doc_number, "date": doc.doc_date.isoformat() if doc.doc_date else None,
+        "id": str(doc.id), "op_id": str(doc.id), "number": doc.doc_number, "date": doc.doc_date.isoformat() if doc.doc_date else None,
         "partner": partner, "amount": str(doc.total_amount) if doc.total_amount is not None else None,
         "currency": doc.currency or "MDL", "posted": bool(doc.is_posted), "marked": bool(doc.deletion_mark),
         "state": "marked" if doc.deletion_mark else ("posted" if doc.is_posted else "unposted"),
+        "delete": "mark",  # mark = la „Marcate pentru ștergere”; direct = se șterge pe loc; None = nu se șterge de aici
     }  # fmt: skip
 
 
@@ -90,7 +92,7 @@ def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
     res, c1 = _fetch(db, _filters(qs, date_from, date_to, q))
     for d, s, cp in res:
-        out.append({**_base(d, cp), "kind": s.kind, "kind_label": STOCK_LABELS.get(s.kind, "Act de stoc"),
+        out.append({**_base(d, cp), "op_id": str(s.id), "kind": s.kind, "kind_label": STOCK_LABELS.get(s.kind, "Act de stoc"),
                     "direction": "in" if s.kind == "intake" else "out", "purpose": None, "route": "stocks/docs", "print": None,
                     "open": {"kind": "stock-docs", "screen": "Acte de stoc (intrare / casare)", "params": {"documentId": str(d.id)}}})  # fmt: skip
     qd = (select(Document, DepDoc, Counterparty.name).join(DepDoc, DepDoc.document_id == Document.id)
@@ -98,13 +100,13 @@ def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
     res, c2 = _fetch(db, _filters(qd, date_from, date_to, q))
     for d, x, cp in res:
         screen = "depozit-productie" if x.kind in PRODUCTION_KINDS else ("depozit-omvsd" if x.kind.startswith("omvsd") or x.kind == "waybill" else "depozit-docs")
-        out.append({**_base(d, cp), "kind": x.kind, "kind_label": KINDS.get(x.kind, ("Act de depozit",))[0], "direction": "move",
+        out.append({**_base(d, cp), "op_id": str(x.id), "kind": x.kind, "kind_label": KINDS.get(x.kind, ("Act de depozit",))[0], "direction": "move",
                     "purpose": None, "route": "depozit/docs", "print": None, "open": {"kind": screen, "screen": SCREENS[screen], "params": {"documentId": str(d.id)}}})  # fmt: skip
     return out, c1 or c2
 
 
 def _invoices(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool]:
-    from app.core.enums import DocumentType
+    from app.core.enums import DocumentStatus, DocumentType
     from app.documents.models import Invoice
     from app.sales.models import SalesInvoice
 
@@ -114,11 +116,12 @@ def _invoices(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool
           .where(Document.organization_id == org, SalesInvoice.status != "cancelled"))  # anulatele rămân în pagina vânzărilor
     res, c1 = _fetch(db, _filters(qs, date_from, date_to, q))
     for d, si, cp in res:
-        out.append({**_base(d, cp), "kind": "sales", "kind_label": "Factură de vânzare", "direction": "in", "purpose": None,
+        out.append({**_base(d, cp), "delete": None if d.is_posted else "direct", "kind": "sales", "kind_label": "Factură de vânzare", "direction": "in", "purpose": None,
                     "route": "sales/invoices", "print": None, "open": {"kind": "sales-invoice", "params": {"documentId": str(d.id)}}})
     qp = (select(Document, Counterparty.name, Invoice.series).join(Invoice, Invoice.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
-          .where(Document.organization_id == org, Document.type.in_([DocumentType.invoice, DocumentType.e_invoice, DocumentType.act])))
+          .where(Document.organization_id == org, Document.type.in_([DocumentType.invoice, DocumentType.e_invoice, DocumentType.act]),
+                 Document.status.is_distinct_from(DocumentStatus.rejected)))  # fmt: skip
     res, c2 = _fetch(db, _filters(qp, date_from, date_to, q))
     for d, cp, series in res:
         num = d.doc_number or ""
@@ -128,13 +131,49 @@ def _invoices(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool
     return out, c1 or c2
 
 
+def _others(db: Session, org, date_from, date_to, q, known: set) -> tuple[list[dict], bool]:
+    """Restul documentelor (operații manuale, închiderea lunii, salarii, MF…): se văd și se deschid în Dt/Kt."""
+    from app.core.enums import DocumentStatus, DocumentType
+    from app.l7.builders import DOC_TYPE_LABELS
+    from app.fix6.models import ScannedFile
+
+    qo = (select(Document, Counterparty.name).outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+          .where(Document.organization_id == org, Document.type.is_not(None), Document.type != DocumentType.contract,
+                 Document.status.is_distinct_from(DocumentStatus.rejected),
+                 ~select(ScannedFile.document_id).where(ScannedFile.document_id == Document.id).exists()))  # fmt: skip
+    res, cut = _fetch(db, _filters(qo, date_from, date_to, q))
+    from app.core.db import Base
+
+    ids = [d.id for d, _ in res if d.id not in known]
+    real: dict = {}
+    for table, label in (("manual_operations", "Operațiune manuală"), ("month_close_runs", "Închiderea lunii"),
+                         ("fixed_asset_events", "Document MF"), ("l2_documents", "Document de decontări"),
+                         ("l4_documents", "Document de salarii"), ("ffx_documents", "Document de finanțare")):  # fmt: skip
+        t = Base.metadata.tables.get(table)
+        if t is not None and ids:
+            real.update({i: label for i in db.scalars(select(t.c.document_id).where(t.c.document_id.in_(ids)))})
+    t = Base.metadata.tables.get("l5_pay_sheet_lines")  # borderoul de plată a salariilor (bancă / casă)
+    if t is not None and ids:
+        real.update({i: "Borderou de plată a salariilor" for i in db.scalars(select(t.c.payment_document_id).where(t.c.payment_document_id.in_(ids)))})
+    out = []
+    for d, cp in res:
+        if d.id in known or ((d.doc_number or "").startswith("ÎL-") and not d.total_amount and not d.is_posted):
+            continue
+        label = real.get(d.id) or ("Închiderea lunii" if (d.doc_number or "").startswith("ÎL-") else DOC_TYPE_LABELS.get(d.type.value, "Document"))
+        out.append({**_base(d, cp), "delete": None if d.is_posted else "mark", "kind": f"doc:{label}", "kind_label": label,
+                    "direction": "move", "purpose": None, "route": None, "print": None,
+                    "open": {"kind": "dtkt", "params": {"route": "documents", "documentId": str(d.id)}}})  # fmt: skip
+    return out, cut
+
+
 def _all(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool]:
     rows, cut = [], False
     for fn in (_invoices, _money, _stock):
         r, c = fn(db, org, date_from, date_to, q)
         rows += r
         cut = cut or c
-    return rows, cut
+    r, c = _others(db, org, date_from, date_to, q, {uuid.UUID(x["id"]) for x in rows})
+    return rows + r, cut or c
 
 
 SCREENS = {"depozit-docs": "Acte de depozit", "depozit-omvsd": "OMVSD și transport", "depozit-productie": "Producție"}

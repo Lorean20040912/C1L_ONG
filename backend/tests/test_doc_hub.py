@@ -4,6 +4,8 @@ stările și ciclul complet al ștergerii: marcare → lista „Marcate” → r
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import select
+
 from app.core.enums import DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder
 from app.treasury.models import TreasuryDoc
@@ -97,3 +99,52 @@ def test_toate_documentele_reunite(db, client):
     by = {r["number"]: r for r in out["rows"]}
     assert by["F9"]["route"] == "invoices" and by["F9"]["open"]["kind"] == "invoice" and by["P9"]["route"] == "payment-orders"
     assert set(out["kinds"]) == {"purchase", "bank_payment"}
+
+
+def test_stergerea_definitiva_nu_rupe_legaturile(db, client):
+    from app.documents.models import Invoice, InvoiceLine
+    from app.sales.models import SalesInvoice
+    from app.stocks.models import StockDoc
+
+    user = make_user(db, "dochub5@test.md")
+    org = make_org(db, user, "SRL Legaturi")
+    h = auth_headers(user)
+
+    def invoice(nr):
+        d = Document(organization_id=org.id, type=DocumentType.invoice, doc_number=nr, doc_date=date(2026, 12, 1), deletion_mark=True)
+        db.add(d)
+        db.flush()
+        i = Invoice(document_id=d.id)
+        i.lines = [InvoiceLine(position=0, description="x", amount=Decimal("10"))]
+        db.add(i)
+        db.flush()
+        return d, i
+
+    paid, paid_inv = invoice("F-PLATA")
+    stocked, _ = invoice("F-STOC")
+    free, _ = invoice("F-LIBER")
+    pay = Document(organization_id=org.id, type=DocumentType.payment_order, doc_number="P1", doc_date=date(2026, 12, 2))
+    act = Document(organization_id=org.id, type=DocumentType.other, doc_number="AS-1", doc_date=date(2026, 12, 2))
+    db.add_all([pay, act])
+    db.flush()
+    db.add(PaymentOrder(document_id=pay.id, direction=PaymentDirection.outgoing, invoice_id=paid_inv.id))
+    db.add(StockDoc(organization_id=org.id, document_id=act.id, kind="intake", invoice_document_id=stocked.id))
+    db.flush()
+    ids = {"paid": paid.id, "free": free.id, "pay": pay.id}
+    stock_row = client.get(f"/organizations/{org.id}/doc-hub?area=stock", headers=h).json()["rows"][0]
+    assert stock_row["id"] == str(act.id) and stock_row["op_id"] != stock_row["id"]  # ruta actelor cere id-ul actului
+    listed = {m["entity_id"]: m for m in client.get(f"/organizations/{org.id}/service/marked", headers=h).json()}
+    assert listed[str(paid.id)]["deletable"] is False and listed[str(free.id)]["deletable"] is True
+    res = client.post(f"/organizations/{org.id}/service/marked/delete", json={}, headers=h).json()
+    assert res["deleted"] == 1 and len(res["blocked"]) == 2
+    assert any("o plată" in b["label"] for b in res["blocked"]) and any("un act de stoc" in b["label"] for b in res["blocked"])
+    db.expire_all()
+    assert db.get(Document, ids["free"]) is None and db.get(Document, ids["paid"]) is not None
+    assert db.scalar(select(PaymentOrder.id).where(PaymentOrder.document_id == ids["pay"])) is not None  # plata rămâne întreagă
+    # factura de vânzare nu se marchează (se șterge sau se anulează din fișa ei)
+    sd = Document(organization_id=org.id, type=DocumentType.invoice, doc_number="AA9", doc_date=date(2026, 12, 1))
+    db.add(sd)
+    db.flush()
+    db.add(SalesInvoice(organization_id=org.id, document_id=sd.id, number="AA9", status="active"))
+    db.flush()
+    assert client.post(f"/organizations/{org.id}/documents/{sd.id}/deletion-mark", json={"mark": True}, headers=h).status_code == 409

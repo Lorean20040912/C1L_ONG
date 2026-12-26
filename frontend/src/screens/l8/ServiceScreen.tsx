@@ -51,14 +51,14 @@ function Marked() {
             <tr key={m.id}>
               <td><input type="checkbox" checked={pick.has(m.id)} onChange={() => { const n = new Set(pick); n.has(m.id) ? n.delete(m.id) : n.add(m.id); setPick(n); }} /></td>
               <td>{m.label}</td><td>{TABLES[m.entity_table] ?? m.entity_table}</td>
-              <td>{m.deletable ? "—" : m.references.map((r) => `${TABLES[r.table] ?? r.table}: ${r.count}`).join(", ")}</td>
+              <td>{m.deletable ? "—" : m.references.map((r) => (r.count === 1 ? (TABLES[r.table] ?? r.table) : `${TABLES[r.table] ?? r.table}: ${r.count}`)).join(", ")}</td>
             </tr>
           ))}
           {data && !data.length && <tr><td colSpan={4} className="empty">Nu e nimic marcat pentru ștergere.</td></tr>}
         </tbody>
       </table>
       <div className="bar">
-        <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { for (const id of pick) { if (id.startsWith("doc:")) await api(`/organizations/${orgId}/documents/${id.slice(4)}/deletion-mark`, { method: "POST", body: { mark: false } }); else await api(`/organizations/${orgId}/service/marked/${id}`, { method: "DELETE" }); } const n = pick.size; setPick(new Set()); await reload(); return `Readuse: ${n}.`; })}>↺ Readu bifatele</button>
+        <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { for (const id of pick) { if (id.startsWith("doc:")) await api(`/organizations/${orgId}/documents/${id.slice(4)}/deletion-mark`, { method: "POST", body: { mark: false } }); else await api(`/organizations/${orgId}/service/marked/${id}`, { method: "DELETE" }); } const n = pick.size; setPick(new Set()); await reload(); return `Readuse: ${n}. Documentele readuse sunt neînregistrate — deschideți-le și apăsați „Înregistrează” dacă trebuie.`; })}>↺ Readu bifatele</button>
         <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: { ids: [...pick] } }); setPick(new Set()); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge definitiv bifatele</button>
         <button className="b" disabled={busy || !data?.length} onClick={() => confirm("Se șterg definitiv toate cele marcate (în afară de cele folosite în alte documente). Nu se mai pot readuce. Continuați?") && run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: {} }); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge definitiv toate</button>
       </div>

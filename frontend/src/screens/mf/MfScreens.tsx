@@ -176,7 +176,8 @@ export function MfRegister() {
       <div className="hub-head">
         <h1>Mijloace fixe și active nemateriale</h1>
         <span className="muted">
-          {all.length} obiecte · valoarea rămasă {money(sum("book_value"))} lei
+          {assets.length} obiecte · valoarea rămasă {money(sum("book_value"))}{" "}
+          lei
         </span>
       </div>
       {editable && (
@@ -355,7 +356,14 @@ export function MfRegister() {
               {editable && row.status === "suspended" && (
                 <button
                   className="b primary"
-                  onClick={() => openTab(tabForLink("Punere în funcțiune"))}
+                  onClick={() =>
+                    openTab({
+                      id: "commissioning",
+                      title: "Punere în funcțiune",
+                      kind: "commissioning",
+                      params: { assetId: row.id },
+                    })
+                  }
                 >
                   ▶ Pune în funcțiune
                 </button>
@@ -363,7 +371,14 @@ export function MfRegister() {
               {editable && row.status === "in_use" && (
                 <button
                   className="b"
-                  onClick={() => openTab(tabForLink("Casare"))}
+                  onClick={() =>
+                    openTab({
+                      id: "writeoff",
+                      title: "Casare",
+                      kind: "writeoff",
+                      params: { assetId: row.id },
+                    })
+                  }
                 >
                   🗑 Casează
                 </button>

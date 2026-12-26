@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
@@ -123,6 +123,7 @@ export function SalaryMonthScreen() {
     });
 
   const left = flow?.payments.reduce((s, p) => s + Number(p.left), 0) ?? 0;
+  const payRef = useRef<HTMLDivElement>(null);
   return (
     <>
       <h1>Salariile lunii</h1>
@@ -196,13 +197,27 @@ export function SalaryMonthScreen() {
                       {flow.calculated ? "Recalculează" : "Calculează"}
                     </button>
                   )}
-                  {s.link && (
+                  {s.key === "pay" && left > 0 && allowed ? (
                     <button
-                      className={`b ${next && s.key !== "calc" ? "primary" : ""}`}
-                      onClick={() => openTab(tabForLink(s.link!))}
+                      className="b primary"
+                      onClick={() =>
+                        payRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "center",
+                        })
+                      }
                     >
-                      Deschide
+                      Fă plățile ↓
                     </button>
+                  ) : (
+                    s.link && (
+                      <button
+                        className={`b ${next && s.key !== "calc" ? "primary" : ""}`}
+                        onClick={() => openTab(tabForLink(s.link!))}
+                      >
+                        Deschide
+                      </button>
+                    )
                   )}
                 </li>
               );
@@ -238,7 +253,7 @@ export function SalaryMonthScreen() {
                 </tbody>
               </table>
               {allowed && left > 0 && (
-                <div className="bar">
+                <div className="bar" ref={payRef}>
                   <label>
                     Din contul{" "}
                     <select

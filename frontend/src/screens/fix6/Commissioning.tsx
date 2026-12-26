@@ -8,11 +8,16 @@ import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
 /** Punerea în funcțiune: mijloacele fixe recepționate, dar încă nepuse în funcțiune; din luna următoare se amortizează. */
-export function Commissioning() {
+export function Commissioning({
+  initialAsset,
+}: { initialAsset?: string } = {}) {
   const { orgId, role } = useShell();
   const [assets, setAssets] = useState<FixedAsset[]>([]);
   const [events, setEvents] = useState<AssetEvent[]>([]);
-  const [assetId, setAssetId] = useState("");
+  const [assetId, setAssetId] = useState(initialAsset ?? "");
+  useEffect(() => {
+    if (initialAsset) setAssetId(initialAsset);
+  }, [initialAsset]);
   const [date, setDate] = useState(today());
   const [life, setLife] = useState("");
   const [note, setNote] = useState("");

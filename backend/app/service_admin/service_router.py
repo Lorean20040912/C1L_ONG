@@ -113,8 +113,10 @@ def list_marked(ctx: OrgContext = Depends(get_org_context), db: Session = Depend
     for d in db.scalars(select(Document).where(Document.organization_id == ctx.organization_id, Document.deletion_mark.is_(True))):
         if _keeps_number(db, d.id):
             continue
+        refs = _foreign_refs(db, d.id)
         out.append({"id": f"doc:{d.id}", "entity_table": "documents", "entity_id": str(d.id), "label": _doc_label(d),
-                    "marked_at": None, "references": [], "deletable": not d.is_posted})  # fmt: skip
+                    "marked_at": None, "references": [{"table": r, "count": 1} for r in refs],
+                    "deletable": not d.is_posted and not refs})  # fmt: skip
     return out
 
 
@@ -164,6 +166,40 @@ def _delete_document_tree(db: Session, doc_id: uuid.UUID) -> None:
     db.execute(delete(Document).where(Document.id == doc_id))
 
 
+# rânduri care, deși ating documentul, sunt lucruri de sine stătătoare: nu se șterg odată cu el
+INDEPENDENT = {"fixed_assets": "un mijloc fix", "fixed_asset_events": "o operație cu mijloace fixe", "bank_transactions": "extrasul bancar"}
+REF_NAMES = {
+    "payment_orders": "o plată", "treasury_docs": "un document bănesc", "stock_docs": "un act de stoc", "dep_docs": "un act de depozit",
+    "invoice_settlements": "achitarea facturii", "sales_settlements": "încasarea facturii", "sales_invoices": "o altă factură (stornare)",
+    "l2_documents": "un document legat", "tasks": "o sarcină", "vat_invoices": "registrul TVA", "grant_tranches": "o tranșă de grant",
+    "budget_versions": "un buget aprobat", "l5_pay_sheet_lines": "o borderou de plată", "period_adjustments": "o ajustare de perioadă",
+    "ap_posting_rules": "o regulă de înregistrare",
+}  # fmt: skip
+
+
+def _foreign_refs(db: Session, doc_id: uuid.UUID) -> list[str]:
+    """Ce alte documente sau fișe folosesc documentul (ori părțile lui): dacă există, ștergerea l-ar rupe de ele."""
+    found: list[str] = []
+
+    def rec(table_name: str, row_id) -> None:
+        for t, col in _refs_to(table_name):
+            if t.name in ("entry_lines", "audit_log", "deletion_marks"):
+                continue
+            cols = [c for c in ("id", "document_id") if c in t.c]
+            rows = db.execute(select(*[t.c[c] for c in cols]).where(col == row_id)).all() if cols else []
+            for r in rows:
+                vals = dict(zip(cols, r, strict=True))
+                own = "document_id" in vals and vals["document_id"] == doc_id
+                direct_doc = col.references(Document.__table__.c.id)
+                if t.name in INDEPENDENT or ("document_id" in vals and not own) or (direct_doc and not own):
+                    found.append(INDEPENDENT.get(t.name) or REF_NAMES.get(t.name, "alt document"))
+                elif "id" in vals:
+                    rec(t.name, vals["id"])
+
+    rec("documents", doc_id)
+    return sorted(set(found))
+
+
 def delete_marked(db: Session, ctx: OrgContext, only: set[str] | None = None) -> dict:
     deleted, blocked = 0, []
     for m in list(db.scalars(select(DeletionMark).where(DeletionMark.organization_id == ctx.organization_id))):
@@ -184,7 +220,12 @@ def delete_marked(db: Session, ctx: OrgContext, only: set[str] | None = None) ->
         if _keeps_number(db, d.id):
             continue
         if d.is_posted:
-            blocked.append({"label": f"document {d.doc_number}", "entity_table": "documents", "references": [{"table": "entry_lines", "count": 1}]})
+            blocked.append({"label": _doc_label(d), "entity_table": "documents", "references": [{"table": "entry_lines", "count": 1}]})
+            continue
+        refs = _foreign_refs(db, d.id)
+        if refs:
+            blocked.append({"label": f"{_doc_label(d)} — e legat de: {', '.join(refs)}", "entity_table": "documents",
+                            "references": [{"table": r, "count": 1} for r in refs]})  # fmt: skip
             continue
         _delete_document_tree(db, d.id)
         write_audit(db, action="delete", entity="documents", entity_id=d.id, organization_id=ctx.organization_id, user_id=ctx.user.id, old_values={"doc_number": d.doc_number})

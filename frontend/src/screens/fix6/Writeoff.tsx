@@ -9,12 +9,15 @@ import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
 /** Casarea mijloacelor fixe: Dt amortizarea acumulată — Kt mijlocul fix; valoarea rămasă — Dt contul de cheltuieli. */
-export function Writeoff() {
+export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [assets, setAssets] = useState<FixedAsset[]>([]);
   const [events, setEvents] = useState<AssetEvent[]>([]);
-  const [assetId, setAssetId] = useState("");
+  const [assetId, setAssetId] = useState(initialAsset ?? "");
+  useEffect(() => {
+    if (initialAsset) setAssetId(initialAsset);
+  }, [initialAsset]);
   const [date, setDate] = useState(today());
   const [reason, setReason] = useState("");
   const [lossAccount, setLossAccount] = useState("");

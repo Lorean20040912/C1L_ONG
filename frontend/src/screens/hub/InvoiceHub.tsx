@@ -796,7 +796,13 @@ function DeleteButtons({
         <button
           className="b"
           disabled={busy}
-          onClick={() => each(marked, mark(false), "readuse")}
+          onClick={() =>
+            each(
+              marked,
+              mark(false),
+              "readuse — sunt neînregistrate: apăsați „Înregistrează” dacă trebuie",
+            )
+          }
         >
           ↺ Readu (scoate marcajul)
           {marked.length > 1 ? ` (${marked.length})` : ""}

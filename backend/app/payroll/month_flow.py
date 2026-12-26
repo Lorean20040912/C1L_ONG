@@ -94,6 +94,8 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
     pays = _due_and_ordered(db, org, year, month)
     ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
     deadline = date(ny, nm, 25)
+    # roșu doar pentru ultima lună de declarat: lunile vechi au fost, de regulă, demult depuse
+    late = deadline < date.today() <= (date(ny + 1, 1, 25) if nm == 12 else date(ny, nm + 1, 25))
     left = [p for p in pays if p.left > 0]
     steps = [
         Step(key="people", title="Angajații și contractele", done=employees > 0,
@@ -110,8 +112,8 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
              detail="toate ordinele sunt făcute" if rows and not left
              else ("de făcut: " + ", ".join(f"{p.label.lower()} {_m(p.left)}" for p in left)) if rows else "după calcul",
              link="Borderouri bancă"),
-        Step(key="ipc21", title="Declarația IPC21", done=False, link="IPC21", late=date.today() > deadline,
-             detail=f"termen: {deadline:%d.%m.%Y}" + (" — a trecut; verificați dacă declarația e depusă" if date.today() > deadline else "")),
+        Step(key="ipc21", title="Declarația IPC21", done=False, link="IPC21", late=late,
+             detail=f"termen: {deadline:%d.%m.%Y}" + (" — a trecut; verificați dacă declarația e depusă" if late else "")),
     ]  # fmt: skip
     return MonthFlow(year=year, month=month, employees=employees or 0, calculated=bool(rows), totals=totals, payments=pays,
                      ipc21_deadline=deadline, steps=steps)  # fmt: skip
