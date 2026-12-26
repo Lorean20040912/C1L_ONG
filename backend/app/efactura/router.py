@@ -1,5 +1,6 @@
 """e-Factura: import XML → factură primită, export XML al facturii, statutul mesajelor."""
 
+from typing import Literal
 import io
 import uuid
 import zipfile
@@ -417,6 +418,12 @@ class RemoteImportIn(RemoteIn):
     items: list[str] = Field(min_length=1, max_length=200)  # „seria|număr”
 
 
+class RemoteActionIn(BaseModel):
+    action: Literal["accept", "reject", "cancel"]
+    items: list[str] = Field(min_length=1, max_length=50)  # „seria|număr”
+    comment: str | None = Field(default=None, max_length=500)
+
+
 def _remote_client(db: Session, ctx: OrgContext):
     from app.efactura.models import EfacturaApiSettings
     from app.efactura.sync import client_for
@@ -521,3 +528,32 @@ def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_contex
                 out["errors"].append(f"{full}: {msg}")
     db.commit()
     return out
+
+
+@router.post("/remote/action")
+def remote_action(body: RemoteActionIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Acceptă / refuză (cumpărător) sau anulează (furnizor) facturi în e-Factura. Doar la cererea explicită a
+    utilizatorului; refuzul și anularea cer motivul. Semnarea se face în portal."""
+    from app.audit.service import write_audit
+    from app.efactura.api import EfacturaApiError
+
+    ctx.require(POSTING_ROLES)
+    comment = (body.comment or "").strip()
+    if body.action != "accept" and not comment:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Scrieți motivul (se trimite în e-Factura)")
+    pairs = [tuple(x.split("|", 1)) for x in body.items if "|" in x]
+    client = _remote_client(db, ctx)
+    try:
+        if body.action == "accept":
+            results = client.accept(pairs)
+        elif body.action == "reject":
+            results = client.reject(pairs, comment)
+        else:
+            results = client.cancel(pairs, comment)
+    except EfacturaApiError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    write_audit(db, action=f"efactura_{body.action}", entity="efactura", entity_id=None, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"items": body.items, "comment": comment or None})  # fmt: skip
+    db.commit()
+    return {"results": results, "ok": sum(1 for r in results if r["ok"]) if results else len(pairs),
+            "errors": [f"{r['seria']}{r['number']}: {r['message'] or 'eroare'}" for r in results if not r["ok"]]}

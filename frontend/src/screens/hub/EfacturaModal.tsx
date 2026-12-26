@@ -165,6 +165,48 @@ export function EfacturaModal({
     }
   }
 
+  async function act(r: RemoteRow, action: "accept" | "reject" | "cancel") {
+    const what = {
+      accept: "Acceptați",
+      reject: "Refuzați",
+      cancel: "Anulați",
+    }[action];
+    let comment: string | null = null;
+    if (action !== "accept") {
+      comment = window.prompt(
+        `${what} factura ${r.full} în e-Factura. Motivul (se trimite în e-Factura):`,
+      );
+      if (!comment?.trim()) return;
+    } else if (
+      !window.confirm(
+        `Acceptați factura ${r.full} în e-Factura? Semnarea se face apoi în portal.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await api<{ ok: number; errors: string[] }>(
+        `${base}/remote/action`,
+        {
+          method: "POST",
+          body: { action, items: [`${r.seria}|${r.number}`], comment },
+        },
+      );
+      setMsg({
+        ok: !res.errors.length,
+        text: res.errors.length
+          ? `e-Factura a refuzat: ${res.errors.join("; ")}`
+          : `Factura ${r.full}: ${{ accept: "acceptată", reject: "refuzată", cancel: "anulată" }[action]} în e-Factura.`,
+      });
+      await search();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const fresh = out?.rows.filter(canTake) ?? [];
   const partner = (r: RemoteRow) =>
     side === "purchase" ? r.supplier_name : r.buyer_name;
@@ -346,7 +388,44 @@ export function EfacturaModal({
                 </div>
                 <div className="drive-view ef-view">
                   {view ? (
-                    <RemotePreview r={view} />
+                    <>
+                      <div className="ef-actions">
+                        {side === "purchase" &&
+                          (view.status === 1 || view.status === 7) && (
+                            <>
+                              <button
+                                className="b"
+                                disabled={busy}
+                                onClick={() => void act(view, "accept")}
+                              >
+                                ✓ Acceptă
+                              </button>
+                              <button
+                                className="b"
+                                disabled={busy}
+                                onClick={() => void act(view, "reject")}
+                              >
+                                ✗ Refuză…
+                              </button>
+                            </>
+                          )}
+                        {side === "sales" &&
+                          view.status !== 5 &&
+                          view.status !== 2 && (
+                            <button
+                              className="b"
+                              disabled={busy}
+                              onClick={() => void act(view, "cancel")}
+                            >
+                              Anulează în e-Factura…
+                            </button>
+                          )}
+                        <span className="muted">
+                          Statut: {view.status_label}
+                        </span>
+                      </div>
+                      <RemotePreview r={view} />
+                    </>
                   ) : out && !out.rows.length && out.diagnostic ? (
                     <div className="ef-diag">
                       <b>e-Factura a răspuns, dar fără facturi.</b>

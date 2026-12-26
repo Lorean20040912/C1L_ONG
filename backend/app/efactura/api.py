@@ -198,6 +198,30 @@ class EfacturaClient:
         return {"total": int(_text(result, "TotalInvoices") or 0), "posted": int(_text(result, "TotalInvoicesPosted") or 0),
                 "error": _text(result, "ErrorMessage")}  # fmt: skip
 
+    def _results(self, op: str, request: dict) -> list[dict]:
+        result = self.call(op, request)
+        out = []
+        for node in _find_all(result, "Results"):
+            for inv in node:
+                out.append({"seria": _text(inv, "Seria") or "", "number": _text(inv, "Number") or "",
+                            "ok": (_text(inv, "Status") or "2") == "2", "message": _text(inv, "Message")})  # fmt: skip
+        return out
+
+    def accept(self, items: list[tuple[str, str]]) -> list[dict]:
+        """Cumpărătorul acceptă facturile (PostAcceptedInvoices); semnarea rămâne în portal."""
+        ids = [("InvoiceIndentificator", {"Number": n, "Seria": s}) for s, n in items]
+        return self._results("PostAcceptedInvoices", {"RequestId": str(uuid.uuid4()), "SeriaAndNumbers": ids})
+
+    def reject(self, items: list[tuple[str, str]], comment: str) -> list[dict]:
+        """Cumpărătorul refuză facturile, cu motivul (PostRejectedInvoices)."""
+        ids = [("InvoiceComment", {"Comment": comment, "Number": n, "Seria": s}) for s, n in items]
+        return self._results("PostRejectedInvoices", {"RequestId": str(uuid.uuid4()), "InvoicesComments": ids})
+
+    def cancel(self, items: list[tuple[str, str]], comment: str) -> list[dict]:
+        """Furnizorul anulează facturile emise, cu motivul (PostCanceledInvoices)."""
+        ids = [("InvoiceComment", {"Comment": comment, "Number": n, "Seria": s}) for s, n in items]
+        return self._results("PostCanceledInvoices", {"RequestId": str(uuid.uuid4()), "InvoicesComments": ids})
+
     def statuses(self, items: list[tuple[str, str]]) -> list[RemoteInvoice]:
         ids = [("InvoiceIndentificator", {"Number": n, "Seria": s}) for s, n in items]
         result = self.call("CheckInvoicesStatus", {"RequestId": str(uuid.uuid4()), "SeriaAndNumbers": ids})

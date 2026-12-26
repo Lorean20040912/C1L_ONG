@@ -230,3 +230,36 @@ def test_cautarea_trimite_statutul_pentru_fiecare_stare():
     assert [(f.seria, f.number) for f in found] == [("EBP", "000685705")]
     assert all("<d:InvoiceStatus>" in b for b in sent) and len(sent) >= 8
     assert sent[0].index("<d:InvoiceStatus>") < sent[0].index("<d:IssuedOn>")
+
+
+def test_accept_refuz_anulare_din_program(db, client, monkeypatch):
+    """Acceptarea, refuzul (cu motiv) și anularea (cu motiv) trimit cererile din ghid; fără motiv — refuzat local."""
+    import app.efactura.sync as sync_mod
+
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body, action = request.content.decode(), request.headers["SOAPAction"]
+        op = action.strip('"').rsplit("/", 1)[-1]
+        sent.append((op, body))
+        res = ("<a:Status>2</a:Status><a:Results><a:InvoiceResult><a:Number>000000777</a:Number><a:Seria>EAA</a:Seria>"
+               "<a:Status>2</a:Status></a:InvoiceResult></a:Results>")
+        return httpx.Response(200, content=_soap(op, res))
+
+    user = make_user(db, "act@test.md")
+    org = make_org(db, user, "Firma acțiuni")
+    db.add(EfacturaApiSettings(organization_id=org.id, username="api-user", password_enc=encrypt("secret")))
+    db.flush()
+    monkeypatch.setattr(sync_mod, "client_for", lambda s, http=None: EfacturaClient(
+        "api-user", "secret", http=httpx.Client(transport=httpx.MockTransport(handler))))  # fmt: skip
+    h, url = auth_headers(user), f"/organizations/{org.id}/efactura/remote/action"
+    assert client.post(url, json={"action": "reject", "items": ["EAA|000000777"]}, headers=h).status_code == 422
+    assert not sent
+    r = client.post(url, json={"action": "accept", "items": ["EAA|000000777"]}, headers=h).json()
+    assert r["ok"] == 1 and not r["errors"] and sent[-1][0] == "PostAcceptedInvoices"
+    assert "<d:InvoiceIndentificator><d:Number>000000777</d:Number><d:Seria>EAA</d:Seria>" in sent[-1][1]
+    r = client.post(url, json={"action": "reject", "items": ["EAA|000000777"], "comment": "Preț greșit"}, headers=h).json()
+    assert sent[-1][0] == "PostRejectedInvoices"
+    assert "<d:InvoicesComments><d:InvoiceComment><d:Comment>Preț greșit</d:Comment><d:Number>" in sent[-1][1]
+    client.post(url, json={"action": "cancel", "items": ["EAA|000000777"], "comment": "Dublură"}, headers=h)
+    assert sent[-1][0] == "PostCanceledInvoices"
