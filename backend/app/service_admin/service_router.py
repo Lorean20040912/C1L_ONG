@@ -86,6 +86,16 @@ class MarkIn(BaseModel):
     entity_id: uuid.UUID
 
 
+def _doc_label(d: Document) -> str:
+    from app.l7.builders import DOC_TYPE_LABELS
+
+    kind = DOC_TYPE_LABELS.get(d.type.value, "Document") if d.type and d.type.value != "other" else "Document"
+    when = f" din {d.doc_date:%d.%m.%Y}" if d.doc_date else ""
+    num = f"{d.total_amount:,.2f}".replace(",", " ").replace(".", ",") if d.total_amount else ""
+    amount = f", {num} {d.currency or 'MDL'}" if num else ""
+    return f"{kind} nr. {d.doc_number or '—'}{when}{amount}"
+
+
 def _keeps_number(db: Session, doc_id) -> bool:
     """Factura de vânzare anulată rămâne în registru (numărul nu se refolosește): nu se șterge din lista marcatelor."""
     from app.sales.models import SalesInvoice
@@ -103,7 +113,7 @@ def list_marked(ctx: OrgContext = Depends(get_org_context), db: Session = Depend
     for d in db.scalars(select(Document).where(Document.organization_id == ctx.organization_id, Document.deletion_mark.is_(True))):
         if _keeps_number(db, d.id):
             continue
-        out.append({"id": f"doc:{d.id}", "entity_table": "documents", "entity_id": str(d.id), "label": f"{d.type.value if d.type else 'document'} nr. {d.doc_number or '—'} / {d.doc_date}",
+        out.append({"id": f"doc:{d.id}", "entity_table": "documents", "entity_id": str(d.id), "label": _doc_label(d),
                     "marked_at": None, "references": [], "deletable": not d.is_posted})  # fmt: skip
     return out
 

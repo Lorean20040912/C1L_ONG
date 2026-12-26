@@ -43,28 +43,39 @@ function Marked() {
   return (
     <>
       <Messages error={error ?? e0} info={info} />
-      <p className="hint">Obiectele se marchează din liste; aici se șterg definitiv cele fără referințe (controlul referințelor ca în 1C).</p>
+      <p className="hint">Aici ajung documentele și fișele șterse cu butonul „🗑 Șterge” din liste (Bancă și casă, Facturi, Depozit, Toate documentele). Le puteți readuce sau șterge definitiv. Cele folosite în alte documente nu se șterg.</p>
       <table className="grid">
-        <thead><tr><th /><th>Obiect</th><th>Tabel</th><th>Referințe</th></tr></thead>
+        <thead><tr><th /><th>Ce este</th><th>Tipul</th><th>Folosit în</th></tr></thead>
         <tbody>
           {data?.map((m) => (
             <tr key={m.id}>
               <td><input type="checkbox" checked={pick.has(m.id)} onChange={() => { const n = new Set(pick); n.has(m.id) ? n.delete(m.id) : n.add(m.id); setPick(n); }} /></td>
-              <td>{m.label}</td><td>{m.entity_table}</td>
-              <td>{m.deletable ? "—" : m.references.map((r) => `${r.table}: ${r.count}`).join(", ")}</td>
+              <td>{m.label}</td><td>{TABLES[m.entity_table] ?? m.entity_table}</td>
+              <td>{m.deletable ? "—" : m.references.map((r) => `${TABLES[r.table] ?? r.table}: ${r.count}`).join(", ")}</td>
             </tr>
           ))}
+          {data && !data.length && <tr><td colSpan={4} className="empty">Nu e nimic marcat pentru ștergere.</td></tr>}
         </tbody>
       </table>
       <div className="bar">
-        <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: { ids: [...pick] } }); setPick(new Set()); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge bifatele</button>
-        <button className="b" disabled={busy || !data?.length} onClick={() => confirm("Se șterg toate obiectele marcate fără referințe. Continuați?") && run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: {} }); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge toate</button>
+        <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { for (const id of pick) { if (id.startsWith("doc:")) await api(`/organizations/${orgId}/documents/${id.slice(4)}/deletion-mark`, { method: "POST", body: { mark: false } }); else await api(`/organizations/${orgId}/service/marked/${id}`, { method: "DELETE" }); } const n = pick.size; setPick(new Set()); await reload(); return `Readuse: ${n}.`; })}>↺ Readu bifatele</button>
+        <button className="b" disabled={busy || !pick.size} onClick={() => run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: { ids: [...pick] } }); setPick(new Set()); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge definitiv bifatele</button>
+        <button className="b" disabled={busy || !data?.length} onClick={() => confirm("Se șterg definitiv toate cele marcate (în afară de cele folosite în alte documente). Nu se mai pot readuce. Continuați?") && run(async () => { const r = await api<{ deleted: number; blocked: unknown[] }>(`/organizations/${orgId}/service/marked/delete`, { method: "POST", body: {} }); await reload(); return `Șterse: ${r.deleted}; blocate de referințe: ${r.blocked.length}.`; })}>Șterge definitiv toate</button>
       </div>
     </>
   );
 }
 
 interface Group { key: string; items: { id: string; label: string; idno: string | null; references: number }[] }
+const TABLES: Record<string, string> = {
+  documents: "Document",
+  counterparties: "Contrapartidă",
+  stock_items: "Bun / material",
+  persons: "Persoană",
+  departments: "Subdiviziune",
+  entry_lines: "Formule contabile",
+  fixed_assets: "Mijloc fix",
+};
 function Duplicates() {
   const { orgId } = useShell();
   const [dir, setDir] = useState("counterparties");
