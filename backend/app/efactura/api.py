@@ -36,6 +36,10 @@ INVOICE_STATUS = {0: "Draft", 1: "Semnat de furnizor", 2: "Refuzat de cumpărăt
                   10: "Transportat"}  # fmt: skip
 
 
+# statutele căutate (ghidul SFS, SearchParameters.InvoiceStatus); 0 = Draft nu se caută
+SEARCH_STATUSES = (7, 1, 8, 3, 2, 10, 5, 6, 9, 11)
+
+
 class EfacturaApiError(RuntimeError):
     pass
 
@@ -144,9 +148,25 @@ class EfacturaClient:
         return out
 
     def search(self, *, role: int, date_from: date, date_to: date, status: int | None = None) -> list[RemoteInvoice]:
-        params: dict = {}
-        if status is not None:
-            params["InvoiceStatus"] = status
+        """Fără statut: câte o căutare pe fiecare statut (în SIA, statutul lipsă înseamnă 0 = Draft → listă goală)."""
+        if status is None:
+            seen: dict[tuple[str, str], RemoteInvoice] = {}
+            first = None
+            for st in SEARCH_STATUSES:
+                try:
+                    found = self.search(role=role, date_from=date_from, date_to=date_to, status=st)
+                except EfacturaApiError:
+                    if st in (7, 1, 8, 3):  # statutele de bază din ghid: eroarea se arată
+                        raise
+                    continue
+                for inv in found:
+                    if inv.status is None:
+                        inv.status = st
+                    seen.setdefault((inv.seria, inv.number), inv)
+                first = first or self.last
+            self.last = first if not seen else self.last
+            return list(seen.values())
+        params: dict = {"InvoiceStatus": status}
         params["IssuedOn"] = {"EndDate": datetime.combine(date_to, datetime.max.time().replace(microsecond=0)),
                               "StartDate": datetime.combine(date_from, datetime.min.time())}  # fmt: skip
         result = self.call("SearchInvoices", {"RequestId": str(uuid.uuid4()), "ActorRole": role, "Parameters": params})

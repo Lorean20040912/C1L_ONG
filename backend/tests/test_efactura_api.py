@@ -206,3 +206,21 @@ def test_lista_goala_incearca_celalalt_rol_si_arata_diagnosticul(db, client, mon
     out = client.post(base, json=period, headers=h).json()
     assert out["rows"] == [] and out["diagnostic"]["operation"] == "SearchInvoices"
     assert "secret" not in str(out["diagnostic"])
+
+
+def test_cautarea_trimite_statutul_pentru_fiecare_stare():
+    """În SIA statutul lipsă înseamnă 0 (Draft): căutarea se face pe fiecare statut, rezultatele fără dubluri."""
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode()
+        sent.append(body)
+        rows = ("<a:Invoice><a:Seria>EBP</a:Seria><a:Number>000685705</a:Number><a:InvoiceStatus>3</a:InvoiceStatus></a:Invoice>"
+                if "<d:InvoiceStatus>3</d:InvoiceStatus>" in body or "<d:InvoiceStatus>6</d:InvoiceStatus>" in body else "")
+        return httpx.Response(200, content=_soap("SearchInvoices", f"<a:Status>2</a:Status><a:Results>{rows}</a:Results>"))
+
+    c = EfacturaClient("u", "p", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    found = c.search(role=2, date_from=date(2026, 1, 1), date_to=date(2026, 12, 31))
+    assert [(f.seria, f.number) for f in found] == [("EBP", "000685705")]
+    assert all("<d:InvoiceStatus>" in b for b in sent) and len(sent) >= 8
+    assert sent[0].index("<d:InvoiceStatus>") < sent[0].index("<d:IssuedOn>")
