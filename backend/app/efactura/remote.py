@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.efactura import sfs
-from app.efactura.api import INVOICE_STATUS, ROLE_BUYER, ROLE_SUPPLIER, EfacturaClient, RemoteInvoice
+from app.efactura.api import INVOICE_STATUS, ROLE_BUYER, ROLE_SUPPLIER, EfacturaClient, RemoteInvoice  # noqa: F401
 from app.efactura.models import EfacturaMessage
 
 MAX_LIST = 300
@@ -28,10 +28,21 @@ class Fetched:
     error: str | None = None
 
 
-def fetch(client: EfacturaClient, role: int, date_from: date, date_to: date) -> list[Fetched]:
-    """Facturile perioadei cu XML-ul lor (în loturi de câte 20); ciornele nu se arată."""
-    found = [r for r in client.search(role=role, date_from=date_from, date_to=date_to)
-             if r.seria and r.number and r.status != DRAFT][:MAX_LIST]  # fmt: skip
+def message_status(code: int | None) -> str:
+    """Codul SIA → starea mesajului din program (draft / sent / signed / accepted / rejected)."""
+    return {2: "rejected", 3: "accepted", 8: "accepted", 7: "sent", 0: "draft"}.get(code if code is not None else -1, "signed")
+
+
+def other_company(org_idno: str | None, role: int, p: sfs.SfsInvoice | None) -> str | None:
+    """IDNO-ul firmei de pe factură, dacă nu e firma deschisă (factura ar intra în contabilitatea altei firme)."""
+    mine = (p.buyer_idno if role == ROLE_BUYER else p.supplier_idno) if p else None
+    return mine if org_idno and mine and mine != org_idno else None
+
+
+def fetch(client: EfacturaClient, role: int, date_from: date, date_to: date) -> tuple[list[Fetched], bool]:
+    """Facturile perioadei cu XML-ul lor (în loturi de câte 20); ciornele nu se arată. Al doilea: lista e tăiată."""
+    allf = [r for r in client.search(role=role, date_from=date_from, date_to=date_to) if r.seria and r.number and r.status != DRAFT]
+    found = allf[:MAX_LIST]
     out: list[Fetched] = []
     for i in range(0, len(found), BATCH):
         batch = found[i:i + BATCH]
@@ -49,7 +60,7 @@ def fetch(client: EfacturaClient, role: int, date_from: date, date_to: date) -> 
             except sfs.SfsFormatError as exc:
                 out.append(Fetched(rem, None, str(exc)))
     out.sort(key=lambda f: ((f.parsed.delivery_date if f.parsed and f.parsed.delivery_date else date.min), f.remote.number), reverse=True)
-    return out
+    return out, len(allf) > MAX_LIST
 
 
 def _known(db: Session, org: uuid.UUID, role: int) -> tuple[dict[str, uuid.UUID | None], set[tuple[str, str]]]:
@@ -63,6 +74,18 @@ def _known(db: Session, org: uuid.UUID, role: int) -> tuple[dict[str, uuid.UUID 
     return msgs, sales
 
 
+def _entered_purchase(db: Session, org: uuid.UUID, p: sfs.SfsInvoice | None, full: str) -> uuid.UUID | None:
+    """Factura primită introdusă deja altfel (din scanare sau de mână): același furnizor, număr și an."""
+    from app.catalogs.models import Counterparty
+    from app.documents.duplicates import duplicate_invoice
+
+    if not p or not p.supplier_idno:
+        return None
+    cp = db.scalar(select(Counterparty.id).where(Counterparty.organization_id == org, Counterparty.idno == p.supplier_idno))
+    doc = duplicate_invoice(db, organization_id=org, counterparty_id=cp, doc_number=full, doc_date=p.delivery_date or date.today())
+    return doc.id if doc else None
+
+
 def describe(db: Session, org: uuid.UUID, org_idno: str | None, role: int, items: list[Fetched]) -> list[dict]:
     msgs, sales = _known(db, org, role)
     rows = []
@@ -70,8 +93,9 @@ def describe(db: Session, org: uuid.UUID, org_idno: str | None, role: int, items
         r, p = f.remote, f.parsed
         full = f"{r.seria}{r.number}"
         doc_id = msgs.get(full)
+        if doc_id is None and full not in msgs and role == ROLE_BUYER:
+            doc_id = _entered_purchase(db, org, p, full)
         imported = doc_id is not None or full in msgs or (r.seria, r.number) in sales or ("", full) in sales
-        mine = (p.buyer_idno if role == ROLE_BUYER else p.supplier_idno) if p else None
         rows.append({
             "seria": r.seria, "number": r.number, "full": full,
             "status": r.status, "status_label": INVOICE_STATUS.get(r.status, "—") if r.status is not None else "—",
@@ -87,7 +111,7 @@ def describe(db: Session, org: uuid.UUID, org_idno: str | None, role: int, items
                       "net": str(x.net), "vat": str(x.vat), "total": str(x.total)} for x in (p.rows if p else [])],
             "cancelled": r.status == CANCELLED,
             "imported": imported, "document_id": str(doc_id) if doc_id else None,
-            "other_company": bool(org_idno and mine and mine != org_idno),
+            "other_company": other_company(org_idno, role, p),
             "error": f.error,
         })  # fmt: skip
     return rows
@@ -114,15 +138,15 @@ def import_issued(db: Session, ctx, f: Fetched) -> uuid.UUID:
     body = InvoiceIn(series=(f.remote.seria or "")[:10], number=f.remote.number[:30], doc_date=p.delivery_date or date.today(),
                      counterparty_id=cp.id, currency="MDL",
                      lines=[LineIn(description=(x.name or "Poziție")[:300], unit=(x.unit or None) and x.unit[:20],
-                                   quantity=x.quantity if x.quantity and x.quantity > 0 else None,
-                                   unit_price=x.unit_price if x.unit_price is not None and x.unit_price >= 0 else None,
+                                   quantity=x.quantity.quantize(Decimal("0.001")) if x.quantity and x.quantity > 0 else None,
+                                   unit_price=x.unit_price.quantize(Decimal("0.0001")) if x.unit_price is not None and x.unit_price >= 0 else None,
                                    amount=x.net if x.net > 0 else None, vat_rate=x.vat_rate or Decimal(0))
                             for x in p.rows])  # fmt: skip
     doc = Document(organization_id=ctx.organization_id, type=DocumentType.other, uploaded_by=ctx.user.id)
     inv = SalesInvoice(kind="invoice", organization_id=ctx.organization_id)
     _save_new(db, ctx, doc, inv, body)
     db.add(EfacturaMessage(organization_id=ctx.organization_id, direction="sent", efactura_id=f"{p.supplier_idno or ''}:{f.remote.seria}{f.remote.number}",
-                           status=INVOICE_STATUS.get(f.remote.status or -1, "signed"), payload_xml=f.remote.xml, document_id=doc.id,
+                           status=message_status(f.remote.status), payload_xml=f.remote.xml, document_id=doc.id,
                            counterparty_id=cp.id, synced_at=datetime.now()))  # fmt: skip
     db.flush()
     return doc.id

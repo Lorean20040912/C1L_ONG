@@ -271,6 +271,8 @@ def put_api_settings(body: ApiSettingsIn, ctx: OrgContext = Depends(get_org_cont
                                 password_enc=encrypt(body.password), url=body.url, auto_sync=body.auto_sync)  # fmt: skip
         db.add(s)
     else:
+        if s.username != body.username:
+            s.synced_until = None  # alt utilizator API (altă firmă): preluarea începe din nou
         s.username, s.url, s.auto_sync = body.username, body.url, body.auto_sync
         if body.password:
             s.password_enc = encrypt(body.password)
@@ -435,26 +437,27 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți o perioadă de cel mult un an")
     role = ROLE_BUYER if body.role == "buyer" else ROLE_SUPPLIER
     try:
-        items = fetch(_remote_client(db, ctx), role, body.date_from, body.date_to)
+        items, truncated = fetch(_remote_client(db, ctx), role, body.date_from, body.date_to)
     except EfacturaApiError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
     org = db.get(Organization, ctx.organization_id)
     rows = describe(db, ctx.organization_id, org.idno, role, items)
-    other = [r for r in rows if r["other_company"]]
+    ids = sorted({r["other_company"] for r in rows if r["other_company"]})
     warning = None
-    if other and len(other) == len(rows):
-        ids = {r["buyer_idno"] if body.role == "buyer" else r["supplier_idno"] for r in other}
-        warning = (f"Facturile sunt ale firmei cu IDNO {', '.join(sorted(i for i in ids if i))}, iar baza deschisă are IDNO "
-                   f"{org.idno or '—'}. Deschideți baza acelei firme (sau creați-o) și conectați e-Factura acolo.")
-    return {"rows": rows, "warning": warning, "org_idno": org.idno}
+    if ids:
+        warning = (f"Facturile sunt ale firmei cu IDNO {', '.join(ids)}, iar baza deschisă („{org.name}”) are IDNO "
+                   f"{org.idno or '—'}. Ele nu se pot prelua aici: deschideți baza acelei firme (sau creați-o) și conectați "
+                   "e-Factura acolo.")  # fmt: skip
+    return {"rows": rows, "warning": warning, "org_idno": org.idno, "org_name": org.name, "truncated": truncated,
+            "other_idno": ids[0] if ids else None}  # fmt: skip
 
 
 @router.post("/remote/import")
 def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Preia facturile alese: primite → facturi primite (conturile după regula furnizorului); emise → facturi de vânzare."""
     from app.efactura.api import ROLE_BUYER, EfacturaApiError
-    from app.efactura.remote import Fetched, describe
     from app.efactura import sfs
+    from app.efactura.remote import Fetched, describe, other_company
 
     ctx.require(POSTING_ROLES)
     pairs = [tuple(x.split("|", 1)) for x in body.items if "|" in x]
@@ -479,6 +482,12 @@ def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_contex
             out["errors"].append(f"{full}: {exc}")
             continue
         f = Fetched(rem, parsed)
+        if rem.status == 5:
+            out["errors"].append(f"{full}: factura e anulată de furnizor")
+            continue
+        if other_company(org.idno, role, parsed):
+            out["errors"].append(f"{full}: e a firmei cu IDNO {other_company(org.idno, role, parsed)}, nu a celei deschise")
+            continue
         if describe(db, ctx.organization_id, org.idno, role, [f])[0]["imported"]:
             out["skipped"] += 1
             continue

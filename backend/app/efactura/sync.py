@@ -39,11 +39,23 @@ def sync_received(db: Session, org: uuid.UUID, client: EfacturaClient, date_from
                                                                       EfacturaMessage.direction == "received")))  # fmt: skip
     todo = [r for r in remote if not any(k.endswith(f":{r.seria}{r.number}") for k in known)]
     res.skipped = len(remote) - len(todo)
+    from app.efactura import sfs
+    from app.efactura.remote import other_company
+    from app.workspaces.models import Organization
+
+    org_idno = db.get(Organization, org).idno
     for i in range(0, len(todo), 20):
         batch = todo[i:i + 20]
         for inv in client.xml_by_seria_number([(r.seria, r.number) for r in batch]):
             if not inv.xml:
                 res.errors.append(f"{inv.seria}{inv.number}: {inv.message or 'fără XML'}")
+                continue
+            try:
+                other = other_company(org_idno, ROLE_BUYER, (sfs.parse(inv.xml, inv.seria, inv.number) or [None])[0]) if sfs.is_sfs(inv.xml) else None
+            except sfs.SfsFormatError:
+                other = None
+            if other:
+                res.errors.append(f"{inv.seria}{inv.number}: cumpărătorul are IDNO {other}, nu e firma deschisă")
                 continue
             sp = db.begin_nested()
             try:
@@ -61,8 +73,10 @@ def sync_received(db: Session, org: uuid.UUID, client: EfacturaClient, date_from
 
 def run_for(db: Session, settings: EfacturaApiSettings, today: date | None = None, http=None) -> SyncResult:
     today = today or date.today()
-    # prima preluare: de la începutul anului trecut (facturile vechi se pot prelua și pe perioadă aleasă)
-    start = (settings.synced_until - timedelta(days=OVERLAP_DAYS)) if settings.synced_until else date(today.year - 1, 1, 1)
+    # prima preluare (nicio factură primită încă): ultimele 12 luni; apoi de la ultima preluare
+    had = db.scalar(select(EfacturaMessage.id).where(EfacturaMessage.organization_id == settings.organization_id,
+                                                     EfacturaMessage.direction == "received").limit(1))  # fmt: skip
+    start = (settings.synced_until - timedelta(days=OVERLAP_DAYS)) if settings.synced_until and had else today - timedelta(days=365)
     settings.last_sync_at = datetime.now()
     try:
         res = sync_received(db, settings.organization_id, client_for(settings, http), start, today)

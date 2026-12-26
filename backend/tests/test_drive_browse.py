@@ -18,12 +18,16 @@ FILES = {
     "D1": {"id": "D1", "name": "Notițe", "mimeType": "application/vnd.google-apps.document", "parents": ["F1"]},
 }
 CONTENT = {"P1": b"%PDF-1.4 factura de test"}
+UPLOADED: list = []
 
 
 def transport(method, url, headers, body):
     if "oauth2" in url:
         return 200, json.dumps({"access_token": "t", "expires_in": 3600}).encode()
     u = urllib.parse.urlparse(url)
+    if "/upload/" in url:
+        UPLOADED.append(body)
+        return 200, json.dumps({"id": "NEW", "webViewLink": "https://drive/x"}).encode()
     q = urllib.parse.parse_qs(u.query)
     fid = u.path.rsplit("/", 1)[-1]
     if fid != "files":
@@ -72,4 +76,7 @@ def test_rasfoire_previzualizare_preluare(client, db, drive, monkeypatch):
     assert client.post(f"{base}/import", json={"file_ids": ["P1"]}, headers=h).json()["duplicates"] == 1
     saved = client.put(f"{base}/save-folder", json={"folder_id": "F1"}, headers=h).json()
     assert saved == {"save_folder": "F1", "name": "Facturi 2026"}
+    doc_id = out["document_ids"][0]
+    res = client.post(f"{base}/save", json={"document_ids": [doc_id]}, headers=h).json()
+    assert res["saved"] == 1 and res["folder"] == "F1" and b'"parents": ["F1"]' in UPLOADED[-1]
     _ = scans

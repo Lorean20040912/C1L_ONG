@@ -197,9 +197,11 @@ app.include_router(l8_service_router)
 from app.storage.router import oauth_router as storage_oauth_router  # noqa: E402
 from app.storage.router import router as storage_router  # noqa: E402
 from app.storage.drive_router import router as drive_router  # noqa: E402
+from app.invoices_hub import router as invoice_hub_router  # noqa: E402
 
 app.include_router(storage_router)
 app.include_router(drive_router)
+app.include_router(invoice_hub_router)
 app.include_router(storage_oauth_router)
 
 

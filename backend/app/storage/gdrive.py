@@ -28,6 +28,7 @@ UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
 SCOPE = "https://www.googleapis.com/auth/drive"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+PREVIEW_MIMES = {"application/pdf", "image/png", "image/jpeg", "text/xml", "application/xml"}
 Transport = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
 
 
@@ -241,15 +242,23 @@ class GoogleDriveStorage(StorageBackend):
             cur = self._json("GET", f"{API}/{urllib.parse.quote(fid)}?fields=id,name,parents,mimeType&supportsAllDrives=true")
             if cur.get("mimeType") and cur["mimeType"] != FOLDER_MIME:
                 raise StorageError("Elementul ales nu este un folder")
-            path = [{"id": cur["id"], "name": "Drive-ul meu" if fid == "root" else cur.get("name", "")}]
+            root_id = cur["id"] if fid == "root" else self._json("GET", f"{API}/root?fields=id").get("id")
+            path = [{"id": "root" if cur["id"] == root_id else cur["id"], "name": "Drive-ul meu" if cur["id"] == root_id else cur.get("name", "")}]
             parent = (cur.get("parents") or [None])[0]
             for _ in range(12):  # calea până la rădăcină
                 if not parent:
                     break
-                p = self._json("GET", f"{API}/{urllib.parse.quote(parent)}?fields=id,name,parents&supportsAllDrives=true")
-                is_root = not p.get("parents")
-                path.insert(0, {"id": "root" if is_root else p["id"], "name": "Drive-ul meu" if is_root else p.get("name", "")})
+                if parent == root_id:
+                    path.insert(0, {"id": "root", "name": "Drive-ul meu"})
+                    break
+                try:
+                    p = self._json("GET", f"{API}/{urllib.parse.quote(parent)}?fields=id,name,parents&supportsAllDrives=true")
+                except StorageError:
+                    break  # folderul părinte nu e accesibil (partajat de altcineva)
+                path.insert(0, {"id": p["id"], "name": p.get("name", "")})
                 parent = (p.get("parents") or [None])[0]
+            if path[0]["id"] != "root":
+                path.insert(0, {"id": "shared", "name": "Partajate cu mine"})
         items, token = [], None
         while len(items) < 1000:
             params = {"q": q, "fields": fields, "pageSize": "200", "orderBy": "folder,name", "supportsAllDrives": "true",
@@ -259,8 +268,8 @@ class GoogleDriveStorage(StorageBackend):
             res = self._json("GET", f"{API}?{urllib.parse.urlencode(params)}")
             for f in res.get("files") or []:
                 mime = f.get("mimeType", "")
-                if mime != FOLDER_MIME and mime.startswith("application/vnd.google-apps"):
-                    continue  # documentele Google (Docs, Sheets) nu sunt facturi scanate
+                if mime != FOLDER_MIME and mime not in PREVIEW_MIMES:
+                    continue  # doar folderele și facturile (PDF, poze, XML)
                 items.append({"id": f["id"], "name": f.get("name", ""), "mime": mime, "is_folder": mime == FOLDER_MIME,
                               "size": int(f["size"]) if f.get("size") else None, "modified": f.get("modifiedTime"),
                               "thumbnail": f.get("thumbnailLink")})  # fmt: skip

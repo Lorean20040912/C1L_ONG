@@ -68,6 +68,7 @@ def _transport(calls):
 def test_preluarea_zilnica_importa_si_aplica_regula(db, client):
     user = make_user(db, "ef@test.md")
     org = make_org(db, user, "AO E")
+    org.idno = "1012620000000"  # cumpărătorul de pe factură
     acc = make_accounts(db, org, "713", "521")
     cp = Counterparty(organization_id=org.id, name="Moldtelecom SA", idno="1002600000052")
     db.add(cp)
@@ -150,3 +151,21 @@ def test_facturile_din_portal_lista_si_preluarea(db, client, monkeypatch, role, 
     org.idno = "1099000000099"
     db.flush()
     assert "IDNO" in client.post(base, json=period, headers=h).json()["warning"]
+
+
+def test_prima_preluare_si_firma_straina(db, client):
+    """Setările vechi cu `synced_until` = azi dar fără nicio factură: se caută 12 luni; factura altei firme nu intră."""
+    user = make_user(db, "ef2@test.md")
+    org = make_org(db, user, "AO E2")
+    make_accounts(db, org, "713", "521")
+    s = EfacturaApiSettings(organization_id=org.id, username="api-user", password_enc=encrypt("secret"), synced_until=date(2026, 12, 8))
+    db.add(s)
+    org.idno = "1099000000011"  # alt cumpărător decât cel de pe factură
+    db.flush()
+    seen = []
+    res = run_for(db, s, today=date(2026, 12, 9), http=httpx.Client(transport=_transport(seen)))
+    assert "<d:StartDate>2025-12-09" in seen[0][1]
+    assert res.imported == 0 and "IDNO" in res.errors[0]
+    org.idno = "1012620000000"
+    db.flush()
+    assert run_for(db, s, today=date(2026, 12, 9), http=httpx.Client(transport=_transport(seen))).imported == 1

@@ -8,11 +8,19 @@ from sqlalchemy.orm import Session
 from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.storage.base import StorageError
+from app.storage.gdrive import PREVIEW_MIMES
 
 router = APIRouter(prefix="/organizations/{organization_id}/drive", tags=["Google Drive"])
 
 PREVIEW_MAX = 15 * 1024 * 1024
 MIME_BY_EXT = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+
+
+def _fail(exc: StorageError) -> HTTPException:
+    msg = str(exc)
+    if "invalid_grant" in msg or "401" in msg or "expired" in msg.lower():
+        return HTTPException(status.HTTP_409_CONFLICT, "Accesul la Google Drive a expirat: apăsați „Reconectează Google Drive”")
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, msg)
 
 
 def _drive(db: Session, ctx: OrgContext):
@@ -22,6 +30,8 @@ def _drive(db: Session, ctx: OrgContext):
     conn = get_connection(db, ctx.organization_id)
     if conn is None or conn.provider != "google_drive":
         raise HTTPException(status.HTTP_409_CONFLICT, "Google Drive nu e conectat: apăsați „Conectează Google Drive”")
+    if conn.auth_mode == "oauth" and not conn.credentials_enc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Reconectați Google Drive: apăsați „Conectează Google Drive”")
     try:
         backend = build_backend(conn)
     except StorageError as exc:
@@ -49,7 +59,7 @@ def browse(folder: str | None = None, ctx: OrgContext = Depends(get_org_context)
     try:
         out = backend.browse(folder)
     except StorageError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+        raise _fail(exc) from None
     out["save_folder"] = conn.root_path or "root"
     return out
 
@@ -60,11 +70,13 @@ def file_content(file_id: str, ctx: OrgContext = Depends(get_org_context), db: S
     _, backend = _drive(db, ctx)
     try:
         meta = backend.meta(file_id)
+        if meta.get("mimeType") not in PREVIEW_MIMES:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Se previzualizează doar PDF, poze și XML")
         if int(meta.get("size") or 0) > PREVIEW_MAX:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Fișierul e prea mare pentru previzualizare")
         data = backend.download(file_id)
     except StorageError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+        raise _fail(exc) from None
     return Response(content=data, media_type=meta.get("mimeType") or "application/octet-stream",
                     headers={"Cache-Control": "private, max-age=300"})  # fmt: skip
 
@@ -112,6 +124,7 @@ def import_files(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
         db.commit()
         out["imported"] += 1
         out["document_ids"].append(str(doc.id))
+        out.setdefault("files", []).append({"id": fid, "name": name, "document_id": str(doc.id)})
         if reader is not None:
             try:
                 extract_fields(doc.id, ctx, db, reader)
@@ -139,10 +152,68 @@ def save_folder(body: SaveFolderIn, ctx: OrgContext = Depends(get_org_context), 
     try:
         name = backend.browse(body.folder_id)["folder"]["name"]
     except StorageError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+        raise _fail(exc) from None
     conn.root_path = None if body.folder_id == "root" else body.folder_id
     write_audit(db, action="update", entity="storage_connections", entity_id=conn.id, organization_id=ctx.organization_id,
                 user_id=ctx.user.id, new_values={"root_path": conn.root_path})  # fmt: skip
     db.commit()
     return {"save_folder": conn.root_path or "root", "name": name}
 
+
+
+class SaveIn(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=100)
+    folder_id: str | None = Field(default=None, max_length=200)  # gol = folderul de salvare ales
+
+
+@router.post("/save")
+def save_to_drive(body: SaveIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Copiază în Drive facturile alese: originalul scanat sau XML-ul din e-Factura, cu numele „data nr partener”."""
+    import uuid as _uuid
+
+    from sqlalchemy import select
+
+    from app.catalogs.models import Counterparty
+    from app.documents.models import Document
+    from app.efactura.models import EfacturaMessage
+    from app.fix6.models import ScannedFile
+
+    ctx.require(POSTING_ROLES)
+    conn, backend = _drive(db, ctx)
+    folder = body.folder_id or conn.root_path or "root"
+    if folder == "shared":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți un folder anume")
+    out = {"saved": 0, "errors": [], "folder": folder}
+    old_root = backend.root_id
+    backend.root_id = folder
+    try:
+        for raw in dict.fromkeys(body.document_ids):
+            try:
+                did = _uuid.UUID(raw)
+            except ValueError:
+                continue
+            doc = db.get(Document, did)
+            if doc is None or doc.organization_id != ctx.organization_id:
+                out["errors"].append(f"{raw}: nu există")
+                continue
+            cp = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
+            stem = " ".join(x for x in [doc.doc_date.isoformat() if doc.doc_date else "", doc.doc_number or "", cp.name if cp else ""] if x)
+            stem = "".join(ch for ch in stem if ch not in '\\/:*?"<>|')[:120] or "factura"
+            sf = db.scalar(select(ScannedFile).where(ScannedFile.document_id == doc.id))
+            msg = db.scalar(select(EfacturaMessage).where(EfacturaMessage.document_id == doc.id, EfacturaMessage.payload_xml.is_not(None)))
+            if sf is not None and sf.content:
+                ext = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}.get(doc.mime_type or "", "")
+                data, mime, name = sf.content, doc.mime_type or "application/octet-stream", stem + ext
+            elif msg is not None:
+                data, mime, name = msg.payload_xml.encode(), "text/xml", stem + ".xml"
+            else:
+                out["errors"].append(f"{doc.doc_number or raw}: nu are fișier (nici scan, nici XML e-Factura)")
+                continue
+            try:
+                backend.upload([], name, data, mime)
+                out["saved"] += 1
+            except StorageError as exc:
+                out["errors"].append(f"{name}: {exc}")
+    finally:
+        backend.root_id = old_root
+    return out
