@@ -207,7 +207,11 @@ function scanChecks(
   return out;
 }
 
-export function ScannedDocuments() {
+/** `docId`: arată doar acest document (în pagina facturilor), fără lista și bara proprie. */
+export function ScannedDocuments({
+  docId,
+  onChanged,
+}: { docId?: string; onChanged?: () => void } = {}) {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [rows, setRows] = useState<Scan[]>([]);
@@ -290,6 +294,7 @@ export function ScannedDocuments() {
   const refresh = (s: Scan) => {
     setRows((r) => r.map((x) => (x.id === s.id ? s : x)));
     choose(s);
+    onChanged?.();
   };
 
   const upload = (files: FileList | null) =>
@@ -488,6 +493,7 @@ export function ScannedDocuments() {
       await api(`${base}/${s.id}`, { method: "DELETE" });
       setSel(null);
       load();
+      onChanged?.();
       return "Documentul a fost șters.";
     });
 
@@ -527,141 +533,152 @@ export function ScannedDocuments() {
       setRows(fresh);
       const me = fresh.find((x) => x.id === s.id);
       if (me) setSel(me);
+      onChanged?.();
       return "Factura a fost înregistrată.";
     });
 
+  const pickedRow = docId ? rows.find((x) => x.id === docId) : undefined;
+  useEffect(() => {
+    if (pickedRow && sel?.id !== pickedRow.id) choose(pickedRow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedRow?.id]);
   return (
     <>
-      <h1>Documente scanate (AI)</h1>
-      <ReadOnlyNote
-        show={!editable}
-        what="scanurile le încarcă și le validează contabilul"
-      />
-      <div className="bar">
-        <label>
-          Starea{" "}
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="Starea"
-          >
-            <option value="">toate</option>
-            {Object.entries(STATUS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        {editable && (
-          <>
+      {!docId && (
+        <>
+          <h1>Documente scanate (AI)</h1>
+          <ReadOnlyNote
+            show={!editable}
+            what="scanurile le încarcă și le validează contabilul"
+          />
+          <div className="bar">
             <label>
-              Sursa{" "}
+              Starea{" "}
               <select
-                value={sourceId}
-                onChange={(e) => setSourceId(e.target.value)}
-                aria-label="Sursa"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                aria-label="Starea"
               >
-                <option value="">încărcare manuală</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
+                <option value="">toate</option>
+                {Object.entries(STATUS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
                   </option>
                 ))}
               </select>
             </label>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              accept=".pdf,.png,.jpg,.jpeg"
-              aria-label="Fișiere de încărcat"
-              onChange={(e) => upload(e.target.files)}
-              disabled={busy}
-            />
-          </>
-        )}
-        {editable && (
-          <button
-            className="b"
-            disabled={busy}
-            title="Ia facturile puse în Google Drive, în folderul „De încărcat” (pe luni sau grămadă), și le recunoaște cu AI"
-            onClick={() =>
-              run(async () => {
-                const r = await api<DriveInbox>(`${base}/drive-inbox`, {
-                  method: "POST",
-                });
-                load();
-                const parts = [
-                  `${r.imported} preluate din Drive`,
-                  r.recognized ? `${r.recognized} recunoscute` : "",
-                  r.duplicates ? `${r.duplicates} erau deja` : "",
-                  r.left ? `mai sunt ${r.left} — apăsați din nou` : "",
-                  r.skipped.length
-                    ? `${r.skipped.length} sărite (nu sunt PDF/poză)`
-                    : "",
-                ].filter(Boolean);
-                if (r.errors.length)
-                  throw new Error(
-                    `${parts.join(", ")}. Probleme: ${r.errors.join("; ")}`,
-                  );
-                return r.found === 0
-                  ? "Folderul „De încărcat” din Drive e gol: puneți acolo facturile scanate (PDF sau poze)."
-                  : `${parts.join(", ")}. Verificați-le mai jos.`;
-              })
-            }
-          >
-            Preia din Google Drive
-          </button>
-        )}
-        <button className="b" onClick={load}>
-          Actualizează
-        </button>
-      </div>
-      <Messages error={error} info={info} />
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Fișierul</th>
-            <th>Tipul</th>
-            <th>Furnizorul</th>
-            <th>Nr.</th>
-            <th>Data</th>
-            <th className="num">Suma</th>
-            <th>Starea</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((s) => (
-            <tr
-              key={s.id}
-              className={sel?.id === s.id ? "sel" : ""}
-              onClick={() => choose(s)}
-            >
-              <td>{s.file_name}</td>
-              <td>{TYPES[s.type ?? "other"]}</td>
-              <td>{s.counterparty}</td>
-              <td>{s.doc_number}</td>
-              <td>{day(s.doc_date)}</td>
-              <td className="num">
-                {s.total_amount
-                  ? `${money(s.total_amount)} ${s.currency ?? ""}`
-                  : ""}
-              </td>
-              <td>{STATUS[s.status]}</td>
-            </tr>
-          ))}
-          {rows.length === 0 && (
-            <tr>
-              <td colSpan={7} className="muted">
-                Nu sunt documente scanate. Încărcați PDF, PNG sau JPEG (până la
-                10 MB).
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-      {sel && (
+            {editable && (
+              <>
+                <label>
+                  Sursa{" "}
+                  <select
+                    value={sourceId}
+                    onChange={(e) => setSourceId(e.target.value)}
+                    aria-label="Sursa"
+                  >
+                    <option value="">încărcare manuală</option>
+                    {sources.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  accept=".pdf,.png,.jpg,.jpeg"
+                  aria-label="Fișiere de încărcat"
+                  onChange={(e) => upload(e.target.files)}
+                  disabled={busy}
+                />
+              </>
+            )}
+            {editable && (
+              <button
+                className="b"
+                disabled={busy}
+                title="Ia facturile puse în Google Drive, în folderul „De încărcat” (pe luni sau grămadă), și le recunoaște cu AI"
+                onClick={() =>
+                  run(async () => {
+                    const r = await api<DriveInbox>(`${base}/drive-inbox`, {
+                      method: "POST",
+                    });
+                    load();
+                    const parts = [
+                      `${r.imported} preluate din Drive`,
+                      r.recognized ? `${r.recognized} recunoscute` : "",
+                      r.duplicates ? `${r.duplicates} erau deja` : "",
+                      r.left ? `mai sunt ${r.left} — apăsați din nou` : "",
+                      r.skipped.length
+                        ? `${r.skipped.length} sărite (nu sunt PDF/poză)`
+                        : "",
+                    ].filter(Boolean);
+                    if (r.errors.length)
+                      throw new Error(
+                        `${parts.join(", ")}. Probleme: ${r.errors.join("; ")}`,
+                      );
+                    return r.found === 0
+                      ? "Folderul „De încărcat” din Drive e gol: puneți acolo facturile scanate (PDF sau poze)."
+                      : `${parts.join(", ")}. Verificați-le mai jos.`;
+                  })
+                }
+              >
+                Preia din Google Drive
+              </button>
+            )}
+            <button className="b" onClick={load}>
+              Actualizează
+            </button>
+          </div>
+          <Messages error={error} info={info} />
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>Fișierul</th>
+                <th>Tipul</th>
+                <th>Furnizorul</th>
+                <th>Nr.</th>
+                <th>Data</th>
+                <th className="num">Suma</th>
+                <th>Starea</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr
+                  key={s.id}
+                  className={sel?.id === s.id ? "sel" : ""}
+                  onClick={() => choose(s)}
+                >
+                  <td>{s.file_name}</td>
+                  <td>{TYPES[s.type ?? "other"]}</td>
+                  <td>{s.counterparty}</td>
+                  <td>{s.doc_number}</td>
+                  <td>{day(s.doc_date)}</td>
+                  <td className="num">
+                    {s.total_amount
+                      ? `${money(s.total_amount)} ${s.currency ?? ""}`
+                      : ""}
+                  </td>
+                  <td>{STATUS[s.status]}</td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="muted">
+                    Nu sunt documente scanate. Încărcați PDF, PNG sau JPEG (până
+                    la 10 MB).
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </>
+      )}
+      {docId && <Messages error={error} info={info} />}
+      {sel && (!docId || sel.id === docId) && (
         <section className="scan-split">
           <div className="scan-view">
             {preview?.id === sel.id ? (

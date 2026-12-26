@@ -53,12 +53,7 @@ export const SECTIONS: Section[] = [
         "Mișcarea mijloacelor pe articole",
       ],
       Nomenclatoare: ["Valute", "Articole de mișcare", "Conturi bancare"],
-      Servicii: [
-        "Import extras bancar",
-        "Export ordine de plată",
-        "e-Factura",
-        "Curs BNM",
-      ],
+      Servicii: ["Import extras bancar", "Export ordine de plată", "Curs BNM"],
     },
   },
   {
@@ -67,7 +62,7 @@ export const SECTIONS: Section[] = [
     title: "Vânzări",
     groups: {
       Documente: [
-        "Facturi emise",
+        "Facturi de vânzare",
         "Facturi de plată către cumpărători",
         "Prestări către mai multe contrapartide",
         "Ajustarea comercializării",
@@ -83,16 +78,15 @@ export const SECTIONS: Section[] = [
         "TVA",
         "Cartea mare",
       ],
-      "e-Factura": ["e-Factura emise"],
     },
   },
   {
     id: "purch",
     icon: "⬇",
-    title: "Achiziții",
+    title: "Cumpărări",
     groups: {
       Documente: [
-        "Facturi primite",
+        "Facturi de cumpărare",
         "Facturi de plată de la furnizori",
         "Procuri",
         "Cheltuieli suplimentare",
@@ -112,8 +106,8 @@ export const SECTIONS: Section[] = [
         "Ajustarea creanței",
         "Act de verificare a decontărilor",
         "Act de inventariere a decontărilor",
+        "Achitarea facturilor primite",
       ],
-      Jurnale: ["Documente scanate (AI)", "Facturi fiscale primite"],
       Rapoarte: [
         "Datorii față de furnizori",
         "Dinamica datoriilor către furnizori",
@@ -382,6 +376,7 @@ export const SECTIONS: Section[] = [
         "Funcționalitate",
         "Genuri de activitate",
         "Stocare externă",
+        "e-Factura: setări și fișiere XML",
         "Setări verificări",
       ],
       Planificare: ["Calculator salarii"],

@@ -1,3 +1,4 @@
+import { InvoiceHub } from "../screens/hub/InvoiceHub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadUi } from "../lib/uiPrefs";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -490,6 +491,10 @@ function Screen({
     }
     case "invoice-list":
       return <InvoiceList />;
+    case "purchase-hub":
+      return <InvoiceHub side="purchase" />;
+    case "sales-hub":
+      return <InvoiceHub side="sales" />;
     case "invoice":
       return (
         <InvoiceForm

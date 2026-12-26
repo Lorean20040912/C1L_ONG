@@ -17,8 +17,8 @@ import { SCREEN_LINKS, can, tabForLink, useShell, type Tab } from "./tabs";
 /** Ce face zilnic un contabil, până când stelele și ecranele deschise des iau locul lor. */
 const DEFAULT_QUICK = [
   "Bancă: încasări și plăți",
-  "Facturi emise",
-  "Facturi primite",
+  "Facturi de vânzare",
+  "Facturi de cumpărare",
   "Plăți numerar",
   "Registru-jurnal (partidă simplă)",
   "Calcul salariu",

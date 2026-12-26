@@ -17,7 +17,13 @@ const PROD = "https://efactura-api.sfs.md/Service.svc";
 
 /** Legătura directă cu API-ul e-Factura (SFS): utilizatorul API creat de director în e-Factura → Setări →
  * Utilizatorii companiei; facturile primite se preiau zilnic, conturile — după regula furnizorului. */
-export function EfacturaApiPanel({ onSynced }: { onSynced?: () => void }) {
+export function EfacturaApiPanel({
+  onSynced,
+  onSaved,
+}: {
+  onSynced?: () => void;
+  onSaved?: () => void;
+}) {
   const { orgId } = useShell();
   const base = `/organizations/${orgId}/efactura`;
   const [s, setS] = useState<Settings | null>(null);
@@ -108,6 +114,7 @@ export function EfacturaApiPanel({ onSynced }: { onSynced?: () => void }) {
                 }),
               );
               setPassword("");
+              onSaved?.();
               return "Setările au fost salvate.";
             })
           }

@@ -93,7 +93,7 @@ export function ReceivedInvoices() {
 
   return (
     <div>
-      <h1>Facturi fiscale primite</h1>
+      <h1>Achitarea facturilor primite</h1>
       <div className="bar">
         <label>
           De la <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

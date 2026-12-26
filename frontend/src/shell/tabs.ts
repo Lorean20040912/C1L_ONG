@@ -6,6 +6,8 @@ export type TabKind =
   | "section"
   | "placeholder"
   | "invoice-list"
+  | "purchase-hub"
+  | "sales-hub"
   | "invoice"
   | "payment-list"
   | "payment"
@@ -234,7 +236,12 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Machete de tipar": "print-templates",
   "Variante de rapoarte": "report-variants",
   "Setări de sincronizare": "sync-settings",
-  "Facturi primite": "invoice-list",
+  "Facturi de cumpărare": "purchase-hub",
+  "Facturi de vânzare": "sales-hub",
+  "Achitarea facturilor primite": "received-invoices",
+  "e-Factura: setări și fișiere XML": "efactura",
+  // denumirile vechi duc la paginile noi
+  "Facturi primite": "purchase-hub",
   "Ordine de plată": "payment-list",
   "Bancă: încasări și plăți": "payment-list",
   "Execuția bugetului": "budget",
@@ -305,7 +312,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Notificări: "notifications",
   "Calendarul termenelor": "deadline-calendar",
   "Import din 1C": "onec-import",
-  "e-Factura": "efactura",
+  "e-Factura": "purchase-hub",
   "Asistent AI": "assistant",
   "De verificat": "review",
   "Calculator salarii": "salary-calculator",
@@ -352,7 +359,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Contrapartide: "counterparties",
   "Decontări cu contrapartide": "l2-settlements",
   "Fișa contrapartidei": "l2-counterparty",
-  "e-Factura emise": "l2-efactura",
+  "e-Factura emise": "sales-hub",
   "Compensarea avansurilor acordate": "l2-docs",
   "Compensarea avansurilor primite": "l2-docs",
   "TVA pe avans primit": "l2-docs",
@@ -375,7 +382,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Subdiviziuni: "departments",
   "Surse de documente (Drive / folder)": "doc-sources",
   "Profiluri bănci": "bank-profiles",
-  "Documente scanate (AI)": "scans",
+  "Documente scanate (AI)": "purchase-hub",
   "Încasări pe cont": "bank-receipts",
   Valute: "currencies",
   "Articole de mișcare": "cash-flow-items",
@@ -392,11 +399,11 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Plăți numerar": "cash-payments",
   "Decont de avans": "advance-reports",
   "Servicii primite (acte)": "service-acts",
-  "Facturi fiscale primite": "received-invoices",
+  "Facturi fiscale primite": "purchase-hub",
   "Datorii față de furnizori": "supplier-debts",
   "Dinamica datoriilor cumpărătorilor": "debt-dyn-customers",
   "Dinamica datoriilor către furnizori": "debt-dyn-suppliers",
-  "Facturi emise": "sales-invoices",
+  "Facturi emise": "sales-hub",
   "Sold clienți": "customer-balances",
   TVA: "vat",
   "Cartea mare": "general-ledger",

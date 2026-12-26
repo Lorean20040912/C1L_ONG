@@ -150,7 +150,7 @@ export function SupplierDebts() {
         </table>
       )}
       <p className="footer-note">
-        Sold creditor = datorie față de furnizor. Vechimea se calculează cronologic: plățile sting cele mai vechi facturi. Starea facturilor (achitată / parțial) vine din plățile legate de facturi în „Facturi fiscale primite” sau în
+        Sold creditor = datorie față de furnizor. Vechimea se calculează cronologic: plățile sting cele mai vechi facturi. Starea facturilor (achitată / parțial) vine din plățile legate de facturi în „Achitarea facturilor primite” sau în
         documentul de plată. Clic pe un furnizor arată documentele.
       </p>
       {open && (

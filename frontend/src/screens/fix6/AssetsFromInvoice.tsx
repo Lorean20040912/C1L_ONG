@@ -32,7 +32,7 @@ export function AssetsFromInvoice() {
         <button className="b" onClick={load}>
           Actualizează
         </button>
-        <button className="b" onClick={() => openTab({ id: "invoice-list", title: "Facturi primite", kind: "invoice-list" })}>
+        <button className="b" onClick={() => openTab({ id: "purchase-hub", title: "Facturi de cumpărare", kind: "purchase-hub" })}>
           Factură nouă
         </button>
       </div>
