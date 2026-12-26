@@ -1581,3 +1581,10 @@ html.ui-dark canvas {
 .drop.over { border-color: #e0b400; background: #fff8d6; }
 .drop-ic { font-size: 36px; color: #8c959f; }
 .bar.center { justify-content: center; }
+.todo-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.todo-tile { border: 1px solid #e1e6eb; border-left: 5px solid #8c959f; background: #fff; border-radius: 8px; padding: 8px 14px; cursor: pointer; font: inherit; font-size: 15px; text-align: left; }
+.todo-tile b { font-size: 18px; margin-right: 4px; }
+.todo-tile:hover { box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.todo-tile.st-draft { border-left-color: #e0b400; }
+.todo-tile.st-unposted { border-left-color: #fb8f44; }
+.todo-tile.st-unpaid { border-left-color: #0969da; }

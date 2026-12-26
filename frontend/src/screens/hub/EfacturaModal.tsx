@@ -41,6 +41,7 @@ export interface RemoteOut {
   org_idno: string | null;
   org_name: string;
   truncated: boolean;
+  other_idno: string | null;
 }
 
 export function isoDay(d: Date): string {
@@ -232,7 +233,17 @@ export function EfacturaModal({
               </div>
             )}
             {out?.warning && (
-              <div className="msg error big-note">⚠ {out.warning}</div>
+              <div className="msg error big-note">
+                ⚠ {out.warning}{" "}
+                {out.other_idno && (
+                  <a
+                    className="b primary"
+                    href={`/?new_idno=${out.other_idno}`}
+                  >
+                    Creează baza firmei {out.other_idno}
+                  </a>
+                )}
+              </div>
             )}
             {out?.truncated && (
               <div className="msg info">

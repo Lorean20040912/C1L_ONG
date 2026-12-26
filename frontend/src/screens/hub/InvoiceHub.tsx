@@ -82,11 +82,18 @@ const PERIODS: { id: string; label: string; from: () => string }[] = [
 
 /** Pagina unică a facturilor: toate facturile de cumpărare (sau de vânzare), oricum au intrat — scanate, din
  *  e-Factura, din Google Drive, de mână — cu previzualizare și pașii de verificare și înregistrare alături. */
-export function InvoiceHub({ side }: { side: Side }) {
+export function InvoiceHub({
+  side,
+  initialState = "",
+}: {
+  side: Side;
+  initialState?: string;
+}) {
   const { orgId, role, openTab } = useShell();
   const editable = can(role, POSTING_ROLES);
   const [data, setData] = useState<Hub | null>(null);
-  const [state, setState] = useState("");
+  const [state, setState] = useState(initialState);
+  useEffect(() => setState(initialState), [initialState]);
   const [period, setPeriod] = useState("m12");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);

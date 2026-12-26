@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ENTITY_LABELS, ROLE_LABELS, type Workspace } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -12,7 +12,9 @@ export function MyBasesPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [params] = useSearchParams();
+  const newIdno = params.get("new_idno") ?? "";
+  const [creating, setCreating] = useState(!!newIdno);
 
   const load = () =>
     api<Workspace[]>("/workspaces")
@@ -57,6 +59,7 @@ export function MyBasesPage() {
 
         {creating && (
           <NewBaseWizard
+            initialIdno={newIdno}
             onCreated={(ws) => {
               setCreating(false);
               setSelected(ws.organizations[0].id);

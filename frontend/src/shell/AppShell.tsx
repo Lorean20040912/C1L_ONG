@@ -244,7 +244,10 @@ export function AppShell() {
   const openTab = useCallback((tab: Tab) => {
     setTabs((t) =>
       t.some((x) => x.id === tab.id)
-        ? t
+        ? // fila deschisă primește parametrii noi (ex. filtrul ales pe pagina inițială)
+          t.map((x) =>
+            x.id === tab.id && tab.params ? { ...x, params: tab.params } : x,
+          )
         : [...t, { ...tab, key: tab.key ?? tab.id }],
     );
     setActive(tab.id);
@@ -492,9 +495,9 @@ function Screen({
     case "invoice-list":
       return <InvoiceList />;
     case "purchase-hub":
-      return <InvoiceHub side="purchase" />;
+      return <InvoiceHub side="purchase" initialState={p.state} />;
     case "sales-hub":
-      return <InvoiceHub side="sales" />;
+      return <InvoiceHub side="sales" initialState={p.state} />;
     case "invoice":
       return (
         <InvoiceForm

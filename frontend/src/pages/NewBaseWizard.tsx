@@ -32,9 +32,9 @@ const REGIMES: Record<string, string> = {
 const SOURCES: Record<string, string> = { empty: "Bază goală", excel_import: "Import din fișiere Excel" };
 
 /** Expertul „Bază nouă” (docs/13 §2): răspunsurile hotărăsc ce funcționalități pornesc. */
-export function NewBaseWizard({ onCreated }: { onCreated: (ws: Workspace) => void }) {
+export function NewBaseWizard({ onCreated, initialIdno = "" }: { onCreated: (ws: Workspace) => void; initialIdno?: string }) {
   const [step, setStep] = useState(1);
-  const [idno, setIdno] = useState("");
+  const [idno, setIdno] = useState(initialIdno);
   const [name, setName] = useState("");
   const [entityType, setEntityType] = useState<EntityType>("srl");
   const [method, setMethod] = useState<"" | "double_entry">("");

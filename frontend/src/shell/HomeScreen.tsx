@@ -158,6 +158,49 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
       .catch(() => setCalendar([]));
   }, [orgId]);
 
+  // facturile care cer atenție: de verificat / neînregistrate / neachitate
+  const [todo, setTodo] = useState<
+    { side: "purchase" | "sales"; state: string; label: string; n: number }[]
+  >([]);
+  useEffect(() => {
+    const want: Record<string, string[]> = {
+      purchase: ["draft", "unposted"],
+      sales: ["unposted", "unpaid"],
+    };
+    const words: Record<string, string> = {
+      "purchase:draft": "facturi de cumpărare de verificat",
+      "purchase:unposted": "facturi de cumpărare neînregistrate",
+      "sales:unposted": "facturi de vânzare neînregistrate",
+      "sales:unpaid": "facturi de vânzare neachitate",
+    };
+    Promise.all(
+      (["purchase", "sales"] as const).map((side) =>
+        api<{ counts: Record<string, number> }>(
+          `/organizations/${orgId}/invoice-hub?side=${side}`,
+        )
+          .then((r) =>
+            want[side]
+              .filter((st) => r.counts[st])
+              .map((st) => ({
+                side,
+                state: st,
+                label: words[`${side}:${st}`],
+                n: r.counts[st],
+              })),
+          )
+          .catch(() => []),
+      ),
+    ).then((x) => setTodo(x.flat()));
+  }, [orgId]);
+  const openHub = (side: "purchase" | "sales", state: string) =>
+    openTab({
+      id: `${side}-hub`,
+      title:
+        side === "purchase" ? "Facturi de cumpărare" : "Facturi de vânzare",
+      kind: side === "purchase" ? "purchase-hub" : "sales-hub",
+      params: { state },
+    });
+
   const openBudget = () =>
     openTab({ id: "budget", title: "Execuția bugetului", kind: "budget" });
 
@@ -186,6 +229,22 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
               </button>
             ))}
           </div>
+          {todo.length > 0 && (
+            <>
+              <h2>De făcut cu facturile</h2>
+              <div className="todo-tiles">
+                {todo.map((t) => (
+                  <button
+                    key={t.side + t.state}
+                    className={`todo-tile st-${t.state}`}
+                    onClick={() => openHub(t.side, t.state)}
+                  >
+                    <b>{t.n}</b> {t.label} →
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <h2>Termene</h2>
           {calendar?.length === 0 && (
             <p className="muted">Nu sunt termene în următoarele 3 luni.</p>
