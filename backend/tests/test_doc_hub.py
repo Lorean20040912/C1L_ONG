@@ -54,3 +54,26 @@ def test_facturi_marcate_apar_separat(db, client):
     out = client.get(f"/organizations/{org.id}/invoice-hub?side=purchase", headers=h).json()
     assert out["rows"] == [] and out["counts"]["marked"] == 1 and out["all"] == 0
     assert client.get(f"/organizations/{org.id}/invoice-hub?side=purchase&state=marked", headers=h).json()["rows"][0]["number"] == "X1"
+
+
+def test_decontul_de_avans_nu_e_iesire_si_anulatele_raman(db, client):
+    from app.sales.models import SalesInvoice
+
+    user = make_user(db, "dochub3@test.md")
+    org = make_org(db, user, "SRL Avans")
+    adv = Document(organization_id=org.id, type=DocumentType.other, doc_number="DA-1", doc_date=date(2026, 12, 4), total_amount=Decimal("300"))
+    paid = Document(organization_id=org.id, type=DocumentType.other, doc_number="PN-1", doc_date=date(2026, 12, 1), total_amount=Decimal("300"))
+    sold = Document(organization_id=org.id, type=DocumentType.invoice, doc_number="AA1", doc_date=date(2026, 12, 1), deletion_mark=True)
+    db.add_all([adv, paid, sold])
+    db.flush()
+    db.add(TreasuryDoc(organization_id=org.id, document_id=adv.id, kind="advance_report"))
+    db.add(TreasuryDoc(organization_id=org.id, document_id=paid.id, kind="cash_payment"))
+    db.add(SalesInvoice(organization_id=org.id, document_id=sold.id, number="AA1", status="cancelled"))
+    db.flush()
+    h = auth_headers(user)
+    out = client.get(f"/organizations/{org.id}/doc-hub?area=money", headers=h).json()
+    assert Decimal(out["total_out"]) == 300 and {r["number"]: r["direction"] for r in out["rows"]}["DA-1"] == "move"
+    # factura de vânzare anulată nu apare la „Marcate” și nu se șterge nici cu „șterge toate”
+    assert all(m["entity_id"] != str(sold.id) for m in client.get(f"/organizations/{org.id}/service/marked", headers=h).json())
+    assert client.post(f"/organizations/{org.id}/service/marked/delete", json={}, headers=h).json()["deleted"] == 0
+    assert db.get(Document, sold.id) is not None

@@ -818,13 +818,13 @@ function Screen({
     case "accounting-check":
       return <AccountingCheck />;
     case "stock-docs":
-      return <StockDocsScreen />;
+      return <StockDocsScreen highlight={p.documentId} />;
     case "depozit-docs":
-      return <DepozitDocsScreen group="depozit" />;
+      return <DepozitDocsScreen group="depozit" highlight={p.documentId} />;
     case "depozit-omvsd":
-      return <DepozitDocsScreen group="omvsd" />;
+      return <DepozitDocsScreen group="omvsd" highlight={p.documentId} />;
     case "depozit-productie":
-      return <DepozitDocsScreen group="productie" />;
+      return <DepozitDocsScreen group="productie" highlight={p.documentId} />;
     case "depozit-nomenclator":
       return <DepozitNomenclator />;
     case "depozit-assets":

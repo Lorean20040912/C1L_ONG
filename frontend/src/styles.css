@@ -1601,3 +1601,4 @@ html.ui-dark canvas {
 .ellipsis { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill.st-marked { background: #ffebe9; color: #a40e26; }
 .b.danger { background: #cf222e; color: #fff; border-color: #a40e26; }
+.del-bar { justify-content: flex-end; margin-bottom: 6px; }

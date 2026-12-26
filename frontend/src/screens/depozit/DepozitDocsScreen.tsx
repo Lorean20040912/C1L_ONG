@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { notifyDocumentsChanged } from "../../lib/events";
 import { api } from "../../api/client";
 import type { PreviewRow } from "../../api/grants";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -41,6 +42,7 @@ interface Line {
 }
 interface Doc {
   id: string;
+  document_id: string;
   kind: string;
   kind_label: string;
   doc_number: string | null;
@@ -145,7 +147,13 @@ const OVERHEAD_BASES: [string, string][] = [
 ];
 
 /** Acte de depozit, OMVSD / transport și producție (lotul L3): un singur formular după tipul actului. */
-export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
+export function DepozitDocsScreen({
+  group,
+  highlight,
+}: {
+  group: DepozitGroup;
+  highlight?: string;
+}) {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const base = `/organizations/${orgId}/depozit`;
@@ -186,6 +194,7 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
         setItems(i);
         setAssets(a);
         setDocs(d.filter((x) => GROUPS[group].kinds.includes(x.kind)));
+        notifyDocumentsChanged("depozit");
       })
       .catch((e: Error) => setError(e.message));
   }, [base, group, setError]);
@@ -749,7 +758,15 @@ export function DepozitDocsScreen({ group }: { group: DepozitGroup }) {
               </tr>
             )}
             {docs.map((d) => (
-              <tr key={d.id}>
+              <tr
+                key={d.id}
+                className={d.document_id === highlight ? "sel" : undefined}
+                ref={
+                  d.document_id === highlight
+                    ? (el) => el?.scrollIntoView({ block: "center" })
+                    : undefined
+                }
+              >
                 <td>{d.doc_number}</td>
                 <td>{day(d.doc_date)}</td>
                 <td>{d.kind_label}</td>

@@ -469,7 +469,29 @@ export function InvoiceHub({
       <div ref={detailRef}>
         {row && (
           <section className="hub-detail">
-            {side === "purchase" && row.has_file ? (
+            {editable && (
+              <div className="bar del-bar">
+                <DeleteButtons
+                  side={side}
+                  rows={[row]}
+                  admin={can(role, ADMIN_ROLES)}
+                  onDone={() => {
+                    setSel(null);
+                    reload();
+                  }}
+                  run={run}
+                  busy={busy}
+                />
+              </div>
+            )}
+            {row.state === "marked" && (
+              <div className="hub-banner">
+                🗑 Factura e marcată pentru ștergere: nu intră în contabilitate.
+                O puteți readuce sau șterge definitiv.
+              </div>
+            )}
+            {row.state === "marked" ? null : side === "purchase" &&
+              row.has_file ? (
               <ScannedDocuments docId={row.id} onChanged={reload} />
             ) : (
               <Detail
@@ -636,7 +658,8 @@ function Detail({
         <Messages error={error} info={info} />
         {editable && (
           <div className="bar">
-            {!posted ? (
+            {row.state === "marked" ||
+            row.state === "cancelled" ? null : !posted ? (
               <button
                 className="b primary big"
                 disabled={busy}
@@ -713,11 +736,15 @@ function DeleteButtons({
         throw new Error(`${ok} ${done}. Nu s-a putut: ${bad.join("; ")}`);
       return `${ok} ${done}.`;
     });
-  const mark = (mark: boolean) => (r: Row) =>
-    api(`${base}/documents/${r.id}/deletion-mark`, {
+  // „Șterge” pe o factură înregistrată: întâi se anulează formulele, apoi se marchează
+  const mark = (mark: boolean) => async (r: Row) => {
+    if (mark && r.state === "posted")
+      await api(`${base}/invoices/${r.id}/unpost`, { method: "POST" });
+    return api(`${base}/documents/${r.id}/deletion-mark`, {
       method: "POST",
       body: { mark },
     });
+  };
   if (side === "sales") {
     const del = rows.filter((r) => r.state === "unposted");
     return del.length ? (
@@ -725,7 +752,11 @@ function DeleteButtons({
         className="b"
         disabled={busy}
         onClick={() =>
-          window.confirm(`Ștergeți ${del.length} facturi neînregistrate?`) &&
+          window.confirm(
+            del.length === 1
+              ? "Ștergeți factura neînregistrată?"
+              : `Ștergeți ${del.length} facturi neînregistrate?`,
+          ) &&
           each(
             del,
             (r) => api(`${base}/sales/invoices/${r.id}`, { method: "DELETE" }),
@@ -733,13 +764,13 @@ function DeleteButtons({
           )
         }
       >
-        🗑 Șterge neînregistratele ({del.length})
+        {rows.length === 1
+          ? "🗑 Șterge"
+          : `🗑 Șterge neînregistratele (${del.length})`}
       </button>
     ) : null;
   }
-  const can_mark = rows.filter(
-    (r) => r.state !== "posted" && r.state !== "marked",
-  );
+  const can_mark = rows.filter((r) => r.state !== "marked");
   const marked = rows.filter((r) => r.state === "marked");
   return (
     <>
@@ -747,9 +778,18 @@ function DeleteButtons({
         <button
           className="b"
           disabled={busy}
-          onClick={() => each(can_mark, mark(true), "marcate pentru ștergere")}
+          onClick={() =>
+            window.confirm(
+              `Ștergeți ${can_mark.length === 1 ? "factura" : `${can_mark.length} facturi`}?` +
+                (can_mark.some((r) => r.state === "posted")
+                  ? " Formulele contabile se vor anula."
+                  : "") +
+                " Trece la „Marcate pentru ștergere” și se poate readuce de acolo.",
+            ) &&
+            each(can_mark, mark(true), "trecute la „Marcate pentru ștergere”")
+          }
         >
-          🗑 Marchează pentru ștergere ({can_mark.length})
+          🗑 Șterge{can_mark.length > 1 ? ` (${can_mark.length})` : ""}
         </button>
       )}
       {marked.length > 0 && (
@@ -758,7 +798,8 @@ function DeleteButtons({
           disabled={busy}
           onClick={() => each(marked, mark(false), "readuse")}
         >
-          ↺ Scoate marcajul ({marked.length})
+          ↺ Readu (scoate marcajul)
+          {marked.length > 1 ? ` (${marked.length})` : ""}
         </button>
       )}
       {marked.length > 0 && admin && (
@@ -786,7 +827,7 @@ function DeleteButtons({
             })
           }
         >
-          Șterge definitiv ({marked.length})
+          Șterge definitiv{marked.length > 1 ? ` (${marked.length})` : ""}
         </button>
       )}
     </>

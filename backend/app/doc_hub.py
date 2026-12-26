@@ -19,7 +19,7 @@ router = APIRouter(prefix="/organizations/{organization_id}/doc-hub", tags=["pag
 
 STATES = {"unposted": "Neînregistrate", "posted": "Înregistrate", "marked": "Marcate pentru ștergere"}
 IN_KINDS = {"bank_receipt", "cash_receipt"}
-OUT_KINDS = {"bank_payment", "cash_payment", "advance_report"}
+OUT_KINDS = {"bank_payment", "cash_payment"}  # decontul de avans nu e ieșire de bani: banii au ieșit la plata avansului
 STOCK_LABELS = {"intake": "Intrare în stoc", "writeoff": "Casare / decontare din stoc"}
 
 
@@ -32,6 +32,9 @@ def _base(doc: Document, partner: str | None) -> dict:
     }  # fmt: skip
 
 
+LIMIT = 3000
+
+
 def _filters(query, date_from, date_to, q, extra_like=()):
     if date_from:
         query = query.where(Document.doc_date >= date_from)
@@ -40,7 +43,12 @@ def _filters(query, date_from, date_to, q, extra_like=()):
     if q and q.strip():
         like = f"%{q.strip()}%"
         query = query.where(or_(Document.doc_number.ilike(like), Counterparty.name.ilike(like), *[c.ilike(like) for c in extra_like]))
-    return query
+    return query.order_by(Document.doc_date.desc().nulls_last(), Document.doc_number.desc()).limit(LIMIT + 1)
+
+
+def _fetch(db: Session, query) -> tuple[list, bool]:
+    res = list(db.execute(query))
+    return res[:LIMIT], len(res) > LIMIT
 
 
 def _money(db: Session, org, date_from, date_to, q) -> list[dict]:
@@ -51,7 +59,8 @@ def _money(db: Session, org, date_from, date_to, q) -> list[dict]:
     out = []
     qo = (select(Document, PaymentOrder, Counterparty.name).join(PaymentOrder, PaymentOrder.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
-    for d, o, cp in db.execute(_filters(qo, date_from, date_to, q, (PaymentOrder.purpose, PaymentOrder.beneficiary_name)).limit(1500)):
+    res, c1 = _fetch(db, _filters(qo, date_from, date_to, q, (PaymentOrder.purpose, PaymentOrder.beneficiary_name)))
+    for d, o, cp in res:
         inc = o.direction.value == "incoming"
         out.append({**_base(d, cp or o.beneficiary_name), "kind": "bank_receipt" if inc else "bank_payment",
                     "kind_label": "Încasare pe cont" if inc else "Plată din cont", "direction": "in" if inc else "out",
@@ -60,14 +69,15 @@ def _money(db: Session, org, date_from, date_to, q) -> list[dict]:
     qt = (select(Document, TreasuryDoc, Counterparty.name).join(TreasuryDoc, TreasuryDoc.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
           .where(Document.organization_id == org, TreasuryDoc.kind != "service_act"))  # fmt: skip
-    for d, t, cp in db.execute(_filters(qt, date_from, date_to, q, (TreasuryDoc.purpose, TreasuryDoc.payee_name)).limit(1500)):
+    res, c2 = _fetch(db, _filters(qt, date_from, date_to, q, (TreasuryDoc.purpose, TreasuryDoc.payee_name)))
+    for d, t, cp in res:
         op = OPS.get(t.kind, {}).get(t.operation or "")
         out.append({**_base(d, cp or t.payee_name), "kind": t.kind, "kind_label": KINDS.get(t.kind, "Document bănesc"),
                     "operation": op.label if op else None,
                     "direction": "in" if t.kind in IN_KINDS else ("out" if t.kind in OUT_KINDS else "move"),
                     "purpose": t.purpose, "route": "treasury/docs", "print": None,
                     "open": {"kind": "treasury-doc", "params": {"kind": t.kind, "documentId": str(d.id)}}})  # fmt: skip
-    return out
+    return out, c1 or c2
 
 
 def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
@@ -78,19 +88,22 @@ def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
     out = []
     qs = (select(Document, StockDoc, Counterparty.name).join(StockDoc, StockDoc.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
-    for d, s, cp in db.execute(_filters(qs, date_from, date_to, q).limit(1500)):
+    res, c1 = _fetch(db, _filters(qs, date_from, date_to, q))
+    for d, s, cp in res:
         out.append({**_base(d, cp), "kind": s.kind, "kind_label": STOCK_LABELS.get(s.kind, "Act de stoc"),
                     "direction": "in" if s.kind == "intake" else "out", "purpose": None, "route": "stocks/docs", "print": None,
-                    "open": {"kind": "stock-docs", "params": {}}})  # fmt: skip
+                    "open": {"kind": "stock-docs", "screen": "Acte de stoc (intrare / casare)", "params": {"documentId": str(d.id)}}})  # fmt: skip
     qd = (select(Document, DepDoc, Counterparty.name).join(DepDoc, DepDoc.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
-    for d, x, cp in db.execute(_filters(qd, date_from, date_to, q).limit(1500)):
+    res, c2 = _fetch(db, _filters(qd, date_from, date_to, q))
+    for d, x, cp in res:
         screen = "depozit-productie" if x.kind in PRODUCTION_KINDS else ("depozit-omvsd" if x.kind.startswith("omvsd") or x.kind == "waybill" else "depozit-docs")
         out.append({**_base(d, cp), "kind": x.kind, "kind_label": KINDS.get(x.kind, ("Act de depozit",))[0], "direction": "move",
-                    "purpose": None, "route": "depozit/docs", "print": None, "open": {"kind": screen, "params": {}}})  # fmt: skip
-    return out
+                    "purpose": None, "route": "depozit/docs", "print": None, "open": {"kind": screen, "screen": SCREENS[screen], "params": {"documentId": str(d.id)}}})  # fmt: skip
+    return out, c1 or c2
 
 
+SCREENS = {"depozit-docs": "Acte de depozit", "depozit-omvsd": "OMVSD și transport", "depozit-productie": "Producție"}
 AREAS = {"money": _money, "stock": _stock}
 
 
@@ -98,7 +111,7 @@ AREAS = {"money": _money, "stock": _stock}
 def doc_hub(area: str = Query(pattern=r"^(money|stock)$"), date_from: date | None = None, date_to: date | None = None,
             q: str | None = None, state: str | None = None, kind: str | None = None,
             ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:  # fmt: skip
-    rows = AREAS[area](db, ctx.organization_id, date_from, date_to, q)
+    rows, cut = AREAS[area](db, ctx.organization_id, date_from, date_to, q)
     counts = {k: 0 for k in STATES}
     kinds: dict[str, dict] = {}
     for r in rows:
@@ -115,4 +128,4 @@ def doc_hub(area: str = Query(pattern=r"^(money|stock)$"), date_from: date | Non
             elif r["direction"] == "out":
                 t_out += Decimal(r["amount"])
     return {"rows": shown[:1000], "counts": counts, "all": counts["unposted"] + counts["posted"], "states": STATES,
-            "kinds": kinds, "total_in": str(t_in), "total_out": str(t_out), "truncated": len(shown) > 1000}  # fmt: skip
+            "kinds": kinds, "total_in": str(t_in), "total_out": str(t_out), "truncated": cut or len(shown) > 1000}  # fmt: skip

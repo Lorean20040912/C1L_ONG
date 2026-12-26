@@ -86,6 +86,13 @@ class MarkIn(BaseModel):
     entity_id: uuid.UUID
 
 
+def _keeps_number(db: Session, doc_id) -> bool:
+    """Factura de vânzare anulată rămâne în registru (numărul nu se refolosește): nu se șterge din lista marcatelor."""
+    from app.sales.models import SalesInvoice
+
+    return db.scalar(select(SalesInvoice.id).where(SalesInvoice.document_id == doc_id, SalesInvoice.status == "cancelled")) is not None
+
+
 @router.get("/marked")
 def list_marked(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
     out = []
@@ -94,6 +101,8 @@ def list_marked(ctx: OrgContext = Depends(get_org_context), db: Session = Depend
         out.append({"id": str(m.id), "entity_table": m.entity_table, "entity_id": str(m.entity_id), "label": m.label, "marked_at": m.marked_at,
                     "references": [{"table": t, "count": n} for t, n in refs], "deletable": not refs})  # fmt: skip
     for d in db.scalars(select(Document).where(Document.organization_id == ctx.organization_id, Document.deletion_mark.is_(True))):
+        if _keeps_number(db, d.id):
+            continue
         out.append({"id": f"doc:{d.id}", "entity_table": "documents", "entity_id": str(d.id), "label": f"{d.type.value if d.type else 'document'} nr. {d.doc_number or '—'} / {d.doc_date}",
                     "marked_at": None, "references": [], "deletable": not d.is_posted})  # fmt: skip
     return out
@@ -161,6 +170,8 @@ def delete_marked(db: Session, ctx: OrgContext, only: set[str] | None = None) ->
         deleted += 1
     for d in list(db.scalars(select(Document).where(Document.organization_id == ctx.organization_id, Document.deletion_mark.is_(True)))):
         if only is not None and f"doc:{d.id}" not in only:
+            continue
+        if _keeps_number(db, d.id):
             continue
         if d.is_posted:
             blocked.append({"label": f"document {d.doc_number}", "entity_table": "documents", "references": [{"table": "entry_lines", "count": 1}]})

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { notifyDocumentsChanged } from "../../lib/events";
 import { api } from "../../api/client";
 import type { PreviewRow } from "../../api/grants";
 import { useCatalogs } from "../../catalog/useCatalogs";
@@ -68,7 +69,7 @@ interface FormLine {
 }
 
 /** Acte de stoc pe material: intrare (cu „neutilizat în luna curentă” → 535) și casare / decontare (716 + 616). */
-export function StockDocsScreen() {
+export function StockDocsScreen({ highlight }: { highlight?: string } = {}) {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const base = `/organizations/${orgId}/stocks`;
@@ -103,6 +104,7 @@ export function StockDocsScreen() {
         setDocs(d);
         setBalances(b);
         setControl(c);
+        notifyDocumentsChanged("stocks");
       })
       .catch((e: Error) => setError(e.message));
   }, [base, year, setError]);
@@ -433,7 +435,15 @@ export function StockDocsScreen() {
           </thead>
           <tbody>
             {docs.map((d) => (
-              <tr key={d.id}>
+              <tr
+                key={d.id}
+                className={d.document_id === highlight ? "sel" : undefined}
+                ref={
+                  d.document_id === highlight
+                    ? (el) => el?.scrollIntoView({ block: "center" })
+                    : undefined
+                }
+              >
                 <td>{d.doc_number}</td>
                 <td>{day(d.doc_date)}</td>
                 <td>

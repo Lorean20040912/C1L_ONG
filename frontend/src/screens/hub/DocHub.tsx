@@ -34,7 +34,7 @@ interface Row {
   purpose: string | null;
   route: string;
   print: string | null;
-  open: { kind: Tab["kind"]; params: Record<string, string> };
+  open: { kind: Tab["kind"]; params: Record<string, string>; screen?: string };
 }
 interface Hub {
   rows: Row[];
@@ -58,6 +58,7 @@ const ONE: Record<Row["state"], string> = {
   posted: "Înregistrat",
   marked: "Marcat pentru ștergere",
 };
+const docs = (n: number) => (n === 1 ? "1 document" : `${n} documente`);
 const PERIODS = [
   {
     id: "m1",
@@ -225,13 +226,23 @@ export function DocHub({ area }: { area: Area }) {
   const rows = data?.rows ?? [];
   const row = rows.find((r) => r.id === sel) ?? null;
   const picked = rows.filter((r) => checked.has(r.id));
+  // documentele cu fișă proprie se deschid în fila lor; actele de depozit — în ecranul lor, cu rândul evidențiat
   const openRow = (r: Row) =>
-    openTab({
-      id: r.open.params.documentId ? `${r.open.kind}:${r.id}` : r.open.kind,
-      title: `${r.kind_label} ${r.number ?? ""}`.trim(),
-      kind: r.open.kind,
-      params: r.open.params,
-    });
+    openTab(
+      r.open.screen
+        ? {
+            id: r.open.kind,
+            title: r.open.screen,
+            kind: r.open.kind,
+            params: r.open.params,
+          }
+        : {
+            id: `${r.open.kind}:${r.id}`,
+            title: `${r.kind_label} ${r.number ?? ""}`.trim(),
+            kind: r.open.kind,
+            params: r.open.params,
+          },
+    );
 
   // aceeași acțiune pe mai multe documente: fiecare pe calea lui, cu rezultatul pe rând
   const bulk = (list: Row[], what: "post" | "unpost" | "mark" | "unmark") =>
@@ -240,6 +251,10 @@ export function DocHub({ area }: { area: Area }) {
       const bad: string[] = [];
       for (const r of list) {
         try {
+          if (what === "mark" && r.posted) {
+            // „Șterge” pe un document înregistrat: întâi se scot formulele, apoi se marchează
+            await api(`${base}/${r.route}/${r.id}/unpost`, { method: "POST" });
+          }
           if (what === "mark" || what === "unmark")
             await api(`${base}/documents/${r.id}/deletion-mark`, {
               method: "POST",
@@ -265,13 +280,25 @@ export function DocHub({ area }: { area: Area }) {
       }[what];
       if (bad.length)
         throw new Error(`${ok} ${done}. Nu s-a putut: ${bad.join("; ")}`);
-      return `${ok} documente ${done}.`;
+      return `${docs(ok)} ${done.replace("marcate", ok === 1 ? "marcat" : "marcate").replace("înregistrate", ok === 1 ? "înregistrat" : "înregistrate")}.`;
     });
+  // ștergerea obișnuită: documentul merge la „Marcate pentru ștergere”, de unde se poate readuce
+  const remove = (list: Row[]) => {
+    const posted = list.filter((r) => r.posted).length;
+    if (
+      window.confirm(
+        `Ștergeți ${list.length === 1 ? "documentul" : `${list.length} documente`}?` +
+          (posted ? " Formulele contabile se vor anula." : "") +
+          " Documentul trece la „Marcate pentru ștergere” și se poate readuce de acolo.",
+      )
+    )
+      bulk(list, "mark");
+  };
   const purge = (list: Row[]) =>
     run(async () => {
       if (
         !window.confirm(
-          `Ștergeți definitiv ${list.length} documente? Nu se mai pot readuce.`,
+          `Ștergeți definitiv ${list.length === 1 ? "documentul" : docs(list.length)}? Nu se mai poate readuce.`,
         )
       )
         return;
@@ -286,7 +313,7 @@ export function DocHub({ area }: { area: Area }) {
         throw new Error(
           `${r.deleted} șterse. Nu se pot șterge (sunt folosite în altă parte): ${r.blocked.map((b) => b.label).join(", ")}`,
         );
-      return `${r.deleted} documente șterse definitiv.`;
+      return `${docs(r.deleted)} ${r.deleted === 1 ? "șters" : "șterse"} definitiv.`;
     });
 
   const counts = data?.counts ?? {};
@@ -528,18 +555,13 @@ export function DocHub({ area }: { area: Area }) {
               Anulează înregistrarea
             </button>
           )}
-          {picked.some((r) => !r.marked && !r.posted) && (
+          {picked.some((r) => !r.marked) && (
             <button
               className="b"
               disabled={busy}
-              onClick={() =>
-                bulk(
-                  picked.filter((r) => !r.marked && !r.posted),
-                  "mark",
-                )
-              }
+              onClick={() => remove(picked.filter((r) => !r.marked))}
             >
-              🗑 Marchează pentru ștergere
+              🗑 Șterge
             </button>
           )}
           {picked.some((r) => r.marked) && (
@@ -646,13 +668,13 @@ export function DocHub({ area }: { area: Area }) {
                       Anulează înregistrarea
                     </button>
                   )}
-                  {!row.marked && !row.posted && (
+                  {!row.marked && (
                     <button
                       className="b"
                       disabled={busy}
-                      onClick={() => bulk([row], "mark")}
+                      onClick={() => remove([row])}
                     >
-                      🗑 Marchează pentru ștergere
+                      🗑 Șterge
                     </button>
                   )}
                   {row.marked && (
@@ -674,12 +696,6 @@ export function DocHub({ area }: { area: Area }) {
                     </button>
                   )}
                 </div>
-              )}
-              {row.posted && editable && (
-                <p className="muted small">
-                  Ca să ștergeți documentul: întâi „Anulează înregistrarea”,
-                  apoi „Marchează pentru ștergere”.
-                </p>
               )}
               {row.posted ? (
                 <div className="scard">
