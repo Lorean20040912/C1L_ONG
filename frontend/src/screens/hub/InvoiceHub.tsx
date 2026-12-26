@@ -1,4 +1,12 @@
 import {
+  KeysHint,
+  SEP,
+  listKeyDown,
+  useRowMenu,
+  type MenuItem,
+} from "../../components/ListKit";
+import { basedOn } from "../../components/basedOn";
+import {
   PeriodPicker,
   period,
   type Period,
@@ -35,6 +43,7 @@ interface Row {
   number: string | null;
   date: string | null;
   partner: string | null;
+  partner_id?: string | null;
   total: string | null;
   currency: string;
   balance?: string;
@@ -206,6 +215,216 @@ export function InvoiceHub({
                 : {}),
           },
     );
+  // meniul de la click-dreapta și tastele (Del, Ctrl+Enter, Ins, F9...), ca în 1C
+  const rmenu = useRowMenu();
+  const rows = data?.rows ?? [];
+  const picked = rows.filter((r) => checked.has(r.id));
+  const targets = (r: Row) =>
+    checked.has(r.id) && checked.size > 1 ? picked : [r];
+  const base = `/organizations/${orgId}`;
+  const route = side === "purchase" ? "invoices" : "sales/invoices";
+  const each = (list: Row[], fn: (r: Row) => Promise<unknown>, done: string) =>
+    run(async () => {
+      let ok = 0;
+      const bad: string[] = [];
+      for (const r of list) {
+        try {
+          await fn(r);
+          ok += 1;
+        } catch (e) {
+          bad.push(`${r.number ?? r.file_name ?? ""}: ${(e as Error).message}`);
+        }
+      }
+      setChecked(new Set());
+      reload();
+      const what = ok === 1 ? "1 factură" : `${ok} facturi`;
+      if (bad.length)
+        throw new Error(`${what} — ${done}. Nu s-a putut: ${bad.join("; ")}`);
+      return `${what} — ${done}.`;
+    });
+  const canPost = (r: Row) =>
+    (side === "sales" || r.is_invoice) && r.state === "unposted";
+  const post = (list: Row[]) =>
+    each(
+      list.filter(canPost),
+      (r) => api(`${base}/${route}/${r.id}/post`, { method: "POST" }),
+      "înregistrat",
+    );
+  const unpost = (list: Row[]) =>
+    each(
+      list.filter((r) => r.state === "posted"),
+      (r) => api(`${base}/${route}/${r.id}/unpost`, { method: "POST" }),
+      "cu înregistrarea anulată",
+    );
+  // Del: factura de cumpărare trece la „Marcate pentru ștergere” (se poate readuce); cea de vânzare neînregistrată se șterge
+  const remove = (list: Row[]) => {
+    if (side === "sales") {
+      const del = list.filter((r) => r.state === "unposted");
+      if (!del.length)
+        return setError(
+          "Factura de vânzare înregistrată nu se șterge: anulați-o din fișa ei (numărul rămâne în registru).",
+        );
+      if (
+        window.confirm(
+          del.length === 1
+            ? "Ștergeți factura neînregistrată?"
+            : `Ștergeți ${del.length} facturi neînregistrate?`,
+        )
+      )
+        each(
+          del,
+          (r) => api(`${base}/sales/invoices/${r.id}`, { method: "DELETE" }),
+          "ștearsă",
+        );
+      return;
+    }
+    const marked = list.filter((r) => r.state === "marked");
+    if (marked.length === list.length)
+      return each(
+        marked,
+        (r) =>
+          api(`${base}/documents/${r.id}/deletion-mark`, {
+            method: "POST",
+            body: { mark: false },
+          }),
+        "readusă (neînregistrată)",
+      );
+    const todo = list.filter((r) => r.state !== "marked");
+    if (
+      window.confirm(
+        `Ștergeți ${todo.length === 1 ? "factura" : `${todo.length} facturi`}?` +
+          (todo.some((r) => r.state === "posted")
+            ? " Formulele contabile se vor anula."
+            : "") +
+          " Trece la „Marcate pentru ștergere” și se poate readuce de acolo.",
+      )
+    )
+      each(
+        todo,
+        async (r) => {
+          if (r.state === "posted")
+            await api(`${base}/invoices/${r.id}/unpost`, { method: "POST" });
+          return api(`${base}/documents/${r.id}/deletion-mark`, {
+            method: "POST",
+            body: { mark: true },
+          });
+        },
+        "marcată pentru ștergere",
+      );
+  };
+  const opens = (r: Row) => r.is_invoice || side === "sales";
+  const itemsFor = (r: Row): (MenuItem | false)[] => {
+    const many = checked.size > 1 && checked.has(r.id);
+    const list = many ? picked : [r];
+    const n = many ? ` (${list.length})` : "";
+    return [
+      !many &&
+        opens(r) && {
+          icon: "📂",
+          label: "Deschide fișa facturii",
+          key: "Enter",
+          run: () => openForm(r),
+        },
+      !many && {
+        icon: "👁",
+        label: "Previzualizare și formule",
+        run: () => choose(r),
+      },
+      editable && {
+        icon: "＋",
+        label: "Factură nouă",
+        key: "Ins",
+        run: () => openForm(),
+      },
+      editable &&
+        !many &&
+        opens(r) && {
+          icon: "⧉",
+          label: "Copie a facturii",
+          key: "F9",
+          run: () => openForm(undefined, r.id),
+        },
+      SEP,
+      editable &&
+        list.some(canPost) && {
+          icon: "✓",
+          label: `Înregistrează${n}`,
+          key: "Ctrl+Enter",
+          run: () => post(list),
+        },
+      editable &&
+        list.some((x) => x.state === "posted") && {
+          icon: "↶",
+          label: `Anulează înregistrarea${n}`,
+          key: "Ctrl+⌫",
+          run: () => unpost(list),
+        },
+      SEP,
+      editable &&
+        !many &&
+        opens(r) &&
+        r.state !== "marked" && {
+          icon: "⇢",
+          label: "Creează pe baza",
+          sub: basedOn(
+            {
+              kind: side,
+              id: r.id,
+              number: r.number,
+              date: r.date,
+              partnerId: r.partner_id ?? null,
+              amount: side === "sales" && r.balance ? r.balance : r.total,
+            },
+            openTab,
+          ),
+        },
+      !many && {
+        icon: "⧉",
+        label: "Copiază numărul și suma",
+        run: () =>
+          void navigator.clipboard?.writeText(
+            `Factura nr. ${r.number ?? ""} din ${day(r.date)}, ${r.partner ?? ""}, ${money(r.total)} ${r.currency}`,
+          ),
+      },
+      SEP,
+      editable &&
+        list.some((x) => x.state !== "marked") &&
+        (side === "purchase" || list.some((x) => x.state === "unposted")) && {
+          icon: "🗑",
+          label:
+            side === "purchase"
+              ? `Șterge (marchează pentru ștergere)${n}`
+              : `Șterge factura neînregistrată${n}`,
+          key: "Del",
+          danger: true,
+          run: () => remove(list.filter((x) => x.state !== "marked")),
+        },
+      editable &&
+        list.some((x) => x.state === "marked") && {
+          icon: "↺",
+          label: `Readu (scoate marcajul)${n}`,
+          key: "Del",
+          run: () => remove(list.filter((x) => x.state === "marked")),
+        },
+    ];
+  };
+  const keys = listKeyDown({
+    ids: rows.map((r) => r.id),
+    sel,
+    setSel,
+    open: () => row && (opens(row) ? openForm(row) : choose(row)),
+    remove: () => editable && row && remove(targets(row)),
+    toggle: () => row && toggle(row.id),
+    checkAll: () => setChecked(new Set(rows.map((r) => r.id))),
+    insert: editable ? () => openForm() : undefined,
+    copy:
+      editable && row && opens(row)
+        ? () => openForm(undefined, row.id)
+        : undefined,
+    post: () => editable && row && post(targets(row)),
+    unpost: () => editable && row && unpost(targets(row)),
+    menu: (x, y) => row && rmenu.show(x, y, itemsFor(row)),
+  });
   const toggle = (id: string) =>
     setChecked((c) => {
       const n = new Set(c);
@@ -313,7 +532,8 @@ export function InvoiceHub({
 
       <Messages error={error} info={info} />
 
-      <div className="hub-list">
+      <div className="hub-list" tabIndex={0} onKeyDown={keys}>
+        {rmenu.node}
         <table className="grid hub-grid">
           <thead>
             <tr>
@@ -347,7 +567,13 @@ export function InvoiceHub({
               <tr
                 key={r.id}
                 className={sel === r.id ? "sel" : ""}
+                data-row={r.id}
                 onClick={() => choose(r)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setSel(r.id);
+                  rmenu.show(e.clientX, e.clientY, itemsFor(r));
+                }}
                 onDoubleClick={() =>
                   (r.is_invoice || side === "sales") && openForm(r)
                 }
@@ -405,6 +631,7 @@ export function InvoiceHub({
           </tbody>
         </table>
       </div>
+      {!!rows.length && <KeysHint />}
 
       {checked.size > 0 && (
         <div className="hub-bulk">

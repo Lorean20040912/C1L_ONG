@@ -85,15 +85,19 @@ function RowMenu({
       }
     };
     const close = () => onClose();
+    // derularea cu rotița închide meniul; derulările făcute de program (previzualizarea apare) nu
+    const scroll = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key, true);
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("wheel", scroll, true);
     return () => {
       document.removeEventListener("mousedown", down);
       document.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("wheel", scroll, true);
     };
   });
   useEffect(() => setFocus(runnable[0] ?? 0), [items]); // eslint-disable-line react-hooks/exhaustive-deps
