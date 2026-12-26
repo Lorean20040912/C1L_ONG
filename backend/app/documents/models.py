@@ -34,6 +34,8 @@ class Document(Base):
     status: Mapped[DocumentStatus] = mapped_column(document_status, server_default=text("'new'"))
     is_posted: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
     deletion_mark: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    # nota „Achitat”: cash | transfer (doar informativ: nu schimbă înregistrări, sold sau starea facturii)
+    paid_method: Mapped[str | None] = mapped_column(String(10))
     version: Mapped[int | None] = mapped_column(Integer, server_default=text("1"))
     storage_connection_id: Mapped[uuid.UUID | None] = mapped_column(UUID)  # FK: storage_connections (modulul storage)
     file_id: Mapped[str | None] = mapped_column(String)

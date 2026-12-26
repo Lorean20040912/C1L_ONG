@@ -2,10 +2,13 @@
 din e-Factura, introduse de mână), cu starea fiecăreia și numărul pe stări. Doar date locale: portalul e-Factura se
 întreabă separat (`/efactura/remote`), ca o eroare a portalului să nu strice pagina."""
 
+import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
@@ -65,7 +68,7 @@ def _purchase(db: Session, org, date_from, date_to, q) -> list[dict]:
             "source": "efactura" if d.id in ef else ("scan" if d.id in scans else "manual"),
             "has_file": d.id in scans, "file_name": d.file_name, "is_invoice": inv_id is not None,
             "efactura": EF_LABEL.get(ef.get(d.id) or "", None) if d.id in ef else None,
-            "ai_status": d.status.value if d.id in scans else None,
+            "ai_status": d.status.value if d.id in scans else None, "paid_method": d.paid_method,
         })  # fmt: skip
     return out
 
@@ -76,6 +79,7 @@ def _sales(db: Session, ctx: OrgContext, date_from, date_to, q) -> list[dict]:
     items = list_invoices(date_from=date_from, date_to=date_to, counterparty_id=None, kind=None, posted=None, unpaid=None, q=q, ctx=ctx, db=db)
     ids = [i.document_id for i in items]
     ef = {m.document_id: m.status for m in db.scalars(select(EfacturaMessage).where(EfacturaMessage.document_id.in_(ids)))} if ids else {}
+    paid = dict(db.execute(select(Document.id, Document.paid_method).where(Document.id.in_(ids))).all()) if ids else {}
     out = []
     for i in items:
         if i.status == "cancelled":
@@ -90,8 +94,34 @@ def _sales(db: Session, ctx: OrgContext, date_from, date_to, q) -> list[dict]:
             "state": state, "state_label": STATES["sales"][state], "kind": i.kind, "kind_label": i.kind_label,
             "source": "efactura" if i.document_id in ef else "manual", "has_file": False, "is_invoice": True,
             "efactura": EF_LABEL.get(ef.get(i.document_id) or "", None) if i.document_id in ef else None,
+            "paid_method": paid.get(i.document_id),
         })  # fmt: skip
     return out
+
+
+class PaidIn(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=1000)
+    value: Literal["cash", "transfer"] | None = None
+
+
+@router.put("/paid-method")
+def set_paid_method(body: PaidIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Nota „Achitat: numerar / transfer” pe facturile bifate (și pe cele înregistrate): doar informativă —
+    nu schimbă înregistrările, soldul sau starea facturii."""
+    from app.audit.service import write_audit
+    from app.auth.deps import POSTING_ROLES
+
+    ctx.require(POSTING_ROLES)
+    docs = list(db.scalars(select(Document).where(Document.organization_id == ctx.organization_id, Document.id.in_(body.ids))))
+    if len(docs) != len(set(body.ids)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unele facturi nu există în această firmă")
+    for d in docs:
+        if d.paid_method != body.value:
+            write_audit(db, action="update", entity="documents", entity_id=d.id, organization_id=ctx.organization_id,
+                        user_id=ctx.user.id, old_values={"paid_method": d.paid_method}, new_values={"paid_method": body.value})  # fmt: skip
+            d.paid_method = body.value
+    db.commit()
+    return {"updated": len(docs)}
 
 
 @router.get("")

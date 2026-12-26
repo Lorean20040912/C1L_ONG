@@ -44,3 +44,32 @@ def test_lista_unica_cumparari(db, client):
     assert [r["number"] for r in only["rows"]] == ["EAA1"] and Decimal(only["total_mdl"]) == 1200
     sales = client.get(f"/organizations/{org.id}/invoice-hub?side=sales", headers=h).json()
     assert sales["rows"] == [] and "unpaid" in sales["counts"]
+
+
+def test_nota_achitat_numerar_transfer(db, client):
+    """„Achitat: numerar / transfer” se pune pe mai multe facturi odată, și pe cele înregistrate; se poate șterge;
+    nu schimbă starea; facturile altei firme nu se ating."""
+    user = make_user(db, "paid@test.md")
+    org = make_org(db, user, "SRL Achitat")
+    other = make_org(db, make_user(db, "paid2@test.md"), "SRL Alta")
+    docs = [Document(organization_id=org.id, type=DocumentType.invoice, doc_number=f"F{i}", doc_date=date(2026, 5, i + 1),
+                     total_amount=Decimal("10"), is_posted=i == 0) for i in range(2)]  # fmt: skip
+    foreign = Document(organization_id=other.id, type=DocumentType.invoice, doc_number="X1", doc_date=date(2026, 5, 1))
+    db.add_all([*docs, foreign])
+    db.flush()
+    for d in docs:
+        db.add(Invoice(document_id=d.id))
+    db.flush()
+    h, base = auth_headers(user), f"/organizations/{org.id}/invoice-hub"
+    before = client.get(f"{base}?side=purchase", headers=h).json()["counts"]
+    r = client.put(f"{base}/paid-method", json={"ids": [str(d.id) for d in docs], "value": "cash"}, headers=h)
+    assert r.status_code == 200 and r.json()["updated"] == 2
+    out = client.get(f"{base}?side=purchase", headers=h).json()
+    assert {x["number"]: x["paid_method"] for x in out["rows"]} == {"F0": "cash", "F1": "cash"} and out["counts"] == before
+    client.put(f"{base}/paid-method", json={"ids": [str(docs[1].id)], "value": None}, headers=h)
+    out = client.get(f"{base}?side=purchase", headers=h).json()
+    assert {x["number"]: x["paid_method"] for x in out["rows"]} == {"F0": "cash", "F1": None}
+    assert client.put(f"{base}/paid-method", json={"ids": [str(foreign.id)], "value": "transfer"}, headers=h).status_code == 404
+    assert client.put(f"{base}/paid-method", json={"ids": [str(docs[0].id)], "value": "card"}, headers=h).status_code == 422
+    db.refresh(foreign)
+    assert foreign.paid_method is None

@@ -55,7 +55,15 @@ interface Row {
   is_invoice: boolean;
   efactura: string | null;
   kind_label?: string;
+  /** nota „Achitat”: numerar / transfer (doar informativă) */
+  paid_method?: "cash" | "transfer" | null;
 }
+const PAID: Record<string, string> = {
+  cash: "💵 numerar",
+  transfer: "🏦 transfer",
+};
+const PAID_TIP =
+  "Notă „Achitat” (numerar sau transfer), ca în comentariul din 1C. Doar informativă: nu schimbă înregistrările, soldul sau starea facturii.";
 interface Hub {
   rows: Row[];
   counts: Record<string, number>;
@@ -222,6 +230,17 @@ export function InvoiceHub({
   const targets = (r: Row) =>
     checked.has(r.id) && checked.size > 1 ? picked : [r];
   const base = `/organizations/${orgId}`;
+  const setPaid = (ids: string[], value: "cash" | "transfer" | null) =>
+    run(async () => {
+      await api(`${base}/invoice-hub/paid-method`, {
+        method: "PUT",
+        body: { ids, value },
+      });
+      load();
+      return value
+        ? `${ids.length} facturi: achitat ${value === "cash" ? "numerar" : "transfer"}.`
+        : `Nota „Achitat” ștearsă la ${ids.length} facturi.`;
+    });
   const route = side === "purchase" ? "invoices" : "sales/invoices";
   const each = (list: Row[], fn: (r: Row) => Promise<unknown>, done: string) =>
     run(async () => {
@@ -559,6 +578,7 @@ export function InvoiceHub({
               <th>{side === "purchase" ? "Furnizorul" : "Cumpărătorul"}</th>
               <th className="num">Suma</th>
               {side === "sales" && <th className="num">De încasat</th>}
+              <th title={PAID_TIP}>Achitat</th>
               <th>De unde</th>
               <th>Starea</th>
             </tr>
@@ -604,6 +624,31 @@ export function InvoiceHub({
                     {r.balance && Number(r.balance) > 0 ? money(r.balance) : ""}
                   </td>
                 )}
+                <td onClick={(e) => e.stopPropagation()} title={PAID_TIP}>
+                  {editable ? (
+                    <select
+                      className={`paid-sel${r.paid_method ? " on" : ""}`}
+                      aria-label={`Achitat ${r.number ?? ""}`}
+                      value={r.paid_method ?? ""}
+                      disabled={busy}
+                      onChange={(e) =>
+                        setPaid(
+                          [r.id],
+                          (e.target.value || null) as
+                            | "cash"
+                            | "transfer"
+                            | null,
+                        )
+                      }
+                    >
+                      <option value="">—</option>
+                      <option value="cash">{PAID.cash}</option>
+                      <option value="transfer">{PAID.transfer}</option>
+                    </select>
+                  ) : (
+                    (r.paid_method && PAID[r.paid_method]) || ""
+                  )}
+                </td>
                 <td title={SOURCE[r.source].label}>
                   {SOURCE[r.source].icon}{" "}
                   <span className="muted small">{SOURCE[r.source].label}</span>
@@ -620,7 +665,7 @@ export function InvoiceHub({
             ))}
             {data && !data.rows.length && (
               <tr>
-                <td colSpan={8} className="empty">
+                <td colSpan={9} className="empty">
                   Nu sunt facturi{state ? ` „${states[state]}”` : ""} pe
                   perioada aleasă.
                   {side === "purchase"
@@ -658,6 +703,32 @@ export function InvoiceHub({
             >
               🧾 Pregătește pentru e-Factura (XML)
             </button>
+          )}
+          {editable && (
+            <span className="paid-bulk" title={PAID_TIP}>
+              Achitat:
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => setPaid([...checked], "cash")}
+              >
+                {PAID.cash}
+              </button>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => setPaid([...checked], "transfer")}
+              >
+                {PAID.transfer}
+              </button>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() => setPaid([...checked], null)}
+              >
+                fără
+              </button>
+            </span>
           )}
           {editable && (
             <DeleteButtons
