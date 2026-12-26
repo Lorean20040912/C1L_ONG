@@ -9,6 +9,8 @@ export interface Section {
   top?: string[];
   /** grupuri pliabile; un grup fără legături se afișează gol, cu o notă */
   groups?: Record<string, string[]>;
+  /** pagina secțiunii: lucrurile principale, mari, cu o explicație pe înțelesul oricui */
+  start?: { link: string; icon: string; desc: string }[];
 }
 
 export const SECTIONS: Section[] = [
@@ -17,6 +19,23 @@ export const SECTIONS: Section[] = [
     id: "head",
     icon: "↗",
     title: "Pentru conducător",
+    start: [
+      {
+        link: "Execuția bugetului",
+        icon: "📊",
+        desc: "Cât s-a cheltuit din buget, pe fiecare linie",
+      },
+      {
+        link: "Balanța de verificare (OSV)",
+        icon: "⚖",
+        desc: "Soldurile și rulajele tuturor conturilor",
+      },
+      {
+        link: "Verificarea contabilității",
+        icon: "✔",
+        desc: "Programul caută singur greșelile",
+      },
+    ],
     groups: {
       Rapoarte: [
         "Execuția bugetului",
@@ -31,6 +50,38 @@ export const SECTIONS: Section[] = [
     id: "bank",
     icon: "₿",
     title: "Bancă și casă",
+    start: [
+      {
+        link: "Bancă: încasări și plăți",
+        icon: "🏦",
+        desc: "Toți banii intrați și ieșiți prin bancă",
+      },
+      {
+        link: "Import extras bancar",
+        icon: "⤓",
+        desc: "Încărcați extrasul de la bancă: plățile se fac singure",
+      },
+      {
+        link: "Încasări numerar",
+        icon: "💵",
+        desc: "Bani primiți în casă (numerar)",
+      },
+      {
+        link: "Plăți numerar",
+        icon: "💸",
+        desc: "Bani dați din casă (numerar)",
+      },
+      {
+        link: "Plăți de făcut",
+        icon: "📅",
+        desc: "Ce trebuie plătit și până când",
+      },
+      {
+        link: "Registru de casă",
+        icon: "📒",
+        desc: "Registrul zilnic al casei, gata de tipărit",
+      },
+    ],
     groups: {
       Documente: [
         "Plăți de făcut",
@@ -60,6 +111,23 @@ export const SECTIONS: Section[] = [
     id: "sales",
     icon: "⬆",
     title: "Vânzări",
+    start: [
+      {
+        link: "Facturi de vânzare",
+        icon: "🧾",
+        desc: "Toate facturile emise, e-Factura și încasările lor",
+      },
+      {
+        link: "Încasări pe cont",
+        icon: "🏦",
+        desc: "Banii primiți de la clienți",
+      },
+      {
+        link: "Sold clienți",
+        icon: "👥",
+        desc: "Cine vă datorează bani și de când",
+      },
+    ],
     groups: {
       Documente: [
         "Facturi de vânzare",
@@ -84,6 +152,23 @@ export const SECTIONS: Section[] = [
     id: "purch",
     icon: "⬇",
     title: "Cumpărări",
+    start: [
+      {
+        link: "Facturi de cumpărare",
+        icon: "🧾",
+        desc: "Facturile primite: scanate, din e-Factura, din Google Drive",
+      },
+      {
+        link: "Achitarea facturilor primite",
+        icon: "✔",
+        desc: "Ce factură e plătită și ce nu",
+      },
+      {
+        link: "Datorii față de furnizori",
+        icon: "👥",
+        desc: "Cui datorați bani și de când",
+      },
+    ],
     groups: {
       Documente: [
         "Facturi de cumpărare",
@@ -119,6 +204,28 @@ export const SECTIONS: Section[] = [
     id: "stock",
     icon: "▦",
     title: "Depozit",
+    start: [
+      {
+        link: "Nomenclator și prețuri",
+        icon: "📦",
+        desc: "Lista bunurilor, unitățile și prețurile",
+      },
+      {
+        link: "Acte de stoc (intrare / casare)",
+        icon: "⇅",
+        desc: "Bunuri intrate sau scoase din depozit",
+      },
+      {
+        link: "Acte de depozit",
+        icon: "🏬",
+        desc: "Transferuri, inventariere, ajustări",
+      },
+      {
+        link: "Producție",
+        icon: "🏭",
+        desc: "Ce s-a produs și din ce materiale",
+      },
+    ],
     groups: {
       Documente: [
         "Acte de stoc (intrare / casare)",
@@ -139,6 +246,24 @@ export const SECTIONS: Section[] = [
     id: "fa",
     icon: "▣",
     title: "Mijloace fixe și INM",
+    start: [
+      {
+        link: "Mijloace fixe (din factură)",
+        icon: "🧾",
+        desc: "Înregistrați un mijloc fix dintr-o factură primită",
+      },
+      {
+        link: "Registrul MF și ANM",
+        icon: "📋",
+        desc: "Toate mijloacele fixe: valoarea, uzura, unde sunt",
+      },
+      {
+        link: "Amortizare lunară",
+        icon: "📉",
+        desc: "Uzura lunii, calculată de program",
+      },
+      { link: "Casare", icon: "🗑", desc: "Scoaterea din uz a unui mijloc fix" },
+    ],
     groups: {
       Documente: [
         "Mijloace fixe (din factură)",
@@ -163,6 +288,34 @@ export const SECTIONS: Section[] = [
     id: "pay",
     icon: "👤",
     title: "Salarii și personal",
+    start: [
+      {
+        link: "Salariile lunii",
+        icon: "💼",
+        desc: "Calculul, plata și declarațiile lunii, pas cu pas",
+      },
+      { link: "Persoane fizice", icon: "👤", desc: "Angajații și datele lor" },
+      {
+        link: "Cadre: angajare, transfer, concediere",
+        icon: "📝",
+        desc: "Angajare, mutare, eliberare din funcție",
+      },
+      {
+        link: "Pontaj (tabel de pontaj)",
+        icon: "🗓",
+        desc: "Zilele și orele lucrate",
+      },
+      {
+        link: "Foaie de boală, concediu, ajutor material",
+        icon: "🩺",
+        desc: "Concedii, boală, ajutoare",
+      },
+      {
+        link: "Calculator salarii",
+        icon: "🧮",
+        desc: "Cât primește omul în mână din salariul brut",
+      },
+    ],
     groups: {
       Documente: [
         "Salariile lunii",
@@ -212,6 +365,28 @@ export const SECTIONS: Section[] = [
     id: "ngo",
     icon: "♡",
     title: "Granturi și ONG",
+    start: [
+      {
+        link: "Proiecte / granturi",
+        icon: "♡",
+        desc: "Granturile, donatorii și liniile de buget",
+      },
+      {
+        link: "Finanțare primită",
+        icon: "⤓",
+        desc: "Banii primiți de la finanțatori",
+      },
+      {
+        link: "Execuția bugetului",
+        icon: "📊",
+        desc: "Cât s-a cheltuit din fiecare linie",
+      },
+      {
+        link: "Pachet pentru donator",
+        icon: "📦",
+        desc: "Rapoartele pentru donator, gata de trimis",
+      },
+    ],
     groups: {
       Granturi: [
         "Proiecte / granturi",
@@ -250,6 +425,28 @@ export const SECTIONS: Section[] = [
     id: "ops",
     icon: "Dt",
     title: "Operațiuni",
+    start: [
+      {
+        link: "Închiderea lunii",
+        icon: "✅",
+        desc: "La sfârșit de lună: programul face toate calculele",
+      },
+      {
+        link: "Operațiune manuală",
+        icon: "✍",
+        desc: "O înregistrare Dt/Kt scrisă de mână",
+      },
+      {
+        link: "Verificarea contabilității",
+        icon: "✔",
+        desc: "Programul caută singur greșelile",
+      },
+      {
+        link: "Asistent AI",
+        icon: "💬",
+        desc: "Întrebați în cuvinte simple ce aveți de făcut",
+      },
+    ],
     groups: {
       Servicii: [
         "Închiderea lunii",
@@ -270,6 +467,24 @@ export const SECTIONS: Section[] = [
     id: "rep",
     icon: "▥",
     title: "Rapoarte",
+    start: [
+      {
+        link: "Toate rapoartele",
+        icon: "▥",
+        desc: "Toate rapoartele și declarațiile, într-un loc",
+      },
+      {
+        link: "Balanța de verificare (OSV)",
+        icon: "⚖",
+        desc: "Soldurile și rulajele conturilor",
+      },
+      { link: "Bilanț", icon: "📑", desc: "Bilanțul contabil" },
+      {
+        link: "Sarcinile contabilului",
+        icon: "📅",
+        desc: "Ce declarații urmează și termenele lor",
+      },
+    ],
     top: ["Toate rapoartele"],
     groups: {
       Salarii: [
@@ -324,6 +539,15 @@ export const SECTIONS: Section[] = [
     id: "cat",
     icon: "☰",
     title: "Cataloage",
+    start: [
+      { link: "Contrapartide", icon: "👥", desc: "Clienții și furnizorii" },
+      {
+        link: "Planul de conturi",
+        icon: "📚",
+        desc: "Conturile contabile și subconturile",
+      },
+      { link: "Subdiviziuni", icon: "🏢", desc: "Secțiile și filialele" },
+    ],
     groups: {
       Contabilitate: [
         "Planul de conturi",
@@ -340,6 +564,34 @@ export const SECTIONS: Section[] = [
     id: "adm",
     icon: "⚙",
     title: "Administrare",
+    start: [
+      {
+        link: "Informații despre organizație",
+        icon: "🏢",
+        desc: "Denumirea, IDNO, adresa, conducătorii",
+      },
+      {
+        link: "Utilizatori și drepturi",
+        icon: "🔑",
+        desc: "Cine are acces și ce poate face",
+      },
+      {
+        link: "Ștergerea obiectelor marcate",
+        icon: "🗑",
+        desc: "Documentele marcate pentru ștergere: vedeți-le și ștergeți-le definitiv",
+      },
+      {
+        link: "Copie de rezervă și restabilire",
+        icon: "💾",
+        desc: "Salvați baza sau readuceți o copie",
+      },
+      {
+        link: "Funcționalitate",
+        icon: "⚙",
+        desc: "Porniți sau opriți părți ale programului",
+      },
+      { link: "Import din 1C", icon: "⇄", desc: "Aduceți datele din 1C" },
+    ],
     groups: {
       Organizație: [
         "Informații despre organizație",

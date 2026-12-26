@@ -1588,3 +1588,9 @@ html.ui-dark canvas {
 .todo-tile.st-draft { border-left-color: #e0b400; }
 .todo-tile.st-unposted { border-left-color: #fb8f44; }
 .todo-tile.st-unpaid { border-left-color: #0969da; }
+.sec-q { font-size: 16px; margin: 14px 0 8px; color: #24292f; }
+.start-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.start-tile { min-height: 92px; }
+.start-tile small { font-size: 13px; line-height: 1.35; }
+.sec-all-head { display: flex; align-items: center; gap: 12px; margin-top: 18px; border-top: 1px solid #e1e6eb; padding-top: 6px; }
+.sec-all-head .search { padding: 5px 10px; border: 1px solid #d0d7de; border-radius: 6px; min-width: 220px; }

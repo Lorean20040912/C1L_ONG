@@ -31,11 +31,16 @@ export function SectionPanel({ section }: { section: Section }) {
   const [used, setUsed] = useState<Record<string, number>>(usage);
   const groups = Object.entries(section.groups ?? {});
   const all = [...new Set([...(section.top ?? []), ...groups.flatMap(([, l]) => l)])].filter((t) => profile.screenVisible(t));
+  const start = (section.start ?? []).filter((x) => profile.screenVisible(x.link));
+  const [find, setFind] = useState("");
+  const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   // sus, mari: cele cu stea, apoi cele mai deschise (de cel puțin 3 ori), cel mult 8
   const main = [
     ...all.filter((t) => starred.includes(t)),
     ...all.filter((t) => !starred.includes(t) && (used[t] ?? 0) >= 3).sort((a, b) => (used[b] ?? 0) - (used[a] ?? 0)),
-  ].slice(0, Math.max(8, all.filter((t) => starred.includes(t)).length));
+  ]
+    .filter((t) => !start.some((x) => x.link === t))
+    .slice(0, Math.max(8, all.filter((t) => starred.includes(t)).length));
   const open = (title: string) => {
     countOpen(title);
     setUsed(usage());
@@ -75,26 +80,47 @@ export function SectionPanel({ section }: { section: Section }) {
   return (
     <>
       <h1>{section.title}</h1>
+      {start.length > 0 && (
+        <>
+          <h2 className="sec-q">Ce vreți să faceți?</h2>
+          <div className="start-tiles">
+            {start.map((x) => (
+              <button key={x.link} className="tile start-tile" onClick={() => open(x.link)}>
+                <span className="ic">{x.icon}</span>
+                <b>{x.link}</b>
+                <small>{x.desc}</small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {groups.length === 0 && <p className="muted">Secțiunea se completează odată cu modulele ei.</p>}
       {main.length > 0 && (
-        <div className="navtiles">
-          {main.map((t) => (
-            <div key={t} className="navtile">
-              <button className="tile" onClick={() => open(t)}>{t}</button>
-              {star(t)}
-            </div>
-          ))}
-        </div>
+        <>
+          <h2 className="sec-q">Folosite des</h2>
+          <div className="navtiles">
+            {main.map((t) => (
+              <div key={t} className="navtile">
+                <button className="tile" onClick={() => open(t)}>{t}</button>
+                {star(t)}
+              </div>
+            ))}
+          </div>
+        </>
       )}
-      {main.length === 0 && <p className="muted">Puneți ☆ la ecranele folosite des: apar sus, mari. Cele deschise des urcă singure.</p>}
-      {section.top && <ul className="navtop">{section.top.filter((t) => profile.screenVisible(t) && !main.includes(t)).map(link)}</ul>}
+      <div className="sec-all-head">
+        <h2 className="sec-q">Toate ecranele secțiunii</h2>
+        <input className="search" placeholder="🔍 Caută un ecran" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Caută un ecran" />
+        <span className="muted small">☆ = pune ecranul sus, la „Folosite des”</span>
+      </div>
+      {section.top && <ul className="navtop">{section.top.filter((t) => profile.screenVisible(t) && !start.some((x) => x.link === t)).map(link)}</ul>}
       <div className="navgroups small">
         {groups.map(([group, links]) => {
           const id = `${section.id}:${group}`;
-          const shown = links.filter((title) => profile.screenVisible(title) && !main.includes(title));
+          const shown = links.filter((title) => profile.screenVisible(title) && (!find.trim() || norm(title).includes(norm(find.trim()))));
           if (links.length > 0 && shown.length === 0) return null;
           return (
-            <details key={group} open={!closed.includes(id)} onToggle={(e) => toggle(id, (e.currentTarget as HTMLDetailsElement).open)}>
+            <details key={group} open={!!find.trim() || !closed.includes(id)} onToggle={(e) => toggle(id, (e.currentTarget as HTMLDetailsElement).open)}>
               <summary>{group}</summary>
               {links.length === 0 ? (
                 <p className="muted">Niciun raport încă.</p>
