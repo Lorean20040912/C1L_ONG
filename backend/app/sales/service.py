@@ -121,7 +121,9 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
     ops: list[OperationInput] = []
     if commercial and any(ln.stock_item_id for ln in invoice.lines):
         ops += _cost_of_sales(db, org_id, doc, invoice, label)
+    rev_sub = _revenue_subaccounts(db, org_id, invoice) if commercial else {}
     for ln in invoice.lines:
+        rev_acc = ln.account_id or rev_sub.get(ln.id)
         for operation, amount in (
             ("revenue_storno" if storno else "revenue", Decimal(ln.amount)),
             ("vat_storno" if storno else "vat_collected", Decimal(ln.vat_amount)),
@@ -140,11 +142,35 @@ def operations(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvo
                     currency_amount=cur,
                     description=f"{'Stornare ' if storno else ''}factura {label}: {ln.description}"[:300],
                     analytics=list(client),
-                    credit_account_id=(ln.account_id if (is_revenue and not storno) else None),
-                    debit_account_id=(ln.account_id if (is_revenue and storno) else None),
+                    credit_account_id=(rev_acc if (is_revenue and not storno) else None),
+                    debit_account_id=(rev_acc if (is_revenue and storno) else None),
                 )
             )
     return ops
+
+
+def _revenue_subaccounts(db: Session, org_id: uuid.UUID, invoice: SalesInvoice) -> dict:
+    """Venitul din vânzări pe subcont (Planul general de conturi): produse 611.1, mărfuri 611.2, servicii 611.3.
+    Doar rândurile fără cont ales și doar dacă organizația are subcontul în plan."""
+    from app.catalogs.models import Account
+    from app.stocks.models import StockItem
+
+    codes = dict(db.execute(select(Account.code, Account.id).where(
+        Account.organization_id == org_id, Account.code.in_(("611.1", "611.2", "611.3")))).all())  # fmt: skip
+    if not codes:
+        return {}
+    out = {}
+    for ln in invoice.lines:
+        if ln.account_id or ln.revenue_type != "economic":
+            continue
+        code = "611.3"
+        if ln.stock_item_id:
+            item = db.get(StockItem, ln.stock_item_id)
+            stock = db.get(Account, item.account_id) if item and item.account_id else None
+            code = "611.1" if stock and stock.code.startswith("216") else "611.2"
+        if code in codes:
+            out[ln.id] = codes[code]
+    return out
 
 
 def _cost_of_sales(db: Session, org_id: uuid.UUID, doc: Document, invoice: SalesInvoice, label: str) -> list[OperationInput]:

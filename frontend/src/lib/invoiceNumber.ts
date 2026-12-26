@@ -21,3 +21,15 @@ export function joinNumber(
   if (!series || !n) return n;
   return n.toUpperCase().startsWith(series.toUpperCase()) ? n : `${series}${n}`;
 }
+
+/** Contul după cod; subcontul lipsă din planul organizației („713.5”) cade pe contul sintetic („713”). */
+export function accountByCode<T extends { code: string }>(
+  accounts: T[],
+  code: string | null | undefined,
+): T | undefined {
+  if (!code) return undefined;
+  return (
+    accounts.find((a) => a.code === code) ??
+    accounts.find((a) => a.code === code.split(".")[0])
+  );
+}

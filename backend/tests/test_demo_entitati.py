@@ -158,7 +158,7 @@ def test_productie_cost_automat_cu_cheltuieli_811(client, db):
         {"stock_item_id": shelf["id"], "quantity": "2", "price": "500", "extra": {"role": "output"}},
         {"stock_item_id": items["PAL18"], "quantity": "2", "extra": {"role": "material"}}]})  # fmt: skip
     preview = client.post(f"{demo.o}/depozit/docs/{rp['id']}/preview", headers=demo.h).json()
-    out = sorted(Decimal(str(p["amount"])) for p in preview if p["debit_account"] == "216")
+    out = sorted(Decimal(str(p["amount"])) for p in preview if p["debit_account"].split(".")[0] == "216")
     assert out == [Decimal("1000.00"), Decimal("1000.00")]  # 1 400 + 600 = 2 000, câte jumătate
     demo.post(f"/depozit/docs/{rp['id']}/post")
     doc = demo.get(f"/depozit/docs/{rp['id']}")

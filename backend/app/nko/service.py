@@ -627,8 +627,11 @@ def _net(db: Session, organization_id: uuid.UUID, grant_id, end: date, exclude, 
     if exclude is not None:
         base.append(EntryLine.document_id != exclude)
     account = debit or credit
-    dt = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id == account))
-    kt = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id == account))
+    from app.catalogs.subaccounts import family_of
+
+    ids = family_of(db, account)
+    dt = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id.in_(ids)))
+    kt = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id.in_(ids)))
     return dt - kt
 
 

@@ -218,6 +218,9 @@ def _transactions_out(db: Session, rows: list[BankTransaction]) -> list[Transact
         if doc is not None:
             try:
                 lines = preview_payment(db, doc.organization_id, doc.id)
+                from app.catalogs.subaccounts import resolve_lines
+
+                resolve_lines(db, doc.organization_id, [g.line for g in lines])  # ca la înregistrare
                 codes = dict(db.execute(select(Account.id, Account.code).where(Account.id.in_(
                     {g.line.debit_account_id for g in lines} | {g.line.credit_account_id for g in lines}))).all())
                 dt = ", ".join(dict.fromkeys(codes[g.line.debit_account_id] for g in lines))

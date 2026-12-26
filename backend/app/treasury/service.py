@@ -163,28 +163,32 @@ class _Ctx:
 
 
 def cash_balance(db: Session, org: uuid.UUID, on_date, exclude_document: uuid.UUID | None = None) -> Decimal:
-    code_id = db.scalar(select(Account.id).where(Account.organization_id == org, Account.code == CASH_CODE))
-    if code_id is None:
+    from app.catalogs.subaccounts import family_ids
+
+    ids = family_ids(db, org, CASH_CODE)  # 241 cu subconturile 241.1 / 241.2
+    if not ids:
         return Decimal(0)
     q = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
         EntryLine.organization_id == org, EntryLine.entry_date <= on_date
     )
     if exclude_document:
         q = q.where(EntryLine.document_id != exclude_document)
-    debit = db.scalar(q.where(EntryLine.debit_account_id == code_id))
-    credit = db.scalar(q.where(EntryLine.credit_account_id == code_id))
+    debit = db.scalar(q.where(EntryLine.debit_account_id.in_(ids)))
+    credit = db.scalar(q.where(EntryLine.credit_account_id.in_(ids)))
     return Decimal(debit) - Decimal(credit)
 
 
 def cash_balance_fx(db: Session, org: uuid.UUID, on_date, currency: str, exclude_document: uuid.UUID | None = None) -> Decimal:
     """Soldul casei într-o valută străină (suma în valută a mișcărilor pe 241 cu acea valută)."""
-    code_id = db.scalar(select(Account.id).where(Account.organization_id == org, Account.code == CASH_CODE))
-    if code_id is None:
+    from app.catalogs.subaccounts import family_ids
+
+    ids = family_ids(db, org, CASH_CODE)
+    if not ids:
         return Decimal(0)
 
     def total(col):
         q = select(func.coalesce(func.sum(EntryLine.currency_amount), 0)).where(
-            EntryLine.organization_id == org, EntryLine.entry_date <= on_date, EntryLine.currency == currency, col == code_id)
+            EntryLine.organization_id == org, EntryLine.entry_date <= on_date, EntryLine.currency == currency, col.in_(ids))
         if exclude_document:
             q = q.where(EntryLine.document_id != exclude_document)
         return Decimal(db.scalar(q))
@@ -194,7 +198,10 @@ def cash_balance_fx(db: Session, org: uuid.UUID, on_date, currency: str, exclude
 
 def person_balance(db: Session, org: uuid.UUID, person_id: uuid.UUID, account_id: uuid.UUID, on_date) -> Decimal:
     """Soldul debitor al persoanei pe contul de avans (cât a primit și nu a justificat)."""
+    from app.catalogs.subaccounts import family_of
     from app.posting.models import EntryLineAnalytics
+
+    ids = family_of(db, account_id)  # 226 cu subcontul 226.1
 
     def total(account_col, side):
         return Decimal(
@@ -202,7 +209,7 @@ def person_balance(db: Session, org: uuid.UUID, person_id: uuid.UUID, account_id
                 select(func.coalesce(func.sum(EntryLine.amount), 0))
                 .join(EntryLineAnalytics, (EntryLineAnalytics.entry_line_id == EntryLine.id)
                       & (EntryLineAnalytics.entry_date == EntryLine.entry_date))
-                .where(EntryLine.organization_id == org, EntryLine.entry_date <= on_date, account_col == account_id,
+                .where(EntryLine.organization_id == org, EntryLine.entry_date <= on_date, account_col.in_(ids),
                        EntryLineAnalytics.side == side, EntryLineAnalytics.subconto_type == SubcontoType.person,
                        EntryLineAnalytics.ref_id == person_id)
             )

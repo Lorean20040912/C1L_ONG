@@ -79,8 +79,11 @@ def _stock_balance(
     base = (EntryLine.organization_id == organization_id, EntryLine.grant_id == grant_id, EntryLine.entry_date <= on_date)
     if exclude_document is not None:
         base = (*base, EntryLine.document_id != exclude_document)
-    total_in = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id == account))
-    total_out = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id == account))
+    from app.catalogs.subaccounts import family_of
+
+    ids = family_of(db, account)
+    total_in = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id.in_(ids)))
+    total_out = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id.in_(ids)))
     return total_in - total_out
 
 
@@ -242,8 +245,11 @@ def _deferred_balance(
     base = (EntryLine.organization_id == organization_id, EntryLine.grant_id == grant_id, EntryLine.entry_date <= on_date)
     if exclude_document is not None:
         base = (*base, EntryLine.document_id != exclude_document)
-    credit = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id == account))
-    debit = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id == account))
+    from app.catalogs.subaccounts import family_of
+
+    ids = family_of(db, account)
+    credit = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id.in_(ids)))
+    debit = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id.in_(ids)))
     return credit - debit
 
 

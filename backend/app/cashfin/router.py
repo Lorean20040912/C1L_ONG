@@ -357,17 +357,19 @@ class CashBookOut(BaseModel):
 
 
 def cash_book_data(db: Session, org: uuid.UUID, date_from: date, date_to: date, currency: str = "MDL") -> CashBookOut:
-    cash_id = db.scalar(select(Account.id).where(Account.organization_id == org, Account.code == tservice.CASH_CODE))
+    from app.catalogs.subaccounts import family_ids
+
+    cash = family_ids(db, org, tservice.CASH_CODE)  # 241 cu subconturile 241.1 / 241.2
     currency = currency.upper()
     fx = currency != "MDL"
-    if cash_id is None:
+    if not cash:
         return CashBookOut(currency=currency, date_from=date_from, date_to=date_to, opening=ZERO, closing=ZERO, days=[])
     amount_col = EntryLine.currency_amount if fx else EntryLine.amount
     cur_filter = (EntryLine.currency == currency) if fx else EntryLine.currency.is_(None)
 
     def side_total(col, *where):
         return Decimal(db.scalar(select(func.coalesce(func.sum(amount_col), 0)).where(
-            EntryLine.organization_id == org, col == cash_id, cur_filter, *where)))
+            EntryLine.organization_id == org, col.in_(cash), cur_filter, *where)))
 
     opening = side_total(EntryLine.debit_account_id, EntryLine.entry_date < date_from) - side_total(
         EntryLine.credit_account_id, EntryLine.entry_date < date_from)
@@ -378,7 +380,7 @@ def cash_book_data(db: Session, org: uuid.UUID, date_from: date, date_to: date, 
         .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
         .outerjoin(Person, Person.id == TreasuryDoc.person_id)
         .where(EntryLine.organization_id == org, EntryLine.entry_date >= date_from, EntryLine.entry_date <= date_to,
-               or_(EntryLine.debit_account_id == cash_id, EntryLine.credit_account_id == cash_id), cur_filter)
+               or_(EntryLine.debit_account_id.in_(cash), EntryLine.credit_account_id.in_(cash)), cur_filter)
         .order_by(EntryLine.entry_date, Document.doc_number, EntryLine.id)
     ).all()
     codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.organization_id == org))}
@@ -391,7 +393,7 @@ def cash_book_data(db: Session, org: uuid.UUID, date_from: date, date_to: date, 
         for e, number, kind, payee, cp, person in by_day[day]:
             amt = (e.currency_amount if fx else e.amount) or ZERO
             party = payee or person or cp
-            if e.debit_account_id == cash_id:
+            if e.debit_account_id in cash:
                 rec.append(CashBookEntry(document_id=e.document_id, doc_number=number, kind=kind, party=party,
                                          corr_account=codes.get(e.credit_account_id, "?"), amount=amt))
             else:
@@ -553,9 +555,12 @@ def bank_statement(bank_account_id: uuid.UUID, date_from: date, date_to: date, c
     org, acc = ctx.organization_id, bank.account_id
     grant_filter = [EntryLine.grant_id == bank.grant_id] if bank.grant_id else []
 
+    from app.catalogs.subaccounts import family_of
+
+    fam = family_of(db, acc)  # contul ales cu subconturile lui
     def total(col, *where):
         return Decimal(db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
-            EntryLine.organization_id == org, col == acc, *grant_filter, *where)))
+            EntryLine.organization_id == org, col.in_(fam), *grant_filter, *where)))
 
     opening = total(EntryLine.debit_account_id, EntryLine.entry_date < date_from) - total(
         EntryLine.credit_account_id, EntryLine.entry_date < date_from)
@@ -563,10 +568,10 @@ def bank_statement(bank_account_id: uuid.UUID, date_from: date, date_to: date, c
     rows, td, tc = [], ZERO, ZERO
     q = (select(EntryLine, Document.doc_number).join(Document, Document.id == EntryLine.document_id)
          .where(EntryLine.organization_id == org, EntryLine.entry_date >= date_from, EntryLine.entry_date <= date_to,
-                or_(EntryLine.debit_account_id == acc, EntryLine.credit_account_id == acc), *grant_filter)
+                or_(EntryLine.debit_account_id.in_(fam), EntryLine.credit_account_id.in_(fam)), *grant_filter)
          .order_by(EntryLine.entry_date, Document.doc_number, EntryLine.id))
     for e, number in db.execute(q):
-        is_debit = e.debit_account_id == acc
+        is_debit = e.debit_account_id in fam
         rows.append(StatementRow(entry_date=e.entry_date, document_id=e.document_id, doc_number=number,
                                  corr_account=codes.get(e.credit_account_id if is_debit else e.debit_account_id, "?"),
                                  description=e.description, debit=e.amount if is_debit else ZERO,

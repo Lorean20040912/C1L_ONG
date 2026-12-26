@@ -71,7 +71,7 @@ def fx_plan(
     from app.ffx.models import Funder
 
     if db.scalar(select(Funder.id).where(Funder.organization_id == organization_id).limit(1)) is not None:
-        balances = {k: v for k, v in balances.items() if not (codes.get(k[0], "") == "243" or codes.get(k[0], "").startswith("425"))}
+        balances = {k: v for k, v in balances.items() if not (codes.get(k[0], "").split(".")[0] == "243" or codes.get(k[0], "").startswith("425"))}
         if not balances:
             result.rows.append(StepRow(label="Soldurile în valută pe finanțator se reevaluează în pasul ONG „nko_reval”"))
             return result

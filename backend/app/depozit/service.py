@@ -427,8 +427,9 @@ def _overhead_base(db: Session, oid: uuid.UUID, target: uuid.UUID, start: date, 
         EntryLine.organization_id == oid, EntryLine.debit_account_id == expense, EntryLine.department_id == target,
         EntryLine.entry_date >= start, EntryLine.entry_date <= end)  # fmt: skip
     if kind == "salary":
-        salary = db.scalar(select(Account.id).where(Account.organization_id == oid, Account.code == "531"))
-        q = q.where(EntryLine.credit_account_id == salary)
+        from app.catalogs.subaccounts import family_ids
+
+        q = q.where(EntryLine.credit_account_id.in_(family_ids(db, oid, "531")))
     else:
         q = q.where(EntryLine.credit_account_id.not_in(exclude))
     return Decimal(db.scalar(q))

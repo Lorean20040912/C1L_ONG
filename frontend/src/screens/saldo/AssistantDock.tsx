@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useShell } from "../../shell/tabs";
 import { AssistantScreen } from "../AssistantScreen";
@@ -6,8 +6,10 @@ import { FeedbackButton } from "../feedback/FeedbackButton";
 
 /** Asistentul plutitor, disponibil pe orice pagină (Gemini sau Claude, după cheia configurată). */
 export function AssistantDock() {
-  const { orgId } = useShell();
+  const { orgId, openTab } = useShell();
   const [open, setOpen] = useState(false);
+  const [wide, setWide] = useState(false);
+  const reset = useRef<() => void>(() => {});
   const [status, setStatus] = useState<{
     ready: boolean;
     engine: string | null;
@@ -21,50 +23,91 @@ export function AssistantDock() {
       .catch(() => setStatus(null));
   }, [open, orgId]);
 
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open]);
+
   if (!orgId) return null;
   return (
-    <div style={{ position: "fixed", right: 16, bottom: 16, zIndex: 50 }}>
+    <div className="ai-dock">
       {open && (
-        <div
-          style={{
-            width: 400,
-            maxWidth: "90vw",
-            background: "var(--bg, #fff)",
-            border: "1px solid #bbb",
-            boxShadow: "0 4px 18px rgba(0,0,0,.18)",
-            padding: 10,
-            marginBottom: 8,
-          }}
-        >
-          <div className="bar" style={{ justifyContent: "space-between" }}>
-            <span className="muted">
-              {status
-                ? status.ready
-                  ? `Motor: ${status.engine}`
-                  : "Asistentul nu are cheie (GEMINI_API_KEY)"
-                : "…"}
-              {status && ` · documente: ${status.document_reader}`}
+        <div className={`ai-panel ${wide ? "wide" : ""}`} role="dialog">
+          <div className="ai-head">
+            <span className="ai-avatar" aria-hidden>
+              ✦
             </span>
+            <div className="ai-head-t">
+              <b>Asistent</b>
+              <span
+                className={`ai-state ${status?.ready ? "on" : status ? "off" : ""}`}
+              >
+                {status
+                  ? status.ready
+                    ? `online · ${status.engine}`
+                    : "fără cheie AI (GEMINI_API_KEY)"
+                  : "se conectează…"}
+              </span>
+            </div>
             <button
-              className="b"
+              className="ai-icon"
+              title="Conversație nouă"
+              aria-label="Conversație nouă"
+              onClick={() => reset.current()}
+            >
+              ＋
+            </button>
+            <button
+              className="ai-icon"
+              title={wide ? "Mai îngust" : "Mai lat"}
+              aria-label={wide ? "Mai îngust" : "Mai lat"}
+              onClick={() => setWide((w) => !w)}
+            >
+              {wide ? "⇥" : "⇤"}
+            </button>
+            <button
+              className="ai-icon"
+              title="Deschide în filă"
+              aria-label="Deschide în filă"
+              onClick={() => {
+                setOpen(false);
+                openTab({
+                  id: "assistant",
+                  title: "Asistent",
+                  kind: "assistant",
+                });
+              }}
+            >
+              ⤢
+            </button>
+            <button
+              className="ai-icon"
               aria-label="Închide asistentul"
+              title="Închide (Esc)"
               onClick={() => setOpen(false)}
             >
               ×
             </button>
           </div>
-          <AssistantScreen compact />
+          <AssistantScreen
+            compact
+            onNew={(r) => {
+              reset.current = r;
+            }}
+          />
         </div>
       )}
       {!open && (
         <>
           <FeedbackButton />
           <button
-            className="b primary"
+            className="ai-fab"
             onClick={() => setOpen(true)}
             aria-label="Deschide asistentul"
           >
-            Asistent
+            <span aria-hidden>✦</span> Asistent
           </button>
         </>
       )}

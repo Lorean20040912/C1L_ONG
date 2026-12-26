@@ -111,8 +111,11 @@ def _grant_stock(db: Session, cfg: Config, organization_id: uuid.UUID, grant_id:
     base = (EntryLine.organization_id == organization_id, EntryLine.grant_id == grant_id, EntryLine.entry_date <= on_date)
     if exclude:
         base = (*base, EntryLine.document_id != exclude)
-    total_in = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id == acc.id))
-    total_out = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id == acc.id))
+    from app.catalogs.subaccounts import family_of
+
+    ids = family_of(db, acc.id)
+    total_in = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.debit_account_id.in_(ids)))
+    total_out = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(*base, EntryLine.credit_account_id.in_(ids)))
     return total_in - total_out
 
 

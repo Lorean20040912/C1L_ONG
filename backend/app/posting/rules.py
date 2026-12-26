@@ -182,6 +182,10 @@ class _AccountResolver:
             account_id = self.db.scalar(
                 select(Account.id).where(Account.organization_id == self.organization_id, Account.code == formula)
             )
+            if account_id is None and "." in formula:
+                # planul organizației fără subcontul de gradul II: formula rămâne pe contul sintetic
+                account_id = self.db.scalar(select(Account.id).where(
+                    Account.organization_id == self.organization_id, Account.code == formula.split(".")[0]))  # fmt: skip
             if account_id is None:
                 raise PostingError(f"Contul {formula} lipsește din planul de conturi")
             self._by_code[formula] = account_id

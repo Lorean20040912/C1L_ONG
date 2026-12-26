@@ -15,8 +15,9 @@ interface Row {
   turnover_credit: string;
   closing_debit: string;
   closing_credit: string;
+  synthetic?: boolean; // contul sintetic = suma subconturilor
 }
-type Key = Exclude<keyof Row, "account_id" | "code" | "name">;
+type Key = Exclude<keyof Row, "account_id" | "code" | "name" | "synthetic">;
 const COLS: Key[] = [
   "opening_debit",
   "opening_credit",
@@ -122,7 +123,16 @@ export function TrialBalance() {
           </thead>
           <tbody>
             {data.rows.map((r) => (
-              <tr key={r.account_id}>
+              <tr
+                key={`${r.account_id}${r.synthetic ? ":s" : ""}`}
+                className={
+                  r.synthetic
+                    ? "tb-synthetic"
+                    : r.code.includes(".")
+                      ? "tb-sub"
+                      : undefined
+                }
+              >
                 <td>
                   <button
                     className="link"

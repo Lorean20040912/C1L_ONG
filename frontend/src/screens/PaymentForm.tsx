@@ -1,3 +1,4 @@
+import { accountByCode } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
 import { api, openFile } from "../api/client";
 import type {
@@ -178,9 +179,7 @@ export function PaymentForm({
   const wants = (f: string) =>
     Boolean(op && (op.needs.includes(f) || op.optional.includes(f)));
   const needs = (f: string) => Boolean(op?.needs.includes(f));
-  const defaultAccount = op?.default_account
-    ? catalogs.accounts.find((a) => a.code === op.default_account)
-    : undefined;
+  const defaultAccount = accountByCode(catalogs.accounts, op?.default_account);
   const chosenAccount = catalogs.accounts.find(
     (a) => a.id === (accountId || defaultAccount?.id),
   );

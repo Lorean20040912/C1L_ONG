@@ -1,3 +1,4 @@
+import { accountByCode } from "../../lib/invoiceNumber";
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type {
@@ -917,8 +918,7 @@ function Editor({
   const { catalogs } = useCatalogs(orgId);
   const code = c.op ?? t.operation ?? "";
   const op = ops.find((o) => o.code === code);
-  const def =
-    catalogs.accounts.find((a) => a.code === op?.default_account)?.id ?? "";
+  const def = accountByCode(catalogs.accounts, op?.default_account)?.id ?? "";
   const changedOp = c.op !== undefined && c.op !== t.operation;
   const ro = !allowed || t.is_posted;
   return (

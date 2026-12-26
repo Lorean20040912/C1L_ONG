@@ -529,9 +529,12 @@ def apply_vacation_reserve(db: Session, organization_id: uuid.UUID, year: int, m
         if acc is None:
             return Decimal(0)
         base = select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == organization_id, EntryLine.entry_date <= end)
-        k = db.scalar(base.where(EntryLine.credit_account_id == acc))
+        from app.catalogs.subaccounts import family_of
+
+        ids = family_of(db, acc)
+        k = db.scalar(base.where(EntryLine.credit_account_id.in_(ids)))
         # fără folosirea rezervei din calculul acestei luni (la recalcul liniile vechi sunt încă înregistrate)
-        d = db.scalar(base.where(EntryLine.debit_account_id == acc, ~((EntryLine.entry_date >= start) & EntryLine.description.like(f"{RESERVE_LABEL}%"))))
+        d = db.scalar(base.where(EntryLine.debit_account_id.in_(ids), ~((EntryLine.entry_date >= start) & EntryLine.description.like(f"{RESERVE_LABEL}%"))))
         return Decimal(k) - Decimal(d)
 
     acc1, acc2 = resolve("538.1.1"), resolve("538.1.2")

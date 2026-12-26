@@ -255,6 +255,9 @@ def post_document(
     if total_debit != total_credit:
         raise PostingError(f"Dt ({total_debit}) ≠ Kt ({total_credit})")
 
+    from app.catalogs.subaccounts import resolve_lines
+
+    resolve_lines(db, organization_id, lines)  # contul sintetic → subcontul implicit (242 → 242.1 etc.)
     _validate_accounts(db, organization_id, {x.debit_account_id for x in lines} | {x.credit_account_id for x in lines})
     _ensure_owned(db, Grant, organization_id, {x.grant_id for x in lines}, "Grantul")
     _ensure_owned(db, CostItem, organization_id, {x.cost_item_id for x in lines}, "Articolul de cheltuieli")

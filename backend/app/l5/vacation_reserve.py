@@ -64,8 +64,11 @@ def _credit_balance(db: Session, org: uuid.UUID, code: str, on: date) -> Decimal
     acc = db.scalar(select(Account.id).where(Account.organization_id == org, Account.code == code))
     if acc is None:
         return Decimal(0)
-    k = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == org, EntryLine.credit_account_id == acc, EntryLine.entry_date <= on))
-    d = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == org, EntryLine.debit_account_id == acc, EntryLine.entry_date <= on))
+    from app.catalogs.subaccounts import family_of
+
+    ids = family_of(db, acc)
+    k = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == org, EntryLine.credit_account_id.in_(ids), EntryLine.entry_date <= on))
+    d = db.scalar(select(func.coalesce(func.sum(EntryLine.amount), 0)).where(EntryLine.organization_id == org, EntryLine.debit_account_id.in_(ids), EntryLine.entry_date <= on))
     return Decimal(k) - Decimal(d)
 
 

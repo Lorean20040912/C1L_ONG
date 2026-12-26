@@ -164,6 +164,11 @@ def analytics_labels(db: Session, items: list[tuple[object, str, str, uuid.UUID]
 
 def preview_out(db: Session, generated: list[GeneratedLine]) -> list[PreviewLine]:
     """Rândurile generate, cu codurile conturilor și sursa regulii (pentru ecranul Dt/Kt)."""
+    if generated:  # aceleași subconturi ca la înregistrare (242 → 242.1 etc.)
+        from app.catalogs.subaccounts import resolve_lines
+
+        org = db.scalar(select(Account.organization_id).where(Account.id == generated[0].line.debit_account_id))
+        resolve_lines(db, org, [g.line for g in generated])
     ids = {g.line.debit_account_id for g in generated} | {g.line.credit_account_id for g in generated}
     code = dict(db.execute(select(Account.id, Account.code).where(Account.id.in_(ids))).all())
     labels = analytics_labels(db, [(i, a.side, getattr(a.subconto_type, "value", a.subconto_type), a.ref_id)

@@ -31,6 +31,7 @@ class TrialBalanceRow(BaseModel):
     turnover_credit: Decimal
     closing_debit: Decimal
     closing_credit: Decimal
+    synthetic: bool = False  # rândul contului sintetic = suma subconturilor lui (nu intră în totaluri)
 
 
 class TrialBalance(BaseModel):
@@ -80,7 +81,29 @@ def trial_balance(
             Decimal(0),
         ),
     )
-    for account_id, code, name, opening, dt, kt in db.execute(query).all():
+    raw = db.execute(query).all()
+    # contul sintetic cu subconturi: rândul lui arată suma subconturilor (ca în balanța de verificare 1C)
+    roots: dict[str, list] = {}
+    for account_id, code, name, opening, dt, kt in raw:
+        root = code.split(".")[0]
+        if root != code or any(c.startswith(code + ".") for _, c, *_ in raw):
+            agg = roots.setdefault(root, [Decimal(0), Decimal(0), Decimal(0)])
+            agg[0] += opening
+            agg[1] += dt
+            agg[2] += kt
+    names = dict(db.execute(select(Account.code, Account.name).where(
+        Account.organization_id == ctx.organization_id, Account.code.in_(list(roots)))).all()) if roots else {}  # fmt: skip
+    ids = dict(db.execute(select(Account.code, Account.id).where(
+        Account.organization_id == ctx.organization_id, Account.code.in_(list(roots)))).all()) if roots else {}  # fmt: skip
+    for root, (opening, dt, kt) in roots.items():
+        od, oc = _split(opening)
+        cd, cc = _split(opening + dt - kt)
+        if any((od, oc, dt, kt, cd, cc)) and root in ids:
+            rows.append(TrialBalanceRow(
+                account_id=ids[root], code=root, name=names.get(root, root), opening_debit=od, opening_credit=oc,
+                turnover_debit=dt, turnover_credit=kt, closing_debit=cd, closing_credit=cc, synthetic=True,
+            ))  # fmt: skip
+    for account_id, code, name, opening, dt, kt in raw:
         od, oc = _split(opening)
         cd, cc = _split(opening + dt - kt)
         if not any((od, oc, dt, kt, cd, cc)):
@@ -92,4 +115,7 @@ def trial_balance(
         rows.append(row)
         for key in totals:
             totals[key] += getattr(row, key)
+        if code in roots:
+            rows.pop()  # sumele proprii ale contului sintetic sunt deja în rândul lui de sumă
+    rows.sort(key=lambda r: (r.code.split(".")[0], not r.synthetic, r.code))
     return TrialBalance(date_from=start, date_to=end, rows=rows, totals=totals)

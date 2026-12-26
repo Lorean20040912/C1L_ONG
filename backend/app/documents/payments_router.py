@@ -15,6 +15,7 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.bank.models import BankAccount, BankTransaction
 from app.catalogs.models import Account
 from app.catalogs.models import Counterparty
+from app.catalogs.subaccounts import family_of
 from app.core.db import get_db
 from app.core.enums import DocumentType, PaymentDirection, SubcontoType
 from app.treasury.settlements import sync_order_settlement
@@ -537,7 +538,7 @@ def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get
         bal = None
         if b.account_id:
             bal = db.scalar(select(func.coalesce(func.sum(AccountTurnover.debit - AccountTurnover.credit), 0))
-                            .where(AccountTurnover.account_id == b.account_id))  # fmt: skip
+                            .where(AccountTurnover.account_id.in_(family_of(db, b.account_id))))  # fmt: skip
             bal = Decimal(bal)
         try:
             iban = crypto.decrypt(b.iban_enc)
