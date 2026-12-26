@@ -10,6 +10,7 @@ interface Step {
   title: string;
   done: boolean;
   detail: string;
+  late?: boolean;
   link: string | null;
 }
 interface PayKind {
@@ -148,55 +149,64 @@ export function SalaryMonthScreen() {
       {flow && (
         <>
           <ol className="steps" style={{ listStyle: "none", padding: 0 }}>
-            {flow.steps.map((s, i) => (
-              <li
-                key={s.key}
-                style={{
-                  display: "flex",
-                  gap: 12,
-                  alignItems: "center",
-                  padding: "8px 0",
-                  borderBottom: "1px solid #e3e8ee",
-                }}
-              >
-                <span
+            {flow.steps.map((s, i) => {
+              // pasul următor nefăcut e cel evidențiat: contabilul vede imediat ce urmează
+              const next = flow.steps.findIndex((x) => !x.done) === i;
+              return (
+                <li
+                  key={s.key}
                   style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 13,
-                    display: "inline-flex",
+                    display: "flex",
+                    gap: 12,
                     alignItems: "center",
-                    justifyContent: "center",
-                    background: s.done ? "#3a8f4e" : "#e3e8ee",
-                    color: s.done ? "#fff" : "#555",
-                    fontWeight: 600,
+                    padding: "8px 0",
+                    borderBottom: "1px solid #e3e8ee",
                   }}
                 >
-                  {s.done ? "✓" : i + 1}
-                </span>
-                <div style={{ flex: 1 }}>
-                  <b>{s.title}</b>
-                  <div className="muted">{s.detail}</div>
-                </div>
-                {s.key === "calc" && allowed && (
-                  <button
-                    className={`b ${flow.calculated ? "" : "primary"}`}
-                    disabled={busy || !flow.employees}
-                    onClick={calculate}
+                  <span
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: 13,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: s.done ? "#3a8f4e" : "#e3e8ee",
+                      color: s.done ? "#fff" : "#555",
+                      fontWeight: 600,
+                    }}
                   >
-                    {flow.calculated ? "Recalculează" : "Calculează"}
-                  </button>
-                )}
-                {s.link && (
-                  <button
-                    className="b"
-                    onClick={() => openTab(tabForLink(s.link!))}
-                  >
-                    Deschide
-                  </button>
-                )}
-              </li>
-            ))}
+                    {s.done ? "✓" : i + 1}
+                  </span>
+                  <div style={{ flex: 1 }}>
+                    <b>{s.title}</b>
+                    {next && (
+                      <span className="pill st-draft" style={{ marginLeft: 8 }}>
+                        ← acum
+                      </span>
+                    )}
+                    <div className={s.late ? "error" : "muted"}>{s.detail}</div>
+                  </div>
+                  {s.key === "calc" && allowed && (
+                    <button
+                      className={`b ${flow.calculated ? "" : "primary"}`}
+                      disabled={busy || !flow.employees}
+                      onClick={calculate}
+                    >
+                      {flow.calculated ? "Recalculează" : "Calculează"}
+                    </button>
+                  )}
+                  {s.link && (
+                    <button
+                      className={`b ${next && s.key !== "calc" ? "primary" : ""}`}
+                      onClick={() => openTab(tabForLink(s.link!))}
+                    >
+                      Deschide
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ol>
           {flow.calculated && (
             <>
@@ -250,6 +260,14 @@ export function SalaryMonthScreen() {
                       onChange={(e) => setDate(e.target.value)}
                     />
                   </label>
+                  {Number(accounts.find((a) => a.id === bank)?.balance ?? 0) <
+                    left && (
+                    <div className="error" style={{ flexBasis: "100%" }}>
+                      ⚠ Pe contul ales sunt mai puțini bani decât trebuie
+                      plătit. Ordinele se pot face, dar banca le va executa doar
+                      când vor fi bani pe cont.
+                    </div>
+                  )}
                   <button className="b primary" disabled={busy} onClick={pay}>
                     Fă ordinele de plată ({money(String(left))})
                   </button>

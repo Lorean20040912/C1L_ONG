@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, openFile } from "../../api/client";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
-import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { FunderSelect, decimal } from "../ffx/common";
 
@@ -104,78 +104,283 @@ function Pick({
 }
 
 /** Registrul MF și ANM: fișele cu valoarea de bilanț, filtrate pe tip; tipărirea fișei. */
+const MF_TILES: { icon: string; title: string; desc: string; link: string }[] =
+  [
+    {
+      icon: "🧾",
+      title: "Din factură",
+      desc: "mijloc fix cumpărat",
+      link: "Mijloace fixe (din factură)",
+    },
+    {
+      icon: "▶",
+      title: "Punere în funcțiune",
+      desc: "începe amortizarea",
+      link: "Punere în funcțiune",
+    },
+    {
+      icon: "📉",
+      title: "Amortizarea lunii",
+      desc: "uzura calculată de program",
+      link: "Amortizare lunară",
+    },
+    { icon: "🗑", title: "Casare", desc: "scoaterea din uz", link: "Casare" },
+    {
+      icon: "📋",
+      title: "Inventariere",
+      desc: "verificarea pe loc",
+      link: "Inventariere MF și ANM",
+    },
+    {
+      icon: "📁",
+      title: "Toate documentele MF",
+      desc: "transfer, reevaluare, vânzare",
+      link: "Documente MF și ANM",
+    },
+  ];
+
+/** Registrul MF și ANM ca pagină principală a secțiunii: butoanele operațiilor, stările cu numere, căutarea,
+ *  totalurile și fișa obiectului ales. */
 export function MfRegister() {
-  const { orgId } = useShell();
+  const { orgId, role, openTab } = useShell();
+  const editable = can(role, POSTING_ROLES);
   const [kind, setKind] = useState("mf");
-  const assets = useList<Asset>(`/mf/assets?kind=${kind}`);
+  const [state, setState] = useState("");
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  const all = useList<Asset>(`/mf/assets?kind=${kind}`);
   const { error, run } = useAction();
+  const norm = (x: string) =>
+    x
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  const counts: Record<string, number> = {};
+  for (const a of all)
+    counts[a.status ?? ""] = (counts[a.status ?? ""] ?? 0) + 1;
+  const assets = all.filter(
+    (a) =>
+      (!state || a.status === state) &&
+      (!q.trim() ||
+        norm(`${a.inventory_no} ${a.name} ${a.location ?? ""}`).includes(
+          norm(q.trim()),
+        )),
+  );
+  const sum = (k: "initial_cost" | "accumulated" | "book_value") =>
+    String(assets.reduce((t, a) => t + Number(a[k] || 0), 0));
+  const row = assets.find((a) => a.id === sel) ?? null;
+  const card = (a: Asset) =>
+    run(() => openFile(`/organizations/${orgId}/mf/assets/${a.id}/print`));
   return (
-    <>
-      <h1>Registrul mijloacelor fixe și activelor nemateriale</h1>
-      <Messages error={error} info={null} />
-      <div className="bar">
-        <select
-          aria-label="Tip"
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-        >
-          <option value="mf">Mijloace fixe</option>
-          <option value="anm">Active nemateriale</option>
-        </select>
+    <div className="hub">
+      <div className="hub-head">
+        <h1>Mijloace fixe și active nemateriale</h1>
+        <span className="muted">
+          {all.length} obiecte · valoarea rămasă {money(sum("book_value"))} lei
+        </span>
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>Nr. inventar</th>
-            <th>Denumire</th>
-            <th>Stare</th>
-            <th className="num">Valoare</th>
-            <th className="num">Amortizare</th>
-            <th className="num">Bilanț</th>
-            <th>Amplasare</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {assets.map((a) => (
-            <tr key={a.id}>
-              <td>{a.inventory_no}</td>
-              <td>
-                {a.name}
-                {a.fund_managed ? " · fond" : ""}
-              </td>
-              <td>{STATUS[a.status ?? ""] ?? a.status}</td>
-              <td className="num">{money(a.initial_cost)}</td>
-              <td className="num">{money(a.accumulated)}</td>
-              <td className="num">{money(a.book_value)}</td>
-              <td>{a.location ?? ""}</td>
-              <td>
+      {editable && (
+        <div className="hub-actions">
+          {MF_TILES.map((t) => (
+            <button
+              key={t.title}
+              className="tile"
+              onClick={() => openTab(tabForLink(t.link))}
+            >
+              <span className="ic">{t.icon}</span>
+              <b>{t.title}</b>
+              <small>{t.desc}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      <Messages error={error} info={null} />
+      <div className="hub-filters">
+        <div className="chips" aria-label="Tipul">
+          <button
+            className={kind === "mf" ? "on" : ""}
+            onClick={() => {
+              setKind("mf");
+              setState("");
+            }}
+          >
+            Mijloace fixe
+          </button>
+          <button
+            className={kind === "anm" ? "on" : ""}
+            onClick={() => {
+              setKind("anm");
+              setState("");
+            }}
+          >
+            Active nemateriale
+          </button>
+        </div>
+        <div className="chips small" aria-label="Starea">
+          <button
+            className={state === "" ? "on" : ""}
+            onClick={() => setState("")}
+          >
+            Toate <b>{all.length}</b>
+          </button>
+          {Object.entries(counts).map(([k, n]) => (
+            <button
+              key={k}
+              className={state === k ? "on" : ""}
+              onClick={() => setState(k)}
+            >
+              {STATUS[k] ?? (k || "fără stare")} <b>{n}</b>
+            </button>
+          ))}
+        </div>
+        <span className="grow" />
+        <input
+          className="search"
+          placeholder="🔍 Caută: nr. inventar, denumire, loc"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          aria-label="Caută"
+        />
+      </div>
+      <div className="hub-list">
+        <table className="grid hub-grid">
+          <thead>
+            <tr>
+              <th>Nr. inventar</th>
+              <th>Denumire</th>
+              <th>Starea</th>
+              <th className="num">Valoarea inițială</th>
+              <th className="num">Uzura acumulată</th>
+              <th className="num">Valoarea rămasă</th>
+              <th>Unde se află</th>
+            </tr>
+          </thead>
+          <tbody>
+            {assets.map((a) => (
+              <tr
+                key={a.id}
+                className={sel === a.id ? "sel" : ""}
+                onClick={() => setSel(a.id)}
+                onDoubleClick={() => card(a)}
+              >
+                <td>{a.inventory_no}</td>
+                <td>
+                  {a.name}
+                  {a.fund_managed ? " · fond" : ""}
+                </td>
+                <td>
+                  <span
+                    className={`pill st-${a.status === "in_use" ? "posted" : a.status === "written_off" || a.status === "cancelled" ? "marked" : "draft"}`}
+                  >
+                    {STATUS[a.status ?? ""] ?? a.status}
+                  </span>
+                </td>
+                <td className="num">{money(a.initial_cost)}</td>
+                <td className="num">{money(a.accumulated)}</td>
+                <td className="num">{money(a.book_value)}</td>
+                <td>{a.location ?? ""}</td>
+              </tr>
+            ))}
+            {assets.length > 0 && (
+              <tr className="total-row">
+                <td colSpan={3}>Total ({assets.length})</td>
+                <td className="num">{money(sum("initial_cost"))}</td>
+                <td className="num">{money(sum("accumulated"))}</td>
+                <td className="num">{money(sum("book_value"))}</td>
+                <td />
+              </tr>
+            )}
+            {assets.length === 0 && (
+              <tr>
+                <td colSpan={7} className="empty">
+                  {all.length
+                    ? "Nimic nu corespunde căutării."
+                    : "Nu sunt încă mijloace fixe. Un mijloc fix cumpărat se adaugă din factura de cumpărare."}
+                  {!all.length && editable && (
+                    <div style={{ marginTop: 8 }}>
+                      <button
+                        className="b primary"
+                        onClick={() =>
+                          openTab(tabForLink("Mijloace fixe (din factură)"))
+                        }
+                      >
+                        🧾 Adaugă din factură
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {row && (
+        <section className="hub-detail">
+          <div className="paper">
+            <div className="paper-head">
+              <div>
+                <div className="muted small">
+                  Nr. inventar {row.inventory_no}
+                </div>
+                <b className="big">{row.name}</b>
+              </div>
+              <span className="pill">
+                {STATUS[row.status ?? ""] ?? row.status}
+              </span>
+            </div>
+            <div className="paper-parts">
+              <div>
+                <div className="muted small">Valoarea inițială</div>
+                <b>{money(row.initial_cost)} lei</b>
+              </div>
+              <div>
+                <div className="muted small">Uzura acumulată</div>
+                <b>{money(row.accumulated)} lei</b>
+              </div>
+              <div>
+                <div className="muted small">Valoarea rămasă</div>
+                <b className="big">{money(row.book_value)} lei</b>
+              </div>
+            </div>
+            {row.location && (
+              <p>
+                <span className="muted small">Unde se află: </span>
+                {row.location}
+              </p>
+            )}
+            <div className="bar">
+              <button className="b" onClick={() => card(row)}>
+                🖨 Fișa mijlocului fix
+              </button>
+              {editable && row.status === "suspended" && (
+                <button
+                  className="b primary"
+                  onClick={() => openTab(tabForLink("Punere în funcțiune"))}
+                >
+                  ▶ Pune în funcțiune
+                </button>
+              )}
+              {editable && row.status === "in_use" && (
                 <button
                   className="b"
-                  onClick={() =>
-                    run(() =>
-                      openFile(
-                        `/organizations/${orgId}/mf/assets/${a.id}/print`,
-                      ),
-                    )
-                  }
+                  onClick={() => openTab(tabForLink("Casare"))}
                 >
-                  Fișa
+                  🗑 Casează
                 </button>
-              </td>
-            </tr>
-          ))}
-          {assets.length === 0 && (
-            <tr>
-              <td colSpan={8} className="muted">
-                Nu sunt înregistrate. Mijloacele fixe se adaugă din factura de
-                achiziție („Mijloace fixe (din factură)”).
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </>
+              )}
+              {editable && (
+                <button
+                  className="b"
+                  onClick={() => openTab(tabForLink("Documente MF și ANM"))}
+                >
+                  📁 Documentele MF
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 

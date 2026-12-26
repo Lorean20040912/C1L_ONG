@@ -40,6 +40,7 @@ class Step(BaseModel):
     done: bool
     detail: str
     link: str | None = None  # denumirea ecranului din meniu
+    late: bool = False  # termenul a trecut
 
 
 class MonthFlow(BaseModel):
@@ -76,6 +77,11 @@ def _due_and_ordered(db: Session, org: uuid.UUID, year: int, month: int) -> list
     return out
 
 
+def _m(x: Decimal) -> str:
+    """Suma cum o scrie contabilul: 9 500,00."""
+    return f"{x:,.2f}".replace(",", " ").replace(".", ",")
+
+
 def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
     start, end = date(year, month, 1), date(year, month, monthrange(year, month)[1])
     employees = db.scalar(select(func.count(Contract.id)).join(Person, Person.id == Contract.person_id).where(
@@ -98,13 +104,14 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
              else "fără pontaj: se iau toate zilele lucrătoare (sau zilele introduse la calcul)",
              link="Pontaj (tabel de pontaj)"),
         Step(key="calc", title="Calculul salariului", done=bool(rows),
-             detail=f"brut {totals['gross']:.2f}, net {totals['net']:.2f}, impozit {totals['income_tax']:.2f}" if rows
+             detail=f"brut {_m(totals['gross'])}, net {_m(totals['net'])}, impozit {_m(totals['income_tax'])} lei" if rows
              else "necalculat — apăsați „Calculează”", link="Calcul salariu"),
         Step(key="pay", title="Plata salariilor și a impozitelor", done=bool(rows) and not left,
              detail="toate ordinele sunt făcute" if rows and not left
-             else ("de făcut: " + ", ".join(f"{p.label.lower()} {p.left:.2f}" for p in left)) if rows else "după calcul",
+             else ("de făcut: " + ", ".join(f"{p.label.lower()} {_m(p.left)}" for p in left)) if rows else "după calcul",
              link="Borderouri bancă"),
-        Step(key="ipc21", title="Declarația IPC21", done=False, detail=f"termen: {deadline:%d.%m.%Y}", link="IPC21"),
+        Step(key="ipc21", title="Declarația IPC21", done=False, link="IPC21", late=date.today() > deadline,
+             detail=f"termen: {deadline:%d.%m.%Y}" + (" — a trecut; verificați dacă declarația e depusă" if date.today() > deadline else "")),
     ]  # fmt: skip
     return MonthFlow(year=year, month=month, employees=employees or 0, calculated=bool(rows), totals=totals, payments=pays,
                      ipc21_deadline=deadline, steps=steps)  # fmt: skip

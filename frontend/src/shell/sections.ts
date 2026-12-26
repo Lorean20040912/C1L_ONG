@@ -260,15 +260,16 @@ export const SECTIONS: Section[] = [
     title: "Mijloace fixe și INM",
     start: [
       {
+        link: "Registrul MF și ANM",
+        icon: "📋",
+        desc: "Toate mijloacele fixe într-o pagină: valoarea, uzura, operațiile",
+      },
+      {
         link: "Mijloace fixe (din factură)",
         icon: "🧾",
         desc: "Înregistrați un mijloc fix dintr-o factură primită",
       },
-      {
-        link: "Registrul MF și ANM",
-        icon: "📋",
-        desc: "Toate mijloacele fixe: valoarea, uzura, unde sunt",
-      },
+
       {
         link: "Amortizare lunară",
         icon: "📉",
