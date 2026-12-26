@@ -42,6 +42,14 @@ export interface RemoteOut {
   org_name: string;
   truncated: boolean;
   other_idno: string | null;
+  /** lista goală: cererea și răspunsul brut al căutării (fără parolă) */
+  diagnostic?: {
+    operation: string;
+    url: string;
+    http_status: number;
+    request: string;
+    response: string;
+  } | null;
 }
 
 export function isoDay(d: Date): string {
@@ -325,7 +333,32 @@ export function EfacturaModal({
                   </table>
                 </div>
                 <div className="drive-view ef-view">
-                  {view ? <RemotePreview r={view} /> : null}
+                  {view ? (
+                    <RemotePreview r={view} />
+                  ) : out && !out.rows.length && out.diagnostic ? (
+                    <div className="ef-diag">
+                      <b>e-Factura a răspuns, dar fără facturi.</b>
+                      <p className="muted">
+                        Dacă în portal facturile se văd, copiați răspunsul de
+                        mai jos și trimiteți-l programatorului — parola nu e
+                        inclusă.
+                      </p>
+                      <button
+                        className="b"
+                        onClick={() =>
+                          void navigator.clipboard?.writeText(
+                            JSON.stringify(out.diagnostic, null, 2),
+                          )
+                        }
+                      >
+                        ⧉ Copiază cererea și răspunsul
+                      </button>
+                      <pre>
+                        {`HTTP ${out.diagnostic.http_status} · ${out.diagnostic.operation}\n\n`}
+                        {out.diagnostic.response}
+                      </pre>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}

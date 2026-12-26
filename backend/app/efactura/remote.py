@@ -26,6 +26,7 @@ class Fetched:
     remote: RemoteInvoice
     parsed: sfs.SfsInvoice | None
     error: str | None = None
+    alt: bool = False  # găsită cu celălalt cod de rol: rămâne doar dacă firma e pe partea cerută
 
 
 def message_status(code: int | None) -> str:
@@ -42,6 +43,13 @@ def other_company(org_idno: str | None, role: int, p: sfs.SfsInvoice | None) -> 
 def fetch(client: EfacturaClient, role: int, date_from: date, date_to: date) -> tuple[list[Fetched], bool]:
     """Facturile perioadei cu XML-ul lor (în loturi de câte 20); ciornele nu se arată. Al doilea: lista e tăiată."""
     allf = [r for r in client.search(role=role, date_from=date_from, date_to=date_to) if r.seria and r.number and r.status != DRAFT]
+    client.search_diag = getattr(client, "last", None)  # răspunsul căutării, pentru lista goală
+    alt = False
+    if not allf:
+        alt = True
+        # lista goală: încercăm și celălalt cod de rol (1 / 2); ce nu e al firmei se oprește mai jos, după IDNO din XML
+        allf = [r for r in client.search(role=ROLE_SUPPLIER if role == ROLE_BUYER else ROLE_BUYER, date_from=date_from,
+                                         date_to=date_to) if r.seria and r.number and r.status != DRAFT]  # fmt: skip
     found = allf[:MAX_LIST]
     out: list[Fetched] = []
     for i in range(0, len(found), BATCH):
@@ -52,13 +60,15 @@ def fetch(client: EfacturaClient, role: int, date_from: date, date_to: date) -> 
             rem = RemoteInvoice(seria=r.seria, number=r.number, status=r.status, xml=x.xml if x else None,
                                 message=(x.message if x else None) or r.message)  # fmt: skip
             if not rem.xml:
-                out.append(Fetched(rem, None, rem.message or "fără XML"))
+                if not alt:
+                    out.append(Fetched(rem, None, rem.message or "fără XML"))
                 continue
             try:
                 docs = sfs.parse(rem.xml, r.seria, r.number)
-                out.append(Fetched(rem, docs[0] if docs else None))
+                out.append(Fetched(rem, docs[0] if docs else None, alt=alt))
             except sfs.SfsFormatError as exc:
-                out.append(Fetched(rem, None, str(exc)))
+                if not alt:
+                    out.append(Fetched(rem, None, str(exc)))
     out.sort(key=lambda f: ((f.parsed.delivery_date if f.parsed and f.parsed.delivery_date else date.min), f.remote.number), reverse=True)
     return out, len(allf) > MAX_LIST
 
@@ -91,6 +101,9 @@ def describe(db: Session, org: uuid.UUID, org_idno: str | None, role: int, items
     rows = []
     for f in items:
         r, p = f.remote, f.parsed
+        mine = (p.buyer_idno if role == ROLE_BUYER else p.supplier_idno) if p else None
+        if f.alt and (not org_idno or mine != org_idno):
+            continue
         full = f"{r.seria}{r.number}"
         doc_id = msgs.get(full)
         if doc_id is None and full not in msgs and role == ROLE_BUYER:

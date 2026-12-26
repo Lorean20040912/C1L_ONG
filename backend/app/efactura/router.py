@@ -436,8 +436,9 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
     if body.date_to < body.date_from or (body.date_to - body.date_from).days > 400:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți o perioadă de cel mult un an")
     role = ROLE_BUYER if body.role == "buyer" else ROLE_SUPPLIER
+    client = _remote_client(db, ctx)
     try:
-        items, truncated = fetch(_remote_client(db, ctx), role, body.date_from, body.date_to)
+        items, truncated = fetch(client, role, body.date_from, body.date_to)
     except EfacturaApiError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
     org = db.get(Organization, ctx.organization_id)
@@ -448,8 +449,10 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
         warning = (f"Facturile sunt ale firmei cu IDNO {', '.join(ids)}, iar baza deschisă („{org.name}”) are IDNO "
                    f"{org.idno or '—'}. Ele nu se pot prelua aici: deschideți baza acelei firme (sau creați-o) și conectați "
                    "e-Factura acolo.")  # fmt: skip
+    # lista goală: răspunsul brut al căutării (fără parolă), ca să se vadă ce a întors e-Factura
+    diag = getattr(client, "search_diag", None) if not rows else None
     return {"rows": rows, "warning": warning, "org_idno": org.idno, "org_name": org.name, "truncated": truncated,
-            "other_idno": ids[0] if ids else None}  # fmt: skip
+            "other_idno": ids[0] if ids else None, "diagnostic": diag}  # fmt: skip
 
 
 @router.post("/remote/import")

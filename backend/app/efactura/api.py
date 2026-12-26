@@ -85,6 +85,7 @@ class EfacturaClient:
         self.url = PROD_URL if url in OLD_URLS else url
         self.service_ns, self.data_ns = service_ns, data_ns
         self.http = http or httpx.Client(timeout=timeout)
+        self.last: dict | None = None  # ultimul schimb (fără parolă), pentru diagnostic când lista vine goală
 
     def envelope(self, op: str, request: dict) -> str:
         body = "".join(_value(k, v) for k, v in request.items())
@@ -104,10 +105,15 @@ class EfacturaClient:
 
     def call(self, op: str, request: dict) -> ET.Element:
         headers = {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": f'"{self.service_ns}{CONTRACT}/{op}"'}
+        envelope = self.envelope(op, request)
         try:
-            r = self.http.post(self.url, content=self.envelope(op, request).encode(), headers=headers)
+            r = self.http.post(self.url, content=envelope.encode(), headers=headers)
         except httpx.HTTPError as exc:
             raise EfacturaApiError(f"SIA e-Factura nu răspunde ({self.url}): {exc}") from None
+        safe = envelope.replace(escape(self.password), "***").replace(escape(self.username), "<utilizator>")
+        body = safe.split("<s:Body>", 1)[-1].split("</s:Body>", 1)[0]
+        self.last = {"operation": op, "url": self.url, "http_status": r.status_code, "request": body,
+                     "response": r.text[:20000]}  # fmt: skip
         try:
             root = ET.fromstring(r.content)
         except ET.ParseError:

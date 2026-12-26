@@ -169,3 +169,40 @@ def test_prima_preluare_si_firma_straina(db, client):
     org.idno = "1012620000000"
     db.flush()
     assert run_for(db, s, today=date(2026, 12, 9), http=httpx.Client(transport=_transport(seen))).imported == 1
+
+
+def test_lista_goala_incearca_celalalt_rol_si_arata_diagnosticul(db, client, monkeypatch):
+    """Căutarea „cumpărător” goală: se încearcă și celălalt cod; rămân doar facturile unde firma e cumpărătorul.
+    Când tot nu e nimic, răspunsul brut (fără parolă) vine în `diagnostic`."""
+    import app.efactura.sync as sync_mod
+    from xml.sax.saxutils import escape
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body, action = request.content.decode(), request.headers["SOAPAction"]
+        if "SearchInvoices" in action:
+            if "<d:ActorRole>2</d:ActorRole>" in body:
+                return httpx.Response(200, content=_soap("SearchInvoices", "<a:Status>2</a:Status><a:Results />"))
+            return httpx.Response(200, content=_soap("SearchInvoices",
+                "<a:Status>2</a:Status><a:Results><a:Invoice><a:Seria>EAA</a:Seria><a:Number>1234567</a:Number>"
+                "<a:InvoiceStatus>3</a:InvoiceStatus></a:Invoice></a:Results>"))  # fmt: skip
+        return httpx.Response(200, content=_soap("GetInvoicesBySeriaNumber",
+            f"<a:Status>2</a:Status><a:Results><a:XmlInvoice><a:XML>{escape(SFS_XML)}</a:XML><a:Seria>EAA</a:Seria>"
+            "<a:Number>1234567</a:Number><a:InvoiceStatus>3</a:InvoiceStatus></a:XmlInvoice></a:Results>"))  # fmt: skip
+
+    user = make_user(db, "rem-alt@test.md")
+    org = make_org(db, user, "Firma alt")
+    make_accounts(db, org, "211", "521", "534", "713")
+    org.idno = "1012620000000"
+    db.add(EfacturaApiSettings(organization_id=org.id, username="api-user", password_enc=encrypt("secret")))
+    db.flush()
+    monkeypatch.setattr(sync_mod, "client_for", lambda s, http=None: EfacturaClient(
+        "api-user", "secret", http=httpx.Client(transport=httpx.MockTransport(handler))))  # fmt: skip
+    h, base = auth_headers(user), f"/organizations/{org.id}/efactura/remote"
+    period = {"role": "buyer", "date_from": "2026-01-01", "date_to": "2026-12-31"}
+    out = client.post(base, json=period, headers=h).json()
+    assert [r["full"] for r in out["rows"]] == ["EAA1234567"] and out["diagnostic"] is None
+    org.idno = "1099000000099"  # firma nu e cumpărătorul: nimic, dar cu diagnostic fără parolă
+    db.flush()
+    out = client.post(base, json=period, headers=h).json()
+    assert out["rows"] == [] and out["diagnostic"]["operation"] == "SearchInvoices"
+    assert "secret" not in str(out["diagnostic"])
