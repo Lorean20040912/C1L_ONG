@@ -26,8 +26,25 @@ from app.storage.service import reconcile_document, register_document
 
 router = APIRouter(prefix="/organizations/{organization_id}/scanned-documents", tags=["documente scanate"])
 
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 10 * 1024 * 1024  # poze
+MAX_PDF_BYTES = 50 * 1024 * 1024  # PDF: pachetul din scaner cu zeci sau sute de facturi
 MIME = {"application/pdf", "image/png", "image/jpeg"}
+
+
+def max_bytes(mime: str | None) -> int:
+    return MAX_PDF_BYTES if mime == "application/pdf" else MAX_BYTES
+
+
+def too_big(mime: str | None) -> str:
+    return "fișier gol sau peste " + ("50 MB" if mime == "application/pdf" else "10 MB (pozele; PDF-urile până la 50 MB)")
+
+
+def optional_reader() -> InvoiceReader | None:
+    """Furnizorul AI pentru împărțirea PDF-urilor mari; None dacă AI nu e configurat (încărcarea merge și fără)."""
+    try:
+        return get_invoice_reader()
+    except AINotConfigured:
+        return None
 
 def invoice_reader() -> InvoiceReader:
     """Furnizorul AI ales prin `AI_PROVIDER` (anthropic / azure_openai / azure_docint)."""
@@ -55,6 +72,8 @@ class ScanOut(BaseModel):
     is_posted: bool
     # furnizorul citit de AI care nu există încă în catalog: se propune adăugarea lui
     new_supplier: dict | None = None
+    # PDF-ul cu mai multe facturi împărțit la încărcare: documentele create, în ordinea paginilor (primul = acesta)
+    parts: list[uuid.UUID] | None = None
 
 
 class ScanIn(BaseModel):
@@ -165,7 +184,10 @@ def list_scans(status_filter: DocumentStatus | None = None, ctx: OrgContext = De
 
 
 @router.post("", response_model=ScanOut, status_code=201)
-def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db),
+                reader: InvoiceReader | None = Depends(optional_reader)):  # fmt: skip
+    """Încărcarea unui scan. PDF-ul cu mai multe facturi se împarte în câte un document pe factură („parts”);
+    recunoașterea fiecăruia se cere apoi separat (/extract)."""
     ctx.require(POSTING_ROLES)
     if body.mime_type not in MIME:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Se acceptă doar PDF, PNG sau JPEG")
@@ -173,41 +195,71 @@ def upload_scan(body: ScanIn, ctx: OrgContext = Depends(get_org_context), db: Se
         data = base64.b64decode(body.content_base64, validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul nu este codificat corect") from None
-    if not data or len(data) > MAX_BYTES:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul trebuie să aibă între 1 octet și 10 MB")
+    if not data or len(data) > max_bytes(body.mime_type):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul trebuie să aibă între 1 octet și " +
+                            ("50 MB" if body.mime_type == "application/pdf" else "10 MB (PDF-urile până la 50 MB)"))  # fmt: skip
     if body.source_id and db.scalar(select(DocumentSource.id).where(DocumentSource.id == body.source_id,
                                     DocumentSource.organization_id == ctx.organization_id)) is None:  # fmt: skip
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Sursa nu aparține organizației")
-    doc = _create_scan(db, ctx, data, body.file_name, body.mime_type, body.source_id)
-    if doc is None:
+    docs = create_scans(db, ctx.organization_id, ctx.user.id, data, body.file_name, body.mime_type, body.source_id, reader=reader)
+    if docs is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Acest fișier a fost deja încărcat")
     db.commit()
-    return _out(db, doc)
+    out = _out(db, docs[0])
+    if len(docs) > 1:
+        out.parts = [d.id for d in docs]
+    return out
 
 
-def _create_scan(db: Session, ctx: OrgContext, data: bytes, file_name: str, mime: str, source_id=None, *,
-                 keep_original: bool = True) -> Document | None:  # fmt: skip
-    """Documentul scanat nou; None dacă același fișier (după conținut) există deja. Fără commit."""
+def _known(db: Session, org_id: uuid.UUID, digest: str) -> bool:
+    return db.scalar(select(Document.id).where(Document.organization_id == org_id, Document.sha256 == digest)) is not None
+
+
+def create_scans(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, data: bytes, file_name: str, mime: str,
+                 source_id: uuid.UUID | None = None, *, keep_original: bool = True, reader=None,
+                 note: str | None = None) -> list[Document] | None:  # fmt: skip
+    """Documentele scanate din fișier: unul, sau câte unul pe factură dacă PDF-ul are mai multe (vezi `split_pdf`).
+    None dacă același fișier (după conținut) a fost deja încărcat — verificat înainte de împărțire, ca reîncărcarea să
+    nu consume cereri AI. Toate părțile intră în aceeași tranzacție (fără commit), ca să nu rămână un pachet pe jumătate.
+    Primul document poartă amprenta fișierului întreg; celelalte, amprenta fișierului + paginile lor."""
+    from datetime import timedelta
+
+    from app.fix6.split import part_name, split_pdf
+
     digest = hashlib.sha256(data).hexdigest()
-    if db.scalar(select(Document.id).where(Document.organization_id == ctx.organization_id, Document.sha256 == digest)):
+    if _known(db, org_id, digest):
         return None
-    doc = Document(organization_id=ctx.organization_id, type=DocumentType.other, status=DocumentStatus.new,
-                   file_name=file_name, mime_type=mime, sha256=digest, uploaded_by=ctx.user.id)  # fmt: skip
-    db.add(doc)
-    db.flush()
-    db.add(ScannedFile(document_id=doc.id, organization_id=ctx.organization_id, source_id=source_id, content=data))
-    db.flush()
-    if keep_original:
-        register_document(db, doc, data, file_name, mime)  # originalul pleacă în stocarea externă (dacă e configurată)
-    write_audit(db, action="create", entity="scanned_documents", entity_id=doc.id, organization_id=ctx.organization_id,
-                user_id=ctx.user.id, new_values={"file": file_name})  # fmt: skip
-    return doc
+    parts = split_pdf(data, reader, mime)
+    split = len(parts) > 1
+    docs = []
+    for k, part in enumerate(parts):
+        sha = digest if k == 0 else hashlib.sha256(f"{digest}:{','.join(map(str, part.pages))}".encode()).hexdigest()
+        if k and _known(db, org_id, sha):
+            continue
+        name = part_name(file_name, k + 1, part.pages) if split else file_name
+        content = part.data if split else data
+        # ordinea din listă (cele mai noi întâi) = ordinea facturilor din pachet
+        doc = Document(organization_id=org_id, type=DocumentType.other, status=DocumentStatus.new, file_name=name[:200],
+                       mime_type=mime, sha256=sha, uploaded_by=user_id,
+                       **({"created_at": func.now() - timedelta(milliseconds=k)} if split else {}))  # fmt: skip
+        db.add(doc)
+        db.flush()
+        part_note = f"din „{file_name}”, pag. {part.pages[0] + 1}-{part.pages[-1] + 1} din pachet" if split else None
+        db.add(ScannedFile(document_id=doc.id, organization_id=org_id, source_id=source_id, content=content,
+                           note="; ".join(x for x in (note, part_note) if x) or None))  # fmt: skip
+        db.flush()
+        if keep_original:
+            register_document(db, doc, content, doc.file_name, mime)  # originalul pleacă în stocarea externă (dacă e configurată)
+        write_audit(db, action="create", entity="scanned_documents", entity_id=doc.id, organization_id=org_id,
+                    user_id=user_id, new_values={"file": doc.file_name, **({"pages": [p + 1 for p in part.pages]} if split else {})})  # fmt: skip
+        docs.append(doc)
+    return docs
 
 
 INBOX = ["De încărcat"]  # folderul din Drive (sau din folderul local) unde se pun facturile scanate, pe luni sau grămadă
 DONE = "Preluate"
 EXT_MIME = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-INBOX_BATCH = 25  # câte fișiere la o apăsare (cota zilnică a AI-ului gratuit)
+INBOX_BATCH = 25  # câte facturi la o apăsare (cota zilnică a AI-ului gratuit); fișierul început se termină
 
 
 @router.post("/drive-inbox")
@@ -233,7 +285,8 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
             reader = get_invoice_reader()
         except AINotConfigured:
             reader = None
-    out = {"found": len(files), "imported": 0, "recognized": 0, "duplicates": 0, "skipped": [], "errors": [], "left": 0}
+    out = {"found": len(files), "imported": 0, "recognized": 0, "duplicates": 0, "skipped": [], "errors": [], "left": 0,
+           "files": 0, "split": 0}
     todo = []
     for rid, rel in files:
         ext = "." + rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
@@ -241,31 +294,48 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
             out["skipped"].append(rel)
         else:
             todo.append((rid, rel, EXT_MIME[ext]))
-    out["left"] = max(0, len(todo) - INBOX_BATCH)
-    for rid, rel, mime in todo[:INBOX_BATCH]:
+    # cota pe apăsare se numără în facturi (un PDF din scaner poate avea zeci): fișierul început se termină,
+    # după atingerea pragului nu se mai ia altul
+    done = 0
+    ai_error = None
+    for rid, rel, mime in todo:
+        if out["imported"] >= INBOX_BATCH:
+            break
+        done += 1
         folder, _, name = rel.rpartition("/")
         try:
             data = backend.download(rid)
-            if not data or len(data) > MAX_BYTES:
-                out["errors"].append(f"{rel}: fișier gol sau peste 10 MB")
+            if not data or len(data) > max_bytes(mime):
+                out["errors"].append(f"{rel}: {too_big(mime)}")
                 continue
-            doc = _create_scan(db, ctx, data, name[:200], mime, keep_original=False)  # originalul e deja în Drive
-            if doc is None:
+            # originalul e deja în Drive
+            docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name[:200], mime, keep_original=False, reader=reader)
+            if docs is None:
                 out["duplicates"] += 1
             else:
-                out["imported"] += 1
                 db.commit()
-                if reader is not None:
+                out["files"] += 1
+                out["imported"] += len(docs)
+                out["split"] += len(docs) > 1
+                for doc in docs:
+                    if reader is None or ai_error:
+                        continue
                     try:
                         extract_fields(doc.id, ctx, db, reader)
                         out["recognized"] += 1
                     except HTTPException as exc:
                         db.rollback()
-                        out["errors"].append(f"{rel}: {exc.detail}")
+                        if exc.status_code == status.HTTP_502_BAD_GATEWAY:
+                            ai_error = str(exc.detail)  # AI-ul nu răspunde (cota): restul rămân de citit, fără alte cereri
+                        else:
+                            out["errors"].append(f"{doc.file_name}: {exc.detail}")
             backend.move(rid, [*INBOX, DONE, *(folder.split("/") if folder else [])], name)
         except StorageError as exc:
             db.rollback()
             out["errors"].append(f"{rel}: {exc}")
+    if ai_error:
+        out["errors"].append(f"AI: {ai_error} Documentele rămase se citesc din listă (Recunoaște).")
+    out["left"] = len(todo) - done
     db.commit()
     return out
 

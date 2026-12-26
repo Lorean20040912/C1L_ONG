@@ -49,12 +49,17 @@ export function LocalModal({
       setProgress(`Se încarcă ${i + 1} din ${good.length}: ${f.name}`);
       const add = (ok: boolean, text: string) =>
         setLog((l) => [...l, { name: f.name, ok, text }]);
-      if (f.size > 10 * 1024 * 1024) {
-        add(false, "mai mare de 10 MB");
+      const isPdf = f.name.toLowerCase().endsWith(".pdf");
+      if (f.size > (isPdf ? 50 : 10) * 1024 * 1024) {
+        add(false, isPdf ? "mai mare de 50 MB" : "mai mare de 10 MB");
         continue;
       }
+      if (isPdf && f.size > 1024 * 1024)
+        setProgress(
+          `Se încarcă ${i + 1} din ${good.length}: ${f.name} — PDF-ul cu mai multe facturi se împarte și se citește, poate dura câteva minute…`,
+        );
       try {
-        const doc = await api<{ id: string }>(base, {
+        const doc = await api<{ id: string; parts?: string[] | null }>(base, {
           method: "POST",
           body: {
             file_name: f.name,
@@ -62,12 +67,37 @@ export function LocalModal({
             content_base64: toBase64(await f.arrayBuffer()),
           },
         });
-        try {
-          await api(`${base}/${doc.id}/extract`, { method: "POST" });
-          add(true, "încărcată și citită de AI");
-        } catch (e) {
-          add(true, `încărcată; AI: ${(e as Error).message}`);
+        const ids = doc.parts?.length ? doc.parts : [doc.id];
+        let read = 0;
+        let aiError = "";
+        for (let k = 0; k < ids.length && !aiError; k++) {
+          if (ids.length > 1)
+            setProgress(
+              `${f.name}: împărțit în ${ids.length} facturi, se citește ${k + 1} din ${ids.length}…`,
+            );
+          try {
+            await api(`${base}/${ids[k]}/extract`, { method: "POST" });
+            read += 1;
+          } catch (e) {
+            aiError = (e as Error).message;
+          }
         }
+        const split =
+          ids.length > 1
+            ? `PDF-ul a fost împărțit în ${ids.length} facturi; `
+            : "";
+        if (!aiError)
+          add(
+            true,
+            ids.length > 1
+              ? `${split}toate citite de AI`
+              : "încărcată și citită de AI",
+          );
+        else
+          add(
+            true,
+            `${split || "încărcată; "}citite ${read} din ${ids.length}; AI: ${aiError}`,
+          );
       } catch (e) {
         add(false, (e as Error).message);
       }
@@ -117,6 +147,10 @@ export function LocalModal({
         >
           <div className="drop-ic">⤓</div>
           <b>Trageți aici facturile (PDF sau poze)</b>
+          <div className="muted">
+            Un PDF scanat cu mai multe facturi se împarte singur, câte un
+            document pe factură (PDF până la 50 MB, poze până la 10 MB).
+          </div>
           <div className="muted">sau</div>
           <div className="bar center">
             <button

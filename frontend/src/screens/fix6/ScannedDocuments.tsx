@@ -105,6 +105,7 @@ interface DriveInbox {
   skipped: string[];
   errors: string[];
   left: number;
+  split?: number;
 }
 
 /** Verificarea datelor introduse cu ce s-a citit de pe factură: totaluri, TVA pe rânduri, câmpuri schimbate. */
@@ -236,6 +237,8 @@ export function ScannedDocuments({
   });
   const fileInput = useRef<HTMLInputElement>(null);
   const { busy, error, info, run, setError } = useAction();
+  // PDF-ul mare se împarte în facturi la încărcare (cu AI, pentru scanuri): poate dura câteva minute
+  const [wait, setWait] = useState<string | null>(null);
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}/scanned-documents`;
 
@@ -310,6 +313,7 @@ export function ScannedDocuments({
       if (list.length === 0) return;
       let ok = 0;
       const problems: string[] = [];
+      const splits: string[] = [];
       for (const f of list) {
         const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
         const mime = MIME_BY_EXT[ext];
@@ -317,12 +321,14 @@ export function ScannedDocuments({
           problems.push(`${f.name}: se acceptă PDF, PNG sau JPEG`);
           continue;
         }
-        if (f.size > 10 * 1024 * 1024) {
-          problems.push(`${f.name}: depășește 10 MB`);
+        const isPdf = mime === "application/pdf";
+        if (f.size > (isPdf ? 50 : 10) * 1024 * 1024) {
+          problems.push(`${f.name}: depășește ${isPdf ? 50 : 10} MB`);
           continue;
         }
+        if (isPdf) setWait(f.name);
         try {
-          await api(base, {
+          const r = await api<{ id: string; parts?: string[] | null }>(base, {
             method: "POST",
             body: {
               file_name: f.name,
@@ -331,16 +337,25 @@ export function ScannedDocuments({
               source_id: sourceId || null,
             },
           });
-          ok += 1;
+          ok += r.parts?.length || 1;
+          if (r.parts && r.parts.length > 1)
+            splits.push(
+              `PDF-ul „${f.name}” a fost împărțit în ${r.parts.length} facturi`,
+            );
         } catch (e) {
           problems.push(`${f.name}: ${(e as Error).message}`);
+        } finally {
+          setWait(null);
         }
       }
       if (fileInput.current) fileInput.current.value = "";
       load();
-      if (problems.length)
-        throw new Error(`${ok} încărcate. ${problems.join("; ")}`);
-      return `${ok} documente încărcate.`;
+      const head = [`${ok} documente încărcate`, ...splits].join(". ");
+      if (problems.length) throw new Error(`${head}. ${problems.join("; ")}`);
+      return (
+        `${head}.` +
+        (splits.length ? " Fiecare se citește cu „Citește cu AI”." : "")
+      );
     });
 
   const patchBody = () => {
@@ -620,6 +635,7 @@ export function ScannedDocuments({
                     load();
                     const parts = [
                       `${r.imported} preluate din Drive`,
+                      r.split ? `${r.split} PDF-uri împărțite în facturi` : "",
                       r.recognized ? `${r.recognized} recunoscute` : "",
                       r.duplicates ? `${r.duplicates} erau deja` : "",
                       r.left ? `mai sunt ${r.left} — apăsați din nou` : "",
@@ -644,6 +660,12 @@ export function ScannedDocuments({
               Actualizează
             </button>
           </div>
+          {wait && (
+            <div className="msg info">
+              Se încarcă „{wait}”: PDF-ul cu mai multe facturi se împarte și se
+              citește… poate dura câteva minute.
+            </div>
+          )}
           <Messages error={error} info={info} />
           <table className="grid">
             <thead>
@@ -680,8 +702,9 @@ export function ScannedDocuments({
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={7} className="muted">
-                    Nu sunt documente scanate. Încărcați PDF, PNG sau JPEG (până
-                    la 10 MB).
+                    Nu sunt documente scanate. Încărcați PDF (până la 50 MB; cel
+                    cu mai multe facturi se împarte singur) sau poze PNG / JPEG
+                    (până la 10 MB).
                   </td>
                 </tr>
               )}

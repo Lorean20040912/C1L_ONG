@@ -6,7 +6,6 @@ se alimentează de agent (încărcare prin API), deci nu se scanează de pe serv
 (SHA-256 al conținutului, per organizație), la fel ca la încărcarea manuală.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -25,12 +24,10 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
 from app.core.config import get_settings
-from app.core.enums import DocumentStatus, DocumentType
-from app.documents.models import Document
-from app.fix6.models import DocumentSource, ScannedFile
-from app.storage.service import register_document
+from app.fix6.models import DocumentSource
 
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 50 * 1024 * 1024  # PDF-urile din scaner (pachete de facturi); pozele până la 10 MB
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_FILES_PER_RUN = 200
 EXT_MIME = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 MIME_OK = set(EXT_MIME.values())
@@ -194,19 +191,27 @@ def sync_source(db: Session, source_id: uuid.UUID, *, user_id: uuid.UUID | None 
 
 
 def _scan(db: Session, source: DocumentSource, conn: SourceConnector, res: SyncResult, user_id: uuid.UUID | None) -> None:
+    from app.ai.providers import AINotConfigured, get_invoice_reader
+    from app.fix6.scans import create_scans
+
+    try:
+        reader = get_invoice_reader()  # doar pentru împărțirea PDF-urilor cu mai multe facturi; citirea rămâne la contabil
+    except AINotConfigured:
+        reader = None
     for rf in conn.list_files():
         if res.found >= MAX_FILES_PER_RUN:
             res.errors.append(f"S-au procesat primele {MAX_FILES_PER_RUN} fișiere; restul la următoarea sincronizare")
             break
         res.found += 1
+        limit, label = (MAX_BYTES, "50 MB") if rf.mime == "application/pdf" else (MAX_IMAGE_BYTES, "10 MB")
         try:
-            if rf.size is not None and rf.size > MAX_BYTES:
-                raise SyncError("depășește 10 MB")
+            if rf.size is not None and rf.size > limit:
+                raise SyncError(f"depășește {label}")
             data = rf.read()
             if not data:
                 raise SyncError("fișier gol")
-            if len(data) > MAX_BYTES:
-                raise SyncError("depășește 10 MB")
+            if len(data) > limit:
+                raise SyncError(f"depășește {label}")
         except SyncError as exc:
             res.failed += 1
             res.errors.append(f"{rf.name}: {exc}")
@@ -215,19 +220,12 @@ def _scan(db: Session, source: DocumentSource, conn: SourceConnector, res: SyncR
             res.failed += 1
             res.errors.append(f"{rf.name}: nu poate fi citit")
             continue
-        digest = hashlib.sha256(data).hexdigest()
-        if db.scalar(select(Document.id).where(Document.organization_id == source.organization_id, Document.sha256 == digest)):
+        docs = create_scans(db, source.organization_id, user_id, data, os.path.basename(rf.name)[:200], rf.mime, source.id,
+                            reader=reader, note=f"sincronizat din „{source.name}”")  # fmt: skip
+        if docs is None:
             res.duplicates += 1
             continue
-        doc = Document(organization_id=source.organization_id, type=DocumentType.other, status=DocumentStatus.new,
-                       file_name=os.path.basename(rf.name)[:200], mime_type=rf.mime, sha256=digest, uploaded_by=user_id)  # fmt: skip
-        db.add(doc)
-        db.flush()
-        db.add(ScannedFile(document_id=doc.id, organization_id=source.organization_id, source_id=source.id, content=data,
-                           note=f"sincronizat din „{source.name}”"))  # fmt: skip
-        db.flush()
-        register_document(db, doc, data, doc.file_name, rf.mime)
-        res.added += 1
+        res.added += len(docs)
 
 
 def due_sources(db: Session, now: datetime | None = None) -> list[uuid.UUID]:
@@ -276,8 +274,8 @@ def schedule_next(*, first: bool = False) -> bool:
     if first:
         if not conn.set(LOCK_KEY, "1", nx=True, ex=ttl):
             return False
-        Queue(QUEUE_NAME, connection=conn).enqueue(run_due_syncs)
+        Queue(QUEUE_NAME, connection=conn).enqueue(run_due_syncs, job_timeout=3600)
         return True
     conn.set(LOCK_KEY, "1", ex=ttl)
-    Queue(QUEUE_NAME, connection=conn).enqueue_in(timedelta(minutes=tick), run_due_syncs)
+    Queue(QUEUE_NAME, connection=conn).enqueue_in(timedelta(minutes=tick), run_due_syncs, job_timeout=3600)
     return True

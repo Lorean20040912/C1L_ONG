@@ -91,17 +91,17 @@ def import_files(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
     """Fișierele alese devin documente scanate (aceleași fișiere nu se iau de două ori) și se citesc cu AI.
     Originalele rămân unde sunt în Drive."""
     from app.ai.providers import AINotConfigured, get_invoice_reader
-    from app.fix6.scans import MAX_BYTES, _create_scan, extract_fields
+    from app.fix6.scans import create_scans, extract_fields, max_bytes, too_big
 
     ctx.require(POSTING_ROLES)
     _, backend = _drive(db, ctx)
-    reader = None
-    if body.extract:
-        try:
-            reader = get_invoice_reader()
-        except AINotConfigured:
-            reader = None
-    out = {"imported": 0, "recognized": 0, "duplicates": 0, "errors": [], "document_ids": []}
+    try:
+        # PDF-ul din scaner cu mai multe facturi se împarte (cu AI, dacă e configurat) și când citirea se cere separat
+        split_reader = get_invoice_reader()
+    except AINotConfigured:
+        split_reader = None
+    reader = split_reader if body.extract else None
+    out = {"imported": 0, "recognized": 0, "duplicates": 0, "errors": [], "document_ids": [], "split": 0}
     for fid in dict.fromkeys(body.file_ids):
         try:
             meta = backend.meta(fid)
@@ -114,24 +114,26 @@ def import_files(body: ImportIn, ctx: OrgContext = Depends(get_org_context), db:
         except StorageError as exc:
             out["errors"].append(f"{fid}: {exc}")
             continue
-        if not data or len(data) > MAX_BYTES:
-            out["errors"].append(f"{name}: fișier gol sau peste 10 MB")
+        if not data or len(data) > max_bytes(mime):
+            out["errors"].append(f"{name}: {too_big(mime)}")
             continue
-        doc = _create_scan(db, ctx, data, name, mime, keep_original=False)
-        if doc is None:
+        docs = create_scans(db, ctx.organization_id, ctx.user.id, data, name, mime, keep_original=False, reader=split_reader)
+        if docs is None:
             out["duplicates"] += 1
             continue
         db.commit()
-        out["imported"] += 1
-        out["document_ids"].append(str(doc.id))
-        out.setdefault("files", []).append({"id": fid, "name": name, "document_id": str(doc.id)})
-        if reader is not None:
-            try:
-                extract_fields(doc.id, ctx, db, reader)
-                out["recognized"] += 1
-            except HTTPException as exc:
-                db.rollback()
-                out["errors"].append(f"{name}: {exc.detail}")
+        out["imported"] += len(docs)
+        out["split"] += len(docs) > 1
+        for doc in docs:
+            out["document_ids"].append(str(doc.id))
+            out.setdefault("files", []).append({"id": fid, "name": doc.file_name, "document_id": str(doc.id)})
+            if reader is not None:
+                try:
+                    extract_fields(doc.id, ctx, db, reader)
+                    out["recognized"] += 1
+                except HTTPException as exc:
+                    db.rollback()
+                    out["errors"].append(f"{doc.file_name}: {exc.detail}")
     db.commit()
     return out
 
