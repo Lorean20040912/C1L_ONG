@@ -9,6 +9,7 @@ export type TabKind =
   | "purchase-hub"
   | "money-hub"
   | "stock-hub"
+  | "all-docs-hub"
   | "sales-hub"
   | "invoice"
   | "payment-list"
@@ -242,6 +243,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Facturi de vânzare": "sales-hub",
   "Toate documentele bănești": "money-hub",
   "Toate documentele de depozit": "stock-hub",
+  "Toate documentele": "all-docs-hub",
   "Achitarea facturilor primite": "received-invoices",
   "e-Factura: setări și fișiere XML": "efactura",
   // denumirile vechi duc la paginile noi

@@ -499,6 +499,8 @@ function Screen({
       return <InvoiceHub side="purchase" initialState={p.state} />;
     case "money-hub":
       return <DocHub area="money" />;
+    case "all-docs-hub":
+      return <DocHub area="all" />;
     case "stock-hub":
       return <DocHub area="stock" />;
     case "sales-hub":

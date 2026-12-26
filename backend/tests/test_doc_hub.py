@@ -77,3 +77,23 @@ def test_decontul_de_avans_nu_e_iesire_si_anulatele_raman(db, client):
     assert all(m["entity_id"] != str(sold.id) for m in client.get(f"/organizations/{org.id}/service/marked", headers=h).json())
     assert client.post(f"/organizations/{org.id}/service/marked/delete", json={}, headers=h).json()["deleted"] == 0
     assert db.get(Document, sold.id) is not None
+
+
+def test_toate_documentele_reunite(db, client):
+    from app.documents.models import Invoice, InvoiceLine
+
+    user = make_user(db, "dochub4@test.md")
+    org = make_org(db, user, "SRL Toate")
+    pay = Document(organization_id=org.id, type=DocumentType.payment_order, doc_number="P9", doc_date=date(2026, 12, 2), total_amount=Decimal("50"))
+    inv = Document(organization_id=org.id, type=DocumentType.invoice, doc_number="F9", doc_date=date(2026, 12, 3), total_amount=Decimal("70"))
+    db.add_all([pay, inv])
+    db.flush()
+    db.add(PaymentOrder(document_id=pay.id, direction=PaymentDirection.outgoing))
+    i = Invoice(document_id=inv.id)
+    i.lines = [InvoiceLine(position=0, description="x", amount=Decimal("70"))]
+    db.add(i)
+    db.flush()
+    out = client.get(f"/organizations/{org.id}/doc-hub?area=all", headers=auth_headers(user)).json()
+    by = {r["number"]: r for r in out["rows"]}
+    assert by["F9"]["route"] == "invoices" and by["F9"]["open"]["kind"] == "invoice" and by["P9"]["route"] == "payment-orders"
+    assert set(out["kinds"]) == {"purchase", "bank_payment"}

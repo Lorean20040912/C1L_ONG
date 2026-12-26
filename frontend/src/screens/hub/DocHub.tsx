@@ -16,7 +16,7 @@ import { Messages } from "../admin/Messages";
 import { PostingView } from "../PostingView";
 import { isoDay, monthsAgo } from "./EfacturaModal";
 
-export type Area = "money" | "stock";
+export type Area = "money" | "stock" | "all";
 interface Row {
   id: string;
   number: string | null;
@@ -146,6 +146,37 @@ const CONFIG: Record<
       },
     ],
   },
+  all: {
+    title: "Toate documentele",
+    inOut: false,
+    empty: "Nu sunt documente pe perioada aleasă.",
+    tiles: [
+      {
+        icon: "✍",
+        title: "Operațiune manuală",
+        desc: "o înregistrare Dt/Kt scrisă de mână",
+        tab: () => tabForLink("Operațiune manuală"),
+      },
+      {
+        icon: "✅",
+        title: "Închiderea lunii",
+        desc: "toate calculele de sfârșit de lună",
+        tab: () => tabForLink("Închiderea lunii"),
+      },
+      {
+        icon: "✔",
+        title: "Verificarea contabilității",
+        desc: "programul caută greșelile",
+        tab: () => tabForLink("Verificarea contabilității"),
+      },
+      {
+        icon: "📒",
+        title: "Jurnalul operațiunilor",
+        desc: "toate formulele Dt/Kt",
+        tab: () => tabForLink("Operațiuni manuale și șabloane"),
+      },
+    ],
+  },
   stock: {
     title: "Depozit — documente",
     inOut: false,
@@ -217,9 +248,14 @@ export function DocHub({ area }: { area: Area }) {
   }, [base, area, period, q, state, kind, setError]);
   useEffect(load, [load]);
   useEffect(() => {
-    const offs = ["treasury", "payment-orders", "stocks", "depozit"].map((r) =>
-      onDocumentsChanged(r, load),
-    );
+    const offs = [
+      "treasury",
+      "payment-orders",
+      "stocks",
+      "depozit",
+      "invoices",
+      "sales",
+    ].map((r) => onDocumentsChanged(r, load));
     return () => offs.forEach((f) => f());
   }, [load]);
 
@@ -268,9 +304,14 @@ export function DocHub({ area }: { area: Area }) {
         }
       }
       setChecked(new Set());
-      ["treasury", "payment-orders", "stocks", "depozit"].forEach((x) =>
-        notifyDocumentsChanged(x),
-      );
+      [
+        "treasury",
+        "payment-orders",
+        "stocks",
+        "depozit",
+        "invoices",
+        "sales",
+      ].forEach((x) => notifyDocumentsChanged(x));
       load();
       const done = {
         post: "înregistrate",

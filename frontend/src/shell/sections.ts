@@ -444,6 +444,11 @@ export const SECTIONS: Section[] = [
     title: "Operațiuni",
     start: [
       {
+        link: "Toate documentele",
+        icon: "🗂",
+        desc: "Facturi, bani, depozit într-o listă: înregistrare, ștergere, readucere",
+      },
+      {
         link: "Închiderea lunii",
         icon: "✅",
         desc: "La sfârșit de lună: programul face toate calculele",
@@ -466,6 +471,7 @@ export const SECTIONS: Section[] = [
     ],
     groups: {
       Servicii: [
+        "Toate documentele",
         "Închiderea lunii",
         "Închiderea anului",
         "Operațiune manuală",

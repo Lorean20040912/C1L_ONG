@@ -103,12 +103,46 @@ def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
     return out, c1 or c2
 
 
+def _invoices(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool]:
+    from app.core.enums import DocumentType
+    from app.documents.models import Invoice
+    from app.sales.models import SalesInvoice
+
+    out = []
+    qs = (select(Document, SalesInvoice, Counterparty.name).join(SalesInvoice, SalesInvoice.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+          .where(Document.organization_id == org, SalesInvoice.status != "cancelled"))  # anulatele rămân în pagina vânzărilor
+    res, c1 = _fetch(db, _filters(qs, date_from, date_to, q))
+    for d, si, cp in res:
+        out.append({**_base(d, cp), "kind": "sales", "kind_label": "Factură de vânzare", "direction": "in", "purpose": None,
+                    "route": "sales/invoices", "print": None, "open": {"kind": "sales-invoice", "params": {"documentId": str(d.id)}}})
+    qp = (select(Document, Counterparty.name, Invoice.series).join(Invoice, Invoice.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+          .where(Document.organization_id == org, Document.type.in_([DocumentType.invoice, DocumentType.e_invoice, DocumentType.act])))
+    res, c2 = _fetch(db, _filters(qp, date_from, date_to, q))
+    for d, cp, series in res:
+        num = d.doc_number or ""
+        full = f"{series}{num}" if series and num and not num.startswith(series) else d.doc_number
+        out.append({**_base(d, cp), "number": full, "kind": "purchase", "kind_label": "Factură de cumpărare", "direction": "out", "purpose": None,
+                    "route": "invoices", "print": None, "open": {"kind": "invoice", "params": {"documentId": str(d.id)}}})
+    return out, c1 or c2
+
+
+def _all(db: Session, org, date_from, date_to, q) -> tuple[list[dict], bool]:
+    rows, cut = [], False
+    for fn in (_invoices, _money, _stock):
+        r, c = fn(db, org, date_from, date_to, q)
+        rows += r
+        cut = cut or c
+    return rows, cut
+
+
 SCREENS = {"depozit-docs": "Acte de depozit", "depozit-omvsd": "OMVSD și transport", "depozit-productie": "Producție"}
-AREAS = {"money": _money, "stock": _stock}
+AREAS = {"money": _money, "stock": _stock, "all": _all}
 
 
 @router.get("")
-def doc_hub(area: str = Query(pattern=r"^(money|stock)$"), date_from: date | None = None, date_to: date | None = None,
+def doc_hub(area: str = Query(pattern=r"^(money|stock|all)$"), date_from: date | None = None, date_to: date | None = None,
             q: str | None = None, state: str | None = None, kind: str | None = None,
             ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:  # fmt: skip
     rows, cut = AREAS[area](db, ctx.organization_id, date_from, date_to, q)
