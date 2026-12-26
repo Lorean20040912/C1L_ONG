@@ -468,6 +468,7 @@ export function DocHub({ area }: { area: Area }) {
               number: r.number,
               date: r.date,
               partnerId: r.partner_id ?? null,
+              currency: r.currency,
               amount: r.amount,
               copy: r.open.kind === "payment",
             },

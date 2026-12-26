@@ -18,13 +18,17 @@ def _norm(value: str | None) -> str:
     return " ".join((value or "").split()).casefold()
 
 
+LEAD = re.compile(r"^\s*([^\W\d_]+)[\s\-/№.]*")
+
+
 def _key(value: str | None) -> str:
-    """Numărul fără spații, cratime, puncte: „S-77”, „S 77” și seria S + nr. 77 sunt același număr."""
-    return re.sub(r"[\W_]", "", value or "").casefold()
+    """„S-77”, „S 77” și seria S + nr. 77 sunt același număr; separatorii dintre cifre rămân („1/12” ≠ „11/2”)."""
+    return re.sub(r"\s+", "", LEAD.sub(r"\1", value or "")).casefold()
 
 
 def _sql_key(expr):
-    return func.lower(func.regexp_replace(expr, "[^[:alnum:]]", "", "g"))
+    lead = func.regexp_replace(expr, r"^\s*([[:alpha:]]+)[-[:space:]/№.]*", r"\1")
+    return func.lower(func.regexp_replace(lead, r"\s+", "", "g"))
 
 
 def duplicate_invoice(db: Session, *, organization_id: uuid.UUID, counterparty_id: uuid.UUID | None, doc_number: str | None,

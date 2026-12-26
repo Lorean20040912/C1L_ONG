@@ -373,6 +373,7 @@ export function InvoiceHub({
               number: r.number,
               date: r.date,
               partnerId: r.partner_id ?? null,
+              currency: r.currency,
               amount: side === "sales" && r.balance ? r.balance : r.total,
             },
             openTab,

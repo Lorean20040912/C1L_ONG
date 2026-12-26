@@ -38,3 +38,25 @@ def test_scanul_arata_si_pastreaza_seria(db, client):
     assert db.get(ScannedFile, scan["id"]).ai_fields["series"] == "EAA"  # ce a citit AI rămâne, pentru comparare
     hub = client.get(f"/organizations/{org.id}/invoice-hub?side=purchase&q=EAB7734521", headers=h).json()
     assert [x["number"] for x in hub["rows"]] == ["EAB7734521"]
+
+
+def test_numerele_cu_bara_nu_se_confunda(db, client):
+    from datetime import date
+
+    from app.catalogs.models import Counterparty
+    from app.core.enums import DocumentType
+    from app.documents.duplicates import duplicate_invoice
+    from app.documents.models import Document
+
+    user = make_user(db, "bara@test.md")
+    org = make_org(db, user, "SRL Bara")
+    cp = Counterparty(organization_id=org.id, name="Furnizor Bara SRL", idno="1099600000777")
+    db.add(cp)
+    db.flush()
+    db.add(Document(organization_id=org.id, type=DocumentType.invoice, counterparty_id=cp.id, doc_number="1/12",
+                    doc_date=date(2026, 3, 1)))  # fmt: skip
+    db.flush()
+    kw = {"organization_id": org.id, "counterparty_id": cp.id, "doc_date": date(2026, 5, 1)}
+    assert duplicate_invoice(db, doc_number="11/2", **kw) is None
+    assert duplicate_invoice(db, doc_number="1 / 12".replace(" ", ""), **kw) is not None
+    assert duplicate_invoice(db, doc_number="S-77", **kw) is None

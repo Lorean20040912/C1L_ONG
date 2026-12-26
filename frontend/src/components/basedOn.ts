@@ -20,6 +20,7 @@ export interface BaseDoc {
   date: string | null;
   partnerId: string | null;
   amount: string | null;
+  currency?: string;
   copy?: boolean; // copia se poate face doar din ordinele de plată
 }
 
@@ -29,6 +30,8 @@ const prefill = (o: Record<string, string | null | undefined>) =>
   JSON.stringify(Object.fromEntries(Object.entries(o).filter(([, v]) => v)));
 
 export function basedOn(d: BaseDoc, openTab: Open): MenuItem[] {
+  // suma în valută nu se pune într-un document în lei: rămâne de completat, după cursul zilei plății
+  if (d.currency && d.currency !== "MDL") d = { ...d, amount: null };
   const nr = [d.number, d.date ? `din ${day(d.date)}` : ""]
     .filter(Boolean)
     .join(" ");

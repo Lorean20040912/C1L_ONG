@@ -189,14 +189,15 @@ export function listKeyDown(k: ListKeys) {
     if (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "checkbox")
       return;
     if (t.tagName === "SELECT" || t.tagName === "TEXTAREA") return;
+    const box = e.currentTarget; // React golește currentTarget după eveniment
     const i = k.sel ? k.ids.indexOf(k.sel) : -1;
     const go = (n: number) => {
       const id = k.ids[Math.max(0, Math.min(k.ids.length - 1, n))];
       if (!id) return;
       k.setSel(id);
       requestAnimationFrame(() =>
-        e.currentTarget
-          ?.querySelector(`[data-row="${CSS.escape(id)}"]`)
+        box
+          .querySelector(`[data-row="${CSS.escape(id)}"]`)
           ?.scrollIntoView({ block: "nearest" }),
       );
     };
@@ -225,9 +226,7 @@ export function listKeyDown(k: ListKeys) {
     else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))
       act(() => {
         const row = k.sel
-          ? e.currentTarget.querySelector<HTMLElement>(
-              `[data-row="${CSS.escape(k.sel)}"]`,
-            )
+          ? box.querySelector<HTMLElement>(`[data-row="${CSS.escape(k.sel)}"]`)
           : null;
         const r = row?.getBoundingClientRect();
         k.menu?.(r ? r.left + 60 : 200, r ? r.bottom : 200);
