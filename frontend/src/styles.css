@@ -1594,3 +1594,10 @@ html.ui-dark canvas {
 .start-tile small { font-size: 13px; line-height: 1.35; }
 .sec-all-head { display: flex; align-items: center; gap: 12px; margin-top: 18px; border-top: 1px solid #e1e6eb; padding-top: 6px; }
 .sec-all-head .search { padding: 5px 10px; border: 1px solid #d0d7de; border-radius: 6px; min-width: 220px; }
+.hub-grid tr.marked td { color: #8c959f; text-decoration: line-through; }
+.hub-grid tr.marked td .pill { text-decoration: none; }
+.hub-grid td.in { color: #116329; }
+.hub-grid td.out { color: #a40e26; }
+.ellipsis { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill.st-marked { background: #ffebe9; color: #a40e26; }
+.b.danger { background: #cf222e; color: #fff; border-color: #a40e26; }

@@ -20,7 +20,7 @@ from app.fix6.models import ScannedFile
 router = APIRouter(prefix="/organizations/{organization_id}/invoice-hub", tags=["facturi"])
 
 STATES = {
-    "purchase": {"draft": "De verificat", "unposted": "Neînregistrate", "posted": "Înregistrate"},
+    "purchase": {"draft": "De verificat", "unposted": "Neînregistrate", "posted": "Înregistrate", "marked": "Marcate pentru ștergere"},
     "sales": {"unposted": "Neînregistrate", "unpaid": "Neachitate", "paid": "Achitate", "cancelled": "Anulate"},
 }
 SCAN_TYPES = (None, DocumentType.other, DocumentType.invoice, DocumentType.e_invoice, DocumentType.act)
@@ -33,7 +33,7 @@ def _purchase(db: Session, org, date_from, date_to, q) -> list[dict]:
     query = (select(Document, Counterparty.name, Invoice.series, Invoice.id)
              .outerjoin(Invoice, Invoice.document_id == Document.id)
              .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
-             .where(Document.organization_id == org, Document.deletion_mark.is_not(True),
+             .where(Document.organization_id == org,
                     Document.status != DocumentStatus.rejected,
                     or_(has_inv & Document.type.in_((DocumentType.invoice, DocumentType.e_invoice, DocumentType.act)),
                         has_scan & Invoice.id.is_(None) & or_(Document.type.is_(None), Document.type.in_([t for t in SCAN_TYPES if t])))))  # fmt: skip
@@ -51,7 +51,7 @@ def _purchase(db: Session, org, date_from, date_to, q) -> list[dict]:
     ef = {m.document_id: m.status for m in db.scalars(select(EfacturaMessage).where(EfacturaMessage.document_id.in_(ids)))} if ids else {}
     out = []
     for d, partner, series, inv_id in rows:
-        state = "posted" if d.is_posted else ("unposted" if inv_id else "draft")
+        state = "marked" if d.deletion_mark else ("posted" if d.is_posted else ("unposted" if inv_id else "draft"))
         out.append({
             "id": str(d.id), "number": (f"{series or ''}{d.doc_number or ''}" if series and d.doc_number and not d.doc_number.startswith(series) else d.doc_number),
             "date": d.doc_date.isoformat() if d.doc_date else None, "partner": partner, "total": str(d.total_amount) if d.total_amount is not None else None,
@@ -97,8 +97,8 @@ def hub(side: str = Query(pattern=r"^(purchase|sales)$"), date_from: date | None
     total = Decimal(0)
     for r in rows:
         counts[r["state"]] += 1
-    shown = [r for r in rows if not state or r["state"] == state]
+    shown = [r for r in rows if (r["state"] == state if state else r["state"] != "marked")]
     for r in shown:
         if r["total"] and r["currency"] == "MDL" and r["state"] != "cancelled":
             total += Decimal(r["total"])
-    return {"rows": shown, "counts": counts, "all": len(rows), "states": STATES[side], "total_mdl": str(total)}
+    return {"rows": shown, "counts": counts, "all": len(rows) - counts.get("marked", 0), "states": STATES[side], "total_mdl": str(total)}

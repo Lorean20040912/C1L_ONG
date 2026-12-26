@@ -1,0 +1,118 @@
+"""Pagina universală a unei secțiuni (Bancă și casă, Depozit): toate documentele ei într-o listă, cu starea
+(neînregistrat / înregistrat / marcat pentru ștergere), numărul pe stări și, pe fiecare rând, ce ecran îl deschide
+și pe ce cale se înregistrează. Marcarea și ștergerea definitivă folosesc rutele comune (`/documents/{id}/deletion-mark`,
+`/service/marked/delete`)."""
+
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.auth.deps import OrgContext, get_org_context
+from app.catalogs.models import Counterparty
+from app.core.db import get_db
+from app.documents.models import Document
+
+router = APIRouter(prefix="/organizations/{organization_id}/doc-hub", tags=["pagini universale"])
+
+STATES = {"unposted": "Neînregistrate", "posted": "Înregistrate", "marked": "Marcate pentru ștergere"}
+IN_KINDS = {"bank_receipt", "cash_receipt"}
+OUT_KINDS = {"bank_payment", "cash_payment", "advance_report"}
+STOCK_LABELS = {"intake": "Intrare în stoc", "writeoff": "Casare / decontare din stoc"}
+
+
+def _base(doc: Document, partner: str | None) -> dict:
+    return {
+        "id": str(doc.id), "number": doc.doc_number, "date": doc.doc_date.isoformat() if doc.doc_date else None,
+        "partner": partner, "amount": str(doc.total_amount) if doc.total_amount is not None else None,
+        "currency": doc.currency or "MDL", "posted": bool(doc.is_posted), "marked": bool(doc.deletion_mark),
+        "state": "marked" if doc.deletion_mark else ("posted" if doc.is_posted else "unposted"),
+    }  # fmt: skip
+
+
+def _filters(query, date_from, date_to, q, extra_like=()):
+    if date_from:
+        query = query.where(Document.doc_date >= date_from)
+    if date_to:
+        query = query.where(Document.doc_date <= date_to)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.where(or_(Document.doc_number.ilike(like), Counterparty.name.ilike(like), *[c.ilike(like) for c in extra_like]))
+    return query
+
+
+def _money(db: Session, org, date_from, date_to, q) -> list[dict]:
+    from app.documents.models import PaymentOrder
+    from app.treasury.models import TreasuryDoc
+    from app.treasury.service import KINDS, OPS
+
+    out = []
+    qo = (select(Document, PaymentOrder, Counterparty.name).join(PaymentOrder, PaymentOrder.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
+    for d, o, cp in db.execute(_filters(qo, date_from, date_to, q, (PaymentOrder.purpose, PaymentOrder.beneficiary_name)).limit(1500)):
+        inc = o.direction.value == "incoming"
+        out.append({**_base(d, cp or o.beneficiary_name), "kind": "bank_receipt" if inc else "bank_payment",
+                    "kind_label": "Încasare pe cont" if inc else "Plată din cont", "direction": "in" if inc else "out",
+                    "purpose": o.purpose, "route": "payment-orders", "print": f"payment-orders/{d.id}/print",
+                    "open": {"kind": "payment", "params": {"documentId": str(d.id)}}})  # fmt: skip
+    qt = (select(Document, TreasuryDoc, Counterparty.name).join(TreasuryDoc, TreasuryDoc.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+          .where(Document.organization_id == org, TreasuryDoc.kind != "service_act"))  # fmt: skip
+    for d, t, cp in db.execute(_filters(qt, date_from, date_to, q, (TreasuryDoc.purpose, TreasuryDoc.payee_name)).limit(1500)):
+        op = OPS.get(t.kind, {}).get(t.operation or "")
+        out.append({**_base(d, cp or t.payee_name), "kind": t.kind, "kind_label": KINDS.get(t.kind, "Document bănesc"),
+                    "operation": op.label if op else None,
+                    "direction": "in" if t.kind in IN_KINDS else ("out" if t.kind in OUT_KINDS else "move"),
+                    "purpose": t.purpose, "route": "treasury/docs", "print": None,
+                    "open": {"kind": "treasury-doc", "params": {"kind": t.kind, "documentId": str(d.id)}}})  # fmt: skip
+    return out
+
+
+def _stock(db: Session, org, date_from, date_to, q) -> list[dict]:
+    from app.depozit.models import DepDoc
+    from app.depozit.service import KINDS, PRODUCTION_KINDS
+    from app.stocks.models import StockDoc
+
+    out = []
+    qs = (select(Document, StockDoc, Counterparty.name).join(StockDoc, StockDoc.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
+    for d, s, cp in db.execute(_filters(qs, date_from, date_to, q).limit(1500)):
+        out.append({**_base(d, cp), "kind": s.kind, "kind_label": STOCK_LABELS.get(s.kind, "Act de stoc"),
+                    "direction": "in" if s.kind == "intake" else "out", "purpose": None, "route": "stocks/docs", "print": None,
+                    "open": {"kind": "stock-docs", "params": {}}})  # fmt: skip
+    qd = (select(Document, DepDoc, Counterparty.name).join(DepDoc, DepDoc.document_id == Document.id)
+          .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id).where(Document.organization_id == org))  # fmt: skip
+    for d, x, cp in db.execute(_filters(qd, date_from, date_to, q).limit(1500)):
+        screen = "depozit-productie" if x.kind in PRODUCTION_KINDS else ("depozit-omvsd" if x.kind.startswith("omvsd") or x.kind == "waybill" else "depozit-docs")
+        out.append({**_base(d, cp), "kind": x.kind, "kind_label": KINDS.get(x.kind, ("Act de depozit",))[0], "direction": "move",
+                    "purpose": None, "route": "depozit/docs", "print": None, "open": {"kind": screen, "params": {}}})  # fmt: skip
+    return out
+
+
+AREAS = {"money": _money, "stock": _stock}
+
+
+@router.get("")
+def doc_hub(area: str = Query(pattern=r"^(money|stock)$"), date_from: date | None = None, date_to: date | None = None,
+            q: str | None = None, state: str | None = None, kind: str | None = None,
+            ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    rows = AREAS[area](db, ctx.organization_id, date_from, date_to, q)
+    counts = {k: 0 for k in STATES}
+    kinds: dict[str, dict] = {}
+    for r in rows:
+        counts[r["state"]] += 1
+        k = kinds.setdefault(r["kind"], {"label": r["kind_label"], "n": 0})
+        k["n"] += 1
+    shown = [r for r in rows if (r["state"] == state if state else r["state"] != "marked") and (not kind or r["kind"] == kind)]
+    shown.sort(key=lambda r: (r["date"] or "", r["number"] or ""), reverse=True)
+    t_in = t_out = Decimal(0)
+    for r in shown:
+        if r["amount"] and r["currency"] == "MDL" and r["state"] != "marked":
+            if r["direction"] == "in":
+                t_in += Decimal(r["amount"])
+            elif r["direction"] == "out":
+                t_out += Decimal(r["amount"])
+    return {"rows": shown[:1000], "counts": counts, "all": counts["unposted"] + counts["posted"], "states": STATES,
+            "kinds": kinds, "total_in": str(t_in), "total_out": str(t_out), "truncated": len(shown) > 1000}  # fmt: skip

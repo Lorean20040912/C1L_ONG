@@ -39,7 +39,7 @@ def test_lista_unica_cumparari(db, client):
     assert set(by) == {"A1", "EAA1"}  # fără respinse și fără contracte
     assert by["A1"]["state"] == "draft" and by["A1"]["source"] == "scan" and by["A1"]["has_file"]
     assert by["EAA1"]["state"] == "posted" and by["EAA1"]["source"] == "efactura" and by["EAA1"]["efactura"] == "acceptată"
-    assert out["counts"] == {"draft": 1, "unposted": 0, "posted": 1}
+    assert out["counts"] == {"draft": 1, "unposted": 0, "posted": 1, "marked": 0}
     only = client.get(f"/organizations/{org.id}/invoice-hub?side=purchase&state=posted&q=furnizor", headers=h).json()
     assert [r["number"] for r in only["rows"]] == ["EAA1"] and Decimal(only["total_mdl"]) == 1200
     sales = client.get(f"/organizations/{org.id}/invoice-hub?side=sales", headers=h).json()

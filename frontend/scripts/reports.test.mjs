@@ -22,6 +22,7 @@ const repBlock = sections.slice(repStart, sections.indexOf('id: "cat"'));
 const menu = {};
 for (const m of repBlock.matchAll(/^\s+(?:"([^"]+)"|([^\s:"\[]+)):\s*\[([^\]]*)\]/gm))
   menu[m[1] ?? m[2]] = [...m[3].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+delete menu.start; // butoanele mari ale paginii secțiunii, nu un grup al meniului
 const top = menu.top ?? [];
 const inMenu = (title) => top.includes(title) || Object.entries(menu).some(([g, l]) => g !== "top" && l.includes(title));
 

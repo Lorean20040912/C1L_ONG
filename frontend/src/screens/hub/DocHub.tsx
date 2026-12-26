@@ -1,0 +1,707 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, openFile } from "../../api/client";
+import { day, money } from "../../lib/format";
+import { onDocumentsChanged, notifyDocumentsChanged } from "../../lib/events";
+import { useAction } from "../../lib/useAction";
+import {
+  ADMIN_ROLES,
+  POSTING_ROLES,
+  can,
+  newId,
+  tabForLink,
+  useShell,
+  type Tab,
+} from "../../shell/tabs";
+import { Messages } from "../admin/Messages";
+import { PostingView } from "../PostingView";
+import { isoDay, monthsAgo } from "./EfacturaModal";
+
+export type Area = "money" | "stock";
+interface Row {
+  id: string;
+  number: string | null;
+  date: string | null;
+  partner: string | null;
+  amount: string | null;
+  currency: string;
+  posted: boolean;
+  marked: boolean;
+  state: "unposted" | "posted" | "marked";
+  kind: string;
+  kind_label: string;
+  operation?: string | null;
+  direction: "in" | "out" | "move";
+  purpose: string | null;
+  route: string;
+  print: string | null;
+  open: { kind: Tab["kind"]; params: Record<string, string> };
+}
+interface Hub {
+  rows: Row[];
+  counts: Record<string, number>;
+  all: number;
+  states: Record<string, string>;
+  kinds: Record<string, { label: string; n: number }>;
+  total_in: string;
+  total_out: string;
+  truncated: boolean;
+}
+interface TileDef {
+  icon: string;
+  title: string;
+  desc: string;
+  tab: () => Tab;
+}
+
+const ONE: Record<Row["state"], string> = {
+  unposted: "Neînregistrat",
+  posted: "Înregistrat",
+  marked: "Marcat pentru ștergere",
+};
+const PERIODS = [
+  {
+    id: "m1",
+    label: "Luna aceasta",
+    from: () => isoDay(new Date()).slice(0, 8) + "01",
+  },
+  { id: "m3", label: "3 luni", from: () => monthsAgo(3) },
+  { id: "m12", label: "12 luni", from: () => monthsAgo(12) },
+  { id: "all", label: "Toate", from: () => "" },
+];
+const tr = (kind: string, title: string): Tab => ({
+  id: newId("tr"),
+  title,
+  kind: "treasury-doc",
+  params: { kind },
+});
+
+const CONFIG: Record<
+  Area,
+  { title: string; tiles: TileDef[]; inOut: boolean; empty: string }
+> = {
+  money: {
+    title: "Bancă și casă",
+    inOut: true,
+    empty:
+      "Nu sunt documente bănești pe perioada aleasă. Începeți cu „Import extras bancar” sau cu un buton de sus.",
+    tiles: [
+      {
+        icon: "⤓",
+        title: "Import extras bancar",
+        desc: "plățile se fac singure din extras",
+        tab: () => tabForLink("Import extras bancar"),
+      },
+      {
+        icon: "🏦",
+        title: "Încasare pe cont",
+        desc: "bani intrați în bancă",
+        tab: () => ({
+          id: newId("payment"),
+          title: "Încasare (nouă)",
+          kind: "payment",
+          params: { direction: "incoming" },
+        }),
+      },
+      {
+        icon: "🏦",
+        title: "Plată din cont",
+        desc: "bani plătiți din bancă",
+        tab: () => ({
+          id: newId("payment"),
+          title: "Plată (nouă)",
+          kind: "payment",
+          params: { direction: "outgoing" },
+        }),
+      },
+      {
+        icon: "💵",
+        title: "Încasare numerar",
+        desc: "bani primiți în casă",
+        tab: () => tr("cash_receipt", "Încasare în numerar (nouă)"),
+      },
+      {
+        icon: "💸",
+        title: "Plată numerar",
+        desc: "bani dați din casă",
+        tab: () => tr("cash_payment", "Plată în numerar (nouă)"),
+      },
+      {
+        icon: "⇄",
+        title: "Transfer între conturi",
+        desc: "conversie valutară, depunere",
+        tab: () => tr("bank_transfer", "Transfer (nou)"),
+      },
+      {
+        icon: "🧾",
+        title: "Decont de avans",
+        desc: "cheltuielile unui angajat",
+        tab: () => tr("advance_report", "Decont de avans (nou)"),
+      },
+      {
+        icon: "📅",
+        title: "Plăți de făcut",
+        desc: "ce trebuie plătit și când",
+        tab: () => tabForLink("Plăți de făcut"),
+      },
+    ],
+  },
+  stock: {
+    title: "Depozit — documente",
+    inOut: false,
+    empty:
+      "Nu sunt documente de depozit pe perioada aleasă. Bunurile intră de obicei din facturile de cumpărare.",
+    tiles: [
+      {
+        icon: "⇅",
+        title: "Intrare / casare",
+        desc: "bunuri intrate sau scoase",
+        tab: () => tabForLink("Acte de stoc (intrare / casare)"),
+      },
+      {
+        icon: "🏬",
+        title: "Acte de depozit",
+        desc: "mișcare, inventariere, ambalaje",
+        tab: () => tabForLink("Acte de depozit"),
+      },
+      {
+        icon: "🛠",
+        title: "OMVSD și transport",
+        desc: "obiecte de mică valoare, foi de parcurs",
+        tab: () => tabForLink("OMVSD și transport"),
+      },
+      {
+        icon: "🏭",
+        title: "Producție",
+        desc: "rapoarte de producție, costuri",
+        tab: () => tabForLink("Producție"),
+      },
+      {
+        icon: "📦",
+        title: "Nomenclator și prețuri",
+        desc: "lista bunurilor",
+        tab: () => tabForLink("Nomenclator și prețuri"),
+      },
+    ],
+  },
+};
+
+/** Pagina universală a unei secțiuni: toate documentele ei, stările cu numere, căutarea, detaliul cu Dt/Kt și
+ *  acțiunile — înregistrare, marcare pentru ștergere, ștergere definitivă — în același loc. */
+export function DocHub({ area }: { area: Area }) {
+  const shell = useShell();
+  const { orgId, role, openTab } = shell;
+  const cfg = CONFIG[area];
+  const editable = can(role, POSTING_ROLES);
+  const admin = can(role, ADMIN_ROLES);
+  const [data, setData] = useState<Hub | null>(null);
+  const [state, setState] = useState("");
+  const [kind, setKind] = useState("");
+  const [period, setPeriod] = useState("m3");
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const { busy, error, info, run, setError } = useAction();
+  const base = `/organizations/${orgId}`;
+
+  const load = useCallback(() => {
+    const qs = new URLSearchParams({ area });
+    const from = PERIODS.find((p) => p.id === period)?.from() ?? "";
+    if (from) qs.set("date_from", from);
+    if (q.trim()) qs.set("q", q.trim());
+    if (state) qs.set("state", state);
+    if (kind) qs.set("kind", kind);
+    api<Hub>(`${base}/doc-hub?${qs}`)
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  }, [base, area, period, q, state, kind, setError]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    const offs = ["treasury", "payment-orders", "stocks", "depozit"].map((r) =>
+      onDocumentsChanged(r, load),
+    );
+    return () => offs.forEach((f) => f());
+  }, [load]);
+
+  const rows = data?.rows ?? [];
+  const row = rows.find((r) => r.id === sel) ?? null;
+  const picked = rows.filter((r) => checked.has(r.id));
+  const openRow = (r: Row) =>
+    openTab({
+      id: r.open.params.documentId ? `${r.open.kind}:${r.id}` : r.open.kind,
+      title: `${r.kind_label} ${r.number ?? ""}`.trim(),
+      kind: r.open.kind,
+      params: r.open.params,
+    });
+
+  // aceeași acțiune pe mai multe documente: fiecare pe calea lui, cu rezultatul pe rând
+  const bulk = (list: Row[], what: "post" | "unpost" | "mark" | "unmark") =>
+    run(async () => {
+      let ok = 0;
+      const bad: string[] = [];
+      for (const r of list) {
+        try {
+          if (what === "mark" || what === "unmark")
+            await api(`${base}/documents/${r.id}/deletion-mark`, {
+              method: "POST",
+              body: { mark: what === "mark" },
+            });
+          else
+            await api(`${base}/${r.route}/${r.id}/${what}`, { method: "POST" });
+          ok += 1;
+        } catch (e) {
+          bad.push(`${r.number ?? r.kind_label}: ${(e as Error).message}`);
+        }
+      }
+      setChecked(new Set());
+      ["treasury", "payment-orders", "stocks", "depozit"].forEach((x) =>
+        notifyDocumentsChanged(x),
+      );
+      load();
+      const done = {
+        post: "înregistrate",
+        unpost: "cu înregistrarea anulată",
+        mark: "marcate pentru ștergere",
+        unmark: "cu marcajul scos",
+      }[what];
+      if (bad.length)
+        throw new Error(`${ok} ${done}. Nu s-a putut: ${bad.join("; ")}`);
+      return `${ok} documente ${done}.`;
+    });
+  const purge = (list: Row[]) =>
+    run(async () => {
+      if (
+        !window.confirm(
+          `Ștergeți definitiv ${list.length} documente? Nu se mai pot readuce.`,
+        )
+      )
+        return;
+      const r = await api<{ deleted: number; blocked: { label: string }[] }>(
+        `${base}/service/marked/delete`,
+        { method: "POST", body: { ids: list.map((x) => `doc:${x.id}`) } },
+      );
+      setChecked(new Set());
+      setSel(null);
+      load();
+      if (r.blocked.length)
+        throw new Error(
+          `${r.deleted} șterse. Nu se pot șterge (sunt folosite în altă parte): ${r.blocked.map((b) => b.label).join(", ")}`,
+        );
+      return `${r.deleted} documente șterse definitiv.`;
+    });
+
+  const counts = data?.counts ?? {};
+  const kinds = Object.entries(data?.kinds ?? {});
+
+  return (
+    <div className="hub">
+      <div className="hub-head">
+        <h1>{cfg.title}</h1>
+        <span className="muted">
+          {data
+            ? cfg.inOut
+              ? `${rows.length} documente · intrări ${money(data.total_in)} · ieșiri ${money(data.total_out)} lei`
+              : `${rows.length} documente`
+            : ""}
+        </span>
+      </div>
+      {editable && (
+        <div className="hub-actions">
+          {cfg.tiles.map((t) => (
+            <button
+              key={t.title}
+              className="tile"
+              onClick={() => openTab(t.tab())}
+            >
+              <span className="ic">{t.icon}</span>
+              <b>{t.title}</b>
+              <small>{t.desc}</small>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="hub-filters">
+        <div className="chips" aria-label="Starea">
+          <button
+            className={state === "" ? "on" : ""}
+            onClick={() => setState("")}
+          >
+            Toate <b>{data?.all ?? ""}</b>
+          </button>
+          {Object.entries(data?.states ?? {}).map(([k, v]) => (
+            <button
+              key={k}
+              className={`${state === k ? "on" : ""} st-${k}`}
+              onClick={() => setState(k)}
+            >
+              {k === "marked" ? "🗑 " : ""}
+              {v} <b>{counts[k] ?? 0}</b>
+            </button>
+          ))}
+        </div>
+        {kinds.length > 1 && (
+          <select
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            aria-label="Tipul documentului"
+          >
+            <option value="">toate tipurile</option>
+            {kinds.map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label} ({v.n})
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="grow" />
+        <div className="chips small" aria-label="Perioada">
+          {PERIODS.map((p) => (
+            <button
+              key={p.id}
+              className={period === p.id ? "on" : ""}
+              onClick={() => setPeriod(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <input
+          className="search"
+          placeholder="🔍 Caută: număr, partener, destinație"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          aria-label="Caută"
+        />
+      </div>
+      {state === "marked" && (
+        <div className="hub-banner">
+          🗑 Aici sunt documentele marcate pentru ștergere. Le puteți readuce
+          („Scoate marcajul”) sau șterge definitiv.
+        </div>
+      )}
+      <Messages error={error} info={info} />
+
+      <div className="hub-list">
+        <table className="grid hub-grid">
+          <thead>
+            <tr>
+              <th style={{ width: 28 }}>
+                <input
+                  type="checkbox"
+                  aria-label="Bifează toate"
+                  checked={!!rows.length && checked.size === rows.length}
+                  onChange={() =>
+                    setChecked(
+                      checked.size === rows.length
+                        ? new Set()
+                        : new Set(rows.map((r) => r.id)),
+                    )
+                  }
+                />
+              </th>
+              <th>Data</th>
+              <th>Nr.</th>
+              <th>Tipul</th>
+              <th>Partener / persoană</th>
+              {cfg.inOut ? (
+                <>
+                  <th className="num">Intrare</th>
+                  <th className="num">Ieșire</th>
+                </>
+              ) : (
+                <th className="num">Suma</th>
+              )}
+              <th>Starea</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const amt = r.amount
+                ? `${money(r.amount)}${r.currency !== "MDL" ? ` ${r.currency}` : ""}`
+                : "";
+              return (
+                <tr
+                  key={r.id}
+                  className={`${sel === r.id ? "sel" : ""}${r.marked ? " marked" : ""}`}
+                  onClick={() => setSel(r.id)}
+                  onDoubleClick={() => openRow(r)}
+                >
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Bifează ${r.number ?? ""}`}
+                      checked={checked.has(r.id)}
+                      onChange={() =>
+                        setChecked((c) => {
+                          const n = new Set(c);
+                          if (n.has(r.id)) n.delete(r.id);
+                          else n.add(r.id);
+                          return n;
+                        })
+                      }
+                    />
+                  </td>
+                  <td>{day(r.date)}</td>
+                  <td>{r.number}</td>
+                  <td>
+                    {r.kind_label}
+                    {r.operation && (
+                      <div className="muted small">{r.operation}</div>
+                    )}
+                  </td>
+                  <td>
+                    {r.partner ?? <span className="muted">—</span>}
+                    {r.purpose && (
+                      <div className="muted small ellipsis">{r.purpose}</div>
+                    )}
+                  </td>
+                  {cfg.inOut ? (
+                    <>
+                      <td className="num in">
+                        {r.direction === "in" ? amt : ""}
+                      </td>
+                      <td className="num out">
+                        {r.direction === "out" ? (
+                          amt
+                        ) : r.direction === "move" ? (
+                          <span className="muted">{amt}</span>
+                        ) : (
+                          ""
+                        )}
+                      </td>
+                    </>
+                  ) : (
+                    <td className="num">{amt}</td>
+                  )}
+                  <td>
+                    <span className={`pill st-${r.state}`}>{ONE[r.state]}</span>
+                  </td>
+                </tr>
+              );
+            })}
+            {data && !rows.length && (
+              <tr>
+                <td colSpan={8} className="empty">
+                  {state === "marked"
+                    ? "Nu sunt documente marcate pentru ștergere."
+                    : cfg.empty}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {data?.truncated && (
+        <p className="muted">
+          Se arată primele 1000; alegeți o perioadă mai scurtă.
+        </p>
+      )}
+
+      {editable && picked.length > 0 && (
+        <div className="hub-bulk">
+          <b>{picked.length} bifate:</b>
+          {picked.some((r) => !r.posted && !r.marked) && (
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() =>
+                bulk(
+                  picked.filter((r) => !r.posted && !r.marked),
+                  "post",
+                )
+              }
+            >
+              ✓ Înregistrează
+            </button>
+          )}
+          {picked.some((r) => r.posted) && (
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() =>
+                bulk(
+                  picked.filter((r) => r.posted),
+                  "unpost",
+                )
+              }
+            >
+              Anulează înregistrarea
+            </button>
+          )}
+          {picked.some((r) => !r.marked && !r.posted) && (
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() =>
+                bulk(
+                  picked.filter((r) => !r.marked && !r.posted),
+                  "mark",
+                )
+              }
+            >
+              🗑 Marchează pentru ștergere
+            </button>
+          )}
+          {picked.some((r) => r.marked) && (
+            <>
+              <button
+                className="b"
+                disabled={busy}
+                onClick={() =>
+                  bulk(
+                    picked.filter((r) => r.marked),
+                    "unmark",
+                  )
+                }
+              >
+                ↺ Scoate marcajul
+              </button>
+              {admin && (
+                <button
+                  className="b danger"
+                  disabled={busy}
+                  onClick={() => purge(picked.filter((r) => r.marked))}
+                >
+                  Șterge definitiv
+                </button>
+              )}
+            </>
+          )}
+          <button className="b" onClick={() => setChecked(new Set())}>
+            Debifează
+          </button>
+        </div>
+      )}
+
+      {row && (
+        <section className="hub-detail">
+          <div className="scan-split">
+            <div className="paper">
+              <div className="paper-head">
+                <div>
+                  <div className="muted small">{row.kind_label}</div>
+                  <b className="big">{row.number}</b>
+                  <div>din {day(row.date)}</div>
+                </div>
+                <span className={`pill st-${row.state}`}>{ONE[row.state]}</span>
+              </div>
+              <div className="paper-parts">
+                <div>
+                  <div className="muted small">Partener / persoană</div>
+                  <b>{row.partner ?? "—"}</b>
+                </div>
+                <div>
+                  <div className="muted small">Suma</div>
+                  <b className="big">
+                    {money(row.amount)} {row.currency}
+                  </b>
+                </div>
+              </div>
+              {row.operation && (
+                <p>
+                  <span className="muted small">Operațiunea: </span>
+                  {row.operation}
+                </p>
+              )}
+              {row.purpose && (
+                <p>
+                  <span className="muted small">Destinația: </span>
+                  {row.purpose}
+                </p>
+              )}
+            </div>
+            <div className="scan-work">
+              {editable && (
+                <div className="bar">
+                  {!row.posted && !row.marked && (
+                    <button
+                      className="b primary big"
+                      disabled={busy}
+                      onClick={() => bulk([row], "post")}
+                    >
+                      ✓ Înregistrează
+                    </button>
+                  )}
+                  <button className="b" onClick={() => openRow(row)}>
+                    ✎ Deschide
+                  </button>
+                  {row.print && (
+                    <button
+                      className="b"
+                      onClick={() =>
+                        run(async () => {
+                          await openFile(`${base}/${row.print}`);
+                        })
+                      }
+                    >
+                      🖨 Tipărește
+                    </button>
+                  )}
+                  {row.posted && (
+                    <button
+                      className="b"
+                      disabled={busy}
+                      onClick={() => bulk([row], "unpost")}
+                    >
+                      Anulează înregistrarea
+                    </button>
+                  )}
+                  {!row.marked && !row.posted && (
+                    <button
+                      className="b"
+                      disabled={busy}
+                      onClick={() => bulk([row], "mark")}
+                    >
+                      🗑 Marchează pentru ștergere
+                    </button>
+                  )}
+                  {row.marked && (
+                    <button
+                      className="b"
+                      disabled={busy}
+                      onClick={() => bulk([row], "unmark")}
+                    >
+                      ↺ Scoate marcajul
+                    </button>
+                  )}
+                  {row.marked && admin && (
+                    <button
+                      className="b danger"
+                      disabled={busy}
+                      onClick={() => purge([row])}
+                    >
+                      Șterge definitiv
+                    </button>
+                  )}
+                </div>
+              )}
+              {row.posted && editable && (
+                <p className="muted small">
+                  Ca să ștergeți documentul: întâi „Anulează înregistrarea”,
+                  apoi „Marchează pentru ștergere”.
+                </p>
+              )}
+              {row.posted ? (
+                <div className="scard">
+                  <h3 className="step">Formulele contabile (Dt / Kt)</h3>
+                  <PostingView
+                    route={row.route}
+                    documentId={row.id}
+                    title=""
+                    compact
+                  />
+                </div>
+              ) : (
+                <p className="muted big-note">
+                  {row.marked
+                    ? "Documentul e marcat pentru ștergere: nu intră în contabilitate."
+                    : "Documentul nu e înregistrat încă: verificați-l și apăsați „Înregistrează”."}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

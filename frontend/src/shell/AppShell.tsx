@@ -1,4 +1,5 @@
 import { InvoiceHub } from "../screens/hub/InvoiceHub";
+import { DocHub } from "../screens/hub/DocHub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadUi } from "../lib/uiPrefs";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -496,6 +497,10 @@ function Screen({
       return <InvoiceList />;
     case "purchase-hub":
       return <InvoiceHub side="purchase" initialState={p.state} />;
+    case "money-hub":
+      return <DocHub area="money" />;
+    case "stock-hub":
+      return <DocHub area="stock" />;
     case "sales-hub":
       return <InvoiceHub side="sales" initialState={p.state} />;
     case "invoice":

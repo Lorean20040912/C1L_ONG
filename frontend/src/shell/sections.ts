@@ -52,6 +52,11 @@ export const SECTIONS: Section[] = [
     title: "Bancă și casă",
     start: [
       {
+        link: "Toate documentele bănești",
+        icon: "💰",
+        desc: "Bancă și casă într-o listă: încasări, plăți, marcare, ștergere",
+      },
+      {
         link: "Bancă: încasări și plăți",
         icon: "🏦",
         desc: "Toți banii intrați și ieșiți prin bancă",
@@ -84,6 +89,7 @@ export const SECTIONS: Section[] = [
     ],
     groups: {
       Documente: [
+        "Toate documentele bănești",
         "Plăți de făcut",
         "Bancă: încasări și plăți",
         "Transferuri și conversii",
@@ -206,6 +212,11 @@ export const SECTIONS: Section[] = [
     title: "Depozit",
     start: [
       {
+        link: "Toate documentele de depozit",
+        icon: "🏬",
+        desc: "Toate actele de depozit într-o listă, cu starea lor",
+      },
+      {
         link: "Nomenclator și prețuri",
         icon: "📦",
         desc: "Lista bunurilor, unitățile și prețurile",
@@ -228,6 +239,7 @@ export const SECTIONS: Section[] = [
     ],
     groups: {
       Documente: [
+        "Toate documentele de depozit",
         "Acte de stoc (intrare / casare)",
         "Acte de depozit",
         "OMVSD și transport",
@@ -262,7 +274,11 @@ export const SECTIONS: Section[] = [
         icon: "📉",
         desc: "Uzura lunii, calculată de program",
       },
-      { link: "Casare", icon: "🗑", desc: "Scoaterea din uz a unui mijloc fix" },
+      {
+        link: "Casare",
+        icon: "🗑",
+        desc: "Scoaterea din uz a unui mijloc fix",
+      },
     ],
     groups: {
       Documente: [

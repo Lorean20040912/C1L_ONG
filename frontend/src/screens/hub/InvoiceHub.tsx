@@ -3,7 +3,13 @@ import { api, downloadFile } from "../../api/client";
 import { day, money } from "../../lib/format";
 import { onDocumentsChanged } from "../../lib/events";
 import { useAction } from "../../lib/useAction";
-import { POSTING_ROLES, can, newId, useShell } from "../../shell/tabs";
+import {
+  ADMIN_ROLES,
+  POSTING_ROLES,
+  can,
+  newId,
+  useShell,
+} from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { ScannedDocuments } from "../fix6/ScannedDocuments";
 import { PostingView } from "../PostingView";
@@ -66,6 +72,7 @@ const ONE: Record<string, string> = {
   unpaid: "Neachitată",
   paid: "Achitată",
   cancelled: "Anulată",
+  marked: "Marcată pentru ștergere",
 };
 const num = (v: string | null | undefined) =>
   v === null || v === undefined || v === "" ? "" : String(Number(v));
@@ -439,6 +446,20 @@ export function InvoiceHub({
               🧾 Pregătește pentru e-Factura (XML)
             </button>
           )}
+          {editable && (
+            <DeleteButtons
+              side={side}
+              rows={(data?.rows ?? []).filter((r) => checked.has(r.id))}
+              admin={can(role, ADMIN_ROLES)}
+              onDone={() => {
+                setChecked(new Set());
+                setSel(null);
+                reload();
+              }}
+              run={run}
+              busy={busy}
+            />
+          )}
           <button className="b" onClick={() => setChecked(new Set())}>
             Debifează
           </button>
@@ -653,5 +674,121 @@ function Detail({
         )}
       </div>
     </div>
+  );
+}
+
+/** Ștergerea, la vedere: factura neînregistrată se marchează pentru ștergere (se poate readuce), cea marcată se
+ *  șterge definitiv; factura de vânzare neînregistrată se șterge direct (cea înregistrată se anulează din fișa ei). */
+function DeleteButtons({
+  side,
+  rows,
+  admin,
+  onDone,
+  run,
+  busy,
+}: {
+  side: Side;
+  rows: Row[];
+  admin: boolean;
+  onDone: () => void;
+  run: (a: () => Promise<void | string>) => Promise<void>;
+  busy: boolean;
+}) {
+  const { orgId } = useShell();
+  const base = `/organizations/${orgId}`;
+  const each = (list: Row[], fn: (r: Row) => Promise<unknown>, done: string) =>
+    run(async () => {
+      let ok = 0;
+      const bad: string[] = [];
+      for (const r of list) {
+        try {
+          await fn(r);
+          ok += 1;
+        } catch (e) {
+          bad.push(`${r.number ?? r.file_name ?? ""}: ${(e as Error).message}`);
+        }
+      }
+      onDone();
+      if (bad.length)
+        throw new Error(`${ok} ${done}. Nu s-a putut: ${bad.join("; ")}`);
+      return `${ok} ${done}.`;
+    });
+  const mark = (mark: boolean) => (r: Row) =>
+    api(`${base}/documents/${r.id}/deletion-mark`, {
+      method: "POST",
+      body: { mark },
+    });
+  if (side === "sales") {
+    const del = rows.filter((r) => r.state === "unposted");
+    return del.length ? (
+      <button
+        className="b"
+        disabled={busy}
+        onClick={() =>
+          window.confirm(`Ștergeți ${del.length} facturi neînregistrate?`) &&
+          each(
+            del,
+            (r) => api(`${base}/sales/invoices/${r.id}`, { method: "DELETE" }),
+            "facturi șterse",
+          )
+        }
+      >
+        🗑 Șterge neînregistratele ({del.length})
+      </button>
+    ) : null;
+  }
+  const can_mark = rows.filter(
+    (r) => r.state !== "posted" && r.state !== "marked",
+  );
+  const marked = rows.filter((r) => r.state === "marked");
+  return (
+    <>
+      {can_mark.length > 0 && (
+        <button
+          className="b"
+          disabled={busy}
+          onClick={() => each(can_mark, mark(true), "marcate pentru ștergere")}
+        >
+          🗑 Marchează pentru ștergere ({can_mark.length})
+        </button>
+      )}
+      {marked.length > 0 && (
+        <button
+          className="b"
+          disabled={busy}
+          onClick={() => each(marked, mark(false), "readuse")}
+        >
+          ↺ Scoate marcajul ({marked.length})
+        </button>
+      )}
+      {marked.length > 0 && admin && (
+        <button
+          className="b danger"
+          disabled={busy}
+          onClick={() =>
+            window.confirm(
+              `Ștergeți definitiv ${marked.length} facturi? Nu se mai pot readuce.`,
+            ) &&
+            run(async () => {
+              const r = await api<{
+                deleted: number;
+                blocked: { label: string }[];
+              }>(`${base}/service/marked/delete`, {
+                method: "POST",
+                body: { ids: marked.map((x) => `doc:${x.id}`) },
+              });
+              onDone();
+              if (r.blocked.length)
+                throw new Error(
+                  `${r.deleted} șterse. Nu se pot șterge (sunt folosite): ${r.blocked.map((b) => b.label).join(", ")}`,
+                );
+              return `${r.deleted} facturi șterse definitiv.`;
+            })
+          }
+        >
+          Șterge definitiv ({marked.length})
+        </button>
+      )}
+    </>
   );
 }
