@@ -1,0 +1,269 @@
+"""Copia de rezervă a bazei unei organizații (export / import / restabilire), generică pe schemă (1C 12.2.5).
+
+Fișierul: JSON comprimat (gzip) cu rândurile tuturor tabelelor care aparțin organizației (au `organization_id`
+sau pointează, direct ori prin lanț de chei străine, spre un astfel de tabel). Restabilirea înlocuiește datele
+organizației; referințele circulare (ex. conturi → cont-părinte) se completează după inserare.
+"""
+
+import base64
+import gzip
+import hashlib
+import json
+import uuid
+from collections import defaultdict
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import Table, delete, insert, select, text, update
+from sqlalchemy import types as satypes
+from sqlalchemy.dialects import postgresql as pg
+from sqlalchemy.orm import Session
+
+from app.core.db import Base
+import app.models  # noqa: F401,E402 — toate tabelele în metadata
+
+FORMAT = "contahub-backup"
+EXCLUDED = {"base_backups", "active_sessions", "background_jobs", "org_locks", "alembic_version", "organization_members", "member_blocks"}
+BATCH = 1000
+
+
+class BackupError(Exception):
+    pass
+
+
+def _org_col(t: Table):
+    return t.c.get("organization_id")
+
+
+def scoped_tables() -> tuple[list[Table], dict[str, dict]]:
+    """Tabelele organizației în ordine de inserare + meta (cum se filtrează, ce coloane se completează ulterior)."""
+    tables = {t.name: t for t in Base.metadata.tables.values() if t.name not in EXCLUDED and t.name != "organizations"}
+    scope: dict[str, dict] = {}
+    for name, t in tables.items():
+        if _org_col(t) is not None:
+            scope[name] = {"kind": "org"}
+    changed = True
+    while changed:
+        changed = False
+        for name, t in tables.items():
+            if name in scope:
+                continue
+            for fk in t.foreign_key_constraints:
+                parent = fk.referred_table.name
+                if parent in scope and parent != name:
+                    scope[name] = {"kind": "child", "fk": fk}
+                    changed = True
+                    break
+    # graf de dependențe între tabelele din scop
+    deps: dict[str, set[str]] = {n: set() for n in scope}
+    optional: dict[tuple[str, str], list] = {}
+    for n in scope:
+        for fk in tables[n].foreign_key_constraints:
+            p = fk.referred_table.name
+            if p in scope:
+                nullable = all(c.nullable for c in fk.columns)
+                optional[(n, p)] = [c.name for c in fk.columns] if nullable else None
+                deps[n].add(p)
+    deferred: dict[str, set[str]] = defaultdict(set)
+    order: list[str] = []
+    remaining = {n: set(d) for n, d in deps.items()}
+    while remaining:
+        done = set(order)
+        ready = sorted(n for n, d in remaining.items() if all(p in done or p == n for p in d))
+        if not ready:
+            # ciclu: ignoră muchiile cu FK nul-abil (se completează ulterior)
+            progressed = False
+            for n in sorted(remaining):
+                blocking = [p for p in remaining[n] if p not in order and p != n]
+                if blocking and all(optional.get((n, p)) for p in blocking):
+                    for p in blocking:
+                        deferred[n].update(optional[(n, p)])
+                        remaining[n].discard(p)
+                    progressed = True
+                    break
+            if not progressed:
+                raise BackupError("Dependențe circulare ireductibile în schemă")
+            continue
+        for n in ready:
+            order.append(n)
+            del remaining[n]
+    for n in scope:
+        for fk in tables[n].foreign_key_constraints:
+            if fk.referred_table.name == n and all(c.nullable for c in fk.columns):
+                deferred[n].update(c.name for c in fk.columns)
+    for n in scope:
+        scope[n]["deferred"] = sorted(deferred.get(n, set()))
+    return [tables[n] for n in order], scope
+
+
+def _scope_where(t: Table, scope: dict, org_id: uuid.UUID, tables: dict[str, Table]):
+    info = scope[t.name]
+    if info["kind"] == "org":
+        return _org_col(t) == org_id
+    fk = info["fk"]
+    parent = fk.referred_table
+    cols = [c for c in fk.columns]
+    refs = [e.column for e in fk.elements]
+    sub = select(*refs).where(_scope_where(parent, scope, org_id, tables))
+    from sqlalchemy import tuple_
+
+    return tuple_(*cols).in_(sub) if len(cols) > 1 else cols[0].in_(sub)
+
+
+def _to_json(v):
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, uuid.UUID):
+        return str(v)
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, (bytes, memoryview)):
+        return {"__b64__": base64.b64encode(bytes(v)).decode()}
+    if hasattr(v, "value") and not isinstance(v, (dict, list)):
+        return v.value
+    if isinstance(v, (dict, list)):
+        return v
+    return str(v)
+
+
+def _from_json(col, v):
+    if v is None:
+        return None
+    t = col.type
+    if isinstance(t, pg.JSONB) or isinstance(t, satypes.JSON):
+        return v
+    if isinstance(v, dict) and "__b64__" in v:
+        return base64.b64decode(v["__b64__"])
+    if isinstance(t, (pg.UUID, satypes.Uuid)):
+        return uuid.UUID(v)
+    if isinstance(t, satypes.DateTime):
+        return datetime.fromisoformat(v)
+    if isinstance(t, satypes.Date):
+        return date.fromisoformat(v)
+    if isinstance(t, satypes.Numeric):
+        return Decimal(v)
+    if isinstance(t, satypes.Enum) and getattr(t, "enum_class", None):
+        return t.enum_class(v)
+    return v
+
+
+def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | None = None) -> tuple[bytes, dict]:
+    ordered, scope = scoped_tables()
+    by_name = {t.name: t for t in ordered}
+    data: dict[str, list] = {}
+    rows_total = 0
+    for t in ordered:
+        if only is not None and t.name not in only:
+            continue
+        rows = []
+        for r in db.execute(select(t).where(_scope_where(t, scope, org_id, by_name))).mappings():
+            rows.append({k: _to_json(v) for k, v in r.items()})
+        if rows:
+            data[t.name] = rows
+            rows_total += len(rows)
+    head = db.scalar(text("select version_num from alembic_version limit 1"))
+    doc = {"format": FORMAT, "version": 1, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
+    raw = gzip.compress(json.dumps(doc, ensure_ascii=False).encode())
+    return raw, {"tables_count": len(data), "rows_count": rows_total, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
+
+
+def read_package(raw: bytes) -> dict:
+    try:
+        doc = json.loads(gzip.decompress(raw))
+    except Exception:  # noqa: BLE001
+        raise BackupError("Fișierul nu este o copie de rezervă ContaHub validă") from None
+    if doc.get("format") != FORMAT or "tables" not in doc:
+        raise BackupError("Fișierul nu este o copie de rezervă ContaHub validă")
+    return doc
+
+
+def _user_ids(db: Session) -> set[uuid.UUID]:
+    return {u for (u,) in db.execute(text("select id from users"))}
+
+
+def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID], defer: set[str]) -> tuple[list[dict], list[dict]]:
+    user_cols = {fk.parent.name for fk in t.foreign_keys if fk.column.table.name == "users"}
+    out, patches = [], []
+    pk = [c.name for c in t.primary_key.columns]
+    for raw in rows:
+        row = {}
+        for col in t.columns:
+            if col.name not in raw:
+                continue
+            row[col.name] = _from_json(col, raw[col.name])
+        for c in user_cols:
+            if row.get(c) is not None and row[c] not in users:
+                if t.c[c].nullable:
+                    row[c] = None
+                else:
+                    raise BackupError(f"{t.name}.{c}: utilizatorul {row[c]} nu există pe acest server")
+        if defer:
+            patch = {c: row[c] for c in defer if row.get(c) is not None}
+            if patch:
+                patches.append({"pk": {k: row[k] for k in pk}, "set": patch})
+                for c in patch:
+                    row[c] = None
+        out.append(row)
+    return out, patches
+
+
+def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace") -> dict:
+    """mode="replace": șterge datele organizației și le înlocuiește; mode="merge": adaugă doar rândurile lipsă."""
+    ordered, scope = scoped_tables()
+    by_name = {t.name: t for t in ordered}
+    head = db.scalar(text("select version_num from alembic_version limit 1"))
+    if doc.get("schema") != head:
+        raise BackupError(f"Copia are schema {doc.get('schema')}, serverul {head}: restabilirea se face pe aceeași versiune")
+    users = _user_ids(db)
+    data = doc["tables"]
+    unknown = set(data) - set(by_name)
+    if unknown:
+        raise BackupError(f"Tabele necunoscute în fișier: {', '.join(sorted(unknown))}")
+    if mode == "replace":
+        for t in reversed(ordered):
+            deferred = scope[t.name]["deferred"]
+            where = _scope_where(t, scope, org_id, by_name)
+            if deferred:
+                db.execute(update(t).where(where).values({c: None for c in deferred}))
+        for t in reversed(ordered):
+            db.execute(delete(t).where(_scope_where(t, scope, org_id, by_name)))
+    stats = {"tables": 0, "rows": 0, "skipped_existing": 0}
+    all_patches: list[tuple[Table, list[dict]]] = []
+    for t in ordered:
+        rows = data.get(t.name)
+        if not rows:
+            continue
+        if scope[t.name]["kind"] == "org":
+            for r in rows:
+                if str(r.get("organization_id")) != str(org_id):
+                    raise BackupError(f"{t.name}: rând al altei organizații")
+        prepared, patches = _prepare_rows(db, t, rows, users, set(scope[t.name]["deferred"]))
+        for i in range(0, len(prepared), BATCH):
+            chunk = prepared[i : i + BATCH]
+            if mode == "merge":
+                res = db.execute(pg.insert(t).values(chunk).on_conflict_do_nothing())
+                stats["rows"] += res.rowcount
+                stats["skipped_existing"] += len(chunk) - res.rowcount
+            else:
+                db.execute(insert(t), chunk)
+                stats["rows"] += len(chunk)
+        if patches:
+            all_patches.append((t, patches))
+        stats["tables"] += 1
+    for t, patches in all_patches:
+        for p in patches:
+            cond = [t.c[k] == v for k, v in p["pk"].items()]
+            db.execute(update(t).where(*cond).values(p["set"]))
+    _fix_sequences(db, ordered)
+    return stats
+
+
+def _fix_sequences(db: Session, tables: list[Table]) -> None:
+    for t in tables:
+        for col in t.primary_key.columns:
+            if isinstance(col.type, (satypes.Integer, satypes.BigInteger)):
+                seq = db.scalar(text("select pg_get_serial_sequence(:t, :c)"), {"t": t.name, "c": col.name})
+                if seq:
+                    db.execute(text(f"select setval(:s, greatest((select coalesce(max({col.name}), 1) from {t.name}), 1))"), {"s": seq})

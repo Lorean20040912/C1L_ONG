@@ -1,0 +1,223 @@
+"""Importul bazei 1C citite direct din fișier (vezi `infobase.py`): conturile lipsă, contrapartidele, nomenclatorul,
+persoanele, mijloacele fixe și TOATĂ istoria înregistrărilor — câte un document ContaHub pe fiecare document 1C, cu
+rândurile 1C exact cum sunt (fără regulile de înregistrare ale ContaHub), deci balanța iese ca în 1C.
+Repetarea nu dublează nimic: obiectele și documentele se regăsesc după GUID-ul 1C (`onec_id_map`). Fără commit."""
+
+import uuid
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.audit.service import write_audit
+from app.catalogs.models import Account
+from app.core import crypto
+from app.core.enums import AccountKind, DocumentType, ImportStatus, SubcontoType
+from app.documents.models import Document
+from app.fixed_assets.models import FixedAsset
+from app.onec_import.infobase import Infobase, InfobaseError, turnovers
+from app.onec_import.models import OnecIdMap, OnecImportRun
+from app.onec_import.service import (
+    CATALOG_COUNTERPARTY,
+    OFFSET_ACCOUNT_CODE,
+    CounterpartyRow,
+    _import_counterparties,
+    _offset_account,
+)
+from app.payroll.models import Person
+from app.posting.engine import AnalyticsInput, LineInput, post_document
+from app.posting.models import EntryLine
+from app.stocks.models import StockItem
+
+SOURCE = "onec-infobase"  # marca documentelor create de acest import (în `file_name`)
+TYPES = {"item": ("Catalog.Номенклатура", "stock_items"), "fixed_asset": ("Catalog.ОсновныеСредства", "fixed_assets"),
+         "person": ("Catalog.ФизическиеЛица", "persons")}  # fmt: skip
+SUBCONTO = {"counterparty": SubcontoType.counterparty, "item": SubcontoType.item, "fixed_asset": SubcontoType.fixed_asset,
+            "person": SubcontoType.person}  # fmt: skip
+RO_TYPES = {"ПоступлениеТоваровУслуг": "intrări mărfuri și servicii", "СписаниеСРасчетногоСчета": "plăți din cont",
+            "ПоступлениеНаРасчетныйСчет": "încasări în cont", "РасходныйКассовыйОрдер": "dispoziții de plată (casă)",
+            "ПриходныйКассовыйОрдер": "dispoziții de încasare (casă)", "НачислениеЗарплаты": "calculul salariului",
+            "НаправлениеНаВыплату": "plata salariului", "ПринятиеКУчетуОС": "punerea în funcțiune MF",
+            "ПередачаМатериаловВЭксплуатацию": "darea în folosință", "ОперацияБух": "operațiuni manuale",
+            "ОтчетОРозничныхПродажах": "rapoarte vânzări cu amănuntul", "РеализацияТоваровУслуг": "vânzări",
+            "АвансовыйОтчет": "deconturi de avans", "ТребованиеНакладная": "consum de materiale",
+            "ЗакрытиеМесяца": "închiderea lunii", "АмортизацияОС": "amortizare", "ВводНачальныхОстатков": "solduri inițiale"}  # fmt: skip
+KINDS = {"active": AccountKind.active, "passive": AccountKind.passive, "active_passive": AccountKind.active_passive}
+
+
+def _foreign_entries(db: Session, org_id: uuid.UUID) -> int:
+    """Înregistrările organizației care nu vin din acest import (atunci istoria 1C s-ar adăuga peste ele)."""
+    return db.scalar(select(func.count()).select_from(EntryLine).join(Document, Document.id == EntryLine.document_id)
+                     .where(EntryLine.organization_id == org_id, func.coalesce(Document.file_name, "") != SOURCE)) or 0  # fmt: skip
+
+
+def preview(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
+    existing = {a.code for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
+    periods = [e.period for e in ib.entries]
+    t = turnovers(ib)
+    no_idnp = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
+    foreign = _foreign_entries(db, org_id)
+    return {
+        "organizations": [o["name"] for o in ib.organizations],
+        "accounts": {"total": len(ib.accounts), "new": sum(a["code"] not in existing for a in ib.accounts)},
+        "counterparties": len(ib.catalogs.get("counterparty", [])), "items": len(ib.catalogs.get("item", [])),
+        "fixed_assets": len(ib.catalogs.get("fixed_asset", [])), "persons": len(ib.catalogs.get("person", [])),
+        "persons_without_idnp": len(no_idnp),
+        "documents": len(ib.documents), "entries": len(ib.entries),
+        "period": [min(periods).isoformat(), max(periods).isoformat()] if periods else None,
+        "debit": str(sum((v[0] for v in t.values()), Decimal(0))), "credit": str(sum((v[1] for v in t.values()), Decimal(0))),
+        "by_type": sorted(((RO_TYPES.get(k, k), v) for k, v in _count(d["type"] for d in ib.documents.values()).items()), key=lambda x: -x[1])[:20],
+        "foreign_entries": foreign,
+        "ok": foreign == 0 and len(ib.organizations) <= 1 and bool(ib.entries),
+    }  # fmt: skip
+
+
+def _count(values) -> dict:
+    out: dict = defaultdict(int)
+    for v in values:
+        out[v] += 1
+    return dict(out)
+
+
+def _link(db: Session, org_id: uuid.UUID, onec_type: str, g: str) -> OnecIdMap | None:
+    return db.scalar(select(OnecIdMap).where(OnecIdMap.organization_id == org_id, OnecIdMap.onec_type == onec_type,
+                                             OnecIdMap.onec_guid == uuid.UUID(g)))  # fmt: skip
+
+
+def _remember(db: Session, org_id: uuid.UUID, run: OnecImportRun, onec_type: str, g: str, table: str, local_id: uuid.UUID) -> None:
+    db.add(OnecIdMap(organization_id=org_id, onec_type=onec_type, onec_guid=uuid.UUID(g), local_table=table, local_id=local_id,
+                     import_run_id=run.id))  # fmt: skip
+
+
+def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, ib: Infobase) -> OnecImportRun:
+    org_id = organization_id
+    if len(ib.organizations) > 1:
+        raise InfobaseError("Baza 1C are mai multe organizații: importul pe organizații separate nu e încă disponibil")
+    if _foreign_entries(db, org_id):
+        raise InfobaseError("Organizația are deja înregistrări făcute în ContaHub: istoria din 1C se importă într-o "
+                            "organizație nouă, fără înregistrări (altfel soldurile s-ar dubla)")  # fmt: skip
+    run = OnecImportRun(organization_id=org_id, source="1cd", status=ImportStatus.running, started_by=user_id,
+                        started_at=datetime.now())  # fmt: skip
+    db.add(run)
+    db.flush()
+    stats: dict = {}
+
+    # conturile: doar cele lipsă (denumirile ContaHub rămân)
+    accounts = {a.code: a for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
+    created = 0
+    for a in ib.accounts:
+        if a["code"] and a["code"] not in accounts and a["code"] != OFFSET_ACCOUNT_CODE:
+            accounts[a["code"]] = Account(organization_id=org_id, code=a["code"], name=a["name"][:250], account_kind=KINDS[a["kind"]],
+                                          is_currency=a["currency"])  # fmt: skip
+            db.add(accounts[a["code"]])
+            created += 1
+    db.flush()
+    offset = _offset_account(db, org_id, accounts)
+    stats["accounts"] = {"created": created}
+
+    # cataloagele folosite ca subconto
+    refs: dict[tuple[str, str], uuid.UUID] = {}
+    cps = [CounterpartyRow(uuid.UUID(c["guid"]), c["name"] or c["code"] or "?", c.get("idno") if len(c.get("idno", "")) == 13 else None, None, None)
+           for c in ib.catalogs.get("counterparty", [])]  # fmt: skip
+    stats["counterparties"] = _import_counterparties(db, org_id, run, cps)
+    for c in cps:
+        link = _link(db, org_id, CATALOG_COUNTERPARTY, str(c.guid))
+        if link:
+            refs[("counterparty", str(c.guid))] = link.local_id
+    stats.update(_catalogs(db, org_id, run, ib, refs, accounts))
+
+    # istoria: câte un document pe fiecare document 1C, cu rândurile lui exact
+    by_doc: dict[str, list] = defaultdict(list)
+    for e in ib.entries:
+        by_doc[e.recorder].append(e)
+    done = skipped = lines_total = zero_lines = lost_subconto = currency_lines = 0
+    for g, entries in by_doc.items():
+        info = ib.documents.get(g, {"type": entries[0].recorder_type, "number": "", "date": entries[0].period})
+        onec_type = f"Document.{info['type']}"
+        if _link(db, org_id, onec_type, g):
+            skipped += 1
+            continue
+        lines = []
+        for e in sorted(entries, key=lambda x: x.line):
+            dt_acc = accounts.get(e.debit) if e.debit else offset
+            ct_acc = accounts.get(e.credit) if e.credit else offset
+            if dt_acc is None or ct_acc is None:
+                raise InfobaseError(f"Contul {e.debit if dt_acc is None else e.credit} din înregistrări lipsește din planul de conturi 1C")
+            analytics = [AnalyticsInput(side, SUBCONTO[kind], refs[(kind, ref)])
+                         for side, subs in (("D", e.sub_dt), ("K", e.sub_ct)) for kind, ref in subs if (kind, ref) in refs]  # fmt: skip
+            lost_subconto += sum((k, ref) not in refs for subs in (e.sub_dt, e.sub_ct) for k, ref in subs)
+            currency_lines += bool(e.currency_dt or e.currency_ct)
+            if e.amount <= 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță
+                zero_lines += 1
+                continue
+            text_ = e.content or info.get("purpose") or info.get("comment") or RO_TYPES.get(info["type"], info["type"])
+            if info.get("incoming_number") and info["incoming_number"] not in text_:
+                text_ = f"{text_} (doc. {info['incoming_number']})"
+            lines.append(LineInput(debit_account_id=dt_acc.id, credit_account_id=ct_acc.id, amount=e.amount, entry_date=e.period,
+                                   quantity=e.quantity_dt or e.quantity_ct, description=text_[:500],
+                                   analytics=analytics))  # fmt: skip
+        if not lines:
+            continue
+        doc = Document(organization_id=org_id, type=DocumentType.other, doc_number=(info["number"] or "1C")[:60],
+                       doc_date=info["date"] or entries[0].period, file_name=SOURCE, uploaded_by=user_id,
+                       counterparty_id=refs.get(("counterparty", info.get("counterparty", ""))),
+                       total_amount=info.get("amount") or sum((ln.amount for ln in lines), Decimal(0)))  # fmt: skip
+        db.add(doc)
+        db.flush()
+        post_document(db, organization_id=org_id, document_id=doc.id, lines=lines, user_id=user_id,
+                      rule_refs=[f"import 1C: {info['type']}"])  # fmt: skip
+        _remember(db, org_id, run, onec_type, g, "documents", doc.id)
+        done += 1
+        lines_total += len(lines)
+    stats["documents"] = {"created": done, "skipped": skipped, "lines": lines_total, "zero_amount_lines": zero_lines}
+    stats["subconto_not_linked"] = lost_subconto  # obiecte negăsite în cataloage (ex. persoana fără IDNP)
+    stats["currency_lines"] = currency_lines  # suma în valută din 1C nu se păstrează, doar suma în lei
+    stats["persons_skipped"] = [p["name"] for p in ib.catalogs.get("person", []) if ("person", p["guid"]) not in refs]
+    run.stats = stats
+    run.status = ImportStatus.done
+    run.finished_at = datetime.now()
+    write_audit(db, action="import_1c_infobase", entity="onec_import_runs", entity_id=run.id, organization_id=org_id,
+                user_id=user_id, new_values={k: v for k, v in stats.items() if k != "persons_skipped"})  # fmt: skip
+    db.flush()
+    return run
+
+
+def _catalogs(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, refs: dict, accounts: dict) -> dict:
+    stats = {}
+    # valoarea de intrare a mijloacelor fixe: rulajul Dt − Kt pe 123 cu subconto pe obiect
+    cost: dict[str, Decimal] = defaultdict(Decimal)
+    for e in ib.entries:
+        for side, acc, subs in ((1, e.debit, e.sub_dt), (-1, e.credit, e.sub_ct)):
+            if acc and acc.startswith("123"):
+                for kind, ref in subs:
+                    if kind == "fixed_asset":
+                        cost[ref] += side * e.amount
+    for kind, (onec_type, table) in TYPES.items():
+        created = 0
+        for c in ib.catalogs.get(kind, []):
+            link = _link(db, org_id, onec_type, c["guid"])
+            if link:
+                refs[(kind, c["guid"])] = link.local_id
+                continue
+            name = c["name"] or c["code"] or "?"
+            if kind == "item":
+                obj = StockItem(organization_id=org_id, code=(c["code"] or name)[:40], name=name, unit="buc", item_kind="material")
+            elif kind == "fixed_asset":
+                obj = FixedAsset(organization_id=org_id, inventory_no=(c["code"] or name)[:40], name=name,
+                                 initial_cost=max(cost.get(c["guid"], Decimal(0)), Decimal(0)), status="in_use",
+                                 account_id=accounts["123"].id if "123" in accounts else None,
+                                 depreciation_account_id=accounts["124"].id if "124" in accounts else None)  # fmt: skip
+            else:
+                if len(c.get("idno", "")) != 13:
+                    continue  # fără IDNP valabil: nu se creează (lista apare în raport)
+                obj = Person(organization_id=org_id, full_name=name, idnp_enc=crypto.encrypt(c["idno"]), birth_date=c.get("birth_date"))
+            db.add(obj)
+            db.flush()
+            _remember(db, org_id, run, onec_type, c["guid"], table, obj.id)
+            refs[(kind, c["guid"])] = obj.id
+            created += 1
+        stats[{"item": "items", "fixed_asset": "fixed_assets", "person": "persons"}[kind]] = {"created": created}
+    db.flush()
+    return stats

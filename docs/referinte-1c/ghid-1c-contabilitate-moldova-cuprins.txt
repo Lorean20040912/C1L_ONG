@@ -1,0 +1,243 @@
+Cum să utilizați 15
+Cartea 15
+Capitolul 1 19
+Caracteristicele programului 19
+Capitolul 2 35
+Pornirea rapidă 35
+ 2.1 Pornirea programului și regimurile de lucru 35
+ 2.2 Interfața programului 37
+ 2.3 Înregistrarea faptelor activității economice 41
+ 2.4 Lucrul cu liste, registre, documente și rapoarte 48
+ 2.5 Configurarea elementelor interfeței 53
+ 2.6 Sprijin metodic 57
+Capitolul 3 59
+Începutul lucrului 59
+ 3.1. Introducerea informațiilor privind organizația 59
+ 3.2. Funcționalitatea 64
+ 3.3. Parametri de contabilizare 66
+ 3.4. Configurarea politicii contabile 73
+ 3.5. Plan de conturi 83
+ 3.6. Directoare 87
+ 3.7. Introducerea soldurilor inițiale 88
+ 3.8. Setări personale de utilizator 90
+ 3.9. Alte setări 91
+Capitolul 4 93
+Contabilizarea mijloacelor financiare 93
+ 4.1. Contabilitatea analitică a mijloacelor financiare 93
+ 4.1.1. Valute 94
+ 4.1.2. Articole de mișcare a mijloacelor financiare 97
+ 4.2. Operațiuni în bancă 99
+ 4.2.1. Ordin de plată 99
+ 4.2.2. Extrase bancare 105
+ 4.2.3. Intrarea în contul de decontare 107
+ 4.2.4. Casarea din contul de decontare 116
+ 4.2.5. Schimbul cu banca 126
+ 4.3. Operațiuni de numerar 131
+ 4.3.1. Registrul documentelor bănești 131
+ 4.3.2. Dispoziția de încasare 131
+ 4.3.3. Dispoziția de plată 140
+ 4.3.4. Rapoarte de avans 152
+ 4.3.5. Plata prin carduri bancare 154
+ 4.3.6. Operațiuni cu registratoare fiscale 156
+ 4.3.7. Registru de casă 157
+ 4.4. Documente bănești 158
+ 4.4.1. Nomenclatura documentelor bănești 158
+ 4.4.2. Registrul documentelor bănești 159
+ 4.4.3. Intrarea documentelor bănești 160
+ 4.4.4. Eliberarea documentelor bănești 162
+Capitolul 5 165
+Achiziții și vânzări 165
+ 5.1. Decontări cu contrapartide 165
+ 5.1.1. Directorul contrapartidelor 165
+ 5.1.2. Acordurile contrapartidelor 168
+ 5.1.3. Particularitățile de contabilizare a decontărilor în valută străină și în unități
+ 5.1.4. Setarea conturilor de contabilizare a decontărilor cu contrapartide 171
+ 5.1.5. Contabilizarea avansurilor 172
+ 5.1.6. Ajustarea creanței 174
+ 5.1.7. Act de verificare a decontărilor 178
+ 5.1.8. Act de inventariere a decontărilor 181
+ 5.2. Achiziții 182
+ 5.2.1. Factura de plată de la furnizor 182
+ 5.2.2. Procura 183
+ 5.2.3. Intrarea de mărfuri și servicii 183
+ 5.2.4. Intrarea cheltuielilor supl. 188
+ 5.2.5. Contabilizarea mărfurilor importate 190
+ 5.2.6. Returnarea mărfurilor către furnizor 192
+ 5.2.7. Ajustarea intrării 194
+ 5.2.8. Achiziția mărfurilor și serviciilor conform acordului de comision (acordului de agent) 195
+ 5.3. Vânzări 200
+ 5.3.1. Factura de plată către cumpărător 200
+ 5.3.2. Comercializarea mărfurilor și serviciilor 203
+ 5.3.3. Prestarea serviciilor pentru mai multe contrapartide 209
+ 5.3.4. Returnarea mărfurilor de la cumpărător 210
+ 5.3.5. Ajustarea comercializării 212
+ 5.3.6. Vânzarea mărfurilor și serviciilor în baza acordului de comision 214
+ 5.3.7. Comerț cu amănuntul 222
+Capitolul 6 233
+Operațiuni de depozit 233
+ 6.1. Evidența analitică a nomenclaturii 233
+ 6.1.1. Directorul ”Nomenclatura” 233
+ 6.1.2. Grupuri de nomenclator 236
+ 6.1.3. Setarea conturilor contabile ale nomenclaturii 237
+ 6.1.4. Stabilirea prețurilor de nomenclator 238
+ 6.1.5. Reevaluarea mărfurilor în amănunt 240
+ 6.2. Operațiuni în depozit 242
+ 6.2.1. Act de casare (factura-cerință) 242
+ 6.2.2. Mișcarea mărfurilor 243
+ 6.2.3. Complinirea nomenclaturii 244
+ 6.3. Operațiuni cu ambajale 246
+ 6.3.1. Intrarea ambalajelor de la furnizor 246
+ 6.3.2. Returnarea ambalajelor către furnizor 247
+ 6.3.3. Transmiterea ambalajelor către cumpărător 248
+ 6.3.4. Returnarea ambalajelor de la cumpărător 249
+ 6.4. Efectuarea inventarierii 249
+ 6.4.1. Inventarierea VMM în depozite 249
+ 6.4.2. Trecerea la venituri a excedentelor 251
+ 6.4.3. Trecerea la cheltuieli a deficitului 252
+ 6.5. Contabilizarea obiectelor de mică valoare și scurtă durată 253
+ 6.5.1. Destinația de utilizare 253
+ 6.5.2. Intrarea și introducerea OMVSD în exploatare 254
+ 6.5.3. Returnarea OMVSD din exploatare 255
+ 6.5.4. Retragerea OMVSD din exploatare 256
+ 6.5.5. Casarea costului OMVSD prin metoda liniară de rambursare a costului 257
+ 6.6. Contabilizarea costurilor de transport 257
+ 6.6.1. Intrarea și acceptarea spre contabilizare a anvelopelor și bateriilor 257
+ 6.6.2. Introducerea în exploatare a anvelopelor și bateriilor 259
+ 6.6.3. Foaia de parcurs 260
+ 6.6.4. Amortizarea anvelopelor și bateriilor 261
+ 6.6.5. Demontarea și trecerea la cheltuieli a anvelopelor și bateriilor 262
+Capitolul 7 265
+Producere 265
+ 7.1. Informații generale privind contabilizarea activității de producere 265
+ 7.2. Raportul de producere pentru tură 267
+ 7.2.1. Emiterea produselor 267
+ 7.2.2. Serviciile producerilor auxiliare 269
+ 7.2.3. Deșeuri returnabile 270
+ 7.2.4. Consumul de materiale 270
+ 7.3. Act privind prestarea serviciilor de producere 271
+ 7.4. Inventarierea producerii nefinisate 273
+ 7.5. Prelucrarea materiei prime a clientului 275
+ 7.5.1. Intrarea materiei prime pentru prelucrare de la client 275
+ 7.5.2. Transmiterea materiei prime a clientului în producere 275
+ 7.5.3. Contabilizarea costurilor proprii pentru fabricarea produselor din materia primă a
+ 7.5.4. Emiterea produselor finite din materia primă a clientului 276
+ 7.5.5. Comercializarea serviciilor pentru prelucrarea materiilor prime ale clientului 277
+ 7.6. Prelucrarea materiilor prime la contractant 279
+ 7.6.1. Transmiterea materiilor prime spre prelucrare 279
+ 7.6.2. Reflectarea costurilor pentru prelucrare 280
+Capitolul 8 283
+Mijloace fixe și active nemateriale 283
+ 8.1. Contabilizarea mijloacelor fixe 283
+ 8.1.1. Directorul MF 283
+ 8.1.2. Intrarea mijloacelor fixe (care nu necesită instalare) 285
+ 8.1.3. Intrarea de echipament 286
+ 8.1.4. Transmiterea echipamentului pentru instalare 288
+ 8.1.5. Intrarea obiectelor de construcție 289
+ 8.1.6. Acceptarea spre contabilizare a MF 290
+ 8.1.7. Mișcarea MF 294
+ 8.1.8. Modernizarea mijloacelor fixe 295
+ 8.1.9. Casarea MF 298
+ 8.1.10. Calcularea amortizării pentru mijloace fixe 300
+ 8.1.11. Inventarierea mijloacelor fixe 300
+ 8.2. Contabilizarea ANM 302
+ 8.2.1. Intrarea activelor nemateriale 302
+ 8.2.2. Acceptarea spre contabilizare a activelor nemateriale 303
+ 8.2.3. Transmiterea activelor nemateriale 305
+ 8.2.4. Casarea ANM 305
+ 8.2.5. Parametrii de amortizare a ANM 306
+Capitolul 9 309
+Salariu și cadre 309
+ 9.1. Oportunități de contabilizare a salariului în program 309
+ 9.2. Setarea parametrilor de contabilizare a salariului 311
+ 9.3. Contabilizarea cadrelor 313
+ 9.4. Calcularea salariului 316
+ 9.4.1. Foaia de boală 317
+ 9.4.2. Concediu 317
+ 9.4.3. Ajutor material 318
+ 9.4.4. Foaia executivă 319
+ 9.5. Îndreptarea salariului spre plată 319
+ 9.6. Plata salariilor prin casierie 321
+ 9.6.1. Borderou în casierie 321
+ 9.6.2. Plata salariilor conform borderourilor 321
+ 9.6.3. Plata salariului către angajat 322
+ 9.6.4. Depunere 322
+ 9.7. Plata prin intermediul băncii 323
+ 9.7.1. Proiect salarial 323
+ 9.7.2. Conturile personale ale angajaților 325
+ 9.7.3. Borderou pentru bancă 325
+ 9.7.4. Transferarea salariilor conform borderourilor 326
+ 9.7.5. Transferarea salariului către angajat 326
+ 9.8. Contabilizarea impozitului pe venit din salariu 327
+ 9.9. Contabilizarea defalcărilor sociale și medicale 328
+ 9.10. Rapoarte privind salariu și impozite (contribuții) 328
+Capitolul 10 331
+Alte operațiuni 331
+ 10.1. Operațiuni introduse manual 331
+ 10.1.1. Informații generale privind operațiunile introduse manual 331
+ 10.1.2. Stornarea documentului 333
+ 10.1.3. Operațiuni tipizate 334
+ 10.2. Operațiuni de contabilizare fiscală pentru TVA 336
+ 10.2.1. Factura fiscală primită 336
+ 10.2.2. Factura fiscală emisă 338
+ 10.2.3. Calcularea TVA-ului pentru avansurile primite 339
+ 10.2.4. Combinarea livrărilor impozabile și neimpozabile cu TVA 339
+ 10.2.5. Alte operațiuni de contabilizare manuală a TVA 342
+ 10.2.6. Efectuarea operațiunilor de reglementare și pregătirea raportării pentru TVA 343
+ 10.3. Închiderea lunii 344
+ 10.3.1. Asistent de închidere a lunii 344
+ 10.3.2. Operațiuni de reglementare 348
+ 10.3.3. Amortizarea și uzura mijloacelor fixe 348
+ 10.3.4. Amortizarea ANM 349
+ 10.3.5. Casarea costului OMVSD (metoda liniară) 349
+ 10.3.6. Amortizarea anvelopelor și bateriilor 349
+ 10.3.7. Reevaluarea mijloacelor valutare 350
+ 10.3.8. Casarea cheltuielilor anticipate 351
+ 10.3.9. Calcularea adaosului comercial pentru mărfurile vândute 352
+ 10.3.10. Închiderea conturilor 811, 812, 821, 824 352
+ 10.3.11. Închiderea anului, Reformarea bilanțului 358
+ 10.3.12. Certificate-decontări 358
+Capitolul 11 361
+Rapoarte 361
+ 11.1. Rapoarte standard 361
+ 11.1.1. Informații generale privind rapoartele standard 361
+ 11.1.2. Setările raportului 362
+ 11.1.3. Mecanism de decriptare a datelor raportului 366
+ 11.1.4. Sumarea automată a datelor raportului 367
+ 11.1.5. Tipuri de rapoarte standard 368
+ 11.2. Rapoarte pentru TVA 374
+ 11.2.1. Cartea de achiziții 374
+ 11.2.2. Cartea de vânzări 374
+ 11.3. Raportare de reglementare 375
+ 11.4. Sarcinile contabilului 379
+ 11.5. Rapoarte pentru conducător 380
+Capitolul 12 389
+Oportunități de service și administrare 389
+ 12.1. Setări generale 389
+ 12.1.1. Formularul setărilor generale 389
+ 12.1.2. Tipurile informațiilor de contact 390
+ 12.1.3. Rechizite și informații suplimentare 391
+ 12.2. Suport și înreținere 393
+ 12.2.1. Ștergerea obiectelor marcate 393
+ 12.2.2. Căutarea și ștergerea duplicatelor 394
+ 12.2.3. Căutarea și instalarea actualizărilor 395
+ 12.2.4. Data interzicerii de modificare a datelor 398
+ 12.2.5. Copierea de rezervă și restabilirea 400
+ 12.2.6. Versificarea 401
+ 12.2.7. Sarcini de reglementare și de fundal 402
+ 12.2.8. Jurnal de înregistrare 402
+ 12.2.9. Utilizatori activi 403
+ 12.2.10. Blocarea activității utilizatorilor 403
+ 12.2.11. Gestionarea căutării pe întregul text 404
+ 12.2.12. Gestionarea totalurilor și a agregatelor 404
+ 12.3. Configurarea utilizatorilor și a drepturilor 405
+ 12.3.1. Utilizatori 405
+ 12.3.2. Setările utilizatorilor 407
+ 12.4. Utilizarea poștei electronice 408
+ 12.5. Convoluția bazei informaționale 408
+ 12.6. Formulare de tipar, rapoarte și prelucrări 409
+ 12.6.1. Machete ale formularelor de tipar 409
+ 12.6.2. Rapoarte și prelucrări suplimentare 409
+ 12.6.3. Variante de rapoarte 410
+ 12.7. Setări de sincronizare a datelor 411
+ 12.7.1. Baza informațională distribuită 411
+ 12.7.2. Funcționarea în comun cu alte configurații în versiunea locală 412

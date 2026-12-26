@@ -1,0 +1,891 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<dec TypeName="TVA12">
+	<fiscal>1000000000002</fiscal>
+	<regnumber>1000002</regnumber>
+	<name>SRL EXEMPLU</name>
+	<adres>Republica Moldova, mun. Chisinau</adres>
+	<peroidnalog>
+		<datefisc>L/10/2026</datefisc>
+	</peroidnalog>
+	<group3t>
+		<classDohodT>115</classDohodT>
+		<codParag>01</codParag>
+	</group3t>
+	<liberIs>0</liberIs>
+	<table1>
+		<row2t>
+			<ndsSum2t>33493.35</ndsSum2t>
+			<sum2t>6698.45</sum2t>
+		</row2t>
+		<row4t>
+			<ndsSum4t>17161.80</ndsSum4t>
+			<sum4t>1372.80</sum4t>
+		</row4t>
+		<row5t>
+			<ndsSum5t/>
+		</row5t>
+		<row6t>
+			<ndsSum6t/>
+		</row6t>
+		<row7t>
+			<ndsSum7t/>
+			<sum7t/>
+		</row7t>
+		<row8t>
+			<sum8t/>
+		</row8t>
+		<row9t>
+			<ndsSum9t>50655.15</ndsSum9t>
+			<sum9t>8071.25</sum9t>
+			<ndsSum9t_v4/>
+			<sum9t/>
+		</row9t>
+		<row10t>
+			<sum10t/>
+		</row10t>
+		<row11t>
+			<ndsSum11t>38762.30</ndsSum11t>
+			<sum11t>5779.69</sum11t>
+		</row11t>
+		<row12t>
+			<ndsSum12t/>
+			<sum12t/>
+		</row12t>
+		<row13t>
+			<sum13t/>
+		</row13t>
+		<row14t>
+			<sum14t>2757.28</sum14t>
+		</row14t>
+		<row15t>
+			<sum15t>8536.97</sum15t>
+		</row15t>
+		<row16t>
+			<summContr/>
+		</row16t>
+		<row17t>
+			<sum17t/>
+		</row17t>
+		<row18t>
+			<sum18t>465.72</sum18t>
+		</row18t>
+		<row19t>
+			<sum19t/>
+		</row19t>
+	</table1>
+	<group4>
+		<directorT>Director Exemplu</directorT>
+	</group4>
+	<group5>
+		<contabilT>Contabil Exemplu</contabilT>
+	</group5>
+	<group6>
+		<director>Director Exemplu</director>
+	</group6>
+	<group7>
+		<contabil>Contabil Exemplu</contabil>
+	</group7>
+	<group8>
+		<director>Director Exemplu</director>
+	</group8>
+	<group9>
+		<contabil>Contabil Exemplu</contabil>
+	</group9>
+	<NakladPrimit>54</NakladPrimit>
+	<dinamicTable>
+		<row line="1">
+			<number>1</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>01.10.2026</dataEliberarii>
+			<seriaFact>AAY</seriaFact>
+			<nrFact>7891689</nrFact>
+			<valFact>245.77</valFact>
+			<sumTotFact>19.65</sumTotFact>
+		</row>
+		<row line="2">
+			<number>2</number>
+			<tinFurniz>2000000000002</tinFurniz>
+			<dataEliberarii>01.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7251252     </nrFact>
+			<valFact>1329.05</valFact>
+			<sumTotFact>265.80</sumTotFact>
+		</row>
+		<row line="3">
+			<number>3</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>02.10.2026</dataEliberarii>
+			<seriaFact>AAY</seriaFact>
+			<nrFact>7892448</nrFact>
+			<valFact>494.86</valFact>
+			<sumTotFact>39.60</sumTotFact>
+		</row>
+		<row line="4">
+			<number>4</number>
+			<tinFurniz>2000000000003</tinFurniz>
+			<dataEliberarii>02.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8555215</nrFact>
+			<valFact>177.08</valFact>
+			<sumTotFact>14.17</sumTotFact>
+		</row>
+		<row line="5">
+			<number>5</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>04.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9409992</nrFact>
+			<valFact>553.04</valFact>
+			<sumTotFact>44.24</sumTotFact>
+		</row>
+		<row line="6">
+			<number>6</number>
+			<tinFurniz>2000000000004</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>1947722</nrFact>
+			<valFact>558.61</valFact>
+			<sumTotFact>44.69</sumTotFact>
+		</row>
+		<row line="7">
+			<number>7</number>
+			<tinFurniz>2000000000003</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8556361</nrFact>
+			<valFact>281.94</valFact>
+			<sumTotFact>22.56</sumTotFact>
+		</row>
+		<row line="8">
+			<number>8</number>
+			<tinFurniz>2000000000005</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8974125     </nrFact>
+			<valFact>1414.23</valFact>
+			<sumTotFact>282.87</sumTotFact>
+		</row>
+		<row line="9">
+			<number>9</number>
+			<tinFurniz>2000000000005</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8974217</nrFact>
+			<valFact>441.20</valFact>
+			<sumTotFact>88.24</sumTotFact>
+		</row>
+		<row line="10">
+			<number>10</number>
+			<tinFurniz>2000000000005</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8974218</nrFact>
+			<valFact>290.40</valFact>
+			<sumTotFact>58.08</sumTotFact>
+		</row>
+		<row line="11">
+			<number>11</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9410688</nrFact>
+			<valFact>561.41</valFact>
+			<sumTotFact>44.93</sumTotFact>
+		</row>
+		<row line="12">
+			<number>12</number>
+			<tinFurniz>2000000000006</tinFurniz>
+			<dataEliberarii>06.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7190136</nrFact>
+			<valFact>1166.20</valFact>
+			<sumTotFact>233.29</sumTotFact>
+		</row>
+		<row line="13">
+			<number>13</number>
+			<tinFurniz>2000000000007</tinFurniz>
+			<dataEliberarii>06.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9025415</nrFact>
+			<valFact>867.49</valFact>
+			<sumTotFact>173.51</sumTotFact>
+		</row>
+		<row line="14">
+			<number>14</number>
+			<tinFurniz>2000000000008</tinFurniz>
+			<dataEliberarii>07.10.2026</dataEliberarii>
+			<seriaFact>AAY</seriaFact>
+			<nrFact>0419697</nrFact>
+			<valFact>2809.34</valFact>
+			<sumTotFact>561.86</sumTotFact>
+		</row>
+		<row line="15">
+			<number>15</number>
+			<tinFurniz>2000000000009</tinFurniz>
+			<dataEliberarii>07.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9243681</nrFact>
+			<valFact>1437.50</valFact>
+			<sumTotFact>219.20</sumTotFact>
+		</row>
+		<row line="16">
+			<number>16</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>07.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9412215</nrFact>
+			<valFact>418.39</valFact>
+			<sumTotFact>33.46</sumTotFact>
+		</row>
+		<row line="17">
+			<number>17</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>09.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9413749</nrFact>
+			<valFact>471.35</valFact>
+			<sumTotFact>37.71</sumTotFact>
+		</row>
+		<row line="18">
+			<number>18</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>11.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9415248     </nrFact>
+			<valFact>494.96</valFact>
+			<sumTotFact>39.60</sumTotFact>
+		</row>
+		<row line="19">
+			<number>19</number>
+			<tinFurniz>2000000000003</tinFurniz>
+			<dataEliberarii>12.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8558982</nrFact>
+			<valFact>251.84</valFact>
+			<sumTotFact>20.16</sumTotFact>
+		</row>
+		<row line="20">
+			<number>20</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>12.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9415931</nrFact>
+			<valFact>625.45</valFact>
+			<sumTotFact>50.03</sumTotFact>
+		</row>
+		<row line="21">
+			<number>21</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>13.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9416692</nrFact>
+			<valFact>407.36</valFact>
+			<sumTotFact>32.60</sumTotFact>
+		</row>
+		<row line="22">
+			<number>22</number>
+			<tinFurniz>2000000000007</tinFurniz>
+			<dataEliberarii>13.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9802086</nrFact>
+			<valFact>850.00</valFact>
+			<sumTotFact>170.00</sumTotFact>
+		</row>
+		<row line="23">
+			<number>23</number>
+			<tinFurniz>2000000000008</tinFurniz>
+			<dataEliberarii>14.10.2026</dataEliberarii>
+			<seriaFact>AAY</seriaFact>
+			<nrFact>0420803     </nrFact>
+			<valFact>2602.66</valFact>
+			<sumTotFact>520.54</sumTotFact>
+		</row>
+		<row line="24">
+			<number>24</number>
+			<tinFurniz>2000000000003</tinFurniz>
+			<dataEliberarii>14.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8559869</nrFact>
+			<valFact>236.10</valFact>
+			<sumTotFact>18.90</sumTotFact>
+		</row>
+		<row line="25">
+			<number>25</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>14.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9417437     </nrFact>
+			<valFact>595.65</valFact>
+			<sumTotFact>47.65</sumTotFact>
+		</row>
+		<row line="26">
+			<number>26</number>
+			<tinFurniz>2000000000002</tinFurniz>
+			<dataEliberarii>15.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7264015     </nrFact>
+			<valFact>1241.95</valFact>
+			<sumTotFact>248.38</sumTotFact>
+		</row>
+		<row line="27">
+			<number>27</number>
+			<tinFurniz>2000000000005</tinFurniz>
+			<dataEliberarii>15.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8979291</nrFact>
+			<valFact>949.46</valFact>
+			<sumTotFact>189.91</sumTotFact>
+		</row>
+		<row line="28">
+			<number>28</number>
+			<tinFurniz>2000000000005</tinFurniz>
+			<dataEliberarii>15.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8979352</nrFact>
+			<valFact>157.76</valFact>
+			<sumTotFact>31.55</sumTotFact>
+		</row>
+		<row line="29">
+			<number>29</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>15.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9418204</nrFact>
+			<valFact>404.18</valFact>
+			<sumTotFact>32.32</sumTotFact>
+		</row>
+		<row line="30">
+			<number>30</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>16.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9418944</nrFact>
+			<valFact>437.32</valFact>
+			<sumTotFact>34.99</sumTotFact>
+		</row>
+		<row line="31">
+			<number>31</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>17.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9419682</nrFact>
+			<valFact>505.92</valFact>
+			<sumTotFact>40.48</sumTotFact>
+		</row>
+		<row line="32">
+			<number>32</number>
+			<tinFurniz>2000000000003</tinFurniz>
+			<dataEliberarii>18.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>8561414     </nrFact>
+			<valFact>266.19</valFact>
+			<sumTotFact>21.31</sumTotFact>
+		</row>
+		<row line="33">
+			<number>33</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>18.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9420390</nrFact>
+			<valFact>505.92</valFact>
+			<sumTotFact>40.48</sumTotFact>
+		</row>
+		<row line="34">
+			<number>34</number>
+			<tinFurniz>2000000000004</tinFurniz>
+			<dataEliberarii>19.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>1951433</nrFact>
+			<valFact>625.27</valFact>
+			<sumTotFact>50.02</sumTotFact>
+		</row>
+		<row line="35">
+			<number>35</number>
+			<tinFurniz>2000000000009</tinFurniz>
+			<dataEliberarii>21.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9249428</nrFact>
+			<valFact>2370.28</valFact>
+			<sumTotFact>325.51</sumTotFact>
+		</row>
+		<row line="36">
+			<number>36</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>21.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9422525     </nrFact>
+			<valFact>455.80</valFact>
+			<sumTotFact>36.46</sumTotFact>
+		</row>
+		<row line="37">
+			<number>37</number>
+			<tinFurniz>2000000000010</tinFurniz>
+			<dataEliberarii>22.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7663807     </nrFact>
+			<valFact>120.00</valFact>
+			<sumTotFact>24.00</sumTotFact>
+		</row>
+		<row line="38">
+			<number>38</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>22.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9423283</nrFact>
+			<valFact>585.45</valFact>
+			<sumTotFact>46.83</sumTotFact>
+		</row>
+		<row line="39">
+			<number>39</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>23.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9424032</nrFact>
+			<valFact>439.40</valFact>
+			<sumTotFact>35.15</sumTotFact>
+		</row>
+		<row line="40">
+			<number>40</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>25.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9425467</nrFact>
+			<valFact>233.44</valFact>
+			<sumTotFact>18.68</sumTotFact>
+		</row>
+		<row line="41">
+			<number>41</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>26.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9426114</nrFact>
+			<valFact>418.79</valFact>
+			<sumTotFact>33.51</sumTotFact>
+		</row>
+		<row line="42">
+			<number>42</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>27.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9426840     </nrFact>
+			<valFact>461.30</valFact>
+			<sumTotFact>36.90</sumTotFact>
+		</row>
+		<row line="43">
+			<number>43</number>
+			<tinFurniz>2000000000011</tinFurniz>
+			<dataEliberarii>27.10.2026</dataEliberarii>
+			<seriaFact>EBN</seriaFact>
+			<nrFact>000600365   </nrFact>
+			<valFact>425.33</valFact>
+			<sumTotFact>85.07</sumTotFact>
+		</row>
+		<row line="44">
+			<number>44</number>
+			<tinFurniz>2000000000008</tinFurniz>
+			<dataEliberarii>28.10.2026</dataEliberarii>
+			<seriaFact>AAY</seriaFact>
+			<nrFact>0422513</nrFact>
+			<valFact>444.00</valFact>
+			<sumTotFact>88.80</sumTotFact>
+		</row>
+		<row line="45">
+			<number>45</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>28.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9427552</nrFact>
+			<valFact>393.12</valFact>
+			<sumTotFact>31.44</sumTotFact>
+		</row>
+		<row line="46">
+			<number>46</number>
+			<tinFurniz>2000000000004</tinFurniz>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>1954334</nrFact>
+			<valFact>906.73</valFact>
+			<sumTotFact>72.53</sumTotFact>
+		</row>
+		<row line="47">
+			<number>47</number>
+			<tinFurniz>2000000000002</tinFurniz>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7276102</nrFact>
+			<valFact>1049.47</valFact>
+			<sumTotFact>209.90</sumTotFact>
+		</row>
+		<row line="48">
+			<number>48</number>
+			<tinFurniz>2000000000002</tinFurniz>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>7276103</nrFact>
+			<valFact>268.75</valFact>
+			<sumTotFact>53.75</sumTotFact>
+		</row>
+		<row line="49">
+			<number>49</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9428287     </nrFact>
+			<valFact>531.17</valFact>
+			<sumTotFact>42.48</sumTotFact>
+		</row>
+		<row line="50">
+			<number>50</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>30.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9428984</nrFact>
+			<valFact>573.65</valFact>
+			<sumTotFact>45.88</sumTotFact>
+		</row>
+		<row line="51">
+			<number>51</number>
+			<tinFurniz>2000000000001</tinFurniz>
+			<dataEliberarii>31.10.2026</dataEliberarii>
+			<seriaFact>AAZ</seriaFact>
+			<nrFact>9429697</nrFact>
+			<valFact>516.01</valFact>
+			<sumTotFact>41.27</sumTotFact>
+		</row>
+		<row line="52">
+			<number>52</number>
+			<tinFurniz>2000000000012</tinFurniz>
+			<dataEliberarii>31.10.2026</dataEliberarii>
+			<seriaFact>ABA</seriaFact>
+			<nrFact>0163859     </nrFact>
+			<valFact>250.00</valFact>
+			<sumTotFact>50.00</sumTotFact>
+		</row>
+		<row line="53">
+			<number>53</number>
+			<tinFurniz>2000000000013</tinFurniz>
+			<dataEliberarii>31.10.2026</dataEliberarii>
+			<seriaFact>EBO</seriaFact>
+			<nrFact>000058344   </nrFact>
+			<valFact>477.09</valFact>
+			<sumTotFact>95.42</sumTotFact>
+		</row>
+		<row line="54">
+			<number>54</number>
+			<tinFurniz>2000000000014</tinFurniz>
+			<dataEliberarii>06.11.2026</dataEliberarii>
+			<seriaFact>EBO</seriaFact>
+			<nrFact>000034814</nrFact>
+			<valFact>3166.67</valFact>
+			<sumTotFact>633.33</sumTotFact>
+		</row>
+		<total>
+			<totCol5>38762.30</totCol5>
+			<summContr>5779.69</summContr>
+		</total>
+	</dinamicTable>
+	<NakladEliberat>33</NakladEliberat>
+	<dinamicTable1>
+		<row line="1">
+			<number>1</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>01.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000276</nrFact>
+			<valFact>2008.44</valFact>
+			<sumTotFact>326.56</sumTotFact>
+		</row>
+		<row line="2">
+			<number>2</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>02.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000277</nrFact>
+			<valFact>1764.77</valFact>
+			<sumTotFact>289.58</sumTotFact>
+		</row>
+		<row line="3">
+			<number>3</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>03.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000278</nrFact>
+			<valFact>898.44</valFact>
+			<sumTotFact>157.56</sumTotFact>
+		</row>
+		<row line="4">
+			<number>4</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>04.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000279</nrFact>
+			<valFact>1838.82</valFact>
+			<sumTotFact>287.18</sumTotFact>
+		</row>
+		<row line="5">
+			<number>5</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>05.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000281</nrFact>
+			<valFact>2048.16</valFact>
+			<sumTotFact>323.84</sumTotFact>
+		</row>
+		<row line="6">
+			<number>6</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>06.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000280</nrFact>
+			<valFact>1892.44</valFact>
+			<sumTotFact>286.56</sumTotFact>
+		</row>
+		<row line="7">
+			<number>7</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>07.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000282</nrFact>
+			<valFact>1461.83</valFact>
+			<sumTotFact>205.17</sumTotFact>
+		</row>
+		<row line="8">
+			<number>8</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>08.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000283</nrFact>
+			<valFact>1107.23</valFact>
+			<sumTotFact>185.77</sumTotFact>
+		</row>
+		<row line="9">
+			<number>9</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>09.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000284</nrFact>
+			<valFact>1629.55</valFact>
+			<sumTotFact>271.45</sumTotFact>
+		</row>
+		<row line="10">
+			<number>10</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>10.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000285</nrFact>
+			<valFact>2081.44</valFact>
+			<sumTotFact>359.56</sumTotFact>
+		</row>
+		<row line="11">
+			<number>11</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>11.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000286</nrFact>
+			<valFact>1943.68</valFact>
+			<sumTotFact>317.32</sumTotFact>
+		</row>
+		<row line="12">
+			<number>12</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>12.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000287</nrFact>
+			<valFact>2320.97</valFact>
+			<sumTotFact>373.03</sumTotFact>
+		</row>
+		<row line="13">
+			<number>13</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>13.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000288</nrFact>
+			<valFact>1188.43</valFact>
+			<sumTotFact>168.57</sumTotFact>
+		</row>
+		<row line="14">
+			<number>14</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>14.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000289</nrFact>
+			<valFact>1363.08</valFact>
+			<sumTotFact>236.92</sumTotFact>
+		</row>
+		<row line="15">
+			<number>15</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>15.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000290</nrFact>
+			<valFact>1948.93</valFact>
+			<sumTotFact>305.07</sumTotFact>
+		</row>
+		<row line="16">
+			<number>16</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>16.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000291</nrFact>
+			<valFact>1735.69</valFact>
+			<sumTotFact>268.31</sumTotFact>
+		</row>
+		<row line="17">
+			<number>17</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>17.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000292</nrFact>
+			<valFact>1850.86</valFact>
+			<sumTotFact>314.14</sumTotFact>
+		</row>
+		<row line="18">
+			<number>18</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>18.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000293</nrFact>
+			<valFact>1128.07</valFact>
+			<sumTotFact>187.93</sumTotFact>
+		</row>
+		<row line="19">
+			<number>19</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>19.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000294</nrFact>
+			<valFact>1088.54</valFact>
+			<sumTotFact>161.46</sumTotFact>
+		</row>
+		<row line="20">
+			<number>20</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>20.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000295</nrFact>
+			<valFact>1314.63</valFact>
+			<sumTotFact>208.37</sumTotFact>
+		</row>
+		<row line="21">
+			<number>21</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>21.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000296</nrFact>
+			<valFact>947.11</valFact>
+			<sumTotFact>132.89</sumTotFact>
+		</row>
+		<row line="22">
+			<number>22</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>22.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000297</nrFact>
+			<valFact>1034.17</valFact>
+			<sumTotFact>156.83</sumTotFact>
+		</row>
+		<row line="23">
+			<number>23</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>23.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000298</nrFact>
+			<valFact>953.06</valFact>
+			<sumTotFact>135.94</sumTotFact>
+		</row>
+		<row line="24">
+			<number>24</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>24.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000299</nrFact>
+			<valFact>1448.71</valFact>
+			<sumTotFact>247.29</sumTotFact>
+		</row>
+		<row line="25">
+			<number>25</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>25.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000300</nrFact>
+			<valFact>846.68</valFact>
+			<sumTotFact>137.32</sumTotFact>
+		</row>
+		<row line="26">
+			<number>26</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>26.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000301</nrFact>
+			<valFact>983.55</valFact>
+			<sumTotFact>162.45</sumTotFact>
+		</row>
+		<row line="27">
+			<number>27</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>27.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000302</nrFact>
+			<valFact>1660.50</valFact>
+			<sumTotFact>234.15</sumTotFact>
+		</row>
+		<row line="28">
+			<number>28</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>28.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000303</nrFact>
+			<valFact>3199.90</valFact>
+			<sumTotFact>539.90</sumTotFact>
+		</row>
+		<row line="29">
+			<number>29</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000304</nrFact>
+			<valFact>70.84</valFact>
+			<sumTotFact>9.16</sumTotFact>
+		</row>
+		<row line="30">
+			<number>30</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>29.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000305</nrFact>
+			<valFact>3470.62</valFact>
+			<sumTotFact>576.38</sumTotFact>
+		</row>
+		<row line="31">
+			<number>31</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>30.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000306</nrFact>
+			<valFact>941.30</valFact>
+			<sumTotFact>146.70</sumTotFact>
+		</row>
+		<row line="32">
+			<number>32</number>
+			<tinCump>000000000000001</tinCump>
+			<dataEliberarii>31.10.2026</dataEliberarii>
+			<seriaFact>AAA</seriaFact>
+			<nrFact>000000000307</nrFact>
+			<valFact>1877.21</valFact>
+			<sumTotFact>236.39</sumTotFact>
+		</row>
+		<row line="33">
+			<number>33</number>
+			<tinCump>2000000000015</tinCump>
+			<dataEliberarii>07.11.2026</dataEliberarii>
+			<seriaFact>EBO</seriaFact>
+			<nrFact>000077061</nrFact>
+			<valFact>607.50</valFact>
+			<sumTotFact>121.50</sumTotFact>
+		</row>
+		<total>
+			<totCol5>50655.15</totCol5>
+			<summContr>8071.25</summContr>
+		</total>
+	</dinamicTable1>
+</dec>
