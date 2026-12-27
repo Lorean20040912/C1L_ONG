@@ -248,3 +248,14 @@ def test_ecrane_tva_si_unif25_dupa_forma_si_statut(client, db):
     ii_id = ii["workspace"]["organizations"][0]["id"]
     p = client.get(f"/organizations/{ii_id}/ui-profile", headers=h).json()
     assert "UNIF25" in p["visible_screens"] and "TVA12" not in p["visible_screens"]
+
+
+def test_srl_nu_vede_ecranele_ong_din_alte_sectiuni(client, db):
+    u = make_user(db, "a@exemplu.md")
+    r = client.post(WIZ, json=body(entity_type="srl"), headers=auth_headers(u))
+    assert r.status_code == 201, r.text
+    org_id = r.json()["workspace"]["organizations"][0]["id"]
+    p = client.get(f"/organizations/{org_id}/ui-profile", headers=auth_headers(u)).json()
+    hidden = set(p["gated_screens"]) - set(p["visible_screens"])
+    assert {"Raportare la finanțator", "Încarcă bugetul din Excel", "Finanțare primită", "Închiderea contului 537",
+            "Execuția bugetului", "Salarii pe proiecte și linii", "Amortizarea pe granturi"} <= hidden  # fmt: skip

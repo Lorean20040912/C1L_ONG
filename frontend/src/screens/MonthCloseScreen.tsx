@@ -375,7 +375,7 @@ export function MonthCloseScreen() {
                   <th className="num">Amortizarea lunii</th>
                   <th>Dt</th>
                   <th>Kt</th>
-                  <th>Grant</th>
+                  {catalogs.grants.length > 0 && <th>Grant</th>}
                   <th>Sursa regulii</th>
                 </tr>
               </thead>
@@ -392,7 +392,9 @@ export function MonthCloseScreen() {
                     <td className="num">{r.error ? "" : money(r.amount)}</td>
                     <td>{r.debit_account}</td>
                     <td>{r.credit_account}</td>
-                    <td>{grantLabel(catalogs.grants, r.grant_id)}</td>
+                    {catalogs.grants.length > 0 && (
+                      <td>{grantLabel(catalogs.grants, r.grant_id)}</td>
+                    )}
                     <td className={r.error ? "late" : "muted"}>
                       {r.error ?? r.source_ref}
                     </td>

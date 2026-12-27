@@ -186,7 +186,6 @@ export const SECTIONS: Section[] = [
         "Returnări către furnizori",
         "Ajustarea intrării",
         "Achiziții prin comision",
-        "Plăți către persoane fizice",
         "Servicii primite (acte)",
       ],
       Decontări: [
@@ -248,11 +247,7 @@ export const SECTIONS: Section[] = [
         "Distribuirea stocurilor",
       ],
       Cataloage: ["Nomenclator și prețuri", "Obiecte în exploatare"],
-      Rapoarte: [
-        "Costul de producție",
-        "Analiza contului",
-        "Verificări contabile",
-      ],
+      Rapoarte: ["Costul de producție"],
     },
   },
   {
@@ -268,7 +263,7 @@ export const SECTIONS: Section[] = [
       {
         link: "Casare",
         icon: "🗑",
-        desc: "Scoaterea din uz: 721.2 (lipsuri 714.4; ONG 716/717/718)",
+        desc: "Scoaterea din uz a mijloacelor fixe și a activelor nemateriale",
       },
       {
         link: "Închiderea lunii",
@@ -403,7 +398,6 @@ export const SECTIONS: Section[] = [
       "1. Proiecte și buget": [
         "Proiecte / granturi",
         "Încarcă bugetul din Excel",
-        "Linii de buget",
         "Finanțatori",
       ],
       "2. Bani primiți și cheltuiți": [
@@ -516,12 +510,9 @@ export const SECTIONS: Section[] = [
       Salarii: [
         "IPC21",
         "IRM19",
-        "Stat de plată",
-        "Fișa de salariu",
         "Contribuții CNAS / CNAM",
         "Declarația BASS (CNAS)",
         "Declarația CNAM",
-        "Plăți către persoane fizice",
         "M1 — raport trimestrial salariu",
         "M3 — raport statistic salariu",
       ],
@@ -547,7 +538,6 @@ export const SECTIONS: Section[] = [
         "Costul de producție",
         "Cartea mare",
         "Balanța de verificare (OSV)",
-        "Rulaje pe conturi",
         "Fișa contului",
         "Analiza contului",
         "Balanța pe conturi cu analitică",
@@ -581,7 +571,6 @@ export const SECTIONS: Section[] = [
         "Fișa contrapartidei",
         "Subdiviziuni",
         "Articole de cheltuieli",
-        "Bugete pe cheltuieli",
       ],
       "Gospodărie țărănească": ["Gospodăria țărănească"],
     },
