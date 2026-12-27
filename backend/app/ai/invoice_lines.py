@@ -123,10 +123,16 @@ def normalize_fields(fields: dict) -> dict:
     return f
 
 
+GROUPS = ("lines", "vat", "kind")
+
+
 def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal, trade: bool, group_by_vat: bool = False,
                known: dict[str, str] | None = None, spread_transport: bool = False,
-               has_rule=None) -> Plan:  # fmt: skip
-    """`known` = denumirea normalizată din nomenclator → felul (după contul bunului)."""
+               has_rule=None, group: str | None = None) -> Plan:  # fmt: skip
+    """`known` = denumirea normalizată din nomenclator → felul (după contul bunului).
+    `group`: lines = pe poziții; vat = un rând pe cotă TVA (mărfurile cu materialele împreună); kind = pe fel și cotă TVA
+    (mărfuri, materiale, OMVSD, MF, servicii separat — ca la firma cu magazin și fast-food)."""
+    group = group if group in GROUPS else ("vat" if group_by_vat else "lines")
     from app.ai.classify import norm
 
     known = known or {}
@@ -181,8 +187,8 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
 
     if spread_transport:
         planned = _spread_transport(planned, warnings, has_rule)
-    if group_by_vat:
-        planned = _group(planned, trade)
+    if group != "lines":
+        planned = _group(planned, trade, merge=group == "vat")
 
     # totalul facturii se păstrează exact: diferența de rotunjire (≤ 1 leu) merge pe rândul cel mai mare
     diff = total - sum((pl.amount for pl in planned), Decimal(0))
@@ -266,14 +272,14 @@ def _cap(s: str) -> str:
     return s[:1].upper() + s[1:]
 
 
-def _group(lines: list[PlannedLine], trade: bool = False) -> list[PlannedLine]:
+def _group(lines: list[PlannedLine], trade: bool = False, merge: bool = True) -> list[PlannedLine]:
     """Un rând pe cotă TVA: „Mărfuri, TVA 8%” 7 000 + „Mărfuri, TVA 20%” 5 000. Pe aceeași cotă rămân separate doar
     felurile cu altă contabilitate: mijloacele fixe (fișa MF), OMVSD (213) și serviciile (cheltuieli); la firma de
     comerț materialele se adună cu mărfurile, altfel mărfurile cu materialele."""
-    merge = {MATERIAL: GOODS} if trade else {GOODS: MATERIAL}
+    joined = ({MATERIAL: GOODS} if trade else {GOODS: MATERIAL}) if merge else {}
     groups: dict[tuple, list[PlannedLine]] = {}
     for pl in lines:
-        groups.setdefault((pl.vat_rate or Decimal(0), merge.get(pl.kind, pl.kind)), []).append(pl)
+        groups.setdefault((pl.vat_rate or Decimal(0), joined.get(pl.kind, pl.kind)), []).append(pl)
     out = []
     for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1])):
         conf = "high" if all(i.confidence == "high" for i in items) else "medium"

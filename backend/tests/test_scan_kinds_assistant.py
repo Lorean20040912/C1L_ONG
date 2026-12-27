@@ -364,11 +364,17 @@ def test_felul_la_verificare_se_propune_si_se_alege(client, db, ctx):
     contabilul schimbă felul înainte de „Creează factura” și alegerea intră în factură."""
     user, org, acc, h, base = ctx
     url, sid, doc = _scan(client, db, base, h, org, HORECA, "45559.00", vat=7593.17)
-    kinds = client.get(f"{url}/{sid}/line-kinds", headers=h).json()
+    kinds = client.get(f"{url}/{sid}/line-kinds", headers=h).json()["lines"]
     assert [k["kind"] for k in kinds] == ["low_value_item", "low_value_item", "fixed_asset"]
     assert all(k["reason"] for k in kinds) and not any(k["chosen"] for k in kinds)
-    kinds = client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 1, "kind": "goods"}).json()
+    assert kinds[0]["account"] == "213" and kinds[2]["account"] == "123"
+    kinds = client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 1, "kind": "goods"}).json()["lines"]
     assert kinds[1]["kind"] == "goods" and kinds[1]["chosen"]
+    # bife: mai multe rânduri odată, cu gruparea pe fel și cotă
+    pv = client.post(f"{url}/{sid}/line-kind", headers=h, json={"indexes": [0, 1], "kind": "goods", "group": "kind"}).json()
+    assert [k["kind"] for k in pv["lines"]] == ["goods", "goods", "fixed_asset"]
+    assert len(pv["grouped"]) == 2 and {g["kind"] for g in pv["grouped"]} == {"goods", "fixed_asset"}
+    client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 0, "kind": "low_value_item"})
     assert client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 1, "kind": "x"}).status_code == 422
     r = client.post(f"{url}/{sid}/to-invoice", headers=h, json={})
     assert r.status_code in (200, 201), r.text
@@ -392,3 +398,18 @@ def test_felul_se_schimba_si_dupa_creare_pana_la_inregistrare(client, db, ctx):
     r = client.post(f"{url}/{sid}/invoice-line-kind", headers=h, json={"line": 0, "kind": "goods"}).json()
     assert r["item"]["name"].startswith("Hârtie")
     assert client.post(f"{url}/{sid}/invoice-line-kind", headers=h, json={"line": 0, "kind": "nu"}).status_code == 422
+
+
+def test_planul_comun_grupeaza_pe_fel_sau_pe_cota(client, db, ctx):
+    """Firma cu magazin și fast-food: mărfurile și materialele separat (pe fel) sau împreună (pe cotă TVA)."""
+    user, org, acc, h, base = ctx
+    rows = [{"name": "Ciocolată Alpen Gold 90 g", "quantity": "20", "unit_price": "15", "vat_rate": "20", "net": "300", "total": "360"},
+            {"name": "Detergent vase 1 l", "quantity": "2", "unit_price": "40", "vat_rate": "20", "net": "80", "total": "96"},
+            {"name": "Pâine albă", "quantity": "10", "unit_price": "9.26", "vat_rate": "8", "net": "92.59", "total": "100"}]  # fmt: skip
+    r = client.post(f"{base}/invoice-plan", headers=h, json={"rows": rows, "group": "kind", "kinds": {"0": "goods", "2": "goods"}})
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    assert [x["kind"] for x in pv["lines"]] == ["goods", "material", "goods"] and pv["lines"][0]["chosen"]
+    assert len(pv["grouped"]) == 3  # mărfuri 8%, mărfuri 20%, materiale 20%
+    pv = client.post(f"{base}/invoice-plan", headers=h, json={"rows": rows, "group": "vat", "kinds": {"0": "goods", "2": "goods"}}).json()
+    assert len(pv["grouped"]) == 2 and sum(Decimal(g["amount"]) for g in pv["grouped"]) == Decimal("556")

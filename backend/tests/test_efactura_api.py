@@ -142,8 +142,16 @@ def test_facturile_din_portal_lista_si_preluarea(db, client, monkeypatch, role, 
     [row] = out["rows"]
     assert row["full"] == "EAA1234567" and row["total"] == "1560.00" and len(row["rows"]) == 2
     assert not row["imported"] and not row["other_company"] and out["warning"] is None
-    r = client.post(f"{base}/import", json={**period, "items": ["EAA|1234567"]}, headers=h).json()
+    if role == "buyer":  # felul rândurilor ca la scanare, cu ce e de verificat
+        assert [x["kind"] for x in row["plan"]] == ["service", "service"] and row["unsure"] == 0
+    choices = {"EAA|1234567": {"group": "vat", "kinds": {"1": "service"}}}
+    r = client.post(f"{base}/import", json={**period, "items": ["EAA|1234567"], "choices": choices}, headers=h).json()
     assert r["imported"] == 1, r
+    if role == "buyer":  # grupate pe cota TVA: un singur rând de servicii 20%
+        from app.documents.models import Invoice
+
+        inv = db.scalars(select(Invoice).join(Document, Document.id == Invoice.document_id).where(Document.organization_id == org.id)).first()
+        assert len(inv.lines) == 1 and inv.lines[0].amount == Decimal("1560.00") and inv.lines[0].line_kind.value == "service"
     assert client.post(base, json=period, headers=h).json()["rows"][0]["imported"]
     again = client.post(f"{base}/import", json={**period, "items": ["EAA|1234567"]}, headers=h).json()
     assert again["imported"] == 0 and again["skipped"] == 1
@@ -277,3 +285,9 @@ def test_xml_in_campul_xml_cu_litere_mici():
     c = EfacturaClient("u", "p", http=httpx.Client(transport=httpx.MockTransport(handler)))
     got = c.xml_by_seria_number([("EAA", "000000777")])
     assert got[0].xml and "<" in got[0].xml
+
+
+def test_tva_liniuta_inseamna_fara_tva():
+    xml = SFS_XML.replace('TVA="20" TotalTVA="200.00" TotalPrice="1200.00"', 'TVA="-" TotalTVA="0" TotalPrice="1000.00"')
+    [inv] = sfs.parse(xml, "EAA", "1")
+    assert inv.rows[0].vat_rate is None and inv.rows[0].total == Decimal("1000.00")

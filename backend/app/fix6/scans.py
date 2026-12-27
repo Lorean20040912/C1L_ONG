@@ -368,6 +368,12 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
     return out
 
 
+@router.get("/{doc_id}", response_model=ScanOut)
+def get_scan(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ScanOut:
+    """Un document scanat (pentru verificarea facturilor chiar în fereastra Google Drive / mape locale)."""
+    return _out(db, _doc(db, ctx, doc_id))
+
+
 @router.get("/{doc_id}/file")
 def scan_file(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     doc = _doc(db, ctx, doc_id)
@@ -456,54 +462,55 @@ def patch_scan(doc_id: uuid.UUID, body: ScanPatch, ctx: OrgContext = Depends(get
 
 
 class LineKindIn(BaseModel):
-    index: int = Field(ge=0, le=999)
+    index: int | None = Field(default=None, ge=0, le=999)
+    indexes: list[int] = Field(default_factory=list, max_length=500)  # mai multe rânduri bifate odată
     kind: str | None = None  # None: înapoi la propunerea programului
+    group: str = Field(default="lines", pattern=r"^(lines|vat|kind)$")
 
 
 @router.get("/{doc_id}/line-kinds")
-def line_kinds(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
-    """Felul propus pentru fiecare rând citit (mijloc fix / OMVSD / materiale / mărfuri / servicii), cu motivul:
-    după prag (politica contabilă), activitatea firmei, nomenclator și alegerea contabilului."""
-    from app.ai.classify import LABELS
-    from app.ai.invoice_lines import build_plan
+def line_kinds(doc_id: uuid.UUID, group: str = "lines", ctx: OrgContext = Depends(get_org_context),
+               db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Felul propus pentru fiecare rând citit (mijloc fix / OMVSD / materiale / mărfuri / servicii), cu motivul și contul,
+    și cum arată factura cu gruparea aleasă — înainte de „Creează factura”."""
+    from app.ai.intake import plan_view
 
     doc = _doc(db, ctx, doc_id)
     sf = db.get(ScannedFile, doc.id)
     fields = (sf.ai_fields if sf else None) or {}
     if not fields.get("lines"):
-        return []
-    payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date or date.today())
-    known, _ = _known_items(db, ctx.organization_id)
-    plan = build_plan(fields, Decimal(doc.total_amount or 0), payer=payer, threshold=threshold, trade=trade, known=known)
-    raw = [r for r in fields["lines"] if isinstance(r, dict)]
-    return [{"index": pl.src, "kind": pl.kind, "label": LABELS[pl.kind], "reason": pl.reason, "confidence": pl.confidence,
-             "chosen": bool(raw[pl.src].get("kind_set"))} for pl in plan.lines if pl.src is not None]  # fmt: skip
+        return {"lines": [], "grouped": [], "warnings": [], "group": group}
+    group = group if group in ("lines", "vat", "kind") else "lines"
+    return plan_view(db, ctx.organization_id, fields, Decimal(doc.total_amount) if doc.total_amount else None, doc.doc_date, group,
+                     **_transport_opts(db, ctx, doc))  # fmt: skip
 
 
 @router.post("/{doc_id}/line-kind")
-def set_line_kind(doc_id: uuid.UUID, body: LineKindIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
-    """Contabilul alege felul unui rând înainte de „Creează factura”; alegerea rămâne la recitire doar dacă rândul e același."""
+def set_line_kind(doc_id: uuid.UUID, body: LineKindIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Contabilul alege felul rândurilor (unul sau mai multe bifate) înainte de „Creează factura”."""
     from app.ai.classify import KINDS
 
     ctx.require(POSTING_ROLES)
     if body.kind is not None and body.kind not in KINDS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fel necunoscut")
     doc = _doc(db, ctx, doc_id, lock=True)
-    if doc.status in (DocumentStatus.validated, DocumentStatus.rejected):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Documentul validat sau respins nu se mai modifică")
+    if doc.status in (DocumentStatus.validated, DocumentStatus.rejected) and db.scalar(select(Invoice.id).where(Invoice.document_id == doc.id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura e deja creată: schimbați felul în tabelul ei")
     sf = db.get(ScannedFile, doc.id)
     fields = dict((sf.ai_fields if sf else None) or {})
     lines = [dict(r) if isinstance(r, dict) else r for r in (fields.get("lines") or [])]
-    if body.index >= len(lines) or not isinstance(lines[body.index], dict):
+    targets = sorted(set(body.indexes + ([body.index] if body.index is not None else [])))
+    if not targets or any(t >= len(lines) or not isinstance(lines[t], dict) for t in targets):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu există")
-    if body.kind:
-        lines[body.index]["kind_set"] = body.kind
-    else:
-        lines[body.index].pop("kind_set", None)
+    for t in targets:
+        if body.kind:
+            lines[t]["kind_set"] = body.kind
+        else:
+            lines[t].pop("kind_set", None)
     fields["lines"] = lines
     sf.ai_fields = fields
     db.commit()
-    return line_kinds(doc_id, ctx, db)
+    return line_kinds(doc_id, body.group, ctx, db)
 
 
 def _refuse_duplicate(db: Session, doc: Document) -> None:
@@ -596,6 +603,7 @@ class ToInvoiceOut(BaseModel):
 class ToInvoiceIn(BaseModel):
     # un rând pe cotă de TVA (și fel): „7 000 cu TVA 8%” + „5 000 cu TVA 20%”, fără nomenclator pe poziții
     group_by_vat: bool = False
+    group: str | None = Field(default=None, pattern=r"^(lines|vat|kind)$")  # are întâietate față de group_by_vat
     # bunurile (materiale / mărfuri) se caută în nomenclator după denumire; cele noi se adaugă
     create_items: bool = True
 
@@ -733,8 +741,7 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     mărfuri / servicii) și motivul, bunurile în nomenclator, contul după regula furnizorului; originalul rămâne atașat."""
     from app.ai.invoice_lines import build_plan
     from app.autopost.service import apply_rules
-    from app.core.enums import LineKind
-    from app.documents.models import Invoice, InvoiceLine
+    from app.documents.models import Invoice
 
     body = body or ToInvoiceIn()
     ctx.require(POSTING_ROLES)
@@ -756,7 +763,8 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
     known, items = _known_items(db, ctx.organization_id)
     plan = build_plan(fields, Decimal(doc.total_amount), payer=payer, threshold=threshold, trade=trade,
-                      group_by_vat=body.group_by_vat, known=known, **_transport_opts(db, ctx, doc))  # fmt: skip
+                      group_by_vat=body.group_by_vat, group=body.group, known=known, **_transport_opts(db, ctx, doc))  # fmt: skip
+    grouped = (body.group or ("vat" if body.group_by_vat else "lines")) != "lines"
     if doc.counterparty_id and any((pl.vat_rate or 0) > 0 for pl in plan.lines):
         # factura are TVA: furnizorul e plătitor (codul TVA citit de pe factură), altfel factura nu s-ar mai putea modifica
         from app.catalogs.models import Counterparty
@@ -772,10 +780,43 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
                 plan.warnings.append(f"Factura are TVA, dar furnizorul „{cp.name}” nu e plătitor de TVA în catalog / registru: "
                                      "completați codul TVA în fișa lui sau puneți rândurile „Fără TVA”.")  # fmt: skip
     invoice = Invoice(document_id=doc.id, series=(str(scan_series(fields))[:10] if scan_series(fields) else None))
-    lines = []
-    from app.ai.classify import LABELS, norm
+    from app.ai.classify import norm
 
-    rules = _match_rules(db, ctx.organization_id, doc.counterparty_id) if not body.group_by_vat else {}
+    lines, matched, rules = plan_invoice_lines(db, ctx.organization_id, doc.counterparty_id, plan, items, grouped=grouped,
+                                               create_items=body.create_items)  # fmt: skip
+    invoice.lines = lines
+    db.add(invoice)
+    doc.total_amount = sum((pl.amount for pl in plan.lines), Decimal(0))
+    if doc.status != DocumentStatus.validated:
+        doc.status, doc.validated_by, doc.validated_at = DocumentStatus.validated, ctx.user.id, datetime.now()
+    db.flush()
+    decisions = apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
+    write_audit(db, action="scan_to_invoice", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"lines": len(lines), "group": body.group or ("vat" if body.group_by_vat else "lines")})  # fmt: skip
+    by_pos = {d.line_position: d for d in decisions}
+    out = ToInvoiceOut(
+        document_id=doc.id, lines=len(lines), warnings=plan.warnings,
+        decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions],
+        kinds=[{"line": i, "description": pl.description, "kind": pl.kind, "amount": str(pl.amount), "vat_rate": str(pl.vat_rate) if pl.vat_rate is not None else None,
+                "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None),
+                "factor": f"{rules[norm(pl.description)][1].normalize():f}" if matched.get(i) == "regula" else "1",
+                **_item_view(items, ln.stock_item_id, pl.description, matched.get(i))}
+               for i, (pl, ln) in enumerate(zip(plan.lines, lines, strict=True))],
+    )  # fmt: skip
+    db.commit()
+    return out
+
+
+def plan_invoice_lines(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None, plan, items: dict, *, grouped: bool,
+                       create_items: bool = True) -> tuple[list, dict[int, str], dict]:  # fmt: skip
+    """Rândurile facturii primite din plan (scan, e-Factura, Drive, mape): felul fiecăruia, bunul din nomenclator
+    (potrivirea ținută minte pentru furnizor sau unul nou pentru materiale / mărfuri). Comun tuturor surselor."""
+    from app.ai.classify import LABELS, norm
+    from app.core.enums import LineKind
+    from app.documents.models import InvoiceLine
+
+    lines = []
+    rules = _match_rules(db, org_id, cp_id) if not grouped else {}
     matched: dict[int, str] = {}
     before = {it.id for it in items.values()}
     for i, pl in enumerate(plan.lines):
@@ -793,34 +834,14 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
             if kind and kind != pl.kind:
                 pl.kind, pl.confidence = kind, "high"
                 pl.reason = f"Potrivire confirmată cu „{item.name}” din nomenclator: {LABELS[kind]}."
-        elif body.create_items and not body.group_by_vat and pl.kind in ("goods", "material"):
-            item_id = _stock_item(db, ctx.organization_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
+        elif create_items and not grouped and pl.kind in ("goods", "material"):
+            item_id = _stock_item(db, org_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
             matched[i] = "nou" if item_id not in before else "nomenclator"
         # OMVSD se primesc pe 213; darea în exploatare (cheltuiala) se bifează pe rând când se folosesc efectiv
         lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
                                  vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id,
                                  put_into_use=pl.kind != "low_value_item"))  # fmt: skip
-    invoice.lines = lines
-    db.add(invoice)
-    doc.total_amount = sum((pl.amount for pl in plan.lines), Decimal(0))
-    if doc.status != DocumentStatus.validated:
-        doc.status, doc.validated_by, doc.validated_at = DocumentStatus.validated, ctx.user.id, datetime.now()
-    db.flush()
-    decisions = apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
-    write_audit(db, action="scan_to_invoice", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
-                user_id=ctx.user.id, new_values={"lines": len(lines), "group_by_vat": body.group_by_vat})  # fmt: skip
-    by_pos = {d.line_position: d for d in decisions}
-    out = ToInvoiceOut(
-        document_id=doc.id, lines=len(lines), warnings=plan.warnings,
-        decisions=[{"line": d.line_position, "confidence": d.confidence, "reason": d.reason} for d in decisions],
-        kinds=[{"line": i, "description": pl.description, "kind": pl.kind, "amount": str(pl.amount), "vat_rate": str(pl.vat_rate) if pl.vat_rate is not None else None,
-                "confidence": pl.confidence, "reason": pl.reason, "account": (by_pos[i].reason if i in by_pos else None),
-                "factor": f"{rules[norm(pl.description)][1].normalize():f}" if matched.get(i) == "regula" else "1",
-                **_item_view(items, ln.stock_item_id, pl.description, matched.get(i))}
-               for i, (pl, ln) in enumerate(zip(plan.lines, lines, strict=True))],
-    )  # fmt: skip
-    db.commit()
-    return out
+    return lines, matched, rules
 
 
 def _transport_opts(db: Session, ctx: OrgContext, doc: Document) -> dict:

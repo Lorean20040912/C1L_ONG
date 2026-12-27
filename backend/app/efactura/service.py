@@ -53,6 +53,7 @@ class ParsedLine:
     unit_price: Decimal | None
     vat_rate: Decimal | None
     amount: Decimal
+    net: Decimal | None = None  # fără TVA (formatul SIA îl are separat)
 
 
 @dataclass
@@ -73,6 +74,8 @@ def _text(node: ET.Element | None, path: str) -> str | None:
 
 
 def _num(value: str | None, where: str, *, required: bool = True) -> Decimal | None:
+    if value is not None and value.strip() in ("-", "–", "—"):
+        value = None
     if value is None:
         if required:
             raise EfacturaError(f"Lipsește {where}")
@@ -164,13 +167,16 @@ def parse_any(text: str, seria: str | None = None, number: str | None = None) ->
         supplier_idno=d.supplier_idno, supplier_vat=None,
     )  # fmt: skip
     parsed.lines = [ParsedLine(description=r.name, quantity=r.quantity, unit=r.unit, unit_price=r.unit_price,
-                               vat_rate=r.vat_rate, amount=r.total) for r in d.rows]  # fmt: skip
+                               vat_rate=r.vat_rate, amount=r.total, net=r.net) for r in d.rows]  # fmt: skip
     return parsed
 
 
 def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, text: str,
-                   seria: str | None = None, number: str | None = None) -> tuple[Document, EfacturaMessage]:  # fmt: skip
-    """Factură primită din e-Factura (UBL sau formatul SIA). Același `efactura_id` nu se importă de două ori."""
+                   seria: str | None = None, number: str | None = None, group: str = "lines",
+                   kinds: dict | None = None) -> tuple[Document, EfacturaMessage]:  # fmt: skip
+    """Factură primită din e-Factura (UBL sau formatul SIA). Același `efactura_id` nu se importă de două ori.
+    Rândurile primesc felul (MF / OMVSD / materiale / mărfuri / servicii) ca la scanare; `kinds` = felul ales de contabil
+    pe rând (indice → fel), `group` = pe poziții / pe cotă TVA / pe fel și cotă TVA."""
     p = parse_any(text, seria, number)
     if db.scalar(select(EfacturaMessage.id).where(EfacturaMessage.organization_id == organization_id,
                                                     EfacturaMessage.efactura_id == p.efactura_id)) is not None:  # fmt: skip
@@ -196,11 +202,8 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
     db.add(doc)
     db.flush()
     invoice = Invoice(document_id=doc.id, e_invoice_id=p.efactura_id, series=series)
-    invoice.lines = [
-        InvoiceLine(position=i, description=ln.description, quantity=ln.quantity, unit=ln.unit, unit_price=ln.unit_price,
-                    vat_rate=ln.vat_rate, amount=ln.amount)  # fmt: skip
-        for i, ln in enumerate(p.lines)
-    ]
+    invoice.lines = plan_lines(db, organization_id, cp.id, p, issue=p.issue_date, group=group, kinds=kinds)
+    doc.total_amount = sum((ln.amount for ln in invoice.lines), Decimal(0))
     db.add(invoice)
     msg = EfacturaMessage(organization_id=organization_id, direction="received", efactura_id=p.efactura_id,
                           status="accepted", payload_xml=text, document_id=doc.id, synced_at=datetime.now())  # fmt: skip
@@ -212,6 +215,25 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
 
     apply_rules(db, organization_id, doc.id, user_id)
     return doc, msg
+
+
+def plan_lines(db: Session, organization_id: uuid.UUID, cp_id: uuid.UUID | None, p: ParsedInvoice, *, issue: date,
+               group: str = "lines", kinds: dict | None = None) -> list[InvoiceLine]:  # fmt: skip
+    """Rândurile facturii prin planul comun (felul, nomenclatorul, gruparea); dacă planul nu se poate face, rândurile
+    rămân cum sunt pe factură."""
+    from app.ai.intake import rows_to_fields
+    from app.ai.invoice_lines import build_plan
+    from app.fix6.scans import _known_items, _org_context, plan_invoice_lines
+
+    rows = [{"name": ln.description, "quantity": ln.quantity, "unit": ln.unit, "unit_price": ln.unit_price,
+             "vat_rate": ln.vat_rate, "net": ln.net, "total": ln.amount} for ln in p.lines]  # fmt: skip
+    total = sum((ln.amount for ln in p.lines), Decimal(0))
+    payer, threshold, trade = _org_context(db, organization_id, issue)
+    known, items = _known_items(db, organization_id)
+    plan = build_plan(rows_to_fields(rows, kinds), total, payer=payer, threshold=threshold, trade=trade, known=known,
+                      group=group)  # fmt: skip
+    lines, _, _ = plan_invoice_lines(db, organization_id, cp_id, plan, items, grouped=group != "lines")
+    return lines
 
 
 def _sub(parent: ET.Element, tag: str, text: str | None = None, **attrs: str) -> ET.Element:

@@ -152,6 +152,9 @@ app.include_router(onec_import_router)
 app.include_router(efactura_router)
 app.include_router(assistant_router)
 app.include_router(fix6_router)
+from app.ai.intake import router as intake_router  # noqa: E402
+
+app.include_router(intake_router)
 app.include_router(ffx_router)
 app.include_router(mf_router)
 app.include_router(nko_router)

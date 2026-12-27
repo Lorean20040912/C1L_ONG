@@ -1779,3 +1779,34 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
 .drive-head .nm { flex: 1; margin-left: 26px; }
 .drive-head .dt, .drive-head .sz { text-align: right; }
 .kind-sel.check { border-color: #d29922; background: #fff8e6; }
+/* verificarea rândurilor facturii primite (e-Factura, scan, Drive, mape) */
+.lr { display: flex; flex-direction: column; gap: 6px; }
+.lr-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid #d0d7de; border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: #fff; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; border-right: 1px solid #d0d7de; }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: #fff3c4; font-weight: 600; }
+.seg button:disabled { cursor: default; }
+.lr-warn { background: #ffebe9; color: #a40e26; border-radius: 6px; padding: 5px 10px; font-size: 13px; }
+.lr-warn.soft { background: #fff8e6; color: #7d4e00; }
+.lr-bulk { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 8px; padding: 6px 10px; position: sticky; top: 0; z-index: 2; }
+.lr-table tbody tr { cursor: pointer; }
+.lr-table tbody tr.sel { background: #fff8d6; }
+.kind-sel.bad { border: 1px solid #cf222e; background: #fff0f0; color: #a40e26; text-decoration: underline wavy #cf222e; }
+.kind-bad { color: #a40e26; text-decoration: underline wavy #cf222e; }
+.kind-btn { padding: 3px 9px; }
+.lr-grouped { border-top: 1px dashed #d0d7de; padding-top: 6px; }
+.ef-kind { font-size: 12px; }
+.ef-kind.bad { color: #a40e26; text-decoration: underline wavy #cf222e; }
+/* verificarea facturilor preluate din Drive / mape locale */
+.sr { display: grid; grid-template-columns: 230px 1fr; gap: 10px; min-height: 0; }
+.sr-list { list-style: none; margin: 0; padding: 0; overflow: auto; max-height: 60vh; border: 1px solid #e1e6eb; border-radius: 8px; }
+.sr-list button { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; width: 100%; padding: 7px 9px; border: 0; border-bottom: 1px solid #f0f2f4; background: #fff; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+.sr-list button.on { background: #fff8d6; }
+.sr-list .nm { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-body { display: flex; flex-direction: column; gap: 8px; overflow: auto; max-height: 60vh; }
+.sr-head { font-size: 14px; }
+.sr-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pane-tabs { margin-bottom: 8px; }
+@media (max-width: 900px) { .sr { grid-template-columns: 1fr; } }
+body:has(.modal-back) .ai-dock { display: none; }

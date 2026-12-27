@@ -414,8 +414,15 @@ class RemoteIn(BaseModel):
     date_to: date
 
 
+class RemoteChoice(BaseModel):
+    group: str | None = Field(default=None, pattern=r"^(lines|vat|kind)$")
+    kinds: dict[str, str] = Field(default_factory=dict)  # indicele rândului → felul ales
+
+
 class RemoteImportIn(RemoteIn):
     items: list[str] = Field(min_length=1, max_length=200)  # „seria|număr”
+    group: str = Field(default="lines", pattern=r"^(lines|vat|kind)$")  # gruparea pentru toate facturile
+    choices: dict[str, RemoteChoice] = Field(default_factory=dict)  # „seria|număr” → gruparea și felurile alese
 
 
 class RemoteActionIn(BaseModel):
@@ -450,6 +457,17 @@ def remote_list(body: RemoteIn, ctx: OrgContext = Depends(get_org_context), db: 
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
     org = db.get(Organization, ctx.organization_id)
     rows = describe(db, ctx.organization_id, org.idno, role, items)
+    if role == ROLE_BUYER:  # felul rândurilor ca la scanare: lista arată ce trebuie verificat
+        from app.ai.intake import plan_view, rows_to_fields
+
+        for r in rows:
+            if r["rows"] and not r["imported"] and not r["error"]:
+                try:
+                    pv = plan_view(db, ctx.organization_id, rows_to_fields(r["rows"]), None,
+                                   date.fromisoformat(r["date"]) if r["date"] else None)  # fmt: skip
+                    r["plan"], r["unsure"] = pv["lines"], sum(1 for x in pv["lines"] if x["confidence"] != "high")
+                except (ValueError, ArithmeticError):
+                    pass
     ids = sorted({r["other_company"] for r in rows if r["other_company"]})
     warning = None
     if ids:
@@ -514,7 +532,10 @@ def remote_import(body: RemoteImportIn, ctx: OrgContext = Depends(get_org_contex
         sp = db.begin_nested()
         try:
             if body.role == "buyer":
-                import_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, text=rem.xml, seria=rem.seria, number=rem.number)
+                ch = body.choices.get(f"{rem.seria}|{rem.number}")
+                import_invoice(db, organization_id=ctx.organization_id, user_id=ctx.user.id, text=rem.xml, seria=rem.seria,
+                               number=rem.number, group=(ch.group if ch and ch.group else body.group),
+                               kinds=ch.kinds if ch else None)  # fmt: skip
             else:
                 from app.efactura.remote import import_issued
 

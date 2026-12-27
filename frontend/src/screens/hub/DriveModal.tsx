@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ScanReview } from "./ScanReview";
 import { api } from "../../api/client";
 import { extractAll, extractText } from "../../lib/extractAll";
 import { day } from "../../lib/format";
@@ -70,6 +71,9 @@ export function DriveModal({
     [],
   );
   const [busy, setBusy] = useState(false);
+  // facturile preluate acum: se verifică (felul rândurilor, gruparea) și se creează chiar aici
+  const [doneIds, setDoneIds] = useState<string[]>([]);
+  const [pane, setPane] = useState<"preview" | "review">("preview");
 
   const load = useCallback(() => {
     setErr(null);
@@ -199,6 +203,7 @@ export function DriveModal({
           body: { file_ids: [f.id], extract: false },
         });
         const ids = r.document_ids ?? [];
+        setDoneIds((d) => [...d, ...ids.filter((x) => !d.includes(x))]);
         const x = await extractAll(
           `/organizations/${orgId}/scanned-documents`,
           ids,
@@ -236,6 +241,7 @@ export function DriveModal({
     );
     setPicked(new Set());
     setBusy(false);
+    setPane("review");
     onImported();
   }
 
@@ -449,7 +455,10 @@ export function DriveModal({
                   <div
                     key={f.id}
                     className={`drive-row${view?.id === f.id ? " sel" : ""}`}
-                    onClick={() => setView(f)}
+                    onClick={() => {
+                      setView(f);
+                      setPane("preview");
+                    }}
                   >
                     {canImport && importable.some((x) => x.id === f.id) && (
                       <input
@@ -475,7 +484,30 @@ export function DriveModal({
                 )}
               </div>
               <div className="drive-view scan-view">
-                {view ? (
+                {doneIds.length > 0 && (
+                  <div className="seg pane-tabs" role="tablist">
+                    <button
+                      className={pane === "preview" ? "on" : ""}
+                      onClick={() => setPane("preview")}
+                    >
+                      Previzualizare
+                    </button>
+                    <button
+                      className={pane === "review" ? "on" : ""}
+                      onClick={() => setPane("review")}
+                    >
+                      Verifică facturile preluate ({doneIds.length})
+                    </button>
+                  </div>
+                )}
+                {pane === "review" && doneIds.length > 0 ? (
+                  <ScanReview
+                    orgId={orgId}
+                    ids={doneIds}
+                    canEdit={canImport}
+                    onChanged={onImported}
+                  />
+                ) : view ? (
                   <FilePreview
                     path={`${base}/files/${encodeURIComponent(view.id)}`}
                     name={view.name}

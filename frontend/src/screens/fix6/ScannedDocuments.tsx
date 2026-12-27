@@ -1,5 +1,11 @@
 import { joinNumber } from "../../lib/invoiceNumber";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  GROUP_KEY,
+  LinesReview,
+  type Group,
+  type Plan,
+} from "../../components/LinesReview";
 import { api, fileUrl, openFile } from "../../api/client";
 import { PostingView } from "../PostingView";
 import { OriginalButton } from "../../components/OriginalButton";
@@ -277,27 +283,34 @@ export function ScannedDocuments({
       if (url) URL.revokeObjectURL(url);
     };
   }, [base, selId]);
-  // felul propus pentru fiecare rând citit (MF / OMVSD / materiale / mărfuri / servicii): se poate alege înainte de factură
-  const [lineKinds, setLineKinds] = useState<
-    Record<number, { kind: string; reason: string; chosen: boolean }>
-  >({});
+  // felul fiecărui rând citit și gruparea (ca la e-Factura, Drive, mape): se verifică și se schimbă înainte de factură
+  const [scanPlan, setScanPlan] = useState<Plan | null>(null);
+  const [groupChoice, setGroupChoice] = useState<Group | null>(
+    () =>
+      (localStorage.getItem(GROUP_KEY) as Group | null) ??
+      (localStorage.getItem("contahub.scan.byVat") === "1" ? "vat" : null),
+  );
   const aiStamp = sel?.ai_at;
   useEffect(() => {
-    setLineKinds({});
-    if (!selId || !aiStamp) return;
-    api<{ index: number; kind: string; reason: string; chosen: boolean }[]>(
-      `${base}/${selId}/line-kinds`,
-    )
-      .then((r) => setLineKinds(Object.fromEntries(r.map((x) => [x.index, x]))))
-      .catch(() => {});
-  }, [base, selId, aiStamp]);
-  const chooseKind = (index: number, kind: string) =>
+    setScanPlan(null);
+  }, [selId]);
+  const scanGroupRef = useRef<Group>("lines");
+  const loadPlan = useCallback(
+    (g: Group) => {
+      if (!selId) return;
+      api<Plan>(`${base}/${selId}/line-kinds?group=${g}`)
+        .then(setScanPlan)
+        .catch(() => {});
+    },
+    [base, selId],
+  );
+  const chooseKinds = (indexes: number[], kind: string | null) =>
     selId &&
-    api<{ index: number; kind: string; reason: string; chosen: boolean }[]>(
-      `${base}/${selId}/line-kind`,
-      { method: "POST", body: { index, kind: kind || null } },
-    )
-      .then((r) => setLineKinds(Object.fromEntries(r.map((x) => [x.index, x]))))
+    api<Plan>(`${base}/${selId}/line-kind`, {
+      method: "POST",
+      body: { indexes, kind, group: scanGroupRef.current },
+    })
+      .then(setScanPlan)
       .catch((e: Error) => setError(e.message));
   useEffect(() => {
     api<DocSource[]>(`/organizations/${orgId}/document-sources`)
@@ -439,10 +452,16 @@ export function ScannedDocuments({
   // „un rând pe cotă de TVA” (ex. 7 000 cu TVA 8% și 5 000 cu TVA 20%): alegerea se ține minte
   // nealeasă încă: plătitorul de TVA pornește cu rânduri pe cote (8%, 20%…), neplătitorul cu pozițiile din nomenclator
   const vatPayer = useVatPayer(orgId);
-  const [byVatChoice, setByVat] = useState(() =>
-    localStorage.getItem("contahub.scan.byVat"),
-  );
-  const byVat = byVatChoice === null ? vatPayer === true : byVatChoice === "1";
+  // nealeasă încă: plătitorul de TVA pornește cu rânduri pe cote, neplătitorul cu fiecare poziție
+  const scanGroup: Group = groupChoice ?? (vatPayer === true ? "vat" : "lines");
+  scanGroupRef.current = scanGroup;
+  const pickGroup = (g: Group) => {
+    setGroupChoice(g);
+    localStorage.setItem(GROUP_KEY, g);
+  };
+  useEffect(() => {
+    if (aiStamp) loadPlan(scanGroup);
+  }, [aiStamp, scanGroup, loadPlan]);
   const [kinds, setKinds] = useState<{
     scanId: string;
     rows: KindRow[];
@@ -551,7 +570,7 @@ export function ScannedDocuments({
         warnings: string[];
       }>(`${base}/${s.id}/to-invoice`, {
         method: "POST",
-        body: { group_by_vat: byVat },
+        body: { group: scanGroup },
       });
       setKinds({ scanId: s.id, rows: r.kinds, warnings: r.warnings });
       setPick({});
@@ -949,89 +968,28 @@ export function ScannedDocuments({
                 (sel.ai_fields!.lines as AiLine[]).length > 0 &&
                 !kinds && (
                   <>
-                    <table className="grid" style={{ marginTop: 6 }}>
-                      <thead>
-                        <tr>
-                          <th>Poziția</th>
-                          <th>Cant.</th>
-                          <th>U.m.</th>
-                          <th>Preț</th>
-                          <th>TVA %</th>
-                          <th>Suma cu TVA</th>
-                          <th title="Mijloc fix: valoarea unitară peste pragul din politica contabilă (12 000 lei implicit). OMVSD: bun de folosință sub prag. Mărfuri: pentru revânzare. Alegerea dumneavoastră se folosește la „Creează factura”.">
-                            Felul
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(sel.ai_fields.lines as AiLine[]).map((l, i) => (
-                          <tr key={i}>
-                            <td>{l.description}</td>
-                            <td className="num">{l.quantity ?? ""}</td>
-                            <td>{l.unit ?? ""}</td>
-                            <td className="num">{l.unit_price ?? ""}</td>
-                            <td className="num">{l.vat_rate ?? ""}</td>
-                            <td className="num">
-                              {l.gross_amount ?? l.amount ?? ""}
-                            </td>
-                            <td title={lineKinds[i]?.reason ?? ""}>
-                              {lineKinds[i] && editable && !locked ? (
-                                <select
-                                  className={`kind-sel${lineKinds[i].chosen ? " on" : ""}`}
-                                  aria-label={`Felul rândului ${i + 1}`}
-                                  value={lineKinds[i].kind}
-                                  onChange={(e) =>
-                                    void chooseKind(i, e.target.value)
-                                  }
-                                >
-                                  {Object.entries(KIND_LABELS).map(([k, v]) => (
-                                    <option key={k} value={k}>
-                                      {v}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : lineKinds[i] ? (
-                                KIND_LABELS[lineKinds[i].kind]
-                              ) : l.kind ? (
-                                (KIND_LABELS[l.kind] ?? l.kind)
-                              ) : (
-                                ""
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot>
-                        {(() => {
-                          const ls = sel.ai_fields!.lines as AiLine[];
-                          const g = ls.reduce(
-                            (s, l) =>
-                              s + Number(l.gross_amount ?? l.amount ?? 0),
-                            0,
-                          );
-                          const n = ls.reduce(
-                            (s, l) =>
-                              s +
-                              Number(
-                                l.net_amount ?? l.gross_amount ?? l.amount ?? 0,
-                              ),
-                            0,
-                          );
-                          return (
-                            <tr>
-                              <td colSpan={5}>
-                                <b>Total</b> · fără TVA {money(n.toFixed(2))} ·
-                                TVA {money((g - n).toFixed(2))}
-                              </td>
-                              <td className="num">
-                                <b>{money(g.toFixed(2))}</b>
-                              </td>
-                              <td />
-                            </tr>
-                          );
-                        })()}
-                      </tfoot>
-                    </table>
+                    <div style={{ marginTop: 6 }}>
+                      <LinesReview
+                        rows={(sel.ai_fields!.lines as AiLine[]).map((l) => ({
+                          name: l.description ?? "",
+                          unit: l.unit,
+                          quantity: l.quantity,
+                          unit_price: l.unit_price,
+                          vat_rate: l.vat_rate,
+                          total: l.gross_amount ?? l.amount,
+                        }))}
+                        plan={scanPlan}
+                        group={scanGroup}
+                        onGroup={pickGroup}
+                        onKinds={
+                          editable && !locked
+                            ? (idx, k) => void chooseKinds(idx, k)
+                            : undefined
+                        }
+                        readOnly={!editable || locked}
+                        busy={busy}
+                      />
+                    </div>
                   </>
                 )}
               {sel.ai_fields && (
@@ -1293,25 +1251,6 @@ export function ScannedDocuments({
                         >
                           ✓ Înregistrează
                         </button>
-                      )}
-                      {!kinds && (
-                        <label
-                          className="check"
-                          title="Ex.: 7 000 cu TVA 8% și 5 000 cu TVA 20% — fără poziții în nomenclator"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={byVat}
-                            onChange={(e) => {
-                              setByVat(e.target.checked ? "1" : "0");
-                              localStorage.setItem(
-                                "contahub.scan.byVat",
-                                e.target.checked ? "1" : "0",
-                              );
-                            }}
-                          />
-                          <span>un rând pe cotă de TVA</span>
-                        </label>
                       )}
                     </>
                   )}

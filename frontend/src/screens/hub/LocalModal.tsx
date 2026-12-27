@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { extractAll, extractText } from "../../lib/extractAll";
-import { useShell } from "../../shell/tabs";
+import { ScanReview } from "./ScanReview";
+import { can, POSTING_ROLES, useShell } from "../../shell/tabs";
 
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -27,7 +28,9 @@ export function LocalModal({
   onClose: () => void;
   onImported: () => void;
 }) {
-  const { orgId } = useShell();
+  const { orgId, role } = useShell();
+  // facturile încărcate acum: se verifică (felul rândurilor, gruparea) și se creează chiar aici
+  const [doneIds, setDoneIds] = useState<string[]>([]);
   const base = `/organizations/${orgId}/scanned-documents`;
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -73,6 +76,7 @@ export function LocalModal({
           },
         });
         const ids = doc.parts?.length ? doc.parts : [doc.id];
+        setDoneIds((d) => [...d, ...ids.filter((x) => !d.includes(x))]);
         const r = await extractAll(base, ids, (k, n) => {
           if (n > 1)
             setProgress(
@@ -107,7 +111,7 @@ export function LocalModal({
   return (
     <div className="modal-back" onClick={busy ? undefined : onClose}>
       <div
-        className="modal hub-modal"
+        className={`modal hub-modal${doneIds.length && !busy ? " wide" : ""}`}
         role="dialog"
         aria-label="Din calculator"
         onClick={(e) => e.stopPropagation()}
@@ -189,6 +193,19 @@ export function LocalModal({
               </li>
             ))}
           </ul>
+        )}
+        {doneIds.length > 0 && !busy && (
+          <div className="pad">
+            <h3 className="step">
+              Verificați facturile încărcate ({doneIds.length})
+            </h3>
+            <ScanReview
+              orgId={orgId}
+              ids={doneIds}
+              canEdit={can(role, POSTING_ROLES)}
+              onChanged={onImported}
+            />
+          </div>
         )}
         <footer className="modal-foot">
           <span className="grow" />

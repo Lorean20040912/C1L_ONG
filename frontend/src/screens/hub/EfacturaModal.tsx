@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
+import {
+  GROUP_KEY,
+  GROUPS,
+  LinesReview,
+  savedGroup,
+  type Group,
+  type Plan,
+  type PlanLine,
+} from "../../components/LinesReview";
 import { day, money } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { EfacturaApiPanel } from "../import/EfacturaApiPanel";
@@ -34,6 +43,9 @@ export interface RemoteRow {
   imported: boolean;
   other_company: string | null;
   error: string | null;
+  /** felul rândurilor propus de program (facturi primite, încă nepreluate) */
+  plan?: PlanLine[];
+  unsure?: number;
 }
 export interface RemoteOut {
   rows: RemoteRow[];
@@ -96,6 +108,57 @@ export function EfacturaModal({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // gruparea pentru toate facturile și alegerile pe factură (felul rândurilor, altă grupare)
+  const [group, setGroupAll] = useState<Group>(savedGroup);
+  const [choices, setChoices] = useState<
+    Record<string, { group?: Group; kinds: Record<string, string> }>
+  >({});
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [filter, setFilter] = useState<"all" | "new" | "check">("all");
+  const review = side === "purchase";
+  const viewGroup = view ? (choices[view.full]?.group ?? group) : group;
+  const viewKinds = view ? choices[view.full]?.kinds : undefined;
+  useEffect(() => {
+    setPlan(null);
+    if (!review || !view || !view.rows.length || view.imported) return;
+    let live = true;
+    api<Plan>(`/organizations/${orgId}/invoice-plan`, {
+      method: "POST",
+      body: {
+        rows: view.rows,
+        kinds: viewKinds ?? {},
+        doc_date: view.date,
+        group: viewGroup,
+      },
+    })
+      .then((p) => live && setPlan(p))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [orgId, review, view, viewGroup, viewKinds]);
+  const setKinds = (idx: number[], kind: string | null) => {
+    if (!view) return;
+    setChoices((c) => {
+      const cur = c[view.full] ?? { kinds: {} };
+      const kinds = { ...cur.kinds };
+      idx.forEach((i) => {
+        if (kind) kinds[String(i)] = kind;
+        else delete kinds[String(i)];
+      });
+      return { ...c, [view.full]: { ...cur, kinds } };
+    });
+  };
+  const setViewGroup = (g: Group) =>
+    view &&
+    setChoices((c) => ({
+      ...c,
+      [view.full]: { ...(c[view.full] ?? { kinds: {} }), group: g },
+    }));
+  const needsCheck = (r: RemoteRow) =>
+    canTake(r) &&
+    !!r.unsure &&
+    !Object.keys(choices[r.full]?.kinds ?? {}).length;
 
   useEffect(() => {
     api<{ configured: boolean }>(`${base}/api-settings`)
@@ -142,8 +205,9 @@ export function EfacturaModal({
         errors: string[];
       }>(`${base}/remote/import`, {
         method: "POST",
-        body: { role, date_from: from, date_to: to, items },
+        body: { role, date_from: from, date_to: to, items, group, choices },
       });
+      setChoices({});
       setMsg({
         ok: !r.errors.length,
         text:
@@ -208,6 +272,19 @@ export function EfacturaModal({
   }
 
   const fresh = out?.rows.filter(canTake) ?? [];
+  const shown = (out?.rows ?? []).filter((r) =>
+    filter === "new" ? canTake(r) : filter === "check" ? needsCheck(r) : true,
+  );
+  const toCheck = out?.rows.filter(needsCheck).length ?? 0;
+  const keys = (e: React.KeyboardEvent) => {
+    if (!view || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    const i = shown.findIndex((r) => r.full === view.full);
+    const next = shown[i + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) {
+      e.preventDefault();
+      setView(next);
+    }
+  };
   const partner = (r: RemoteRow) =>
     side === "purchase" ? r.supplier_name : r.buyer_name;
 
@@ -313,9 +390,38 @@ export function EfacturaModal({
                 Alegeți o perioadă mai scurtă.
               </div>
             )}
+            {out && out.rows.length > 0 && (
+              <div className="bar pad-x ef-filter">
+                <div className="seg" role="group" aria-label="Filtru">
+                  <button
+                    className={filter === "all" ? "on" : ""}
+                    onClick={() => setFilter("all")}
+                  >
+                    Toate ({out.rows.length})
+                  </button>
+                  <button
+                    className={filter === "new" ? "on" : ""}
+                    onClick={() => setFilter("new")}
+                  >
+                    Noi ({fresh.length})
+                  </button>
+                  {review && (
+                    <button
+                      className={filter === "check" ? "on" : ""}
+                      onClick={() => setFilter("check")}
+                    >
+                      ⚠ De verificat ({toCheck})
+                    </button>
+                  )}
+                </div>
+                <span className="muted small">
+                  ↑↓ — factura următoare; clic pe rând — previzualizare
+                </span>
+              </div>
+            )}
             {out && (
               <div className="drive-split">
-                <div className="drive-list">
+                <div className="drive-list" tabIndex={0} onKeyDown={keys}>
                   <table className="grid">
                     <thead>
                       <tr>
@@ -330,7 +436,7 @@ export function EfacturaModal({
                       </tr>
                     </thead>
                     <tbody>
-                      {out.rows.map((r) => (
+                      {shown.map((r) => (
                         <tr
                           key={r.full}
                           className={view?.full === r.full ? "sel" : ""}
@@ -355,7 +461,33 @@ export function EfacturaModal({
                           </td>
                           <td>{day(r.date)}</td>
                           <td>{r.full}</td>
-                          <td>{partner(r)}</td>
+                          <td>
+                            {partner(r)}
+                            {review && canTake(r) && (
+                              <div
+                                className={`ef-kind${needsCheck(r) ? " bad" : ""}`}
+                              >
+                                {needsCheck(r)
+                                  ? `⚠ ${r.unsure} de verificat`
+                                  : choices[r.full]
+                                    ? "✓ verificat de dvs."
+                                    : r.plan
+                                      ? [...new Set(r.plan.map((x) => x.kind))]
+                                          .map(
+                                            (k) =>
+                                              ({
+                                                goods: "mărfuri",
+                                                material: "materiale",
+                                                low_value_item: "OMVSD",
+                                                fixed_asset: "MF",
+                                                service: "servicii",
+                                              })[k] ?? k,
+                                          )
+                                          .join(", ")
+                                      : ""}
+                              </div>
+                            )}
+                          </td>
                           <td className="num">{money(r.total)}</td>
                           <td>
                             {r.imported ? (
@@ -424,7 +556,20 @@ export function EfacturaModal({
                           Statut: {view.status_label}
                         </span>
                       </div>
-                      <RemotePreview r={view} />
+                      <RemotePreview
+                        r={view}
+                        lines={
+                          review && canTake(view) && view.rows.length ? (
+                            <LinesReview
+                              rows={view.rows}
+                              plan={plan}
+                              group={viewGroup}
+                              onGroup={setViewGroup}
+                              onKinds={setKinds}
+                            />
+                          ) : undefined
+                        }
+                      />
                       {view.error && out?.diagnostic && (
                         <div className="ef-diag">
                           <b>Conținutul facturii nu a venit din e-Factura.</b>
@@ -502,6 +647,28 @@ export function EfacturaModal({
                   : ""}
               </span>
               <span className="grow" />
+              {review && (
+                <label
+                  className="muted small"
+                  title={GROUPS.find((g) => g.value === group)?.tip}
+                >
+                  Rândurile:{" "}
+                  <select
+                    value={group}
+                    onChange={(e) => {
+                      const g = e.target.value as Group;
+                      setGroupAll(g);
+                      localStorage.setItem(GROUP_KEY, g);
+                    }}
+                  >
+                    {GROUPS.map((g) => (
+                      <option key={g.value} value={g.value}>
+                        {g.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 className="b primary big"
                 disabled={busy || !fresh.some((r) => picked.has(r.full))}
@@ -519,7 +686,13 @@ export function EfacturaModal({
 }
 
 /** Factura din e-Factura ca pe hârtie: părțile, rândurile, totalurile. */
-export function RemotePreview({ r }: { r: RemoteRow }) {
+export function RemotePreview({
+  r,
+  lines,
+}: {
+  r: RemoteRow;
+  lines?: ReactNode;
+}) {
   return (
     <div className="paper">
       <div className="paper-head">
@@ -543,41 +716,43 @@ export function RemotePreview({ r }: { r: RemoteRow }) {
         </div>
       </div>
       {r.error && <div className="msg error">{r.error}</div>}
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Denumirea</th>
-            <th className="num">Cant.</th>
-            <th className="num">Preț</th>
-            <th className="num">TVA %</th>
-            <th className="num">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {r.rows.map((x, i) => (
-            <tr key={i}>
-              <td>
-                {x.name}{" "}
-                {x.unit ? <span className="muted">({x.unit})</span> : null}
-              </td>
-              <td className="num">{x.quantity}</td>
-              <td className="num">{money(x.unit_price)}</td>
-              <td className="num">{x.vat_rate}</td>
-              <td className="num">{money(x.total)}</td>
+      {lines ?? (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Denumirea</th>
+              <th className="num">Cant.</th>
+              <th className="num">Preț</th>
+              <th className="num">TVA %</th>
+              <th className="num">Total</th>
             </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr className="total-row">
-            <td colSpan={4}>
-              Fără TVA {money(r.net)} · TVA {money(r.vat)}
-            </td>
-            <td className="num">
-              <b>{money(r.total)}</b>
-            </td>
-          </tr>
-        </tfoot>
-      </table>
+          </thead>
+          <tbody>
+            {r.rows.map((x, i) => (
+              <tr key={i}>
+                <td>
+                  {x.name}{" "}
+                  {x.unit ? <span className="muted">({x.unit})</span> : null}
+                </td>
+                <td className="num">{x.quantity}</td>
+                <td className="num">{money(x.unit_price)}</td>
+                <td className="num">{x.vat_rate}</td>
+                <td className="num">{money(x.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="total-row">
+              <td colSpan={4}>
+                Fără TVA {money(r.net)} · TVA {money(r.vat)}
+              </td>
+              <td className="num">
+                <b>{money(r.total)}</b>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
     </div>
   );
 }

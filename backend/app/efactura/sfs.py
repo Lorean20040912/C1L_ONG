@@ -57,7 +57,7 @@ def _child(node: ET.Element, name: str) -> ET.Element | None:
 
 
 def _num(value: str | None, where: str) -> Decimal | None:
-    if value in (None, ""):
+    if value is None or value.strip() in ("", "-", "–", "—", "x", "X"):  # „-” = fără TVA / necompletat
         return None
     try:
         out = Decimal(value.replace(",", ".").replace(" ", ""))
