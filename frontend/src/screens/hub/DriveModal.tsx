@@ -421,7 +421,9 @@ export function DriveModal({
               )}
             </nav>
             {err && <div className="msg error">{err}</div>}
-            <div className="drive-split">
+            <div
+              className={`drive-split${pane === "review" && doneIds.length ? " review" : ""}`}
+            >
               <div className="drive-list" tabIndex={0} onKeyDown={keys}>
                 {!data && !err && <div className="muted pad">Se deschide…</div>}
                 {data && (
@@ -504,7 +506,6 @@ export function DriveModal({
                   <ScanReview
                     orgId={orgId}
                     ids={doneIds}
-                    canEdit={canImport}
                     onChanged={onImported}
                   />
                 ) : view ? (

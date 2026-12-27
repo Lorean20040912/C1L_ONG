@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import {
-  GROUP_KEY,
   GROUPS,
   LinesReview,
-  savedGroup,
+  useIntakeGroup,
   type Group,
   type Plan,
   type PlanLine,
@@ -109,7 +108,7 @@ export function EfacturaModal({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // gruparea pentru toate facturile și alegerile pe factură (felul rândurilor, altă grupare)
-  const [group, setGroupAll] = useState<Group>(savedGroup);
+  const [group, setGroupAll] = useIntakeGroup(orgId);
   const [choices, setChoices] = useState<
     Record<string, { group?: Group; kinds: Record<string, string> }>
   >({});
@@ -155,10 +154,13 @@ export function EfacturaModal({
       ...c,
       [view.full]: { ...(c[view.full] ?? { kinds: {} }), group: g },
     }));
-  const needsCheck = (r: RemoteRow) =>
-    canTake(r) &&
-    !!r.unsure &&
-    !Object.keys(choices[r.full]?.kinds ?? {}).length;
+  // rândurile nesigure care nu au fost încă alese de contabil
+  const leftToCheck = (r: RemoteRow) =>
+    (r.plan ?? []).filter(
+      (l) =>
+        l.confidence !== "high" && !choices[r.full]?.kinds[String(l.index)],
+    ).length;
+  const needsCheck = (r: RemoteRow) => canTake(r) && leftToCheck(r) > 0;
 
   useEffect(() => {
     api<{ configured: boolean }>(`${base}/api-settings`)
@@ -205,9 +207,23 @@ export function EfacturaModal({
         errors: string[];
       }>(`${base}/remote/import`, {
         method: "POST",
-        body: { role, date_from: from, date_to: to, items, group, choices },
+        body: {
+          role,
+          date_from: from,
+          date_to: to,
+          items,
+          group,
+          // aceeași cheie ca „items”: seria|număr
+          choices: Object.fromEntries(
+            out.rows
+              .filter(
+                (x) =>
+                  choices[x.full] && items.includes(`${x.seria}|${x.number}`),
+              )
+              .map((x) => [`${x.seria}|${x.number}`, choices[x.full]]),
+          ),
+        },
       });
-      setChoices({});
       setMsg({
         ok: !r.errors.length,
         text:
@@ -222,6 +238,14 @@ export function EfacturaModal({
       });
       setOut(again);
       setPicked(new Set());
+      // alegerile rămân doar pentru facturile care n-au intrat (eroare)
+      setChoices((c) =>
+        Object.fromEntries(
+          Object.entries(c).filter(([full]) =>
+            again.rows.some((x) => x.full === full && canTake(x)),
+          ),
+        ),
+      );
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     } finally {
@@ -468,7 +492,7 @@ export function EfacturaModal({
                                 className={`ef-kind${needsCheck(r) ? " bad" : ""}`}
                               >
                                 {needsCheck(r)
-                                  ? `⚠ ${r.unsure} de verificat`
+                                  ? `⚠ ${leftToCheck(r)} de verificat`
                                   : choices[r.full]
                                     ? "✓ verificat de dvs."
                                     : r.plan
@@ -655,11 +679,7 @@ export function EfacturaModal({
                   Rândurile:{" "}
                   <select
                     value={group}
-                    onChange={(e) => {
-                      const g = e.target.value as Group;
-                      setGroupAll(g);
-                      localStorage.setItem(GROUP_KEY, g);
-                    }}
+                    onChange={(e) => setGroupAll(e.target.value as Group)}
                   >
                     {GROUPS.map((g) => (
                       <option key={g.value} value={g.value}>
@@ -668,6 +688,14 @@ export function EfacturaModal({
                     ))}
                   </select>
                 </label>
+              )}
+              {review && toCheck > 0 && (
+                <button
+                  className="link small neg"
+                  onClick={() => setFilter("check")}
+                >
+                  ⚠ {toCheck} facturi au rânduri de verificat
+                </button>
               )}
               <button
                 className="b primary big"

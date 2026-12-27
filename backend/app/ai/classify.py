@@ -173,6 +173,7 @@ def classify(
     ai_kind: str | None = None,
     has_quantity: bool = False,
     quantity: Decimal | None = None,
+    catering: bool = False,
 ) -> Decision:
     """Felul rândului. `trade` = firma are comerț (cu amănuntul / ridicata): bunurile nedurabile sunt mărfuri."""
     text = norm(description)
@@ -180,7 +181,7 @@ def classify(
     over = price is not None and price > threshold
     if known_kind in KINDS:
         guess = classify(description, unit_price_net, threshold=threshold, trade=trade, ai_kind=ai_kind,
-                         has_quantity=has_quantity, quantity=quantity)  # fmt: skip
+                         has_quantity=has_quantity, quantity=quantity, catering=catering)  # fmt: skip
         if guess.kind == known_kind or guess.confidence == "low":
             return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}.", "high")
         return Decision(known_kind, f"Bunul există în nomenclator ca {LABELS[known_kind]}, dar după denumire și preț pare "
@@ -205,8 +206,13 @@ def classify(
             return Decision(LOW_VALUE, f"Bun durabil („{w}”) cu valoarea unitară {price} lei ≤ pragul {threshold} lei: OMVSD{hint}.", conf)
         return Decision(LOW_VALUE, f"Bun durabil („{w}”), valoarea unitară necunoscută: OMVSD — verificați pragul.", "medium")
     if group == "food":
+        if trade and catering:  # magazin și fast-food la aceeași firmă: nu se știe pentru ce e
+            return Decision(GOODS, f"Produs alimentar („{w}”): firma are și magazin, și alimentație publică — marfă dacă se "
+                                   "vinde ca atare, materiale dacă merge la bucătărie. Verificați.", "medium")  # fmt: skip
         if trade:
             return Decision(GOODS, f"Produs alimentar („{w}”) la o firmă de comerț: marfă.", "high" if ai_kind != MATERIAL else "medium")
+        if catering:
+            return Decision(MATERIAL, f"Produs alimentar („{w}”) la alimentația publică: materie primă (materiale).", "high")
         return Decision(MATERIAL, f"Produs alimentar („{w}”): consum în activitate (materiale).", "medium")
     if group == "material":
         if trade and (ai_kind == GOODS or bulk):

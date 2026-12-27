@@ -1,8 +1,8 @@
 import { joinNumber } from "../../lib/invoiceNumber";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  GROUP_KEY,
   LinesReview,
+  useIntakeGroup,
   type Group,
   type Plan,
 } from "../../components/LinesReview";
@@ -18,7 +18,6 @@ import {
   extractText,
 } from "../../lib/extractAll";
 import { useAction } from "../../lib/useAction";
-import { useVatPayer } from "../../lib/useVatPayer";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 
@@ -285,33 +284,37 @@ export function ScannedDocuments({
   }, [base, selId]);
   // felul fiecărui rând citit și gruparea (ca la e-Factura, Drive, mape): se verifică și se schimbă înainte de factură
   const [scanPlan, setScanPlan] = useState<Plan | null>(null);
-  const [groupChoice, setGroupChoice] = useState<Group | null>(
-    () =>
-      (localStorage.getItem(GROUP_KEY) as Group | null) ??
-      (localStorage.getItem("contahub.scan.byVat") === "1" ? "vat" : null),
-  );
+  const [scanGroup, pickGroup] = useIntakeGroup(orgId);
   const aiStamp = sel?.ai_at;
   useEffect(() => {
     setScanPlan(null);
   }, [selId]);
   const scanGroupRef = useRef<Group>("lines");
+  const planFor = useRef("");
   const loadPlan = useCallback(
     (g: Group) => {
       if (!selId) return;
+      const want = `${selId}:${g}`;
+      planFor.current = want;
       api<Plan>(`${base}/${selId}/line-kinds?group=${g}`)
-        .then(setScanPlan)
+        .then((p) => planFor.current === want && setScanPlan(p))
         .catch(() => {});
     },
     [base, selId],
   );
-  const chooseKinds = (indexes: number[], kind: string | null) =>
-    selId &&
-    api<Plan>(`${base}/${selId}/line-kind`, {
-      method: "POST",
-      body: { indexes, kind, group: scanGroupRef.current },
-    })
-      .then(setScanPlan)
-      .catch((e: Error) => setError(e.message));
+  const chooseKinds = async (indexes: number[], kind: string | null) => {
+    if (!selId) return;
+    const id = selId;
+    try {
+      const p = await api<Plan>(`${base}/${id}/line-kind`, {
+        method: "POST",
+        body: { indexes, kind, group: scanGroupRef.current },
+      });
+      if (planFor.current.startsWith(`${id}:`)) setScanPlan(p);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   useEffect(() => {
     api<DocSource[]>(`/organizations/${orgId}/document-sources`)
       .then((s) => setSources(s.filter((x) => x.is_active)))
@@ -449,16 +452,7 @@ export function ScannedDocuments({
       refresh(await api<Scan>(`${base}/${s.id}/${action}`, { method: "POST" }));
       return done;
     });
-  // „un rând pe cotă de TVA” (ex. 7 000 cu TVA 8% și 5 000 cu TVA 20%): alegerea se ține minte
-  // nealeasă încă: plătitorul de TVA pornește cu rânduri pe cote (8%, 20%…), neplătitorul cu pozițiile din nomenclator
-  const vatPayer = useVatPayer(orgId);
-  // nealeasă încă: plătitorul de TVA pornește cu rânduri pe cote, neplătitorul cu fiecare poziție
-  const scanGroup: Group = groupChoice ?? (vatPayer === true ? "vat" : "lines");
   scanGroupRef.current = scanGroup;
-  const pickGroup = (g: Group) => {
-    setGroupChoice(g);
-    localStorage.setItem(GROUP_KEY, g);
-  };
   useEffect(() => {
     if (aiStamp) loadPlan(scanGroup);
   }, [aiStamp, scanGroup, loadPlan]);
@@ -981,11 +975,7 @@ export function ScannedDocuments({
                         plan={scanPlan}
                         group={scanGroup}
                         onGroup={pickGroup}
-                        onKinds={
-                          editable && !locked
-                            ? (idx, k) => void chooseKinds(idx, k)
-                            : undefined
-                        }
+                        onKinds={editable && !locked ? chooseKinds : undefined}
                         readOnly={!editable || locked}
                         busy={busy}
                       />

@@ -633,6 +633,13 @@ def _org_context(db: Session, org_id: uuid.UUID, on: date) -> tuple[bool, Decima
     return payer, load_config(db, org_id).fixed_asset_threshold, bool(codes & {"retail", "wholesale"})
 
 
+def _org_catering(db: Session, org_id: uuid.UUID, on: date) -> bool:
+    """Firma are și alimentație publică (fast-food, cafenea): alimentele pot fi materie primă, nu doar marfă."""
+    from app.features.service import active_features
+
+    return "catering" in {f.code for f in active_features(db, org_id, on)}
+
+
 def _known_items(db: Session, org_id: uuid.UUID) -> tuple[dict[str, str], dict[str, "StockItem"]]:  # noqa: F821
     from app.ai.classify import ACCOUNT_KIND, norm
     from app.catalogs.models import Account
@@ -763,7 +770,8 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date)
     known, items = _known_items(db, ctx.organization_id)
     plan = build_plan(fields, Decimal(doc.total_amount), payer=payer, threshold=threshold, trade=trade,
-                      group_by_vat=body.group_by_vat, group=body.group, known=known, **_transport_opts(db, ctx, doc))  # fmt: skip
+                      group_by_vat=body.group_by_vat, group=body.group, known=known,
+                      catering=_org_catering(db, ctx.organization_id, doc.doc_date), **_transport_opts(db, ctx, doc))  # fmt: skip
     grouped = (body.group or ("vat" if body.group_by_vat else "lines")) != "lines"
     if doc.counterparty_id and any((pl.vat_rate or 0) > 0 for pl in plan.lines):
         # factura are TVA: furnizorul e plătitor (codul TVA citit de pe factură), altfel factura nu s-ar mai putea modifica
@@ -807,6 +815,19 @@ def scan_to_invoice(doc_id: uuid.UUID, body: ToInvoiceIn | None = None, ctx: Org
     return out
 
 
+def _kind_account_id(db: Session, org_id: uuid.UUID, kind: str) -> uuid.UUID | None:
+    """Contul felului (subcontul implicit, dacă există): 217.1 mărfuri, 211 materiale, 213 OMVSD, 123 MF."""
+    from app.ai.classify import KIND_ACCOUNT
+    from app.catalogs.models import Account
+    from app.catalogs.subaccounts import DEFAULT_SUB
+
+    base = KIND_ACCOUNT.get(kind)
+    if not base:
+        return None
+    return (db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == DEFAULT_SUB.get(base, "-")))
+            or db.scalar(select(Account.id).where(Account.organization_id == org_id, Account.code == base)))  # fmt: skip
+
+
 def plan_invoice_lines(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None, plan, items: dict, *, grouped: bool,
                        create_items: bool = True) -> tuple[list, dict[int, str], dict]:  # fmt: skip
     """Rândurile facturii primite din plan (scan, e-Factura, Drive, mape): felul fiecăruia, bunul din nomenclator
@@ -814,6 +835,7 @@ def plan_invoice_lines(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None, 
     from app.ai.classify import LABELS, norm
     from app.core.enums import LineKind
     from app.documents.models import InvoiceLine
+    from app.stocks.models import StockItem
 
     lines = []
     rules = _match_rules(db, org_id, cp_id) if not grouped else {}
@@ -831,16 +853,22 @@ def plan_invoice_lines(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None, 
                 pl.unit_price = (pl.unit_price / factor).quantize(Decimal("0.0001")) if pl.unit_price else None
                 pl.unit = item.unit
             kind = _item_kind(db, item)
-            if kind and kind != pl.kind:
+            if kind and kind != pl.kind and not pl.chosen:  # felul ales de contabil rămâne
                 pl.kind, pl.confidence = kind, "high"
                 pl.reason = f"Potrivire confirmată cu „{item.name}” din nomenclator: {LABELS[kind]}."
         elif create_items and not grouped and pl.kind in ("goods", "material"):
             item_id = _stock_item(db, org_id, items, pl.description, pl.unit, pl.kind, pl.vat_rate)
             matched[i] = "nou" if item_id not in before else "nomenclator"
+        # bunul din nomenclator e pe contul altui fel (ex. 211), iar contabilul a ales mărfuri: contul felului ales
+        account_id = None
+        if item_id and pl.chosen:
+            item_kind = _item_kind(db, db.get(StockItem, item_id))
+            if item_kind and item_kind != pl.kind:
+                account_id = _kind_account_id(db, org_id, pl.kind)
         # OMVSD se primesc pe 213; darea în exploatare (cheltuiala) se bifează pe rând când se folosesc efectiv
         lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
                                  vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id,
-                                 put_into_use=pl.kind != "low_value_item"))  # fmt: skip
+                                 account_id=account_id, put_into_use=pl.kind != "low_value_item"))  # fmt: skip
     return lines, matched, rules
 
 
@@ -943,6 +971,8 @@ def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = 
             acc = (db.scalar(select(Account.id).where(Account.organization_id == ctx.organization_id, Account.code == DEFAULT_SUB.get(base, "-")))
                    or db.scalar(select(Account.id).where(Account.organization_id == ctx.organization_id, Account.code == base)))  # fmt: skip
             item.account_id, item.item_kind = acc or item.account_id, body.kind
+        elif item is not None and _item_kind(db, item) not in (None, body.kind):
+            line.account_id = _kind_account_id(db, ctx.organization_id, body.kind)  # bunul rămâne, contul felului ales
     else:
         line.stock_item_id = None
     db.flush()

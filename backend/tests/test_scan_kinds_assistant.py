@@ -413,3 +413,32 @@ def test_planul_comun_grupeaza_pe_fel_sau_pe_cota(client, db, ctx):
     assert len(pv["grouped"]) == 3  # mărfuri 8%, mărfuri 20%, materiale 20%
     pv = client.post(f"{base}/invoice-plan", headers=h, json={"rows": rows, "group": "vat", "kinds": {"0": "goods", "2": "goods"}}).json()
     assert len(pv["grouped"]) == 2 and sum(Decimal(g["amount"]) for g in pv["grouped"]) == Decimal("556")
+
+
+def test_alegerea_contabilului_bate_nomenclatorul_si_contul_urmeaza_felul(client, db, ctx):
+    """Bunul există în nomenclator pe 211; contabilul alege mărfuri: rândul rămâne mărfuri și se înregistrează pe 217."""
+    from app.catalogs.models import Account
+
+    user, org, acc, h, base = ctx
+    a211 = db.scalar(select(Account).where(Account.organization_id == org.id, Account.code == "211"))
+    db.add(StockItem(organization_id=org.id, code="M1", name="Detergent vase 1 l", unit="buc", account_id=a211.id))
+    db.flush()
+    lines = [{"description": "Detergent vase 1 l", "quantity": 10, "unit_price": 40, "vat_rate": 20, "net_amount": 400,
+              "gross_amount": 480}]  # fmt: skip
+    url, sid, doc = _scan(client, db, base, h, org, lines, "480.00", vat=80)
+    pv = client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 0, "kind": "goods"}).json()
+    assert pv["lines"][0]["kind"] == "goods" and pv["lines"][0]["account"] == "217"
+    assert client.post(f"{url}/{sid}/to-invoice", headers=h, json={}).status_code in (200, 201)
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    ln = inv.lines[0]
+    assert ln.line_kind == LineKind.goods and ln.stock_item_id is not None
+    assert db.get(Account, ln.account_id).code == "217"
+
+
+def test_magazin_si_fast_food_alimentele_de_verificat():
+    from app.ai.classify import classify
+
+    d = classify("Crenvurști de porc 1 kg", Decimal("80"), trade=True, catering=True, quantity=Decimal(5), has_quantity=True)
+    assert d.kind == "goods" and d.confidence == "medium"
+    assert classify("Crenvurști de porc 1 kg", Decimal("80"), catering=True).kind == "material"
+    assert classify("Crenvurști de porc 1 kg", Decimal("80"), trade=True).confidence == "high"

@@ -23,7 +23,7 @@ def rows_to_fields(rows: list[dict], kinds: dict | None = None) -> dict:
     out = []
     for i, r in enumerate(rows):
         line = {"description": r.get("name") or r.get("description") or f"Rândul {i + 1}", "quantity": r.get("quantity"),
-                "unit": r.get("unit"), "unit_price": r.get("unit_price"), "vat_rate": r.get("vat_rate") or 0,
+                "unit": r.get("unit"), "unit_price": r.get("unit_price"), "vat_rate": r.get("vat_rate"),
                 "net_amount": r.get("net"), "gross_amount": r.get("total")}  # fmt: skip
         if kinds.get(str(i)):
             line["kind_set"] = kinds[str(i)]
@@ -45,7 +45,7 @@ def plan_view(db: Session, org_id: uuid.UUID, fields: dict, total: Decimal | Non
               **opts) -> dict:  # fmt: skip
     from app.ai.classify import LABELS
     from app.ai.invoice_lines import build_plan
-    from app.fix6.scans import _known_items, _org_context
+    from app.fix6.scans import _known_items, _org_catering, _org_context
 
     raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict)]
     if total is None:
@@ -53,6 +53,7 @@ def plan_view(db: Session, org_id: uuid.UUID, fields: dict, total: Decimal | Non
     payer, threshold, trade = _org_context(db, org_id, on or date.today())
     known, _ = _known_items(db, org_id)
     acc = kind_accounts(db, org_id)
+    opts.setdefault("catering", _org_catering(db, org_id, on or date.today()))
     base = build_plan(fields, Decimal(total), payer=payer, threshold=threshold, trade=trade, known=known, **opts)
     lines = [{"index": pl.src, "kind": pl.kind, "label": LABELS[pl.kind], "reason": pl.reason, "confidence": pl.confidence,
               "chosen": bool(raw[pl.src].get("kind_set")), "account": acc.get(pl.kind), "amount": str(pl.amount)}

@@ -223,7 +223,7 @@ def plan_lines(db: Session, organization_id: uuid.UUID, cp_id: uuid.UUID | None,
     rămân cum sunt pe factură."""
     from app.ai.intake import rows_to_fields
     from app.ai.invoice_lines import build_plan
-    from app.fix6.scans import _known_items, _org_context, plan_invoice_lines
+    from app.fix6.scans import _known_items, _org_catering, _org_context, plan_invoice_lines
 
     rows = [{"name": ln.description, "quantity": ln.quantity, "unit": ln.unit, "unit_price": ln.unit_price,
              "vat_rate": ln.vat_rate, "net": ln.net, "total": ln.amount} for ln in p.lines]  # fmt: skip
@@ -231,7 +231,7 @@ def plan_lines(db: Session, organization_id: uuid.UUID, cp_id: uuid.UUID | None,
     payer, threshold, trade = _org_context(db, organization_id, issue)
     known, items = _known_items(db, organization_id)
     plan = build_plan(rows_to_fields(rows, kinds), total, payer=payer, threshold=threshold, trade=trade, known=known,
-                      group=group)  # fmt: skip
+                      group=group, catering=_org_catering(db, organization_id, issue))  # fmt: skip
     lines, _, _ = plan_invoice_lines(db, organization_id, cp_id, plan, items, grouped=group != "lines")
     return lines
 

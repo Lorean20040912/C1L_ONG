@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { money } from "../lib/format";
+import { useVatPayer } from "../lib/useVatPayer";
 
 /** Felurile rândurilor de factură primită, cu contul de bază. */
 export const KINDS: { kind: string; label: string; short: string }[] = [
@@ -32,8 +33,19 @@ export const GROUPS: { value: Group; label: string; tip: string }[] = [
   },
 ];
 export const GROUP_KEY = "contahub.intake.group";
-export const savedGroup = (): Group =>
-  (localStorage.getItem(GROUP_KEY) as Group | null) ?? "lines";
+/** Gruparea aleasă se ține minte pentru fiecare firmă; nealeasă: plătitorul de TVA pornește pe cote, ceilalți pe poziții. */
+export function useIntakeGroup(orgId: string): [Group, (g: Group) => void] {
+  const key = `${GROUP_KEY}.${orgId}`;
+  const vatPayer = useVatPayer(orgId);
+  const [choice, setChoice] = useState<Group | null>(
+    () => localStorage.getItem(key) as Group | null,
+  );
+  const set = (g: Group) => {
+    setChoice(g);
+    localStorage.setItem(key, g);
+  };
+  return [choice ?? (vatPayer === true ? "vat" : "lines"), set];
+}
 
 export interface SourceRow {
   name: string;
@@ -78,7 +90,7 @@ export function LinesReview({
   plan: Plan | null;
   group: Group;
   onGroup?: (g: Group) => void;
-  onKinds?: (indexes: number[], kind: string | null) => void;
+  onKinds?: (indexes: number[], kind: string | null) => void | Promise<void>;
   readOnly?: boolean;
   busy?: boolean;
 }) {
@@ -89,8 +101,14 @@ export function LinesReview({
   );
   const editable = !readOnly && !!onKinds;
   const set = (idx: number[], kind: string | null) => {
-    onKinds?.(idx, kind);
+    void onKinds?.(idx, kind);
     setChecked(new Set());
+  };
+  // „toate sunt corecte”: propunerile rămân, dar ca alese de contabil (dispare roșul)
+  const confirmAll = async () => {
+    const by = new Map<string, number[]>();
+    unsure.forEach((u) => by.set(u.kind, [...(by.get(u.kind) ?? []), u.index]));
+    for (const [kind, idx] of by) await onKinds?.(idx, kind);
   };
   const toggle = (i: number) =>
     setChecked((c) => {
@@ -123,7 +141,16 @@ export function LinesReview({
         <div className="lr-warn">
           ⚠ {unsure.length}{" "}
           {unsure.length === 1 ? "rând de verificat" : "rânduri de verificat"}{" "}
-          (subliniate cu roșu): țineți mouse-ul pe fel ca să vedeți de ce.
+          (subliniate cu roșu): țineți mouse-ul pe fel ca să vedeți de ce.{" "}
+          {editable && (
+            <button
+              className="b small"
+              disabled={busy}
+              onClick={() => void confirmAll()}
+            >
+              ✓ Sunt corecte
+            </button>
+          )}
         </div>
       )}
       {plan?.warnings.map((w) => (

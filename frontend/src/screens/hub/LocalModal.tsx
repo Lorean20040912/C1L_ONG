@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { extractAll, extractText } from "../../lib/extractAll";
 import { ScanReview } from "./ScanReview";
-import { can, POSTING_ROLES, useShell } from "../../shell/tabs";
+import { useShell } from "../../shell/tabs";
 
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -28,7 +28,7 @@ export function LocalModal({
   onClose: () => void;
   onImported: () => void;
 }) {
-  const { orgId, role } = useShell();
+  const { orgId } = useShell();
   // facturile încărcate acum: se verifică (felul rândurilor, gruparea) și se creează chiar aici
   const [doneIds, setDoneIds] = useState<string[]>([]);
   const base = `/organizations/${orgId}/scanned-documents`;
@@ -128,7 +128,7 @@ export function LocalModal({
           </button>
         </header>
         <div
-          className={`drop${over ? " over" : ""}`}
+          className={`drop${over ? " over" : ""}${doneIds.length && !busy ? " compact" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
             setOver(true);
@@ -199,12 +199,7 @@ export function LocalModal({
             <h3 className="step">
               Verificați facturile încărcate ({doneIds.length})
             </h3>
-            <ScanReview
-              orgId={orgId}
-              ids={doneIds}
-              canEdit={can(role, POSTING_ROLES)}
-              onChanged={onImported}
-            />
+            <ScanReview orgId={orgId} ids={doneIds} onChanged={onImported} />
           </div>
         )}
         <footer className="modal-foot">

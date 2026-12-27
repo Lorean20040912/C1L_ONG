@@ -27,6 +27,7 @@ class PlannedLine:
     reason: str
     confidence: str
     src: int | None = None  # indicele rândului citit de AI (pentru alegerea felului la pasul 1)
+    chosen: bool = False  # felul ales de contabil: are întâietate față de nomenclator și reguli
 
 
 @dataclass
@@ -128,7 +129,7 @@ GROUPS = ("lines", "vat", "kind")
 
 def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal, trade: bool, group_by_vat: bool = False,
                known: dict[str, str] | None = None, spread_transport: bool = False,
-               has_rule=None, group: str | None = None) -> Plan:  # fmt: skip
+               has_rule=None, group: str | None = None, catering: bool = False) -> Plan:  # fmt: skip
     """`known` = denumirea normalizată din nomenclator → felul (după contul bunului).
     `group`: lines = pe poziții; vat = un rând pe cotă TVA (mărfurile cu materialele împreună); kind = pe fel și cotă TVA
     (mărfuri, materiale, OMVSD, MF, servicii separat — ca la firma cu magazin și fast-food)."""
@@ -173,9 +174,9 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
             d = Decision(r["kind_set"], f"Ales de contabil: {LABELS[r['kind_set']]}.", "high")
         else:
             d = classify(desc, unit_value, threshold=threshold, trade=trade, known_kind=known.get(norm(desc)),
-                         ai_kind=r.get("kind"), has_quantity=bool(q), quantity=q)  # fmt: skip
+                         ai_kind=r.get("kind"), has_quantity=bool(q), quantity=q, catering=catering)  # fmt: skip
         planned.append(PlannedLine(desc, q, (str(r["unit"])[:20] if r.get("unit") else None), p, x["rate"], x["gross"],
-                                   d.kind, d.reason, d.confidence, x["src"]))  # fmt: skip
+                                   d.kind, d.reason, d.confidence, x["src"], r.get("kind_set") in KINDS))  # fmt: skip
 
     if not planned:
         planned = _from_breakdown(fields, trade)
@@ -279,14 +280,15 @@ def _group(lines: list[PlannedLine], trade: bool = False, merge: bool = True) ->
     joined = ({MATERIAL: GOODS} if trade else {GOODS: MATERIAL}) if merge else {}
     groups: dict[tuple, list[PlannedLine]] = {}
     for pl in lines:
-        groups.setdefault((pl.vat_rate or Decimal(0), joined.get(pl.kind, pl.kind)), []).append(pl)
+        groups.setdefault((pl.vat_rate, joined.get(pl.kind, pl.kind)), []).append(pl)
     out = []
-    for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1])):
+    for (rate, kind), items in sorted(groups.items(), key=lambda g: (g[0][0] if g[0][0] is not None else Decimal(-1), g[0][1])):
         conf = "high" if all(i.confidence == "high" for i in items) else "medium"
+        rate_txt = f"TVA {_pct(rate)}" if rate is not None else "fără TVA"
         out.append(PlannedLine(
-            f"{_cap(LABELS[kind])}, TVA {_pct(rate)} ({len(items)} poziții)" if len(items) > 1 else f"{_cap(LABELS[kind])}, TVA {_pct(rate)}: {items[0].description}"[:300],
+            f"{_cap(LABELS[kind])}, {rate_txt} ({len(items)} poziții)" if len(items) > 1 else f"{_cap(LABELS[kind])}, {rate_txt}: {items[0].description}"[:300],
             None, None, None, rate, sum((i.amount for i in items), Decimal(0)), kind,
-            f"Însumat pe cota de TVA {_pct(rate)}: " + "; ".join(i.description for i in items[:5]) + ("…" if len(items) > 5 else ""), conf,
+            f"Însumat ({rate_txt}): " + "; ".join(i.description for i in items[:5]) + ("…" if len(items) > 5 else ""), conf,
         ))  # fmt: skip
     return out
 

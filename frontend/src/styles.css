@@ -1810,3 +1810,10 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
 .pane-tabs { margin-bottom: 8px; }
 @media (max-width: 900px) { .sr { grid-template-columns: 1fr; } }
 body:has(.modal-back) .ai-dock { display: none; }
+.drive-split.review { grid-template-columns: 1fr; }
+.drive-split.review > .drive-list { display: none; }
+.sr-count { margin-bottom: 4px; }
+.sr-body { max-height: 70vh; }
+.sr { grid-template-columns: 240px minmax(0, 1fr); }
+.drop.compact { padding: 8px 14px; flex-direction: row; gap: 10px; }
+.drop.compact .drop-ic, .drop.compact > b, .drop.compact > .muted { display: none; }
