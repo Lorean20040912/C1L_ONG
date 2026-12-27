@@ -192,9 +192,11 @@ def classify(
     if group == "service":
         return Decision(SERVICE, f"Serviciu / lucrare („{w}”): se trece la cheltuieli.", "high")
     if group == "durable":
-        if bulk:
-            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț ({quantity.normalize():f} bucăți): marfă pentru "
-                                   "revânzare — verificați.", "medium")  # fmt: skip
+        # o bucată-două (grill, congelator): echipament de uz propriu, chiar dacă AI-ul a scris marfă; cantitatea
+        # necunoscută la firma de comerț: rămâne ce a citit AI-ul
+        if bulk or (trade and ai_kind == GOODS and quantity is None):
+            why = f"{quantity.normalize():f} bucăți" if bulk else "citit ca marfă"
+            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț ({why}): marfă pentru revânzare — verificați.", "medium")
         conf = "medium" if trade else "high"  # firma de comerț poate cumpăra același bun pentru revânzare
         hint = " (firma are comerț: dacă e pentru revânzare, alegeți mărfuri)" if trade else ""
         if over:

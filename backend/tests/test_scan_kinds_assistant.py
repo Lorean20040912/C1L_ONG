@@ -374,3 +374,21 @@ def test_felul_la_verificare_se_propune_si_se_alege(client, db, ctx):
     assert r.status_code in (200, 201), r.text
     inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
     assert [ln.line_kind for ln in inv.lines] == [LineKind.low_value_item, LineKind.goods, LineKind.fixed_asset]
+
+
+def test_felul_se_schimba_si_dupa_creare_pana_la_inregistrare(client, db, ctx):
+    """Pe factura creată: „materiale” → OMVSD scoate bunul adăugat automat; înapoi la mărfuri îl leagă din nou."""
+    user, org, acc, h, base = ctx
+    lines = [{"description": "Hârtie A4 80 g/m², top 500 file", "quantity": 10, "unit_price": 80, "vat_rate": 20,
+              "net_amount": 800, "gross_amount": 960}]  # fmt: skip
+    url, sid, doc = _scan(client, db, base, h, org, lines, "960.00", vat=160)
+    assert client.post(f"{url}/{sid}/to-invoice", headers=h, json={}).status_code in (200, 201)
+    r = client.post(f"{url}/{sid}/invoice-line-kind", headers=h, json={"line": 0, "kind": "low_value_item"})
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "low_value_item" and "item" not in r.json()
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    db.refresh(inv.lines[0])
+    assert inv.lines[0].line_kind == LineKind.low_value_item and inv.lines[0].stock_item_id is None
+    r = client.post(f"{url}/{sid}/invoice-line-kind", headers=h, json={"line": 0, "kind": "goods"}).json()
+    assert r["item"]["name"].startswith("Hârtie")
+    assert client.post(f"{url}/{sid}/invoice-line-kind", headers=h, json={"line": 0, "kind": "nu"}).status_code == 422

@@ -876,6 +876,71 @@ def invoice_lines(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
     return {"rows": rows, "warnings": [], "posted": doc.is_posted}
 
 
+class InvoiceKindIn(BaseModel):
+    line: int = Field(ge=0, le=999)
+    kind: str
+
+
+@router.post("/{doc_id}/invoice-line-kind")
+def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = Depends(get_org_context),
+                      db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Schimbă felul unui rând al facturii create din scan (până la înregistrare): contul se alege din nou; materialele și
+    mărfurile primesc bunul din nomenclator, celelalte rămân fără (bunul adăugat automat și nefolosit se scoate)."""
+    from app.ai.classify import KINDS, LABELS
+    from app.autopost.service import apply_rules
+    from app.core.enums import LineKind
+    from app.documents.models import Invoice, InvoiceLine
+    from app.stocks.models import ItemMatchRule, StockDocLine, StockItem
+
+    ctx.require(POSTING_ROLES)
+    if body.kind not in KINDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fel necunoscut")
+    doc = _doc(db, ctx, doc_id, lock=True)
+    invoice = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Factura din acest document nu a fost creată încă")
+    if doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura e înregistrată: anulați înregistrarea, apoi schimbați felul")
+    line = next((ln for ln in invoice.lines if ln.position == body.line), None)
+    if line is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu există")
+    old_kind, old_item = line.line_kind.value, line.stock_item_id
+    line.line_kind = LineKind(body.kind)
+    line.put_into_use = body.kind != "low_value_item"
+    line.account_id = None
+    _, items = _known_items(db, ctx.organization_id)
+    if body.kind in ("goods", "material"):
+        if line.stock_item_id is None:
+            line.stock_item_id = _stock_item(db, ctx.organization_id, items, line.description, line.unit, body.kind, line.vat_rate)
+        item = db.get(StockItem, line.stock_item_id)
+        if item is not None and re.fullmatch(r"N\d{5}", item.code or ""):  # adăugat automat: contul după felul nou
+            from app.ai.classify import KIND_ACCOUNT
+            from app.catalogs.models import Account
+            from app.catalogs.subaccounts import DEFAULT_SUB
+
+            base = KIND_ACCOUNT[body.kind]
+            acc = (db.scalar(select(Account.id).where(Account.organization_id == ctx.organization_id, Account.code == DEFAULT_SUB.get(base, "-")))
+                   or db.scalar(select(Account.id).where(Account.organization_id == ctx.organization_id, Account.code == base)))  # fmt: skip
+            item.account_id, item.item_kind = acc or item.account_id, body.kind
+    else:
+        line.stock_item_id = None
+    db.flush()
+    if old_item and old_item != line.stock_item_id:
+        used = db.scalar(select(func.count()).select_from(InvoiceLine).where(InvoiceLine.stock_item_id == old_item)) or 0
+        used += db.scalar(select(func.count()).select_from(StockDocLine).where(StockDocLine.stock_item_id == old_item)) or 0
+        used += db.scalar(select(func.count()).select_from(ItemMatchRule).where(ItemMatchRule.stock_item_id == old_item)) or 0
+        old = db.get(StockItem, old_item)
+        if not used and old is not None and re.fullmatch(r"N\d{5}", old.code or ""):
+            old.is_active = False
+    apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
+    write_audit(db, action="scan_line_kind", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, old_values={"line": body.line, "kind": old_kind}, new_values={"kind": body.kind})  # fmt: skip
+    db.commit()
+    _, items = _known_items(db, ctx.organization_id)
+    return {"line": body.line, "kind": body.kind, "reason": f"Ales de contabil: {LABELS[body.kind]}.", "confidence": "high",
+            **_item_view(items, line.stock_item_id, line.description, "nou" if line.stock_item_id and line.stock_item_id != old_item else None)}  # fmt: skip
+
+
 class MatchIn(BaseModel):
     line: int  # poziția rândului (de la 0, ca în „kinds”)
     stock_item_id: uuid.UUID

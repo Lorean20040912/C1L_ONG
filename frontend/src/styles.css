@@ -1769,3 +1769,13 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
 .paid-bulk { display: inline-flex; gap: 6px; align-items: center; }
 .kind-sel { font-size: 12.5px; padding: 1px 4px; border: 1px solid #ddd; background: #fff; }
 .kind-sel.on { border-color: var(--accent, #e0b400); font-weight: 600; }
+.drive-bar { display: flex; align-items: center; gap: 6px; padding: 8px 16px 0; flex-wrap: wrap; }
+.drive-bar .b.icon { min-width: 32px; padding: 4px 8px; }
+.drive-search { flex: 1; min-width: 160px; max-width: 320px; }
+.drive-row .dt { width: 92px; text-align: right; }
+.drive-row .sz { width: 70px; text-align: right; }
+.drive-head { position: sticky; top: 0; z-index: 1; background: #f6f8fa; cursor: default; font-size: 12.5px; color: #57606a; }
+.drive-head button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; padding: 0; text-align: left; }
+.drive-head .nm { flex: 1; margin-left: 26px; }
+.drive-head .dt, .drive-head .sz { text-align: right; }
+.kind-sel.check { border-color: #d29922; background: #fff8e6; }

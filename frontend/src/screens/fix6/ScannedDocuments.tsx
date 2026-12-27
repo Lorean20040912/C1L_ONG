@@ -453,6 +453,38 @@ export function ScannedDocuments({
     Record<number, { id: string; factor: string }>
   >({});
   const [found, setFound] = useState<Record<number, ItemRef[]>>({});
+  // „Schimbă articolul…” deschis pe rând; contorul reîncarcă înregistrările după schimbarea felului
+  const [relink, setRelink] = useState<Record<number, boolean>>({});
+  const [postKey, setPostKey] = useState(0);
+  const setInvoiceKind = (k: KindRow, kind: string) =>
+    run(async () => {
+      if (!kinds) return;
+      const r = await api<Partial<KindRow>>(
+        `${base}/${kinds.scanId}/invoice-line-kind`,
+        { method: "POST", body: { line: k.line, kind } },
+      );
+      setKinds(
+        (cur) =>
+          cur && {
+            ...cur,
+            rows: cur.rows.map((x) =>
+              x.line === k.line
+                ? {
+                    ...x,
+                    kind,
+                    reason: r.reason ?? x.reason,
+                    confidence: "high",
+                    item: r.item,
+                    matched_by: r.matched_by ?? x.matched_by,
+                    candidates: r.candidates ?? [],
+                  }
+                : x,
+            ),
+          },
+      );
+      setPostKey((n) => n + 1);
+      return `Rândul „${k.description}”: ${KIND_LABELS[kind]}.`;
+    });
   const searchItems = (k: KindRow) =>
     run(async () => {
       const q = window.prompt("Caută în nomenclator:", k.description);
@@ -1070,12 +1102,30 @@ export function ScannedDocuments({
                           {kinds.rows.map((k) => (
                             <tr key={k.line}>
                               <td>{k.description}</td>
-                              <td>
-                                <span title={k.reason}>
-                                  {KIND_LABELS[k.kind] ?? k.kind}
-                                </span>
+                              <td title={k.reason}>
+                                {editable && !sel.is_posted ? (
+                                  <select
+                                    className={`kind-sel${k.confidence !== "high" ? " check" : ""}`}
+                                    aria-label={`Felul: ${k.description}`}
+                                    value={k.kind}
+                                    disabled={busy}
+                                    onChange={(e) =>
+                                      setInvoiceKind(k, e.target.value)
+                                    }
+                                  >
+                                    {Object.entries(KIND_LABELS).map(
+                                      ([v, t]) => (
+                                        <option key={v} value={v}>
+                                          {t}
+                                        </option>
+                                      ),
+                                    )}
+                                  </select>
+                                ) : (
+                                  (KIND_LABELS[k.kind] ?? k.kind)
+                                )}
                                 {k.confidence !== "high" && (
-                                  <span className="late"> (verificați)</span>
+                                  <div className="late small">verificați</div>
                                 )}
                               </td>
                               <td className="num">{k.vat_rate ?? ""}</td>
@@ -1096,78 +1146,100 @@ export function ScannedDocuments({
                                         ({MATCHED[k.matched_by]})
                                       </span>
                                     )}
-                                    <div style={{ marginTop: 3 }}>
-                                      <select
-                                        aria-label="Alt bun din nomenclator"
-                                        value={pick[k.line]?.id ?? ""}
-                                        onChange={(e) =>
-                                          setPick((p) => ({
-                                            ...p,
-                                            [k.line]: {
-                                              id: e.target.value,
-                                              factor:
-                                                p[k.line]?.factor ??
-                                                k.factor ??
-                                                "1",
-                                            },
-                                          }))
-                                        }
-                                      >
-                                        <option value="">— alt bun —</option>
-                                        {[
-                                          ...(found[k.line] ?? []),
-                                          ...(k.candidates ?? []),
-                                        ]
-                                          .filter(
-                                            (c, i, a) =>
-                                              a.findIndex(
-                                                (x) => x.id === c.id,
-                                              ) === i && c.id !== k.item?.id,
-                                          )
-                                          .map((c) => (
-                                            <option key={c.id} value={c.id}>
-                                              {c.name} ({c.unit}){" "}
-                                              {c.score !== undefined
-                                                ? `${c.score}%`
-                                                : ""}
-                                            </option>
-                                          ))}
-                                      </select>{" "}
-                                      <button
-                                        className="b"
-                                        disabled={busy}
-                                        onClick={() => searchItems(k)}
-                                      >
-                                        Caută
-                                      </button>
-                                      {pick[k.line]?.id && (
-                                        <>
-                                          {" "}
-                                          1 unitate de pe factură ={" "}
-                                          <input
-                                            aria-label="Unități de evidență într-o unitate de pe factură"
-                                            style={{ width: 50 }}
-                                            value={pick[k.line].factor}
-                                            onChange={(e) =>
-                                              setPick((p) => ({
-                                                ...p,
-                                                [k.line]: {
-                                                  ...p[k.line],
-                                                  factor: e.target.value,
-                                                },
+                                    {!relink[k.line] ? (
+                                      editable &&
+                                      !sel.is_posted && (
+                                        <div>
+                                          <button
+                                            className="link small"
+                                            title="Dacă bunul există deja în nomenclator sub alt nume, legați rândul de el (fără să se mai adauge unul nou)"
+                                            onClick={() =>
+                                              setRelink((m) => ({
+                                                ...m,
+                                                [k.line]: true,
                                               }))
                                             }
-                                          />{" "}
-                                          <button
-                                            className="b primary"
-                                            disabled={busy}
-                                            onClick={() => matchLine(k)}
                                           >
-                                            Leagă
+                                            Schimbă articolul…
                                           </button>
-                                        </>
-                                      )}
-                                    </div>
+                                        </div>
+                                      )
+                                    ) : (
+                                      <div style={{ marginTop: 3 }}>
+                                        <select
+                                          aria-label="Alt articol din nomenclator"
+                                          value={pick[k.line]?.id ?? ""}
+                                          onChange={(e) =>
+                                            setPick((p) => ({
+                                              ...p,
+                                              [k.line]: {
+                                                id: e.target.value,
+                                                factor:
+                                                  p[k.line]?.factor ??
+                                                  k.factor ??
+                                                  "1",
+                                              },
+                                            }))
+                                          }
+                                        >
+                                          <option value="">
+                                            — alegeți articolul existent —
+                                          </option>
+                                          {[
+                                            ...(found[k.line] ?? []),
+                                            ...(k.candidates ?? []),
+                                          ]
+                                            .filter(
+                                              (c, i, a) =>
+                                                a.findIndex(
+                                                  (x) => x.id === c.id,
+                                                ) === i && c.id !== k.item?.id,
+                                            )
+                                            .map((c) => (
+                                              <option key={c.id} value={c.id}>
+                                                {c.name} ({c.unit}){" "}
+                                                {c.score !== undefined
+                                                  ? `${c.score}%`
+                                                  : ""}
+                                              </option>
+                                            ))}
+                                        </select>{" "}
+                                        <button
+                                          className="b"
+                                          disabled={busy}
+                                          onClick={() => searchItems(k)}
+                                        >
+                                          Caută
+                                        </button>
+                                        {pick[k.line]?.id && (
+                                          <>
+                                            {" "}
+                                            1 unitate de pe factură ={" "}
+                                            <input
+                                              aria-label="Unități de evidență într-o unitate de pe factură"
+                                              style={{ width: 50 }}
+                                              value={pick[k.line].factor}
+                                              onChange={(e) =>
+                                                setPick((p) => ({
+                                                  ...p,
+                                                  [k.line]: {
+                                                    ...p[k.line],
+                                                    factor: e.target.value,
+                                                  },
+                                                }))
+                                              }
+                                            />{" "}
+                                            <button
+                                              className="b primary"
+                                              disabled={busy}
+                                              onClick={() => matchLine(k)}
+                                            >
+                                              Leagă
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
                                   </>
                                 ) : (
                                   <span className="muted">—</span>
@@ -1184,7 +1256,7 @@ export function ScannedDocuments({
                   <h3 className="step">3. Înregistrările contabile</h3>
                   {kinds ? (
                     <PostingView
-                      key={`${sel.id}-${sel.is_posted}`}
+                      key={`${sel.id}-${sel.is_posted}-${postKey}`}
                       route="invoices"
                       documentId={sel.id}
                       title={sel.file_name ?? ""}
