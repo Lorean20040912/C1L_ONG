@@ -5,6 +5,7 @@ import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { FunderSelect, decimal } from "../ffx/common";
+import { openMfDoc } from "./MfDocTab";
 
 type Asset = {
   id: string;
@@ -405,17 +406,25 @@ const FORMS: Record<Form, string> = {
 };
 
 /** Documentele MF și ANM (cap. 8 din ghidul 1C): intrare, acceptare, mișcare, modernizare, casare, parametri; jurnalul cu tipărire și anulare. */
-export function MfDocuments() {
-  const { orgId, role } = useShell();
+export function MfDocuments({
+  initialForm,
+  initialAsset,
+}: { initialForm?: string; initialAsset?: string } = {}) {
+  const { orgId, role, openTab } = useShell();
   const editable = can(role, POSTING_ROLES);
   const [reload, setReload] = useState(0);
-  const [form, setForm] = useState<Form>("receipt");
+  const [form, setForm] = useState<Form>(
+    initialForm && initialForm in FORMS ? (initialForm as Form) : "receipt",
+  );
   const assets = useList<Asset>("/mf/assets", reload);
   const docs = useList<Doc>("/mf/documents", reload);
   const depts = useList<Named>("/departments");
   const people = useList<Named>("/persons");
   const { busy, error, info, run } = useAction();
-  const [v, setV] = useState<Record<string, string>>({ date: today() });
+  const [v, setV] = useState<Record<string, string>>({
+    date: today(),
+    ...(initialAsset ? { asset: initialAsset } : {}),
+  });
   const set = (k: string) => (e: { target: { value: string } }) =>
     setV((s) => ({ ...s, [k]: e.target.value }));
   const base = `/organizations/${orgId}/mf`;
@@ -824,7 +833,12 @@ export function MfDocuments() {
         </thead>
         <tbody>
           {docs.map((d) => (
-            <tr key={d.id}>
+            <tr
+              key={d.id}
+              className="clickable"
+              title="Deschide documentul (Dt/Kt, tipărire, creează pe baza)"
+              onClick={() => openMfDoc(openTab, d)}
+            >
               <td>{day(d.doc_date)}</td>
               <td>{d.number}</td>
               <td>{d.kind_label}</td>
@@ -843,15 +857,22 @@ export function MfDocuments() {
                 {PRINTABLE.has(d.kind) && (
                   <button
                     className="b"
-                    onClick={() =>
-                      run(() => openFile(`${base}/documents/${d.id}/print`))
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      run(() => openFile(`${base}/documents/${d.id}/print`));
+                    }}
                   >
                     Tipărește
                   </button>
                 )}
                 {editable && d.status === "posted" && (
-                  <button className="b" onClick={() => cancel(d.id)}>
+                  <button
+                    className="b"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      cancel(d.id);
+                    }}
+                  >
                     Anulează
                   </button>
                 )}

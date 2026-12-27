@@ -150,6 +150,7 @@ import {
 import { FundersScreen } from "../screens/ffx/FundersScreen";
 import { MfDocuments } from "../screens/mf/MfScreens";
 import { MfInventory, MfInventoryDoc } from "../screens/mf/MfInventory";
+import { MfDocTab } from "../screens/mf/MfDocTab";
 import { Writeoff } from "../screens/fix6/Writeoff";
 import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
 import { GrantPurchases } from "../screens/fix6/GrantPurchases";
@@ -972,9 +973,11 @@ function Screen({
     case "mf-register":
       return <FixedAssetsHub />;
     case "mf-docs":
-      return <MfDocuments />;
+      return <MfDocuments initialForm={p.form} initialAsset={p.asset} />;
     case "mf-inventory":
       return <MfInventory />;
+    case "mf-doc":
+      return <MfDocTab id={p.id} />;
     case "mf-inventory-doc":
       return <MfInventoryDoc id={p.id} />;
     case "commissioning-act":

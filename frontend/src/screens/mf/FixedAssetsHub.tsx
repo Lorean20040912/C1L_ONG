@@ -6,6 +6,7 @@ import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { FunderSelect, decimal } from "../ffx/common";
 import { PostingView } from "../PostingView";
+import { openMfDoc } from "./MfDocTab";
 
 type Asset = {
   id: string;
@@ -472,7 +473,14 @@ export function FixedAssetsHub() {
                           >
                             {openDoc === d.id ? "Închide" : "Dt/Kt"}
                           </button>
-                        )}
+                        )}{" "}
+                        <button
+                          className="b small"
+                          title="Deschide documentul în fila lui"
+                          onClick={() => openMfDoc(openTab, d)}
+                        >
+                          Deschide
+                        </button>
                       </td>
                     </tr>
                     {openDoc === d.id && d.document_id && (
