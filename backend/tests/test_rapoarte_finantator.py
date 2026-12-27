@@ -94,6 +94,14 @@ def test_buget_in_proiect_si_raport_din_plati(api, db):  # noqa: F811
     assert pay.status_code == 200, pay.text
     paid = sum(Decimal(c["amount"]) for c in pay.json()["created"])
     sor = str(grants["sor"].id)
+    # raportul pe noiembrie: salariul calculat și plătit abia pe 05.12 → datorie (angajament) la sfârșitul perioadei
+    nov = client.post(f"{url}/grants/{sor}/reports", json={"period_start": "2026-11-01", "period_end": "2026-11-30"}, headers=h).json()
+    sug = client.get(f"{url}/reports/{nov['report']['id']}/advances", headers=h).json()["suggest"]
+    assert sug and all(x["section"] == "commitment" for x in sug)
+    assert sum(Decimal(x["recognized"]) for x in sug) == paid and all(Decimal(x["paid"]) == 0 for x in sug)
+    empty = client.get(f"{url}/reports/{nov['report']['id']}/export", headers=h)
+    assert empty.status_code == 200  # raport fără plăți: se descarcă
+    assert client.delete(f"{url}/reports/{nov['report']['id']}", headers=h).status_code in (200, 204)
     rep = client.post(f"{url}/grants/{sor}/reports", json={"period_start": "2026-12-01", "period_end": "2026-12-31"}, headers=h)
     assert rep.status_code == 200, rep.text
     v = rep.json()
@@ -126,6 +134,11 @@ def test_buget_in_proiect_si_raport_din_plati(api, db):  # noqa: F811
     assert "0. Documente adiționale" in paths and any("Testescu" in (i["name"] or "") or "PLATA SALARIULUI" in (i["name"] or "") for i in f["items"])
     z = client.get(f"{url}/reports/{rid_rep}/archive.zip", headers=h)
     assert z.status_code == 200 and any(n.endswith(".xlsx") for n in zipfile.ZipFile(io.BytesIO(z.content)).namelist())
+    zf = zipfile.ZipFile(io.BytesIO(z.content))
+    copy = [n for n in zf.namelist() if "copie din program" in n]
+    assert copy and zf.read(copy[0])[:4] == b"%PDF"  # ordinul fără original: copia din program, dar tot „lipsă”
+    lips = next(n for n in zf.namelist() if n.endswith("LIPSESC.txt"))
+    assert copy[0].split("/")[-1] in zf.read(lips).decode()
 
 
 def test_cursul_transelor_fifo_imparte_plata_de_la_granita():

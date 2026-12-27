@@ -30,7 +30,7 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     assert sch.json()["week"][0]["hours"] == "4.80" and sch.json()["week"][5]["hours"] == "0.00"
     month = client.get(f"{base(org)}/work-schedules/{sch.json()['id']}/month/2026/11", headers=h).json()
     assert month["work_days"] == 21 and month["work_hours"] == "100.80"
-    p = new_person(client, h, org, "Cojocaru Ina")
+    p = new_person(client, h, org, "Testescu Ina")
     body = contract_body(p["id"], grants, lines, position="Director de proiect", schedule_id=sch.json()["id"])
     body["funding"] = [
         {"grant_id": str(grants["sor"].id), "budget_line_id": str(lines["sal"].id), "share_percent": "50", "valid_from": "2026-01-01"},
@@ -92,27 +92,27 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     assert w.status_code == 200 and w.headers["content-type"].startswith("application/vnd.openxmlformats"), w.text
     doc = Document(io.BytesIO(w.content))
     cells = [c.text for t in doc.tables for row in t.rows for c in row.cells]
-    assert "Cojocaru Ina" in cells and "Total per zi" in cells and "Cm" in cells and "86.40" in cells and "TIME SHEET" in cells
+    assert "Testescu Ina" in cells and "Total per zi" in cells and "Cm" in cells and "86.40" in cells and "TIME SHEET" in cells
     w = client.get(f"{base(org)}/print/docx/borderou-calcul/2026/11", headers=h)
     doc = Document(io.BytesIO(w.content))
     text = [p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells]
-    assert any(x.startswith("BORDEROU DE CALCUL nr.") for x in text) and "TOTAL:" in text and "Cojocaru Ina" in " ".join(text)
+    assert any(x.startswith("BORDEROU DE CALCUL nr.") for x in text) and "TOTAL:" in text and "Testescu Ina" in " ".join(text)
     for path, needle in (("payslips", "Net de plată"), ("statement", "Semnătura")):
         w = client.get(f"{base(org)}/print/docx/{path}/2026/11", headers=h)
         assert w.status_code == 200, w.text
         doc = Document(io.BytesIO(w.content))
         text = " ".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for row in t.rows for c in row.cells])
-        assert needle in text and "Cojocaru Ina" in text and "8.571,43" in text
+        assert needle in text and "Testescu Ina" in text and "8.571,43" in text
     import openpyxl
 
     w = client.get(f"{base(org)}/print/xlsx/statement/2026/11", headers=h)
     assert w.status_code == 200 and w.headers["content-type"].endswith("spreadsheetml.sheet"), w.text
     ws = openpyxl.load_workbook(io.BytesIO(w.content)).active
-    assert ws["A4"].value.startswith("STAT DE PLATĂ") and ws["B8"].value == "Cojocaru Ina" and ws["D8"].value == 8571.43
+    assert ws["A4"].value.startswith("STAT DE PLATĂ") and ws["B8"].value == "Testescu Ina" and ws["D8"].value == 8571.43
     assert ws["B9"].value == "Total" and ws["D9"].value == "=SUM(D8:D8)"
     w = client.get(f"{base(org)}/print/xlsx/borderou-calcul/2026/11?nr=7", headers=h)
     ws = openpyxl.load_workbook(io.BytesIO(w.content)).active
-    assert ws["A5"].value.startswith("BORDEROU DE CALCUL nr.7") and ws["B10"].value == "Cojocaru Ina" and ws["B11"].value == "TOTAL:"
+    assert ws["A5"].value.startswith("BORDEROU DE CALCUL nr.7") and ws["B10"].value == "Testescu Ina" and ws["B11"].value == "TOTAL:"
 
     def book(url):
         w = client.get(f"{base(org)}/print/xlsx/{url}", headers=h)
@@ -122,15 +122,15 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
 
     ws = book(f"timesheet-summary/{ts['id']}").active
     vals = [c for row in ws.iter_rows(values_only=True) for c in row]
-    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in vals and "Cojocaru Ina" in vals and "Cm" in vals and 2.4 in vals
+    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in vals and "Testescu Ina" in vals and "Cm" in vals and 2.4 in vals
     assert any(isinstance(v, str) and v.startswith("=SUM(") for v in vals)
     wb = book(f"timesheet/{ts['id']}")
-    assert wb.sheetnames == ["Cojocaru Ina"]
+    assert wb.sheetnames == ["Testescu Ina"]
     vals = [c for row in wb.active.iter_rows(values_only=True) for c in row]
     assert "TIME SHEET" in vals and "Total per zi" in vals and 168.0 in vals
     wb = book("personal-card/2026")
     vals = [c for row in wb.active.iter_rows(values_only=True) for c in row]
-    assert wb.sheetnames == ["Cojocaru Ina"] and 8571.43 in vals and "7.10 Impozitul reținut (+/−)" in vals
+    assert wb.sheetnames == ["Testescu Ina"] and 8571.43 in vals and "7.10 Impozitul reținut (+/−)" in vals
     assert client.get(f"{base(org)}/print/xlsx/personal-card/2025", headers=h).status_code == 404
     # rapoartele de salarii în Excel; la analiza calculelor și „Tabel în formă de șah”
     for rep in ("statement", "contributions", "cost-by-project", "leave-balance", "hired-dismissed", "sick-register", "exemptions", "accruals", "labor-cost", "unpaid", "borderou-calcul"):
@@ -139,7 +139,7 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
     wb = openpyxl.load_workbook(io.BytesIO(client.get(f"{base(org)}/l5/reports/accruals/2026/11.xlsx", headers=h).content))
     assert wb.sheetnames == ["Calcule și rețineri", "Tabel în formă de șah"]
     vals = [c for row in wb["Tabel în formă de șah"].iter_rows(values_only=True) for c in row]
-    assert "Cojocaru Ina" in vals and "Impozit pe venit" in vals and "Total calculat" in vals
+    assert "Testescu Ina" in vals and "Impozit pe venit" in vals and "Total calculat" in vals
     assert client.get(f"{base(org)}/l5/reports/nimic/2026/11.xlsx", headers=h).status_code == 404
     assert client.get(f"{base(org)}/l5/reports/statement/2026/11", headers=h).status_code == 200  # ruta JSON rămâne
 
@@ -151,9 +151,9 @@ def test_grafic_pontaj_pe_proiecte_validare_si_calcul(api):  # noqa: F811
 
     for url in (f"personal-card/2026?person_id={p['id']}", "personal-card/2026"):
         text = words(url)
-        assert "FIȘA PERSONALĂ" in text and "Cojocaru Ina" in text and "8.571,43" in text and "Scutire personală" in text
+        assert "FIȘA PERSONALĂ" in text and "Testescu Ina" in text and "8.571,43" in text and "Scutire personală" in text
     text = words(f"timesheet-summary/{ts['id']}")
-    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in text and "Cojocaru Ina" in text and "43.20" in text and "Cm — 3" in text
+    assert "TABEL DE EVIDENȚĂ A TIMPULUI DE LUCRU" in text and "Testescu Ina" in text and "43.20" in text and "Cm — 3" in text
     text = words(f"schedule/{sch.json()['id']}/2026/11")
     assert "GRAFICUL DE LUCRU „0,6 normă”" in text and "4.80" in text
     assert client.get(f"{base(org)}/print/docx/personal-card/2025", headers=h).status_code == 404

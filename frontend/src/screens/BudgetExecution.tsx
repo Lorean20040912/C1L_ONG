@@ -6,15 +6,27 @@ import { onDocumentsChanged } from "../lib/events";
 import { money } from "../lib/format";
 import { useShell } from "../shell/tabs";
 
-export function percent(spent: string | number, planned: string | number): number {
+export function percent(
+  spent: string | number,
+  planned: string | number,
+): number {
   const p = Number(planned);
   return p > 0 ? Math.round((Number(spent) / p) * 100) : 0;
 }
 
 export function Meter({ value }: { value: number }) {
   return (
-    <div className="meter" role="meter" aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
-      <i className={value > 100 ? "over" : ""} style={{ width: `${Math.min(value, 100)}%` }} />
+    <div
+      className="meter"
+      role="meter"
+      aria-valuenow={value}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <i
+        className={value > 100 ? "over" : ""}
+        style={{ width: `${Math.min(value, 100)}%` }}
+      />
     </div>
   );
 }
@@ -33,7 +45,9 @@ export function BudgetExecution() {
     if (grantId) params.set("grant_id", grantId);
     if (dateTo) params.set("date_to", dateTo);
     setError(null);
-    api<BudgetLineExecution[]>(`/organizations/${orgId}/budget-execution?${params}`)
+    api<BudgetLineExecution[]>(
+      `/organizations/${orgId}/budget-execution?${params}`,
+    )
       .then(setRows)
       .catch((e: Error) => setError(e.message));
   }, [orgId, grantId, dateTo]);
@@ -42,15 +56,23 @@ export function BudgetExecution() {
   useEffect(() => onDocumentsChanged("invoices", load), [load]);
 
   const groups = new Map<string, BudgetLineExecution[]>();
-  for (const r of rows ?? []) groups.set(r.grant_id, [...(groups.get(r.grant_id) ?? []), r]);
-  const sum = (list: BudgetLineExecution[], key: "planned" | "spent" | "remaining") =>
-    list.reduce((s, r) => s + Number(r[key]), 0);
+  for (const r of rows ?? [])
+    groups.set(r.grant_id, [...(groups.get(r.grant_id) ?? []), r]);
+  const sum = (
+    list: BudgetLineExecution[],
+    key: "planned" | "spent" | "remaining",
+  ) => list.reduce((s, r) => s + Number(r[key]), 0);
 
   return (
     <>
       <h1>Execuția bugetului</h1>
       <div className="bar">
-        <select className="b" value={grantId} onChange={(e) => setGrantId(e.target.value)} aria-label="Grantul">
+        <select
+          className="b"
+          value={grantId}
+          onChange={(e) => setGrantId(e.target.value)}
+          aria-label="Grantul"
+        >
           <option value="">Toate granturile</option>
           {catalogs.grants.map((g) => (
             <option key={g.id} value={g.id}>
@@ -61,7 +83,13 @@ export function BudgetExecution() {
         <label className="muted" htmlFor="budget-date">
           până la
         </label>
-        <input id="budget-date" className="b" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        <input
+          id="budget-date"
+          className="b"
+          type="date"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+        />
         <button className="b" onClick={load}>
           Actualizează
         </button>
@@ -78,8 +106,11 @@ export function BudgetExecution() {
             </h2>
             {over.length > 0 && (
               <div className="hint warn">
-                Depășire pe {over.map((l) => `${l.code} ${l.name} (${money(l.over)})`).join(", ")} — suma peste buget nu e deductibilă și
-                intră în ONG17.
+                Depășire pe{" "}
+                {over
+                  .map((l) => `${l.code} ${l.name} (${money(l.over)})`)
+                  .join(", ")}{" "}
+                — suma peste buget nu e deductibilă și intră în ONG17.
               </div>
             )}
             <table className="grid">
@@ -87,8 +118,13 @@ export function BudgetExecution() {
                 <tr>
                   <th>Linia</th>
                   <th>Denumirea</th>
-                  <th className="num">Planificat</th>
-                  <th className="num">Cheltuit</th>
+                  <th className="num">
+                    Planificat,{" "}
+                    {lines[0]?.currency === "MDL" || !lines[0]?.currency
+                      ? "lei"
+                      : lines[0].currency}
+                  </th>
+                  <th className="num">Cheltuit, lei</th>
                   <th className="num">Rest</th>
                   <th style={{ width: 180 }}>Execuția</th>
                 </tr>
@@ -97,12 +133,19 @@ export function BudgetExecution() {
                 {lines.map((l) => {
                   const p = percent(l.spent, l.planned);
                   return (
-                    <tr key={l.budget_line_id} className={Number(l.over) > 0 ? "over-row" : ""}>
+                    <tr
+                      key={l.budget_line_id}
+                      className={Number(l.over) > 0 ? "over-row" : ""}
+                    >
                       <td>{l.code}</td>
                       <td>{l.name}</td>
                       <td className="num">{money(l.planned)}</td>
                       <td className="num">{money(l.spent)}</td>
-                      <td className={`num${Number(l.remaining) < 0 ? " late" : ""}`}>{money(l.remaining)}</td>
+                      <td
+                        className={`num${Number(l.remaining) < 0 ? " late" : ""}`}
+                      >
+                        {money(l.remaining)}
+                      </td>
                       <td>
                         <div className="meter-cell">
                           <Meter value={p} />
@@ -117,7 +160,9 @@ export function BudgetExecution() {
                   <td className="num">{money(sum(lines, "planned"))}</td>
                   <td className="num">{money(sum(lines, "spent"))}</td>
                   <td className="num">{money(sum(lines, "remaining"))}</td>
-                  <td>{percent(sum(lines, "spent"), sum(lines, "planned"))}%</td>
+                  <td>
+                    {percent(sum(lines, "spent"), sum(lines, "planned"))}%
+                  </td>
                 </tr>
               </tbody>
             </table>

@@ -3093,6 +3093,19 @@ function AdvancesPane({
             </h4>
             <div className="table-scroll">
               <table className="grid adv-grid">
+                <colgroup>
+                  <col style={{ width: 100 }} />
+                  <col style={{ width: 128 }} />
+                  <col style={{ width: 70 }} />
+                  <col />
+                  <col style={{ width: 130 }} />
+                  {tranches.length > 1 && <col style={{ width: 60 }} />}
+                  <col style={{ width: 92 }} />
+                  <col style={{ width: 92 }} />
+                  <col style={{ width: 92 }} />
+                  <col style={{ width: 92 }} />
+                  <col style={{ width: 30 }} />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Linia</th>
@@ -3119,6 +3132,7 @@ function AdvancesPane({
                         <input
                           list="adv-codes"
                           className="w-code"
+                          title={a.code ?? ""}
                           value={a.code ?? ""}
                           onChange={(e) => upd(a.id, { code: e.target.value })}
                         />
@@ -3144,6 +3158,7 @@ function AdvancesPane({
                       <td>
                         <input
                           className="w-desc"
+                          title={a.description ?? ""}
                           value={a.description ?? ""}
                           onChange={(e) =>
                             upd(a.id, { description: e.target.value })

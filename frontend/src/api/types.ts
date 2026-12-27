@@ -1,6 +1,19 @@
-export type UserRole = "admin" | "chief_accountant" | "accountant" | "project_manager" | "auditor";
+export type UserRole =
+  | "admin"
+  | "chief_accountant"
+  | "accountant"
+  | "project_manager"
+  | "auditor";
 
-export type EntityType = "srl" | "sa" | "ii" | "gt" | "ngo_association" | "ngo_foundation" | "ngo_other" | "other";
+export type EntityType =
+  | "srl"
+  | "sa"
+  | "ii"
+  | "gt"
+  | "ngo_association"
+  | "ngo_foundation"
+  | "ngo_other"
+  | "other";
 
 export interface User {
   id: string;
@@ -95,7 +108,12 @@ export interface BankAccount {
 
 // ───────────── documente ─────────────
 
-export type LineKind = "service" | "fixed_asset" | "low_value_item" | "material" | "goods";
+export type LineKind =
+  | "service"
+  | "fixed_asset"
+  | "low_value_item"
+  | "material"
+  | "goods";
 
 export const LINE_KIND_LABELS: Record<LineKind, string> = {
   service: "Servicii",
@@ -215,6 +233,7 @@ export interface BudgetLineExecution {
   spent: string;
   remaining: string;
   over: string;
+  currency?: string;
 }
 
 export interface BudgetWarning {
@@ -241,7 +260,13 @@ export interface MonthCloseStep {
 export interface StepPreview {
   step: string;
   total: string;
-  rows: { label: string; amount: string; debit_account: string | null; credit_account: string | null; note: string | null }[];
+  rows: {
+    label: string;
+    amount: string;
+    debit_account: string | null;
+    credit_account: string | null;
+    note: string | null;
+  }[];
   errors: string[];
   warnings?: string[];
 }
@@ -329,8 +354,8 @@ export interface BudgetLineDetail {
 
 export const FUNDING_LABELS: Record<string, string> = {
   grant: "Grant (destinație specială)",
-  "donație": "Donație cu destinație",
-  "cotizații": "Cotizații (nepredestinate)",
+  donație: "Donație cu destinație",
+  cotizații: "Cotizații (nepredestinate)",
   unrestricted: "Mijloace nepredestinate",
   economic: "Activitate economică",
   percentage_designation: "Desemnare procentuală",
@@ -491,7 +516,12 @@ export interface CellDrilldown {
   label: string;
   value: string;
   overridden: boolean;
-  sources: { source: string; value: string; lei: string; reported_lei: string }[];
+  sources: {
+    source: string;
+    value: string;
+    lei: string;
+    reported_lei: string;
+  }[];
   items: DrilldownItem[];
   changed_since_report: boolean;
 }

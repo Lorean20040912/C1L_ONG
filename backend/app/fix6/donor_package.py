@@ -86,7 +86,9 @@ def build_package(db: Session, ctx: OrgContext, grant_id: uuid.UUID, date_to: da
         for r in rows
     ]  # fmt: skip
     return PackageOut(
-        grant_id=grant.id, grant_code=grant.code, title=grant.title, currency=grant.currency, date_to=date_to,
+        grant_id=grant.id, grant_code=grant.code, title=grant.title,
+        currency=rows[0].currency if rows and rows[0].currency == "MDL" else "MDL (planul în " + (grant.currency or "") + ", fără curs)",
+        date_to=date_to,
         total_planned=sum((x.planned for x in lines), Decimal(0)), total_spent=sum((x.spent for x in lines), Decimal(0)),
         missing_files=sum(x.missing_files for x in lines), lines=lines,
     )  # fmt: skip

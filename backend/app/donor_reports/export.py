@@ -657,10 +657,25 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
                                  float(r["amount_mdl"]), float(r["rate"]) if r["rate"] else None, float(r["amount_eur"]) if r["amount_eur"] else None])  # fmt: skip
     # tabelul de avansuri și angajamente, pe foaia fiecărui transfer
     adv = view.get("advances")
-    if adv is not None:
-        for t, ws in usable.items():
-            mine_adv = [e for e in adv if e.get("tranche_no") in (t, None) or len(usable) == 1]
-            if not fill_advances(wb, ws, mine_adv) and mine_adv:
+    if adv is not None and usable:
+        # fiecare rând pe o singură foaie: a transferului lui; soldurile preluate → prima foaie, restul → ultima
+        order = sorted(usable, key=lambda x: x or 0)
+        per: dict = defaultdict(list)
+        moved = 0
+        for e in adv:
+            t = e.get("tranche_no")
+            if t in usable:
+                per[t].append(e)
+                continue
+            if t is not None:
+                moved += 1
+            per[order[0] if Decimal(e.get("opening") or 0) != 0 else order[-1]].append(e)  # sold preluat → prima foaie
+        if moved and len(usable) > 1:
+            notes.append(f"{moved} rânduri din tabelul de avansuri aveau un transfer fără foaie în acest raport — le-am pus pe foaia "
+                         f"„{usable[order[0]].title}” (soldurile preluate) sau „{usable[order[-1]].title}”.")  # fmt: skip
+        for t in order:
+            ws = usable[t]
+            if not fill_advances(wb, ws, per.get(t, [])) and per.get(t):
                 notes.append(f"Foaia „{ws.title}” nu are „Tabel de avansuri acordate” — avansurile sunt doar în program.")
     # antetul sintezei: numărul și data raportului
     sws0 = _summary_ws(wb)
@@ -1126,7 +1141,7 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40) ->
     start = date.fromisoformat(rep["period_start"])
     sheets = [wb.worksheets[0]]
     for ws in _detail_sheets(wb, rep["number"], start).values():
-        if ws not in sheets:
+        if not isinstance(ws, str) and ws not in sheets:
             sheets.append(ws)
     if "Neplasate" in wb.sheetnames:
         sheets.append(wb["Neplasate"])

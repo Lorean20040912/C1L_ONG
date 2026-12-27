@@ -602,7 +602,7 @@ def test_calculator_brut_net_total_si_contract_pe_salariu_total(client, db, ong)
 def test_suma_totala_la_contract_civil_si_rotunjire_in_lei(db, ong):
     org, c, *_ = staff(db, ong)
     _, _, _, g, bl, _ = ong
-    ana = person(db, org, "Petreanu Ana")
+    ana = person(db, org, "Exemplu Ana")
     civ = contract(db, ana, kind=ContractType.civil, gross="1600", main=False, funding=[(g["sor"], bl["sal"], 100)])
     civ.amount_basis = "total"
     c.gross_amount, c.amount_basis = D("15600.00"), "total"

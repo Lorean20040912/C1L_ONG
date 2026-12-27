@@ -509,13 +509,22 @@ def carry_advances(db: Session, report: DonorReport) -> list[dict]:
     prev = previous_report(db, report)
     if prev is None:
         return []
+    # același avans poate apărea pe foile mai multor transferuri ale raportului (foaia următoare continuă soldul celei
+    # dinainte) — rămâne rândul de pe ultima foaie, ca soldul să nu se numere de două ori
+    last: dict = {}
+    for e in (prev.settings or {}).get("advances") or []:
+        key = (e.get("section"), (e.get("pay_doc") or "").strip(), e.get("pay_date") or "",
+               "" if e.get("pay_doc") else (e.get("description") or "").strip().lower(), str(e.get("code") or "").strip("."))  # fmt: skip
+        last[key] = e
     out = []
-    for e in advances(db, prev):
-        c = Decimal(e["closing"])
+    for e in last.values():
+        c = _closing(e)
         if c == 0:
             continue
         out.append({**{k: e.get(k) for k in ADV_FIELDS}, "id": str(uuid.uuid4()), "opening": str(c), "paid": "0", "recognized": "0",
-                    "flags": [], "carried": True})  # fmt: skip
+                    "tranche_no": None, "flags": [], "carried": True})  # fmt: skip
+    order = {"unrecognized": 0, "advance": 1, "commitment": 2}
+    out.sort(key=lambda x: order.get(x["section"], 3))
     return out
 
 

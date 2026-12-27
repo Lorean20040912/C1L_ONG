@@ -22,11 +22,11 @@ def form_xlsx() -> bytes:
     wb = openpyxl.Workbook()
     s = wb.active
     s.title = SUM
-    s["A8"], s["D8"] = "Nr. și data prezentării raportului:", "Raport nr.1 din 10.06.2026"
+    s["A8"], s["D8"] = "Nr. și data prezentării raportului:", "Raport nr.1 din 12.05.2026"
     s["A9"], s["D9"] = "Beneficiar:", "AO Exemplu"
-    s["H16"] = "Perioada raportată: 1.03.2026 - 31.05.2026\n(Tranșa #1)"
+    s["H16"] = "Perioada raportată: 1.02.2026 - 30.04.2026\n(Tranșa #1)"
     s.merge_cells("H16:K16")
-    s["L16"] = "Perioada raportată: 1.06.2026 - 30.09.2026\n(Tranșa #2)"
+    s["L16"] = "Perioada raportată: 1.05.2026 - 31.08.2026\n(Tranșa #2)"
     s.merge_cells("L16:Q16")
     s["H17"], s["J17"] = "Acordat (transfer #1)", "Raport de cheltuieli #1 (din transfer #1)"
     s["L17"], s["N17"], s["P17"] = "Acordat (transfer #2)", "Raport de cheltuieli #2 (din transfer #1)", "Raport de cheltuieli #3 (din transfer #2)"
@@ -41,7 +41,7 @@ def form_xlsx() -> bytes:
     s["B26"] = "TOTAL:"
     s["H45"], s["I45"], s["L45"], s["M45"] = "Curs", 20, "Curs", 20
     d = wb.create_sheet("#1Raport (transfer 1)")
-    d["A4"], d["D4"] = f"='{SUM}'!A8", "Raport nr.1 din 10.06.2026"
+    d["A4"], d["D4"] = f"='{SUM}'!A8", "Raport nr.1 din 12.05.2026"
     d["A9"], d["D9"] = "Raportul de cheltuieli:", "#1"
     d["A10"], d["D10"] = "Perioada de raportare:", f"='{SUM}'!H16"
     d["A12"], d["D12"] = "Transferul:", "#1"
@@ -66,7 +66,7 @@ def form_xlsx() -> bytes:
     d["A24"], d["E24"], d["G24"], d["H24"], d["I24"] = "SUBTOTAL", "=A19", "=SUM(G20:G23)", "=SUM(H20:H23)", "=G24/H24"
     d["A25"], d["G25"], d["H25"] = "SUBTOTAL PENTRU", "=G24", "=H24"
     d["A26"], d["A27"] = f"='{SUM}'!A23", f"='{SUM}'!A25"
-    for i, row in ((28, ("7.1.2.", "3/25/2026", "", "Extras de cont", "Banca", "Comision bancar martie", "=2+3")),
+    for i, row in ((28, ("7.1.2.", "3/17/2026", "", "Extras de cont", "Banca", "Comision bancar martie", "=2+3")),
                    (29, ("7.1.2.", datetime(2026, 4, 18), "P-9", "Factura T-1", "Operator", "Abonament telefon aprilie", 50))):  # fmt: skip
         for c, v in enumerate(row, start=1):
             d.cell(i, c, v)
@@ -77,9 +77,9 @@ def form_xlsx() -> bytes:
     d["E32"], d["G32"], d["H32"] = "TOTAL Raport", "=G25+G31", "=H25+H31"
     d["A35"] = "Tabel de avansuri acordate și angajamente"
     d["A36"] = "Codul liniei de buget"
-    adv = [(37, ("7.1.2. – 7.1.4.", "3/25/2026", "P-9", "Factura T-1", "Operator", 0, 80, 50)),
+    adv = [(37, ("7.1.2. – 7.1.4.", "3/17/2026", "P-9", "Factura T-1", "Operator", 0, 80, 50)),
            (38, ("Total PLĂȚI-CHELTUIELI nerecunoscute", None, None, "x")),
-           (39, ("7.1.1.", datetime(2026, 5, 2), "P-12", "Avans chirie", "Proprietar", 0, 300, 100)),
+           (39, ("7.1.1.", datetime(2026, 4, 2), "P-12", "Avans chirie", "Proprietar", 0, 300, 100)),
            (40, ("Total AVANSURI ACORDATE", None, None, "x", "x")),
            (41, ("1.1.1.5.", "x", "x", "Salariu mai", "Testescu Ion", 0, 0, 200)),
            (42, ("Total ANGAJAMENTE (datorii)", None, None, "x", "x"))]  # fmt: skip
@@ -92,6 +92,8 @@ def form_xlsx() -> bytes:
         for c in "FGHI":
             d[f"{c}{i}"] = f"=SUM({c}{a}:{c}{b})"
     d["A45"], d["C45"] = "Administrator", "Testescu Ion"
+    t1 = "'#1Raport (transfer 1)'"
+    s["J21"], s["K21"], s["J25"], s["K25"] = f"={t1}!G24", f"={t1}!H24", f"={t1}!G30", f"={t1}!H30"  # sinteza legată de foaie
     wb.create_sheet("#2Raport (transfer 1)")  # foi goale, ca în formularele reale
     wb.create_sheet("#3Raport (transfer 2)")
     out = io.BytesIO()
@@ -107,26 +109,26 @@ def test_citirea_raportului_depus():
     reps = read_reports(form_xlsx(), NAMES)
     assert [r["number"] for r in reps] == [1]
     r = reps[0]
-    assert (r["period_start"], r["period_end"], r["report_date"]) == ("2026-03-01", "2026-05-31", "2026-06-10")
+    assert (r["period_start"], r["period_end"], r["report_date"]) == ("2026-02-01", "2026-04-30", "2026-05-12")
     rows = r["rows"]
     assert len(rows) == 5  # rândul-șablon zz.ll.aaaa nu e plată
     assert [x["amount_mdl"] for x in rows] == ["1000.00", "120.00", "-15.50", "5.00", "50.00"]
     assert rows[2]["docs_text"] == "Borderou nr.1" and rows[2]["payee"] == "Trezoreria"  # din celula unită
     assert {f["field"] for f in rows[2]["flags"]} == {"amount_mdl"}
-    assert rows[3]["pay_date"] == "2026-03-25" and rows[3]["code"] == "7.1.2"  # dată-text, comision → comisioane
+    assert rows[3]["pay_date"] == "2026-03-17" and rows[3]["code"] == "7.1.2"  # dată-text, comision → comisioane
     assert rows[4]["code"] == "7.1.3" and rows[4]["flags"]  # telefon → comunicații, de verificat
     assert all(x["rate"] == "20" and x["tranche_no"] == 1 for x in rows)
     assert r["sheets"][0]["total_mdl"] == "1159.50" and not r["notes"]
     adv = r["advances"]
     assert [a["section"] for a in adv] == ["unrecognized", "advance", "commitment"]
-    assert adv[0]["pay_date"] == "2026-03-25" and adv[0]["paid"] == "80.00" and adv[1]["recognized"] == "100.00"
+    assert adv[0]["pay_date"] == "2026-03-17" and adv[0]["paid"] == "80.00" and adv[1]["recognized"] == "100.00"
     assert adv[2]["pay_doc"] is None and adv[2]["recognized"] == "200.00" and adv[2]["tranche_no"] == 1
 
 
 def test_linia_ghicita_si_codul_din_descriere():
-    names = {"4.7.1": "Plăcuță informativă", "4.7.2": "Banner", "4.7.4": "Set părinte-copil"}
-    assert guess_line(["4.7.1", "4.7.2", "4.7.4"], "Set părinte-copil (4.7.4): rucsac", names) == ("4.7.4", True)
-    assert guess_line(["4.7.1", "4.7.2", "4.7.4"], "Banner roll-up", names) == ("4.7.2", False)
+    names = {"2.3.1": "Pliante", "2.3.2": "Afiș", "2.3.4": "Kit de joacă"}
+    assert guess_line(["2.3.1", "2.3.2", "2.3.4"], "Kit de joacă (2.3.4): cuburi", names) == ("2.3.4", True)
+    assert guess_line(["2.3.1", "2.3.2", "2.3.4"], "Afiș color A2", names) == ("2.3.2", False)
     assert guess_line(["1.1.1"], "orice", names) == ("1.1.1", True)
 
 
@@ -144,7 +146,7 @@ def _budget(client, h, url):
     lines = [("1", "Costuri de personal", "category", "0"), ("1.1.1", "Coordonator", "line", "3000"), ("1.2.1", "Contabil", "line", "1000"),
              ("7", "Administrative", "category", "0"), ("7.1.1", "Chirie", "line", "500"), ("7.1.2", "Comisioane bancare", "line", "50"),
              ("7.1.3", "Comunicații (telefon)", "line", "100"), ("7.1.4", "Consumabile", "line", "200")]  # fmt: skip
-    r = client.post(f"{url}/budget/apply", json={"new_grant": {"code": "DEP-1", "title": "Proiect depus", "currency": "EUR", "start": "2026-03-01",
+    r = client.post(f"{url}/budget/apply", json={"new_grant": {"code": "DEP-1", "title": "Proiect depus", "currency": "EUR", "start": "2026-02-01",
                                                                "end": "2026-12-31"},
                                                  "lines": [{"code": c, "name": n, "kind": k, "donor": d} for c, n, k, d in lines]}, headers=h)  # fmt: skip
     assert r.status_code == 200, r.text
@@ -183,7 +185,7 @@ def test_preluare_raport_depus_si_raportul_urmator_pe_foile_goale(api, db):  # n
     tot = next(r for r in range(1, d.max_row + 1) if d.cell(r, 5).value == "TOTAL Raport")
     assert round(calc(d, d.cell(tot, 7).value), 2) == 1159.5
     # raportul nr. 2: foile #2 (transfer 1) și #3 (transfer 2) erau goale
-    r2 = client.post(f"{url}/grants/{gid}/reports", json={"period_start": "2026-06-01", "period_end": "2026-09-30", "report_date": "2026-10-03"}, headers=h)
+    r2 = client.post(f"{url}/grants/{gid}/reports", json={"period_start": "2026-05-01", "period_end": "2026-08-31", "report_date": "2026-09-07"}, headers=h)
     assert r2.status_code == 200, r2.text
     v2 = r2.json()
     rid2 = v2["report"]["id"]
@@ -198,7 +200,7 @@ def test_preluare_raport_depus_si_raportul_urmator_pe_foile_goale(api, db):  # n
     assert tr["7.1.3"][0] == 2
     adv = client.get(f"{url}/reports/{rid2}/advances", headers=h).json()
     assert [x["opening"] for x in adv["carry"]] == ["30.00", "200.00", "-200.00"]
-    carry = [{**x, "tranche_no": 1} for x in adv["carry"]]
+    carry = adv["carry"]  # fără transfer: soldurile preluate merg pe prima foaie a raportului, o singură dată
     carry[2]["paid"] = "200"  # salariul din mai plătit în iunie
     assert client.put(f"{url}/reports/{rid2}/advances", json={"advances": carry}, headers=h).status_code == 200
     ex = client.get(f"{url}/reports/{rid2}/export", headers=h)
@@ -208,14 +210,18 @@ def test_preluare_raport_depus_si_raportul_urmator_pe_foile_goale(api, db):  # n
     calc = _evaluator(wb)
     s = wb[SUM]
     assert calc(s, s["N24"].value) == 900 and calc(s, s["P25"].value) == 100 and calc(s, s["J20"].value) == 1104.5
-    assert s["D8"].value == "Raport nr.2 din 03.10.2026"
+    assert s["D8"].value == "Raport nr.2 din 07.09.2026"
     d2 = wb["#2Raport (transfer 1)"]
-    assert d2["D9"].value == "#2" and calc(d2, d2["D10"].value).startswith("Perioada raportată: 1.06.2026")
+    assert d2["D9"].value == "#2" and calc(d2, d2["D10"].value).startswith("Perioada raportată: 1.05.2026")
     tot = next(r for r in range(1, d2.max_row + 1) if d2.cell(r, 5).value == "TOTAL Raport")
     assert calc(d2, d2.cell(tot, 7).value) == 900 and calc(d2, d2.cell(tot, 8).value) == 45
     head = next(r for r in range(1, d2.max_row + 1) if str(d2.cell(r, 1).value or "").startswith("Tabel de avansuri"))
     totals = [r for r in range(head, d2.max_row + 1) if str(d2.cell(r, 1).value or "").startswith("Total")]
     assert [calc(d2, d2.cell(r, 9).value) for r in totals] == [30, 200, 0]
+    d3 = wb["#3Raport (transfer 2)"]
+    head = next(r for r in range(1, d3.max_row + 1) if str(d3.cell(r, 1).value or "").startswith("Tabel de avansuri"))
+    totals = [r for r in range(head, d3.max_row + 1) if str(d3.cell(r, 1).value or "").startswith("Total")]
+    assert [calc(d3, d3.cell(r, 9).value) for r in totals] == [0, 0, 0]  # nimic dublat pe foaia transferului 2
     assert wb["#1Raport (transfer 1)"]["D9"].value == "#1"  # foaia raportului depus rămâne
     # previzualizarea: toate coloanele sintezei, cifrele calculate
     pv = client.get(f"{url}/reports/{rid2}/preview", headers=h).json()

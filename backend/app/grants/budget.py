@@ -35,6 +35,7 @@ class LineExecution:
     name: str
     planned: Decimal
     spent: Decimal
+    currency: str = "MDL"  # moneda planului: lei (trecut cu cursul tranșelor) sau a grantului, dacă nu e niciun curs
 
     @property
     def remaining(self) -> Decimal:
@@ -153,6 +154,7 @@ def execution(
             shown.append((line, grant_code))
     spent = _spent(db, organization_id, [line.id for line, _ in shown], date_to)
     rates = {gid: mdl_rate(db, gid) for gid in in_force}  # cheltuielile sunt în lei: planul în valută se trece în lei
+    grants_cur = dict(db.execute(select(Grant.id, Grant.currency).where(Grant.id.in_(list(in_force)))).all())
     return [
         LineExecution(
             grant_id=line.grant_id,
@@ -162,6 +164,7 @@ def execution(
             name=line.name,
             planned=_planned_mdl(line, rates.get(line.grant_id)),
             spent=spent.get(line.id, Decimal(0)),
+            currency="MDL" if rates.get(line.grant_id) is not None else (grants_cur.get(line.grant_id) or "MDL"),
         )
         for line, grant_code in shown
     ]

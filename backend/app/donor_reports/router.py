@@ -293,10 +293,11 @@ def report_create(grant_id: uuid.UUID, body: ReportIn, ctx: OrgContext = Depends
     prev = db.scalar(select(DonorReport).where(DonorReport.grant_id == g.id, DonorReport.template_name.is_not(None)).order_by(DonorReport.number.desc()).limit(1))
     if prev is not None:  # formularul finanțatorului: fișierul raportului anterior, cu foile lui completate (cumulativ)
         rep.template, rep.template_name = prev.template, prev.template_name
-        try:
-            rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev))
-        except Exception:  # noqa: BLE001 — formular care nu se poate completa: rămâne cel încărcat
-            pass
+        if not (prev.settings or {}).get("imported"):  # raportul depus (preluat din fișier) rămâne exact cum a fost trimis
+            try:
+                rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev))
+            except Exception:  # noqa: BLE001 — formular care nu se poate completa: rămâne cel încărcat
+                pass
     db.add(rep)
     db.flush()
     service.regenerate(db, rep)

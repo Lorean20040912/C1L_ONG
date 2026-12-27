@@ -23,6 +23,7 @@ class BudgetLineExecutionOut(BaseModel):
     spent: Decimal
     remaining: Decimal
     over: Decimal
+    currency: str = "MDL"
 
 
 class BudgetWarningOut(BaseModel):
@@ -67,6 +68,7 @@ def budget_execution(
             spent=r.spent,
             remaining=r.remaining,
             over=r.over,
+            currency=r.currency,
         )
         for r in execution(db, ctx.organization_id, grant_id, date_to)
     ]

@@ -1,10 +1,10 @@
 """Mapele cu documentele confirmative ale raportului, aranjate ca la finanțator:
 
-    Raport 2 01.06.2026 - 30.09.2026/
+    Raport 2 01.05.2026 - 31.08.2026/
       0. Documente adiționale/
-      1 Costuri de personal/1.1.1 Director de proiect/06 iunie 2026/PLATA SALARIULUI.pdf, IMP PE VENIT.pdf, CAM.pdf, CAS.pdf, Borderou.pdf
-      4.7.2 Banner/factura EBJ….pdf, ordin de plata 312.pdf
-      7.1.3 Telefon mobil/06 iunie 2026/factura….pdf, ordin de plata….pdf
+      1 Costuri de personal/1.1.1 Coordonator/06 iunie 2026/PLATA SALARIULUI.pdf, IMP PE VENIT.pdf, CAM.pdf, CAS.pdf, Borderou.pdf
+      2.3.2 Afiș/factura….pdf, ordin de plata 45.pdf
+      7.1.3 Telefon/06 iunie 2026/factura….pdf, ordin de plata….pdf
 
 Luna apare ca submapă doar când linia are plăți în mai multe luni. Fiecare fișier vine din originalul documentului
 (scan, fișier încărcat, original arhivat) sau din fișierele adăugate la raport; ce lipsește se arată cu roșu.
@@ -166,6 +166,9 @@ def tree(db: Session, report: DonorReport) -> list[dict]:
             has = _has(db, did)
             if not has and row_files:
                 continue  # documentul fără scan e acoperit de fișierele atașate la rând
+            if not has and is_po:  # ordinul fără original: copia generată de program, dar originalul băncii rămâne de adus
+                add(path, safe(f"{stem} (copie din program)") + ".pdf", po_pdf=str(did), row_id=str(r.id), missing=True)
+                continue
             add(path, safe(stem) + EXT.get(mime, ".pdf"), doc_id=str(did), row_id=str(r.id), missing=not has)
         if r.kind in KIND_FILE:
             if per and ("/".join(path), per) not in borderou_done:
@@ -192,6 +195,8 @@ def content(db: Session, report: DonorReport, item: dict) -> tuple[bytes | None,
     if item.get("file_id"):
         f = db.get(DonorReportFile, uuid.UUID(item["file_id"]))
         return (f.content, f.mime_type or "application/octet-stream") if f else (None, "")
+    if item.get("po_pdf"):
+        return payment_order_pdf(db, uuid.UUID(item["po_pdf"])), "application/pdf"
     if item.get("borderou"):
         from app.l5 import borderou
 
@@ -214,8 +219,9 @@ def to_zip(db: Session, report: DonorReport, extra: dict[str, bytes] | None = No
                 z.writestr(folder + "/", b"")
                 continue
             data, _ = content(db, report, item)
-            if data is None:
+            if data is None or item.get("missing"):
                 missing.append(f"{'/'.join(item['path'])}/{item['name']}")
+            if data is None:
                 continue
             z.writestr(f"{folder}/{item['name']}", data)
         for name, data in (extra or {}).items():
@@ -233,8 +239,9 @@ def to_storage(db: Session, report: DonorReport, backend, extra: dict[str, bytes
         if item["name"] is None:
             continue
         data, mime = content(db, report, item)
-        if data is None:
+        if data is None or item.get("missing"):
             missing.append(f"{'/'.join(item['path'])}/{item['name']}")
+        if data is None:
             continue
         try:
             backend.upload([*root, *item["path"]], item["name"], data, mime)
@@ -252,3 +259,47 @@ def to_storage(db: Session, report: DonorReport, backend, extra: dict[str, bytes
 
 def month_label(d: date) -> str:
     return f"{d.month:02d} {MONTHS[d.month - 1]} {d.year}"
+
+
+def payment_order_pdf(db: Session, doc_id: uuid.UUID) -> bytes | None:
+    """Copia ordinului de plată din datele programului — pentru mapă, până se aduce ordinul din bancă (cu ștampila / semnătura
+    băncii). Nu e formularul băncii și scrie asta pe ea."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from app.bank.models import BankAccount
+    from app.catalogs.models import Counterparty
+    from app.l7.tabular import _register_fonts
+    from app.workspaces.models import Organization
+
+    doc = db.get(Document, doc_id)
+    po = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc_id))
+    if doc is None or po is None:
+        return None
+    org = db.get(Organization, doc.organization_id)
+    acc = db.get(BankAccount, po.bank_account_id) if po.bank_account_id else None
+    cp = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
+    font, bold = _register_fonts()
+    p = lambda s, f=font, sz=10: Paragraph(str(s or "—"), ParagraphStyle("x", fontName=f, fontSize=sz, leading=sz + 3))  # noqa: E731
+    amount = f"{(doc.total_amount or 0):,.2f}".replace(",", " ").replace(".", ",")
+    try:
+        payer_iban = acc.iban if acc else None
+    except Exception:  # noqa: BLE001 — cheia de criptare schimbată: IBAN-ul nu se poate citi
+        payer_iban = None
+    rows = [["Plătitor", p(getattr(org, "name", None))], ["IDNO plătitor", p(getattr(org, "idno", None))],
+            ["Contul plătitorului", p(" · ".join(x for x in (payer_iban, getattr(acc, "bank_name", None)) if x))],
+            ["Beneficiar", p(po.beneficiary_name or getattr(cp, "name", None))], ["IDNO beneficiar", p(po.beneficiary_idno)],
+            ["Contul beneficiarului", p(po.beneficiary_iban)], ["Suma", p(f"{amount} {doc.currency or 'MDL'}", bold, 11)],
+            ["Destinația plății", p(po.purpose)]]  # fmt: skip
+    tbl = Table([[p(a, bold, 9), b] for a, b in rows], colWidths=[48 * mm, 122 * mm])
+    tbl.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, "#888888"), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm, bottomMargin=18 * mm).build([
+        p(f"Ordin de plată nr. {doc.doc_number or '—'} din {doc.doc_date.strftime('%d.%m.%Y') if doc.doc_date else '—'}", bold, 14),
+        Spacer(1, 3 * mm),
+        p("Copie făcută de program din datele plății. Nu este formularul băncii: originalul (din banca online sau cu ștampila "
+          "băncii) se pune în mapă în locul ei.", font, 8),
+        Spacer(1, 6 * mm), tbl])  # fmt: skip
+    return buf.getvalue()

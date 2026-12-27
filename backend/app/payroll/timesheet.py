@@ -2,7 +2,7 @@
 și modelul „Time sheet” cerut de donatori (FMT Module 5).
 
 Un document acoperă o perioadă (luna, prima sau a doua jumătate, ori un interval) și, opțional, un proiect
-(subdiviziunea din 1C). Fiecare angajat are câte un rând pe proiect („Proiect 1 - G15352 din 24.02.2026 / funcția /
+(subdiviziunea din 1C). Fiecare angajat are câte un rând pe proiect („Proiect 1 - G-0001 din 01.01.2026 / funcția /
 nivel de implicare 60%”), cu orele pe zile sau codul zilei (C — concediu, Cm — medical, Sn — sărbătoare...).
 „Completează” umple rândurile din graficul de lucru al contractului × cota proiectului. „Validează” trece zilele
 lucrate ale lunii (din toate pontajele validate) în calculul salariului.

@@ -3,8 +3,8 @@
 Pentru proiectele începute înainte de program: plățile raportate, cursul, perioada și tabelul de avansuri și
 angajamente devin rapoarte în program, ca raportul următor să pornească de la cifrele corecte (raportat anterior,
 tranșe consumate, solduri inițiale). Se tolerează ce apare în formularele reale: celule unite pe rândurile de
-impozite, sume scrise ca formule (`=141.67+250`), rânduri-șablon `zz.ll.aaaa` / `xx`, numerotări ca `(7.1.1.).1.`,
-coduri `5.1.2..`, date scrise ca text (`3/25/2026`) și blocuri pentru mai multe linii (`7.1.2. – 7.1.4. 7.3.1.`).
+impozite, sume scrise ca formule (`=100.5+20`), rânduri-șablon `zz.ll.aaaa` / `xx`, numerotări ca `(7.1.1.).1.`,
+coduri `5.1.2..`, date scrise ca text (`4/17/2026`) și blocuri pentru mai multe linii (`7.1.2. – 7.1.4. 7.3.1.`).
 """
 
 import io
@@ -35,7 +35,7 @@ def _date(v) -> date | None:
     m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", s)
     if m:
         a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        d, mo = (b, a) if "/" in s else (a, b)  # 3/25/2026 e lună/zi (scris de Excel în engleză)
+        d, mo = (b, a) if "/" in s else (a, b)  # 4/17/2026 e lună/zi (scris de Excel în engleză)
         try:
             return date(y, mo, d)
         except ValueError:
@@ -89,7 +89,7 @@ def guess_line(codes: list[str], text: str, names: dict[str, str]) -> tuple[str 
     if len(codes) == 1:
         return codes[0], True
     t = norm(text)
-    for c in codes:  # codul scris chiar în descriere: „Set părinte-copil (4.7.4)”
+    for c in codes:  # codul scris chiar în descriere: „Kit de joacă (2.3.4)”
         if re.search(rf"(?<![\d.]){re.escape(c)}(?![\d])", t):
             return c, True
     for word, wants in HINTS:
