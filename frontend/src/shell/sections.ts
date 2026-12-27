@@ -43,7 +43,6 @@ export const SECTIONS: Section[] = [
         "Balanța de verificare (OSV)",
         "Pachet pentru donator",
         "Verificarea contabilității",
-        "Verificări contabile",
       ],
     },
   },
@@ -100,11 +99,7 @@ export const SECTIONS: Section[] = [
         "Documente bănești (bonuri, timbre)",
         "Registratoare fiscale (Z)",
       ],
-      Jurnale: [
-        "Registrul documentelor bănești",
-        "Registru de casă",
-        "Extras de cont",
-      ],
+      Jurnale: ["Registru de casă", "Extras de cont"],
       Rapoarte: [
         "Bugete pe cheltuieli",
         "Avansuri nejustificate",
@@ -279,10 +274,7 @@ export const SECTIONS: Section[] = [
         "Inventariere MF și ANM",
       ],
       Servicii: ["Închiderea lunii"],
-      Rapoarte: [
-        "Amortizarea pe granturi",
-        "Cifre de control",
-      ],
+      Rapoarte: ["Amortizarea pe granturi", "Cifre de control"],
     },
   },
   {
@@ -422,7 +414,6 @@ export const SECTIONS: Section[] = [
       ],
       "Mai rar folosite": [
         "Versiuni și tranșe",
-        "Donatori",
         "Cursul liniei bugetare",
         "Linii bugetare pe salarii",
         "Distribuirea stocurilor",
@@ -479,7 +470,7 @@ export const SECTIONS: Section[] = [
         "De verificat",
         "IT Park",
       ],
-      Rapoarte: ["Verificarea contabilității", "Verificări contabile"],
+      Rapoarte: ["Verificarea contabilității"],
     },
   },
   {
@@ -546,7 +537,7 @@ export const SECTIONS: Section[] = [
         "Registru-jurnal (partidă simplă)",
       ],
       "Conducător și termene": ["Panou conducător", "Sarcinile contabilului"],
-      Verificare: ["Verificări contabile", "Verificarea contabilității"],
+      Verificare: ["Verificarea contabilității"],
       Setări: ["Date pentru rapoarte", "Setări verificări"],
     },
   },

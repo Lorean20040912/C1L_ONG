@@ -25,7 +25,6 @@ function useAssets(reload: number) {
   return assets;
 }
 
-/** Actul de dare în exploatare (obligatoriu): Dt 123.5 — Kt 121.3 și, concomitent, formarea fondului: Dt 537 (finanțator) — Kt 341. */
 export function CommissioningAct() {
   const { orgId, role } = useShell();
   const [reload, setReload] = useState(0);

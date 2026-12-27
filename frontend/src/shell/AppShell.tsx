@@ -66,7 +66,6 @@ import { DeadlineCalendarScreen } from "../screens/admin/DeadlineCalendarScreen"
 import { PeriodsScreen } from "../screens/admin/PeriodsScreen";
 import { PolicyScreen } from "../screens/admin/PolicyScreen";
 import { RulesScreen } from "../screens/admin/RulesScreen";
-import { DonorsScreen } from "../screens/grants/DonorsScreen";
 import {
   BudgetLineRatesScreen,
   PayrollBudgetLinesScreen,
@@ -85,7 +84,6 @@ import { ManualOperation } from "../screens/ManualOperation";
 import { ManagerDashboard } from "../screens/l7/ManagerDashboard";
 import { ObligationsScreen } from "../screens/l7/ObligationsScreen";
 import { ReportViewer } from "../screens/l7/ReportViewer";
-import { FixedAssets } from "../screens/FixedAssets";
 import { InvoiceForm } from "../screens/InvoiceForm";
 import { InvoiceList } from "../screens/InvoiceList";
 import {
@@ -135,9 +133,7 @@ import { ReportingDataScreen } from "../screens/reports/ReportingDataScreen";
 import { EfacturaScreen } from "../screens/import/EfacturaScreen";
 import { OnecImportScreen } from "../screens/import/OnecImportScreen";
 import { AssetsFromInvoice } from "../screens/fix6/AssetsFromInvoice";
-import { Commissioning } from "../screens/fix6/Commissioning";
 import {
-  CommissioningAct,
   FundFormation,
   MonthlyAmortization,
 } from "../screens/ffx/AssetScreens";
@@ -147,7 +143,7 @@ import {
   FundingReceipt,
   Revaluation,
 } from "../screens/ffx/CurrencyScreens";
-import { FundersScreen } from "../screens/ffx/FundersScreen";
+import { FundersHub } from "../screens/ffx/FundersHub";
 import { MfDocuments } from "../screens/mf/MfScreens";
 import { MfInventory, MfInventoryDoc } from "../screens/mf/MfInventory";
 import { MfDocTab } from "../screens/mf/MfDocTab";
@@ -169,13 +165,12 @@ import { BankProfiles } from "../screens/fix6/BankProfiles";
 import { ScannedDocuments } from "../screens/fix6/ScannedDocuments";
 import { VatScreen } from "../screens/fix8/VatScreen";
 import { GeneralLedger } from "../screens/fix8/GeneralLedger";
-import { AccountingCheck } from "../screens/fix8/AccountingCheck";
+import { CheckHub } from "../screens/fix8/CheckHub";
 import { DepozitAssets } from "../screens/depozit/DepozitAssets";
 import { DepozitDocsScreen } from "../screens/depozit/DepozitDocsScreen";
 import { DepozitNomenclator } from "../screens/depozit/DepozitNomenclator";
 import { StockDocsScreen } from "../screens/stocks/StockDocsScreen";
 import { VerificationSettingsScreen } from "../screens/verifications/VerificationSettingsScreen";
-import { VerificationsScreen } from "../screens/verifications/VerificationsScreen";
 import {
   AdvancesScreen,
   BankStatementScreen,
@@ -779,8 +774,6 @@ function Screen({
       return <BudgetExecution />;
     case "month-close":
       return <MonthCloseScreen />;
-    case "fixed-assets":
-      return <FixedAssets />;
     case "grants":
       return <GrantsScreen />;
     case "policy":
@@ -939,7 +932,7 @@ function Screen({
     case "reporting-data":
       return <ReportingDataScreen />;
     case "donors":
-      return <DonorsScreen />;
+      return <FundersHub initial="donors" />;
     case "grant-advanced":
       return <GrantAdvancedScreen />;
     case "nko-statement":
@@ -960,10 +953,8 @@ function Screen({
       return <StockDistributionScreen />;
     case "asset-invoice":
       return <AssetsFromInvoice />;
-    case "commissioning":
-      return <Commissioning initialAsset={p.assetId} />;
     case "funders":
-      return <FundersScreen />;
+      return <FundersHub />;
     case "funding-receipt":
       return <FundingReceipt />;
     case "currency-sale":
@@ -971,6 +962,10 @@ function Screen({
     case "revaluation":
       return <Revaluation />;
     case "mf-register":
+    case "fixed-assets":
+    case "commissioning":
+    case "commissioning-act":
+      // punerea în funcțiune se face doar prin actul din fișa MF (document MF cu formarea fondului)
       return <FixedAssetsHub />;
     case "mf-docs":
       return <MfDocuments initialForm={p.form} initialAsset={p.asset} />;
@@ -980,8 +975,6 @@ function Screen({
       return <MfDocTab id={p.id} />;
     case "mf-inventory-doc":
       return <MfInventoryDoc id={p.id} />;
-    case "commissioning-act":
-      return <CommissioningAct />;
     case "fund-formation":
       return <FundFormation />;
     case "monthly-amortization":
@@ -1079,7 +1072,7 @@ function Screen({
     case "general-ledger":
       return <GeneralLedger />;
     case "accounting-check":
-      return <AccountingCheck />;
+      return <CheckHub />;
     case "stock-docs":
       return <StockDocsScreen highlight={p.documentId} />;
     case "depozit-docs":
@@ -1093,7 +1086,7 @@ function Screen({
     case "depozit-assets":
       return <DepozitAssets />;
     case "verifications":
-      return <VerificationsScreen />;
+      return <CheckHub initial="rules" />;
     case "verification-settings":
       return <VerificationSettingsScreen />;
     case "bank-receipts":

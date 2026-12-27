@@ -263,6 +263,7 @@ class FundingReceiptIn(BaseModel):
     grant_id: uuid.UUID | None = None
     source_account: str | None = Field(default=None, pattern="^(537|425)$")
     note: str | None = None
+    force: bool = False  # înregistrează chiar dacă pare dublură a unei încasări existente
 
 
 @router.post("/ffx/funding-receipts", response_model=FfxDocumentOut, status_code=201)

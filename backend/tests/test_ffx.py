@@ -124,6 +124,13 @@ def test_intrare_in_cont_valutar_si_in_lei(client, ctx, db):
     r = client.post(f"{base}/ffx/funding-receipts", json={"funder_id": f["id"], "doc_date": "2026-03-03",
                     "currency": "MDL", "amount": "10", "source_account": "425"}, headers=h)  # fmt: skip
     assert r.json()["entries"][0]["credit_account"] == "425"
+    # aceeași încasare de la același finanțator (±3 zile, aceeași sumă) → avertisment de dublură; „force” o înregistrează
+    r = client.post(f"{base}/ffx/funding-receipts", json={"funder_id": f["id"], "doc_date": "2026-03-04",
+                    "currency": "MDL", "amount": "5000"}, headers=h)  # fmt: skip
+    assert r.status_code == 422 and "deja înregistrată" in r.json()["detail"]
+    r = client.post(f"{base}/ffx/funding-receipts", json={"funder_id": f["id"], "doc_date": "2026-03-04",
+                    "currency": "MDL", "amount": "5000", "force": True}, headers=h)  # fmt: skip
+    assert r.status_code == 201
 
 
 def test_vanzare_valuta_pierdere_si_castig_pe_finantator(client, ctx, db):

@@ -34,9 +34,8 @@ export function FundingReceipt() {
       if (!funder) throw new Error("Alegeți finanțatorul");
       if (!decimal(amount) || Number(decimal(amount)) <= 0)
         throw new Error("Indicați suma");
-      const doc = await api<FfxDocument>(
-        `/organizations/${orgId}/ffx/funding-receipts`,
-        {
+      const send = (force: boolean) =>
+        api<FfxDocument>(`/organizations/${orgId}/ffx/funding-receipts`, {
           method: "POST",
           body: {
             funder_id: funder,
@@ -47,9 +46,18 @@ export function FundingReceipt() {
             bank_account_id: bank || null,
             grant_id: grant || null,
             source_account: source,
+            force,
           },
-        },
-      );
+        });
+      let doc: FfxDocument;
+      try {
+        doc = await send(false);
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (!msg.includes("Înregistrează oricum") || !window.confirm(msg))
+          throw e;
+        doc = await send(true);
+      }
       setLast(doc);
       setReload((n) => n + 1);
       setAmount("");

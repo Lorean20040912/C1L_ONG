@@ -343,6 +343,24 @@ def _funder_side(side: str, funder: Funder) -> AnalyticsInput:
 # ───────────────────────── 1. intrarea finanțării ─────────────────────────
 
 
+def _guard_double_receipt(db: Session, organization_id: uuid.UUID, doc_date: date, mdl: Decimal, bank_account_id,
+                          funder_id: uuid.UUID) -> None:  # fmt: skip
+    """Aceeași încasare de la finanțator (Kt 537 / 425, aceeași sumă, ±3 zile) înregistrată deja — de regulă din
+    extrasul bancar sau din tranșa legată de încasare: a doua înregistrare ar dubla fondul."""
+    src = select(Account.id).where(Account.organization_id == organization_id,
+                                   or_(Account.code.like("537%"), Account.code.like("425%")))  # fmt: skip
+    q = (select(Document.doc_number, Document.doc_date).join(EntryLine, EntryLine.document_id == Document.id)
+         .outerjoin(FfxDocument, FfxDocument.document_id == Document.id)
+         .where(or_(FfxDocument.id.is_(None), FfxDocument.funder_id == funder_id),Document.organization_id == organization_id, Document.is_posted.is_(True), EntryLine.amount == mdl,
+                EntryLine.credit_account_id.in_(src), Document.doc_date.between(doc_date - timedelta(days=3), doc_date + timedelta(days=3))))  # fmt: skip
+    if bank_account_id is not None:
+        q = q.where(EntryLine.debit_account_id == bank_account_id)
+    hit = db.execute(q.limit(1)).first()
+    if hit:
+        raise PostingError(f"Încasarea de {mdl} lei pare deja înregistrată (documentul {hit[0] or ''} din "
+                           f"{hit[1]:%d.%m.%Y}, Kt 537/425). Dacă e o încasare diferită, confirmați „Înregistrează oricum”.")  # fmt: skip
+
+
 def create_funding_receipt(
     db: Session,
     organization_id: uuid.UUID,
@@ -357,6 +375,7 @@ def create_funding_receipt(
     grant_id: uuid.UUID | None = None,
     source_account: str | None = None,
     note: str | None = None,
+    force: bool = False,
 ) -> FfxDocument:
     """Intrare în cont valutar: Dt 243 — Kt 537 (valuta × cursul BNM); în cont curent (MDL): Dt 242 — Kt 537."""
     funder = get_funder(db, organization_id, funder_id)
@@ -374,6 +393,8 @@ def create_funding_receipt(
     mdl = (amount * used_rate).quantize(CENT, rounding=ROUND_HALF_UP) if foreign else amount
     if mdl <= 0:
         raise PostingError("Suma în lei rezultă zero")
+    if not force:
+        _guard_double_receipt(db, organization_id, doc_date, mdl, bank.account_id if bank else None, funder.id)
 
     analytics = [_funder_side("K", funder)] + ([_funder_side("D", funder)] if foreign else [])
     label = f"Intrare finanțare {funder.code}" + (f" {amount} {currency} × {used_rate}" if foreign else "")
