@@ -224,3 +224,15 @@ def test_preluare_raport_depus_si_raportul_urmator_pe_foile_goale(api, db):  # n
     grid = pv["sheets"][0]["rows"]
     assert grid[23][13]["v"] == 900 and grid[24][15]["v"] == 100
     assert Decimal(client.get(f"{url}/reports/{rid2}", headers=h).json()["money"]["spent_before_mdl"]) == Decimal("1159.50")
+
+
+def test_executia_bugetului_in_valuta_se_compara_in_lei(api, db):  # noqa: F811
+    from app.grants.budget import execution, mdl_rate
+
+    client, h, org, *_ = api
+    gid = _budget(client, h, f"{base(org)}/donor")
+    import uuid
+
+    assert mdl_rate(db, uuid.UUID(gid)) == Decimal("20.0000")
+    rows = {r.code: r for r in execution(db, org.id, uuid.UUID(gid))}
+    assert rows["1.1.1"].planned == Decimal("60000.00")  # 3000 EUR × 20 — cheltuielile sunt în lei

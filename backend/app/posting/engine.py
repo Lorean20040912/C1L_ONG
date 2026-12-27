@@ -326,6 +326,9 @@ def post_document(
         new_values={"lines": len(created), "total": str(total_debit), "rules": rule_refs},
     )
     db.flush()
+    from app.storage.service import reconcile_document
+
+    reconcile_document(db, doc.id)  # linia de buget / proiectul din înregistrări → originalul arhivat se mută în mapa potrivită
     return created
 
 

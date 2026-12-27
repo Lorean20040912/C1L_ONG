@@ -22,7 +22,7 @@ from decimal import Decimal
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.grants.models import BudgetLine, BudgetVersion, Grant
+from app.grants.models import BudgetLine, BudgetVersion, Grant, GrantTranche
 from app.posting.models import EntryLine
 
 
@@ -109,6 +109,30 @@ def version_in_force(db: Session, grant_id: uuid.UUID, on_date: date | None) -> 
     return chosen
 
 
+def mdl_rate(db: Session, grant_id: uuid.UUID) -> Decimal | None:
+    """Cursul cu care bugetul în valută se compară cu cheltuielile în lei: media ponderată a tranșelor cu curs
+    (primite întâi). Proiect în lei → 1; fără niciun curs cunoscut → None (planul rămâne în valută)."""
+    g = db.get(Grant, grant_id)
+    if g is None or (g.currency or "MDL").upper() == "MDL":
+        return Decimal(1)
+    tr = list(db.scalars(select(GrantTranche).where(GrantTranche.grant_id == grant_id)))
+    for group in ([t for t in tr if t.status in ("received", "recognized")], tr):
+        amt = mdl = Decimal(0)
+        for t in group:
+            rate = t.exchange_rate or (Decimal(t.amount_mdl) / Decimal(t.amount) if t.amount_mdl and t.amount else None)
+            if rate and t.amount:
+                amt += Decimal(t.amount)
+                mdl += Decimal(t.amount) * Decimal(rate)
+        if amt:
+            return (mdl / amt).quantize(Decimal("0.0001"))
+    return None
+
+
+def _planned_mdl(line: BudgetLine, rate: Decimal | None) -> Decimal:
+    planned = Decimal(line.planned_amount or 0)
+    return (planned * rate).quantize(Decimal("0.01")) if rate is not None else planned
+
+
 def execution(
     db: Session, organization_id: uuid.UUID, grant_id: uuid.UUID | None = None, date_to: date | None = None
 ) -> list[LineExecution]:
@@ -128,6 +152,7 @@ def execution(
         if line.budget_version_id == in_force[line.grant_id]:
             shown.append((line, grant_code))
     spent = _spent(db, organization_id, [line.id for line, _ in shown], date_to)
+    rates = {gid: mdl_rate(db, gid) for gid in in_force}  # cheltuielile sunt în lei: planul în valută se trece în lei
     return [
         LineExecution(
             grant_id=line.grant_id,
@@ -135,7 +160,7 @@ def execution(
             budget_line_id=line.id,
             code=line.code,
             name=line.name,
-            planned=line.planned_amount,
+            planned=_planned_mdl(line, rates.get(line.grant_id)),
             spent=spent.get(line.id, Decimal(0)),
         )
         for line, grant_code in shown
@@ -159,17 +184,19 @@ def check_amounts(
         .where(BudgetLine.id.in_(amounts), Grant.organization_id == organization_id)
     ).all()
     spent = _spent(db, organization_id, list(amounts), exclude_document=exclude_document)
+    rates = {line.grant_id: mdl_rate(db, line.grant_id) for line, _ in lines}
     warnings = []
     for line, grant_code in sorted(lines, key=lambda r: (r[1], r[0].code)):
         total = spent.get(line.id, Decimal(0)) + amounts[line.id]
-        if total > line.planned_amount:
+        planned = _planned_mdl(line, rates.get(line.grant_id))
+        if total > planned:
             warnings.append(
                 BudgetWarning(
                     budget_line_id=line.id,
                     label=f"{grant_code} / {line.code} {line.name}",
-                    planned=line.planned_amount,
+                    planned=planned,
                     spent=total,
-                    over=total - line.planned_amount,
+                    over=total - planned,
                 )
             )
     return warnings
