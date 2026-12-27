@@ -147,7 +147,11 @@ interface View {
   check: { no_line: number; unsure: number; no_rate: number; over: number };
 }
 
-const n = (v: string | number | null | undefined) => Number(v ?? 0) || 0;
+/** „15 000,50” / „15000.50” → număr (contabilii scriu cu virgulă). */
+const dec = (v: string | null | undefined): string =>
+  (v ?? "").replace(/[\s\u00a0]/g, "").replace(",", ".");
+const n = (v: string | number | null | undefined) =>
+  Number(typeof v === "number" ? v : dec(v ?? "0")) || 0;
 const KIND_TXT: Record<string, string> = {
   salary: "salariu",
   income_tax: "impozit",
@@ -553,12 +557,12 @@ function BudgetImport({
           name: l.name,
           kind: l.kind,
           unit: l.unit ?? null,
-          qty: l.qty || null,
-          unit_cost: l.unit_cost || null,
-          donor: l.donor || "0",
-          own: l.own || "0",
-          other: l.other || "0",
-          periods: l.periods ?? [],
+          qty: dec(l.qty) || null,
+          unit_cost: dec(l.unit_cost) || null,
+          donor: dec(l.donor) || "0",
+          own: dec(l.own) || "0",
+          other: dec(l.other) || "0",
+          periods: (l.periods ?? []).map((x) => dec(x)),
           spec: l.spec ?? null,
         })),
       };
@@ -1075,9 +1079,9 @@ function ReportEditor({
   const [v, setV] = useState<View | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [pane, setPane] = useState<"lines" | "rows" | "folders" | "money">(
-    "rows",
-  );
+  const [pane, setPane] = useState<
+    "lines" | "rows" | "folders" | "money" | "excel"
+  >("rows");
   const [filter, setFilter] = useState<"all" | "bad" | "noline">("all");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -1371,6 +1375,12 @@ function ReportEditor({
           onClick={() => setPane("money")}
         >
           Bani primiți și sold
+        </button>
+        <button
+          className={pane === "excel" ? "on" : ""}
+          onClick={() => setPane("excel")}
+        >
+          Cum arată în Excel
         </button>
         <span style={{ flex: 1 }} />
         <button
@@ -1672,7 +1682,7 @@ function ReportEditor({
                             num
                             value={r.amount_mdl}
                             onSave={(x) =>
-                              void patch([r.id], { amount_mdl: x || "0" })
+                              void patch([r.id], { amount_mdl: dec(x) || "0" })
                             }
                           />
                         </td>
@@ -1691,7 +1701,7 @@ function ReportEditor({
                                 num
                                 value={r.rate}
                                 onSave={(x) =>
-                                  void patch([r.id], { rate: x || null })
+                                  void patch([r.id], { rate: dec(x) || null })
                                 }
                               />
                             </td>
@@ -1812,6 +1822,10 @@ function ReportEditor({
           onAdd={(f, rowId) => void addFile(f, rowId ? { row_id: rowId } : {})}
           onShow={showDoc}
         />
+      )}
+
+      {pane === "excel" && (
+        <ExcelPreview orgId={orgId} reportId={reportId} stamp={v} />
       )}
 
       {pane === "money" && (
@@ -2088,10 +2102,22 @@ function FoldersPane({
   }, [orgId, reportId, stamp]);
   if (!d) return <p className="muted">Se încarcă…</p>;
   const tree: Record<string, FolderItem[]> = {};
-  for (const it of d.items) (tree[it.path.join("/")] ??= []).push(it);
-  const folders = Object.keys(tree).sort((a, b) =>
-    a.localeCompare(b, "ro", { numeric: true }),
-  );
+  for (const it of d.items) {
+    // fiecare mapă-părinte apare în arbore, chiar dacă are doar submape (categorie → persoană → lună)
+    for (let k = 1; k <= it.path.length; k++)
+      tree[it.path.slice(0, k).join("/")] ??= [];
+    tree[it.path.join("/")].push(it);
+  }
+  const cmp = (a: string, b: string) => {
+    const x = a.split("/"),
+      y = b.split("/");
+    for (let k = 0; k < Math.min(x.length, y.length); k++) {
+      const c = x[k].localeCompare(y[k], "ro", { numeric: true });
+      if (c) return c;
+    }
+    return x.length - y.length;
+  };
+  const folders = Object.keys(tree).sort(cmp);
   return (
     <div className="folders">
       <div className="bar">
@@ -2158,7 +2184,10 @@ function FoldersPane({
                       )}
                     </li>
                   ))}
-                  {!files.length && <li className="muted">goală</li>}
+                  {!files.length &&
+                    !folders.some((o) => o.startsWith(f + "/")) && (
+                      <li className="muted">goală</li>
+                    )}
                 </ul>
               )}
             </li>
@@ -2237,7 +2266,7 @@ function TranchesTab({
                   defaultValue={t.amount}
                   onBlur={(e) =>
                     e.target.value !== t.amount &&
-                    void save(t, { amount: e.target.value })
+                    void save(t, { amount: dec(e.target.value) })
                   }
                 />
               </td>
@@ -2249,7 +2278,7 @@ function TranchesTab({
                   onBlur={(e) =>
                     e.target.value !== (t.rate ?? "") &&
                     void save(t, {
-                      exchange_rate: e.target.value.replace(",", ".") || null,
+                      exchange_rate: dec(e.target.value) || null,
                     })
                   }
                 />
@@ -2261,7 +2290,7 @@ function TranchesTab({
                   onBlur={(e) =>
                     e.target.value !== (t.amount_mdl ?? "") &&
                     void save(t, {
-                      amount_mdl: e.target.value.replace(",", ".") || null,
+                      amount_mdl: dec(e.target.value) || null,
                     })
                   }
                 />
@@ -2290,6 +2319,116 @@ function TranchesTab({
       >
         ＋ Tranșă
       </button>
+    </div>
+  );
+}
+
+interface PCell {
+  v: string | number | null;
+  f: boolean;
+}
+interface PSheet {
+  name: string;
+  rows: (PCell | null)[][];
+  cut: boolean;
+}
+
+/** Fișierul Excel completat, foaie cu foaie, înainte de descărcare: ce scrie programul și ce calculează formulele. */
+function ExcelPreview({
+  orgId,
+  reportId,
+  stamp,
+}: {
+  orgId: string;
+  reportId: string;
+  stamp: unknown;
+}) {
+  const [d, setD] = useState<{
+    sheets: PSheet[];
+    notes: string[];
+    file_name: string;
+  } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [k, setK] = useState(0);
+  useEffect(() => {
+    setErr(null);
+    api<{ sheets: PSheet[]; notes: string[]; file_name: string }>(
+      `/organizations/${orgId}/donor/reports/${reportId}/preview`,
+    )
+      .then(setD)
+      .catch((e: Error) => setErr(e.message));
+  }, [orgId, reportId, stamp]);
+  if (err) return <div className="msg error">{err}</div>;
+  if (!d) return <p className="muted">Se pregătește fișierul…</p>;
+  const sh = d.sheets[Math.min(k, d.sheets.length - 1)];
+  const cols = Math.max(0, ...sh.rows.map((r) => r.length));
+  const letter = (i: number) => String.fromCharCode(65 + i);
+  const show = (c: PCell | null) =>
+    !c || c.v === null || c.v === ""
+      ? ""
+      : typeof c.v === "number"
+        ? Math.abs(c.v) >= 1000 || !Number.isInteger(c.v)
+          ? money(c.v)
+          : String(c.v)
+        : String(c.v);
+  return (
+    <div className="xl-preview">
+      <div className="bar">
+        <b>📗 {d.file_name}</b>
+        {d.notes.map((x) => (
+          <span key={x} className="chip red">
+            {x}
+          </span>
+        ))}
+        <span className="muted">
+          Celulele gri sunt formule (se recalculează în Excel). Corecturile se
+          fac la „Plățile” — previzualizarea se actualizează singură.
+        </span>
+      </div>
+      <nav className="xl-tabs">
+        {d.sheets.map((x, i) => (
+          <button
+            key={x.name}
+            className={i === k ? "on" : ""}
+            onClick={() => setK(i)}
+          >
+            {x.name}
+          </button>
+        ))}
+      </nav>
+      <div className="table-scroll">
+        <table className="xl-grid">
+          <thead>
+            <tr>
+              <th />
+              {Array.from({ length: cols }, (_, i) => (
+                <th key={i}>{letter(i)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sh.rows.map((r, i) => (
+              <tr key={i}>
+                <th>{i + 1}</th>
+                {Array.from({ length: cols }, (_, j) => {
+                  const c = r[j] ?? null;
+                  return (
+                    <td
+                      key={j}
+                      className={`${c?.f ? "fx" : ""}${typeof c?.v === "number" ? " num" : ""}`}
+                    >
+                      {show(c)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {sh.cut && (
+        <p className="muted">Foaia e lungă — se arată primele rânduri.</p>
+      )}
     </div>
   );
 }

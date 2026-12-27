@@ -100,3 +100,23 @@ def test_salvare_fisier_facut_de_program_in_mapa_aleasa(client, db, drive):
     assert b'"parents": ["F1"]' in UPLOADED[-1] and b"PK test" in UPLOADED[-1]
     bad = client.post(f"{base}/upload", headers=h, json={**body, "content_base64": "@@@@"})
     assert bad.status_code == 422
+
+
+def test_arhiva_pe_calculator_pastreaza_google_drive(client, db, drive):
+    user = make_user(db, "drive-local@exemplu.md")
+    org = make_org(db, user, "SRL Drive și Local")
+    h, base = auth_headers(user), f"/organizations/{org.id}"
+    db.add(StorageConnection(organization_id=org.id, provider="google_drive", name="Drive", is_active=True, is_default=True,
+                             auth_mode="oauth", credentials_enc="x"))  # fmt: skip
+    db.flush()
+    r = client.put(f"{base}/storage/connection", headers=h, json={"provider": "local", "name": "Calculator", "is_active": True})
+    assert r.status_code == 200 and r.json()["provider"] == "local"  # arhiva merge pe calculator
+    st = client.get(f"{base}/drive/status", headers=h).json()
+    assert st["connected"] is True  # Drive rămâne pentru răsfoire și „Salvează în Drive”
+    assert client.get(f"{base}/drive/browse?folder=F1", headers=h).status_code == 200
+    r = client.put(f"{base}/storage/connection", headers=h, json={"provider": "google_drive", "auth_mode": "oauth", "name": "Drive", "is_active": True})
+    assert r.json()["provider"] == "google_drive" and r.json()["has_refresh_token"] is True  # înapoi pe Drive, tokenul păstrat
+    from sqlalchemy import func, select
+
+    n = db.scalar(select(func.count()).select_from(StorageConnection).where(StorageConnection.organization_id == org.id))
+    assert n == 2

@@ -78,3 +78,26 @@ def schedule_sweep(*, first: bool = False) -> bool:
     conn.set(LOCK_KEY, "1", ex=ttl)
     Queue(QUEUE_NAME, connection=conn).enqueue_in(timedelta(minutes=tick), sweep)
     return True
+
+
+def archive_payroll(db, organization_id: uuid.UUID, year: int, month: int) -> str | None:
+    """Borderoul de calcul al lunii (PDF) în arhiva aleasă: `<organizație>/Salarii/<an-lună>/`. None = fără arhivă."""
+    from app.l5 import borderou
+    from app.storage.base import safe_name
+    from app.workspaces.models import Organization
+
+    conn = service.get_connection(db, organization_id)
+    if conn is None:
+        return None
+    data = borderou.to_pdf(borderou.build(db, organization_id, year, month))
+    org = db.get(Organization, organization_id)
+    parts = [safe_name(org.name if org else None, "Organizație"), "Salarii", f"{year}-{month:02d}"]
+    ref = service.build_backend(conn).upload(parts, f"Borderou de calcul {month:02d}.{year}.pdf", data, "application/pdf")
+    return ref.path
+
+
+def payroll_job(organization_id: str, year: int, month: int) -> str:
+    from app.core.db import SessionLocal
+
+    with SessionLocal() as db:
+        return archive_payroll(db, uuid.UUID(organization_id), year, month) or "fără arhivă"

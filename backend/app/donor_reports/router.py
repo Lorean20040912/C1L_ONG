@@ -83,7 +83,9 @@ def grants_overview(ctx: OrgContext = Depends(get_org_context), db: Session = De
     out = []
     for g in db.scalars(select(Grant).where(Grant.organization_id == ctx.organization_id).order_by(Grant.is_closed.nulls_first(), Grant.start_date.desc())):
         reps = list(db.scalars(select(DonorReport).where(DonorReport.grant_id == g.id).order_by(DonorReport.number)))
-        planned = db.scalar(select(func.coalesce(func.sum(BudgetLine.planned_amount), 0)).where(BudgetLine.grant_id == g.id, BudgetLine.parent_id.is_(None)))
+        parents = select(BudgetLine.parent_id).where(BudgetLine.grant_id == g.id, BudgetLine.parent_id.is_not(None))
+        planned = db.scalar(select(func.coalesce(func.sum(BudgetLine.planned_amount), 0))
+                            .where(BudgetLine.grant_id == g.id, BudgetLine.id.not_in(parents)))  # liniile de jos (fără sublinii)
         n_lines = db.scalar(select(func.count()).select_from(BudgetLine).where(BudgetLine.grant_id == g.id)) or 0
         rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_([r.id for r in reps]), DonorReportRow.excluded.is_(False)))) if reps else []
         mdl = (g.currency or "MDL").upper() == "MDL"
@@ -484,6 +486,14 @@ def report_export_notes(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_
     rep = _report(db, ctx, report_id)
     _, notes, name = _xlsx(db, rep)
     return {"notes": notes, "file_name": name}
+
+
+@router.get("/reports/{report_id}/preview")
+def report_preview(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Cum arată fișierul Excel completat (foile acestui raport), înainte de descărcare."""
+    rep = _report(db, ctx, report_id)
+    data, notes, name = _xlsx(db, rep)
+    return {"file_name": name, "notes": notes, "sheets": export.preview(data, service.report_view(db, rep))}
 
 
 # ───────────── documentele confirmative ─────────────

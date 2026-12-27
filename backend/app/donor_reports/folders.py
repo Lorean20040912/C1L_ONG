@@ -27,7 +27,7 @@ from app.fix6.models import ScannedFile
 from app.storage.models import StorageConnection, StoredFile
 
 KIND_FILE = {"salary": "PLATA SALARIULUI", "income_tax": "IMP PE VENIT", "cnam": "CAM", "cnas": "CAS"}
-EXT = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "text/xml": ".xml", "application/xml": ".xml"}
+EXT = {"application/pdf": ".pdf", "image/webp": ".webp", "image/heic": ".heic", "image/png": ".png", "image/jpeg": ".jpg", "text/xml": ".xml", "application/xml": ".xml"}
 
 
 def safe(s: str | None, limit: int = 80) -> str:
@@ -66,6 +66,15 @@ def original(db: Session, doc_id: uuid.UUID) -> tuple[bytes | None, str | None, 
     return None, doc.mime_type, doc.file_name
 
 
+def _mime(db: Session, doc_id: uuid.UUID, doc: Document) -> str:
+    """Felul fișierului care chiar există (scanul sau originalul din arhivă, ex. XML-ul din e-Factura)."""
+    if db.get(ScannedFile, doc_id) is None:
+        st = db.scalar(select(StoredFile.mime_type).where(StoredFile.document_id == doc_id))
+        if st:
+            return st
+    return doc.mime_type or "application/pdf"
+
+
 def _has(db: Session, doc_id: uuid.UUID) -> bool:
     if db.get(ScannedFile, doc_id) is not None:
         return True
@@ -83,10 +92,22 @@ def tree(db: Session, report: DonorReport) -> list[dict]:
             if not r.excluded]  # fmt: skip
     files = list(db.execute(select(DonorReportFile.id, DonorReportFile.row_id, DonorReportFile.budget_line_id, DonorReportFile.file_name)
                             .where(DonorReportFile.report_id == report.id)).all())  # fmt: skip
+    def period_of(r) -> tuple[int, int] | None:
+        """Luna mapei: la salarii și contribuții — luna salariului (ca „04 aprilie 2026” cu CAM, CAS, IMP, PLATA), altfel luna plății."""
+        if r.kind in KIND_FILE:
+            for text in ((r.description or "").lower(), (r.docs_text or "").lower()):  # „luna 10.2026”, nu data „01.01.2026”
+                m = re.search(r"(?<![\d.])(\d{2})\.(\d{4})\b", text)
+                if m and 1 <= int(m.group(1)) <= 12:
+                    return int(m.group(2)), int(m.group(1))
+                m = re.search(r"\b(" + "|".join(MONTHS) + r")\s+(\d{4})\b", text)
+                if m:
+                    return int(m.group(2)), MONTHS.index(m.group(1)) + 1
+        return (r.pay_date.year, r.pay_date.month) if r.pay_date else None
+
     months_per_line: dict = defaultdict(set)
     for r in rows:
-        if r.pay_date:
-            months_per_line[r.budget_line_id].add((r.pay_date.year, r.pay_date.month))
+        if period_of(r):
+            months_per_line[r.budget_line_id].add(period_of(r))
     salary_lines = {r.budget_line_id for r in rows if r.kind in KIND_FILE}
 
     def line_path(lid) -> list[str]:
@@ -118,14 +139,16 @@ def tree(db: Session, report: DonorReport) -> list[dict]:
     borderou_done: set = set()
     for r in rows:
         path = line_path(r.budget_line_id)
-        if r.pay_date and len(months_per_line[r.budget_line_id]) > 1:
-            path = path + [f"{r.pay_date.month:02d} {MONTHS[r.pay_date.month - 1]} {r.pay_date.year}"]
+        per = period_of(r)
+        if per and len(months_per_line[r.budget_line_id]) > 1:
+            path = path + [f"{per[1]:02d} {MONTHS[per[1] - 1]} {per[0]}"]
+        row_files = [f for f in files if f.row_id == r.id]
         for raw in r.doc_ids or []:
             did = uuid.UUID(raw)
             doc = db.get(Document, did)
             if doc is None:
                 continue
-            mime = doc.mime_type or "application/pdf"
+            mime = _mime(db, did, doc)
             is_po = db.scalar(select(PaymentOrder.id).where(PaymentOrder.document_id == did)) is not None
             is_inv = db.scalar(select(Invoice.id).where(Invoice.document_id == did)) is not None
             if is_po and r.kind in KIND_FILE:
@@ -140,21 +163,17 @@ def tree(db: Session, report: DonorReport) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            add(path, safe(stem) + EXT.get(mime, ".pdf"), doc_id=str(did), missing=not _has(db, did))
-        if r.kind in KIND_FILE and r.description:
-            m = re.search(r"(\d{2})\.(\d{4})", r.description)
-            per = (int(m.group(2)), int(m.group(1))) if m else None
-            if r.kind == "salary" and r.pay_date:
-                per = per or (r.pay_date.year, r.pay_date.month)
+            has = _has(db, did)
+            if not has and row_files:
+                continue  # documentul fără scan e acoperit de fișierele atașate la rând
+            add(path, safe(stem) + EXT.get(mime, ".pdf"), doc_id=str(did), row_id=str(r.id), missing=not has)
+        if r.kind in KIND_FILE:
             if per and ("/".join(path), per) not in borderou_done:
                 borderou_done.add(("/".join(path), per))
                 add(path, f"Borderou de calcul {per[1]:02d}.{per[0]}.pdf", borderou=f"{per[0]}-{per[1]:02d}", missing=False)
-        has_file = False
-        for f in files:
-            if f.row_id == r.id:
-                has_file = True
-                add(path, safe(f.file_name, 120), file_id=str(f.id), missing=False)
-        if not r.doc_ids and not has_file:  # plata fără niciun document: se vede cu roșu ce trebuie adus
+        for f in row_files:
+            add(path, safe(f.file_name, 120), file_id=str(f.id), missing=False)
+        if not r.doc_ids and not row_files:  # plata fără niciun document: se vede cu roșu ce trebuie adus
             label = " ".join(x for x in (r.pay_doc or "", r.payee or r.description or "") if x) or "plată"
             add(path, safe(f"{label} (documente lipsă)", 120) + ".pdf", row_id=str(r.id), missing=True)
     for f in files:

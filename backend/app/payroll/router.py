@@ -804,6 +804,10 @@ def create_grouped(
         db.rollback()
         raise http_error(exc) from None
     db.commit()
+    if body.tax_kind == "net_salary":
+        from app.storage.service import payroll_paid
+
+        payroll_paid(db, ctx.organization_id, year, month)
     return _grouped_out(db, doc, order)
 
 

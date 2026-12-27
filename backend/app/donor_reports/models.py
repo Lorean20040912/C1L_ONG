@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, String, Text, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,7 @@ _ID = dict(primary_key=True, server_default=text("gen_random_uuid()"))
 
 class DonorReport(Base):
     __tablename__ = "donor_reports"
+    __table_args__ = (UniqueConstraint("grant_id", "number", name="uq_donor_reports_grant_number"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
@@ -32,6 +33,7 @@ class DonorReport(Base):
 
 class DonorReportRow(Base):
     __tablename__ = "donor_report_rows"
+    __table_args__ = (Index("ix_donor_report_rows_report", "report_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
     report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("donor_reports.id", ondelete="CASCADE"))

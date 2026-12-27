@@ -27,7 +27,7 @@ def _drive(db: Session, ctx: OrgContext):
     from app.storage.gdrive import GoogleDriveStorage
     from app.storage.service import build_backend, get_connection
 
-    conn = get_connection(db, ctx.organization_id)
+    conn = get_connection(db, ctx.organization_id, provider="google_drive")
     if conn is None or conn.provider != "google_drive":
         raise HTTPException(status.HTTP_409_CONFLICT, "Google Drive nu e conectat: apăsați „Conectează Google Drive”")
     if conn.auth_mode == "oauth" and not conn.credentials_enc:
@@ -46,7 +46,7 @@ def drive_status(ctx: OrgContext = Depends(get_org_context), db: Session = Depen
     from app.core.config import get_settings
     from app.storage.service import get_connection
 
-    conn = get_connection(db, ctx.organization_id)
+    conn = get_connection(db, ctx.organization_id, provider="google_drive")
     s = get_settings()
     ok = bool(conn and conn.provider == "google_drive" and (conn.auth_mode != "oauth" or conn.credentials_enc))
     return {"connected": ok, "oauth_ready": bool(s.google_oauth_client_id and s.google_oauth_client_secret),

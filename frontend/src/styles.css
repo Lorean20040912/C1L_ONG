@@ -1928,3 +1928,13 @@ button.chip { cursor: pointer; }
 .save-opt:hover { border-color: #2f6fb3; background: #f4f8fc; }
 .save-opt .ic { font-size: 26px; }
 .attach-here { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: #8a2a20; }
+.inline-month { display: inline-flex; align-items: center; gap: 6px; }
+.xl-tabs { display: flex; gap: 2px; flex-wrap: wrap; margin: 6px 0; }
+.xl-tabs button { border: 1px solid #cfd8e1; border-bottom: 0; background: #f1f4f7; padding: 4px 10px; border-radius: 6px 6px 0 0; font: inherit; font-size: 13px; cursor: pointer; }
+.xl-tabs button.on { background: #fff; color: #1d6b3a; font-weight: 600; }
+.xl-grid { border-collapse: collapse; font-size: 12px; }
+.xl-grid th { background: #f1f4f7; color: #666; font-weight: 500; padding: 2px 6px; border: 1px solid #dde3ea; position: sticky; top: 0; }
+.xl-grid tbody th { position: sticky; left: 0; }
+.xl-grid td { border: 1px solid #e6eaee; padding: 2px 6px; max-width: 260px; white-space: pre-wrap; vertical-align: top; }
+.xl-grid td.num { text-align: right; white-space: nowrap; }
+.xl-grid td.fx { background: #f6f7f8; color: #4a5560; font-style: italic; }

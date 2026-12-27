@@ -412,6 +412,9 @@ def report_view(db: Session, report: DonorReport) -> dict:
         this_e = sum((now[i][1] for i in ids if i in now), ZERO)
         prev_e = sum((before[i][1] for i in ids if i in before), ZERO)
         planned = Decimal(ln.planned_amount or 0)
+        if children.get(ln.id):  # categoria: suma liniilor de jos (dacă în buget a rămas fără sumă)
+            leaves = sum((Decimal(lines[i].planned_amount or 0) for i in ids if i != ln.id and not children.get(i)), ZERO)
+            planned = planned or leaves
         total_e = prev_e + this_e
         summary.append({
             "id": str(ln.id), "code": ln.code, "name": ln.name, "parent_id": str(ln.parent_id) if ln.parent_id else None,

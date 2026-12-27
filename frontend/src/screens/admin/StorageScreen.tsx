@@ -108,6 +108,11 @@ export function StorageScreen() {
   const drive = form.provider === "google_drive";
   const [pickDrive, setPickDrive] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [payMonth, setPayMonth] = useState(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 1);
+    return d.toISOString().slice(0, 7);
+  });
   const [savePref, setSavePref] = useState(
     () => localStorage.getItem(SAVE_PREF) ?? "ask",
   );
@@ -130,8 +135,9 @@ export function StorageScreen() {
       <div className="hint">
         Alegeți o dată unde se arhivează originalele — <b>Google Drive</b> sau{" "}
         <b>mapa de pe calculator</b> — și programul le pune singur, în fundal:
-        scanurile, facturile din e-Factura, extrasele bancare, ordinele de
-        plată. Mapele se fac așa:
+        scanurile, facturile preluate din e-Factura (XML-ul), extrasele bancare,
+        originalele atașate la documente și, la plata salariului, borderoul de
+        calcul al lunii. Mapele se fac așa:
         <ul style={{ margin: "6px 0 0" }}>
           <li>
             <b>organizația / proiectul / linia de buget / an-lună</b> —
@@ -183,7 +189,11 @@ export function StorageScreen() {
             id="st-provider"
             value={form.provider}
             onChange={(e) =>
-              setForm({ ...form, provider: e.target.value as Form["provider"] })
+              setForm({
+                ...form,
+                provider: e.target.value as Form["provider"],
+                root_path: "",
+              })
             }
           >
             <option value="google_drive">Google Drive</option>
@@ -327,6 +337,31 @@ export function StorageScreen() {
             >
               Recalculează folderele
             </button>
+            <span className="inline-month">
+              Borderoul lunii
+              <input
+                type="month"
+                value={payMonth}
+                onChange={(e) => setPayMonth(e.target.value)}
+              />
+              <button
+                className="b"
+                disabled={busy || !conn?.configured || !payMonth}
+                onClick={() =>
+                  run(async () => {
+                    const [y, m] = payMonth.split("-").map(Number);
+                    const r = await api<{ path: string }>(
+                      `${base}/archive-payroll`,
+                      { method: "POST", body: { year: y, month: m } },
+                    );
+                    await load();
+                    return `Pus în arhivă: ${r.path}`;
+                  })
+                }
+              >
+                Pune în arhivă
+              </button>
+            </span>
           </>
         )}
         {posting && (

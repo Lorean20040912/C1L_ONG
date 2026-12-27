@@ -58,8 +58,12 @@ def build_backend(conn: StorageConnection) -> StorageBackend:
     raise StorageError("Furnizor de stocare necunoscut")
 
 
-def get_connection(db: Session, organization_id: uuid.UUID, only_active: bool = True) -> StorageConnection | None:
+def get_connection(db: Session, organization_id: uuid.UUID, only_active: bool = True, provider: str | None = None) -> StorageConnection | None:
+    """Fără `provider`: arhiva aleasă (rândul implicit). Cu `provider`: conexiunea acelui furnizor (Drive rămâne pentru
+    răsfoire și salvare chiar dacă arhiva e pe calculator)."""
     q = select(StorageConnection).where(StorageConnection.organization_id == organization_id)
+    if provider:
+        q = q.where(StorageConnection.provider == provider)
     if only_active:
         q = q.where(StorageConnection.is_active.is_(True))
     return db.scalars(q.order_by(StorageConnection.is_default.desc().nulls_last(), StorageConnection.id).limit(1)).first()
@@ -168,6 +172,28 @@ def enqueue_job(stored_file_id: uuid.UUID) -> None:  # înlocuibil în teste
 
 
 dispatcher: Callable[[uuid.UUID], None] = enqueue_job
+
+
+def enqueue_payroll(organization_id: uuid.UUID, year: int, month: int) -> None:  # înlocuibil în teste
+    from rq import Retry
+
+    from app.storage.jobs import payroll_job
+    from app.worker import enqueue
+
+    enqueue(payroll_job, str(organization_id), year, month, retry=Retry(max=3, interval=[60, 600, 1800]))
+
+
+payroll_dispatcher: Callable[[uuid.UUID, int, int], None] = enqueue_payroll
+
+
+def payroll_paid(db: Session, organization_id: uuid.UUID, year: int, month: int) -> None:
+    """Salariul lunii s-a plătit: borderoul de calcul pleacă în arhivă (în fundal, dacă arhiva e configurată)."""
+    if get_connection(db, organization_id) is None:
+        return
+    try:
+        payroll_dispatcher(organization_id, year, month)
+    except Exception:  # noqa: BLE001 - coada indisponibilă: se poate pune de mână din „Arhiva documentelor”
+        pass
 
 
 @event.listens_for(Session, "after_commit")

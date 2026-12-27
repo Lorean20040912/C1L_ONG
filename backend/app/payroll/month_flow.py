@@ -176,4 +176,8 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
             sp.rollback()
             errors[KIND_LABEL[kind]] = str(exc)
     db.commit()
+    if any(c["tax_kind"] == "net_salary" for c in created):  # borderoul lunii pleacă în arhiva aleasă
+        from app.storage.service import payroll_paid
+
+        payroll_paid(db, org, year, month)
     return PayOut(created=created, errors=errors, flow=month_flow(db, org, year, month))

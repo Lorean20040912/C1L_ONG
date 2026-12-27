@@ -475,3 +475,110 @@ def analyze_template(template: bytes, view: dict) -> dict:
     line_codes = [s["code"] for s in view["summary"] if not s["is_group"]]
     missing = [c for c in line_codes if not _covers(codes_all, c)]
     return {"sheets": found, "this_report_sheet": any(f["for_this"] for f in found), "lines_without_block": missing}
+
+
+# ───────────── previzualizarea fișierului completat ─────────────
+
+CELL = re.compile(r"(?:('(?:[^']|'')+'|[A-Za-z0-9_.#]+)!)?\$?([A-Z]{1,3})\$?(\d+)")
+
+
+def _evaluator(wb):
+    """Calcul minim pentru previzualizare: referințe (și din alte foi), SUM/SUBTOTAL pe intervale, + − × ÷.
+    Ce nu se poate calcula rămâne formulă (în Excel se calculează la deschidere)."""
+    from openpyxl.utils import column_index_from_string
+
+    memo: dict = {}
+
+    def cell(ws, col: str, row: int, depth: int):
+        key = (ws.title, col, row)
+        if key not in memo:
+            memo[key] = None  # ciclu → necalculabil
+            memo[key] = value(ws, ws[f"{col}{row}"].value, depth + 1)
+        return memo[key]
+
+    def rng(ws, a: str, b: str, depth: int) -> float | None:
+        ma, mb = CELL.fullmatch(a), CELL.fullmatch(b)
+        if not (ma and mb):
+            return None
+        sh = wb[_sheet_name(ma.group(1))] if ma.group(1) and _sheet_name(ma.group(1)) in wb.sheetnames else ws
+        c1, c2 = sorted((column_index_from_string(ma.group(2)), column_index_from_string(mb.group(2))))
+        r1, r2 = sorted((int(ma.group(3)), int(mb.group(3))))
+        if (r2 - r1 + 1) * (c2 - c1 + 1) > 5000:
+            return None
+        total = 0.0
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                v = cell(sh, sh.cell(r, c).column_letter, r, depth)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    total += v
+        return total
+
+    def value(ws, v, depth: int = 0):
+        if not (isinstance(v, str) and v.startswith("=")):
+            return float(v) if isinstance(v, Decimal) else v
+        if depth > 40:
+            return None
+        expr = v[1:].strip()
+        expr = re.sub(r"(?i)\b(?:SUM|SUBTOTAL\(\s*\d+\s*,)\s*\(?\s*([^():,]+):([^():,]+)\s*\)\)?",
+                      lambda m: repr(rng(ws, m.group(1).strip(), m.group(2).strip(), depth) or 0.0), expr)  # fmt: skip
+
+        def ref(m):
+            sh = wb[_sheet_name(m.group(1))] if m.group(1) and _sheet_name(m.group(1)) in wb.sheetnames else ws
+            got = cell(sh, m.group(2), int(m.group(3)), depth)
+            if isinstance(got, (int, float)) and not isinstance(got, bool):
+                return repr(float(got))
+            if got is None:
+                return "0.0"
+            raise ValueError("text")
+
+        try:
+            expr = CELL.sub(ref, expr)
+        except ValueError:
+            m = CELL.fullmatch(v[1:].strip())  # o referință simplă la un text (ex. codul liniei din sinteză)
+            if m:
+                sh = wb[_sheet_name(m.group(1))] if m.group(1) and _sheet_name(m.group(1)) in wb.sheetnames else ws
+                return cell(sh, m.group(2), int(m.group(3)), depth)
+            return None
+        if not re.fullmatch(r"[\d.\s+\-*/()e]+", expr):
+            return None
+        try:
+            return float(eval(expr, {"__builtins__": {}}, {}))  # noqa: S307 — doar cifre și + − × ÷ (verificat mai sus)
+        except (ArithmeticError, SyntaxError, ValueError):
+            return None
+
+    return value
+
+
+def preview(data: bytes, view: dict, max_rows: int = 160, max_cols: int = 12) -> list[dict]:
+    """Foile raportului din fișierul completat (sinteza + foile acestui raport), ca tabele de afișat."""
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    rep = view["report"]
+    start = date.fromisoformat(rep["period_start"])
+    sheets = [wb.worksheets[0]]
+    for ws in _detail_sheets(wb, rep["number"], start).values():
+        if ws not in sheets:
+            sheets.append(ws)
+    if "Neplasate" in wb.sheetnames:
+        sheets.append(wb["Neplasate"])
+    calc = _evaluator(wb)
+    out = []
+    for ws in sheets:
+        rows = []
+        last = 0
+        for r in range(1, min(ws.max_row, max_rows) + 1):
+            line = []
+            for c in range(1, min(ws.max_column, max_cols) + 1):
+                raw = ws.cell(r, c).value
+                v = calc(ws, raw)
+                if isinstance(v, (date,)):
+                    v = v.strftime("%d.%m.%Y")
+                elif isinstance(v, float):
+                    v = round(v, 2)
+                line.append({"v": v, "f": isinstance(raw, str) and raw.startswith("=")} if v is not None or raw is not None else None)
+            if any(x and x["v"] not in (None, "") for x in line):
+                last = len(rows) + 1
+            rows.append(line)
+        out.append({"name": ws.title, "rows": rows[:last], "cut": ws.max_row > max_rows})
+    return out

@@ -287,7 +287,7 @@ def drive_inbox(extract: bool = True, ctx: OrgContext = Depends(get_org_context)
     from app.storage.service import build_backend, get_connection
 
     ctx.require(POSTING_ROLES)
-    conn = get_connection(db, ctx.organization_id)
+    conn = get_connection(db, ctx.organization_id, provider="google_drive")
     if conn is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Conectați întâi Google Drive la Administrare → Stocare originale")
     try:

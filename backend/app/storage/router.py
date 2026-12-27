@@ -126,8 +126,11 @@ def put_connection(body: ConnectionIn, ctx: OrgContext = Depends(get_org_context
     ctx.require(ADMIN_ROLES)
     if body.provider == "google_drive" and not body.auth_mode:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți modul de autentificare Google (cont de serviciu sau OAuth)")
-    c = service.get_connection(db, ctx.organization_id, only_active=False)
+    # un rând pe furnizor: alegerea „mapă pe calculator” nu șterge conexiunea Google Drive (rămâne pentru răsfoire / salvare)
+    c = service.get_connection(db, ctx.organization_id, only_active=False, provider=body.provider)
     old = None
+    for other in db.scalars(select(StorageConnection).where(StorageConnection.organization_id == ctx.organization_id)):
+        other.is_default = other is c
     if c is None:
         c = StorageConnection(organization_id=ctx.organization_id, provider=body.provider, name=body.name, is_default=True, owner_user_id=ctx.user.id)
         db.add(c)
@@ -244,9 +247,18 @@ def attach_original(document_id: uuid.UUID, body: OriginalIn, ctx: OrgContext = 
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul trebuie să aibă între 1 octet și 10 MB")
     if service.get_connection(db, ctx.organization_id) is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Stocarea externă nu este configurată sau este dezactivată")
-    if db.scalar(select(StoredFile.id).where(StoredFile.document_id == doc.id)):
+    prev = db.scalar(select(StoredFile).where(StoredFile.document_id == doc.id))
+    if prev is not None and "xml" not in (prev.mime_type or ""):
         raise HTTPException(status.HTTP_409_CONFLICT, "Documentul are deja un original în stocare")
-    sf = service.register_document(db, doc, data, body.file_name, body.mime_type)
+    if prev is not None:  # e-Factura: XML-ul arhivat rămâne în stocare; originalul documentului devine scanul atașat
+        prev.content, prev.file_name, prev.mime_type, prev.size_bytes = data, body.file_name, body.mime_type, len(data)
+        prev.remote_id = prev.remote_url = prev.remote_path = None
+        prev.status, prev.last_error, prev.attempts = "pending", None, 0
+        db.flush()
+        service.queue_upload(db, prev.id)
+        sf = prev
+    else:
+        sf = service.register_document(db, doc, data, body.file_name, body.mime_type)
     write_audit(db, action="create", entity="stored_files", entity_id=sf.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 new_values={"document_id": str(doc.id), "file": body.file_name})  # fmt: skip
     db.commit()
@@ -338,9 +350,10 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
     if not refresh:
         return Response(status_code=303, headers={"Location": back + "?google=fara-token"})
     org = uuid.UUID(st["org"])
-    c = service.get_connection(db, org, only_active=False)
+    c = service.get_connection(db, org, only_active=False, provider="google_drive")
     if c is None:
-        c = StorageConnection(organization_id=org, provider="google_drive", name="Google Drive", is_default=True, owner_user_id=uuid.UUID(st["uid"]))
+        first = service.get_connection(db, org, only_active=False) is None
+        c = StorageConnection(organization_id=org, provider="google_drive", name="Google Drive", is_default=first, owner_user_id=uuid.UUID(st["uid"]))
         db.add(c)
     c.provider, c.auth_mode, c.is_active = "google_drive", "oauth", True
     c.credentials_enc = encrypt(refresh)
@@ -350,3 +363,25 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
                 old_values=None, new_values={"provider": "google_drive", "auth_mode": "oauth", "refresh_token": "conectat prin Google"})
     db.commit()
     return Response(status_code=303, headers={"Location": back + "?google=conectat"})
+
+
+class PayrollArchiveIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+
+
+@router.post("/archive-payroll")
+def archive_payroll(body: PayrollArchiveIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Pune acum în arhivă borderoul de calcul al lunii (automat se pune la plata salariului)."""
+    from app.storage.jobs import archive_payroll as run
+
+    ctx.require(POSTING_ROLES)
+    try:
+        path = run(db, ctx.organization_id, body.year, body.month)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    except Exception:  # noqa: BLE001 - luna fără salarii calculate
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Luna nu are salarii calculate") from None
+    if path is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Alegeți întâi unde se păstrează documentele")
+    return {"path": path}

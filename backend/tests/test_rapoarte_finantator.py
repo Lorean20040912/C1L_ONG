@@ -187,3 +187,55 @@ def test_formularul_finantatorului_se_completeaza_si_creste():
     assert wb["Sinteza"]["D3"].value == "='#1Raport (transfer 1)'!G13" and wb["Sinteza"]["E3"].value == "='#1Raport (transfer 1)'!H13"
     assert d.cell(9, 1).value == "1.1.1.1." and d.cell(12, 1).value == "1.1.1.4."
     assert not notes
+    # previzualizarea calculează formulele: subtotalul, EUR, legătura din sinteză
+    from app.donor_reports.export import preview
+
+    sheets = {x["name"]: x["rows"] for x in preview(out, view)}
+    det = sheets["#1Raport (transfer 1)"]
+    assert det[12][6]["v"] == 400 and det[12][6]["f"] and det[11][7]["v"] == 5
+    assert sheets["Sinteza"][2][3]["v"] == 400 and sheets["Sinteza"][2][4]["v"] == 20
+
+
+def test_doua_luni_de_salariu_mape_pe_luni_arhiva_si_atasare(api, db, monkeypatch):  # noqa: F811
+    from app.storage import service as st
+    from app.storage.fake import InMemoryStorage
+    from app.storage.models import StorageConnection
+
+    client, h, org, grants, lines, bank = api
+    url = f"{base(org)}/donor"
+    mem = InMemoryStorage()
+    paid_months: list = []
+    monkeypatch.setattr(st, "_factory_override", lambda conn: mem)
+    monkeypatch.setattr(st, "dispatcher", lambda sid: None)
+    monkeypatch.setattr(st, "payroll_dispatcher", lambda o, y, m: paid_months.append((y, m)))
+    db.add(StorageConnection(organization_id=org.id, provider="local", name="Arhiva", is_active=True, is_default=True))
+    db.flush()
+    mf(client, h, org)
+    p = new_person(client, h, org, name="Testescu Ion")
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    for m, day in ((10, "2026-11-05"), (11, "2026-12-05")):
+        assert client.post(f"{base(org)}/month-close/2026/{m}/steps/payroll/run", headers=h).status_code == 200
+        r = client.post(f"{base(org)}/payroll-month/2026/{m}/pay", headers=h, json={"bank_account_id": str(bank.id), "doc_date": day})
+        assert r.status_code == 200, r.text
+    assert paid_months == [(2026, 10), (2026, 11)]  # la plata salariului borderoul pleacă în arhivă
+    r = client.post(f"{base(org)}/storage/archive-payroll", headers=h, json={"year": 2026, "month": 11})
+    assert r.status_code == 200, r.text
+    assert "/Salarii/2026-11/Borderou de calcul 11.2026.pdf" in r.json()["path"]
+    assert any(data.startswith(b"%PDF") for _, data in mem.files.values())
+
+    sor = str(grants["sor"].id)
+    v = client.post(f"{url}/grants/{sor}/reports", json={"period_start": "2026-11-01", "period_end": "2026-12-31"}, headers=h).json()
+    f = client.get(f"{url}/reports/{v['report']['id']}/folders", headers=h).json()
+    paths = {"/".join(i["path"]) for i in f["items"]}
+    assert any(x.endswith("10 octombrie 2026") for x in paths) and any(x.endswith("11 noiembrie 2026") for x in paths)  # luna salariului, nu a plății
+    bord = {i["name"]: "/".join(i["path"]) for i in f["items"] if (i["name"] or "").startswith("Borderou")}
+    assert bord["Borderou de calcul 10.2026.pdf"].endswith("10 octombrie 2026")
+    assert bord["Borderou de calcul 11.2026.pdf"].endswith("11 noiembrie 2026") and len(bord) == 2
+    miss = [i for i in f["items"] if i["missing"]]
+    assert miss and all(i.get("row_id") for i in miss)  # fiecare lipsă se poate atașa pe loc
+    rid = miss[0]["row_id"]
+    pdf = base64.b64encode(b"%PDF-1.4 ordin semnat").decode()
+    client.post(f"{url}/reports/{v['report']['id']}/files", headers=h, json={"file_name": "ordin.pdf", "content_base64": pdf, "row_id": rid})
+    f2 = client.get(f"{url}/reports/{v['report']['id']}/folders", headers=h).json()
+    assert not any(i["missing"] and i.get("row_id") == rid for i in f2["items"])  # roșul dispare după atașare
+    assert f2["missing"] < f["missing"]

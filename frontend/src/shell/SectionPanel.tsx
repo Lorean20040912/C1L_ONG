@@ -120,7 +120,17 @@ export function SectionPanel({ section }: { section: Section }) {
           const shown = links.filter((title) => profile.screenVisible(title) && (!find.trim() || norm(title).includes(norm(find.trim()))));
           if (links.length > 0 && shown.length === 0) return null;
           return (
-            <details key={group} open={!!find.trim() || !closed.includes(id)} onToggle={(e) => toggle(id, (e.currentTarget as HTMLDetailsElement).open)}>
+            // „Mai rar folosite” stă închis până îl deschideți (se ține minte)
+            <details
+              key={group}
+              open={!!find.trim() || (group.startsWith("Mai rar") ? closed.includes(`open:${id}`) : !closed.includes(id))}
+              onToggle={(e) => {
+                const o = (e.currentTarget as HTMLDetailsElement).open;
+                if (!group.startsWith("Mai rar")) return toggle(id, o);
+                if (find.trim()) return;
+                toggle(`open:${id}`, !o);
+              }}
+            >
               <summary>{group}</summary>
               {links.length === 0 ? (
                 <p className="muted">Niciun raport încă.</p>
