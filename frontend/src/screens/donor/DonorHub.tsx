@@ -1,9 +1,18 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, downloadFile, fileUrl } from "../../api/client";
 import { FilePick, type Picked } from "../../components/FilePick";
 import { day, money } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { TrancheChips, TrancheRates, type TrancheRow } from "./TrancheRates";
+import { DocsPane } from "./DocsPane";
+import { Splitters, columns } from "../../shell/split";
 
 /* ───────────── tipuri ───────────── */
 
@@ -1175,6 +1184,25 @@ function ReportEditor({
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [rates, setRates] = useState(false);
+  // ecranul dublu: raportul în stânga, documentele confirmative în dreapta
+  const [docs, setDocs] = useState(
+    () => localStorage.getItem("contahub.report.docs") === "1",
+  );
+  const [dfr, setDfr] = useState<number[]>(() => {
+    try {
+      const v = JSON.parse(
+        localStorage.getItem("contahub.report.docsfr") ?? "",
+      );
+      return Array.isArray(v) && v.length === 2 ? v : [3, 2];
+    } catch {
+      return [3, 2];
+    }
+  });
+  const [sel, setSel] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    localStorage.setItem("contahub.report.docs", docs ? "1" : "0");
+  }, [docs]);
   const [preview, setPreview] = useState<{
     url: string;
     type: string;
@@ -1263,833 +1291,905 @@ function ReportEditor({
   const c = v.check;
 
   return (
-    <div className="report-ed">
-      <div className="report-head">
-        <div>
-          <h3>
-            Raport nr. {v.report.number} · {day(v.report.period_start)} –{" "}
-            {day(v.report.period_end)}
-          </h3>
-          <TrancheChips
-            tranches={v.tranches}
-            currency={cur}
-            onOpen={() => setRates(true)}
-          />
-          {rates && (
-            <div className="modal-back" onClick={() => setRates(false)}>
-              <div className="hub-modal" onClick={(e) => e.stopPropagation()}>
-                <div className="modal-head">
-                  <h2>Tranșele și cursul — {v.grant.code}</h2>
-                  <button className="b" onClick={() => setRates(false)}>
-                    ✕
-                  </button>
-                </div>
-                <div style={{ padding: "8px 16px 16px" }}>
-                  <TrancheRates
-                    orgId={orgId}
-                    grantId={v.grant.id}
-                    onChanged={() => {
-                      void call(api<View>(`${base}/reports/${reportId}`));
-                      onChanged();
-                    }}
-                  />
+    <div
+      ref={wrapRef}
+      className={`report-wrap${docs ? " with-docs" : ""}`}
+      style={docs ? { gridTemplateColumns: columns(dfr) } : undefined}
+    >
+      <div className="report-ed">
+        <div className="report-head">
+          <div>
+            <h3>
+              Raport nr. {v.report.number} · {day(v.report.period_start)} –{" "}
+              {day(v.report.period_end)}
+            </h3>
+            <TrancheChips
+              tranches={v.tranches}
+              currency={cur}
+              onOpen={() => setRates(true)}
+            />
+            {rates && (
+              <div className="modal-back" onClick={() => setRates(false)}>
+                <div className="hub-modal" onClick={(e) => e.stopPropagation()}>
+                  <div className="modal-head">
+                    <h2>Tranșele și cursul — {v.grant.code}</h2>
+                    <button className="b" onClick={() => setRates(false)}>
+                      ✕
+                    </button>
+                  </div>
+                  <div style={{ padding: "8px 16px 16px" }}>
+                    <TrancheRates
+                      orgId={orgId}
+                      grantId={v.grant.id}
+                      onChanged={() => {
+                        void call(api<View>(`${base}/reports/${reportId}`));
+                        onChanged();
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-          {v.imported && (
-            <span className="chip">
-              📥 preluat din formularul depus — se corectează aici, nu se reface
-              din contabilitate
+            )}
+            {v.imported && (
+              <span className="chip">
+                📥 preluat din formularul depus — se corectează aici, nu se
+                reface din contabilitate
+              </span>
+            )}
+            <span className="muted">
+              Data raportului{" "}
+              <input
+                type="date"
+                value={v.report.report_date ?? ""}
+                onChange={(e) =>
+                  void call(
+                    api<View>(`${base}/reports/${reportId}`, {
+                      method: "PATCH",
+                      body: { report_date: e.target.value },
+                    }),
+                  )
+                }
+              />{" "}
+              · Starea{" "}
+              <select
+                value={v.report.status}
+                onChange={(e) => {
+                  void call(
+                    api<View>(`${base}/reports/${reportId}`, {
+                      method: "PATCH",
+                      body: { status: e.target.value },
+                    }),
+                  );
+                  onChanged();
+                }}
+              >
+                <option value="draft">în lucru</option>
+                <option value="sent">trimis</option>
+                <option value="approved">aprobat</option>
+              </select>
             </span>
-          )}
-          <span className="muted">
-            Data raportului{" "}
-            <input
-              type="date"
-              value={v.report.report_date ?? ""}
-              onChange={(e) =>
+          </div>
+          <div className="report-actions">
+            <button
+              className="b"
+              disabled={busy || v.imported}
+              title={
+                v.imported
+                  ? "Raport preluat din formularul depus — nu se reface din contabilitate"
+                  : "Preia din nou plățile din contabilitate; ce ați schimbat de mână rămâne"
+              }
+              onClick={() =>
                 void call(
-                  api<View>(`${base}/reports/${reportId}`, {
-                    method: "PATCH",
-                    body: { report_date: e.target.value },
+                  api<View>(`${base}/reports/${reportId}/regenerate`, {
+                    method: "POST",
                   }),
+                  "Plățile au fost preluate din nou",
                 )
               }
-            />{" "}
-            · Starea{" "}
-            <select
-              value={v.report.status}
-              onChange={(e) => {
-                void call(
-                  api<View>(`${base}/reports/${reportId}`, {
-                    method: "PATCH",
-                    body: { status: e.target.value },
-                  }),
-                );
-                onChanged();
+            >
+              ⟳ Preia din nou plățile
+            </button>
+            <button
+              className="b primary"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const nt = await api<{ notes: string[]; file_name: string }>(
+                    `${base}/reports/${reportId}/export-notes`,
+                  );
+                  await downloadFile(
+                    `${base}/reports/${reportId}/export`,
+                    nt.file_name,
+                  );
+                  setInfo(
+                    nt.notes.length
+                      ? nt.notes.join(" · ")
+                      : "Raportul Excel a fost descărcat",
+                  );
+                } catch (e) {
+                  setErr((e as Error).message);
+                }
               }}
             >
-              <option value="draft">în lucru</option>
-              <option value="sent">trimis</option>
-              <option value="approved">aprobat</option>
-            </select>
-          </span>
-        </div>
-        <div className="report-actions">
-          <button
-            className="b"
-            disabled={busy || v.imported}
-            title={
-              v.imported
-                ? "Raport preluat din formularul depus — nu se reface din contabilitate"
-                : "Preia din nou plățile din contabilitate; ce ați schimbat de mână rămâne"
-            }
-            onClick={() =>
-              void call(
-                api<View>(`${base}/reports/${reportId}/regenerate`, {
-                  method: "POST",
-                }),
-                "Plățile au fost preluate din nou",
-              )
-            }
-          >
-            ⟳ Preia din nou plățile
-          </button>
-          <button
-            className="b primary"
-            disabled={busy}
-            onClick={async () => {
-              try {
-                const nt = await api<{ notes: string[]; file_name: string }>(
-                  `${base}/reports/${reportId}/export-notes`,
-                );
-                await downloadFile(
-                  `${base}/reports/${reportId}/export`,
-                  nt.file_name,
-                );
-                setInfo(
-                  nt.notes.length
-                    ? nt.notes.join(" · ")
-                    : "Raportul Excel a fost descărcat",
-                );
-              } catch (e) {
-                setErr((e as Error).message);
+              ⬇ Raportul Excel
+            </button>
+            <button
+              className={`b${docs ? " on" : ""}`}
+              title="Ecran dublu: raportul într-o parte, documentele confirmative în cealaltă"
+              onClick={() => {
+                setDocs(!docs);
+                if (!docs && !sel) {
+                  const first = v.rows.find((r) => !r.excluded);
+                  if (first) setSel(first.id);
+                }
+              }}
+            >
+              {docs ? "◧ Închide documentele" : "◨ Documente alături"}
+            </button>
+            <button
+              className="b"
+              disabled={busy}
+              onClick={() =>
+                void downloadFile(
+                  `${base}/reports/${reportId}/archive.zip`,
+                  "raport.zip",
+                ).catch((e: Error) => setErr(e.message))
               }
-            }}
-          >
-            ⬇ Raportul Excel
-          </button>
-          <button
-            className="b"
-            disabled={busy}
-            onClick={() =>
-              void downloadFile(
-                `${base}/reports/${reportId}/archive.zip`,
-                "raport.zip",
-              ).catch((e: Error) => setErr(e.message))
-            }
-          >
-            🗂 Mapele (ZIP)
-          </button>
-          <button
-            className="b"
-            disabled={busy}
-            title="Pune mapele și raportul în arhiva aleasă (Google Drive sau mapa de pe calculator)"
-            onClick={async () => {
-              setBusy(true);
-              try {
-                const r = await api<{
-                  uploaded: number;
-                  missing: string[];
-                  errors: string[];
-                  folder: string;
-                }>(`${base}/reports/${reportId}/archive`, { method: "POST" });
-                setInfo(
-                  `În arhivă: ${r.uploaded} fișiere în „${r.folder}”` +
-                    (r.missing.length ? ` · lipsesc ${r.missing.length}` : "") +
-                    (r.errors.length
-                      ? ` · erori: ${r.errors.slice(0, 3).join("; ")}`
-                      : ""),
-                );
-              } catch (e) {
-                setErr((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            ☁ Pune în arhivă
-          </button>
+            >
+              🗂 Mapele (ZIP)
+            </button>
+            <button
+              className="b"
+              disabled={busy}
+              title="Pune mapele și raportul în arhiva aleasă (Google Drive sau mapa de pe calculator)"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await api<{
+                    uploaded: number;
+                    missing: string[];
+                    errors: string[];
+                    folder: string;
+                  }>(`${base}/reports/${reportId}/archive`, { method: "POST" });
+                  setInfo(
+                    `În arhivă: ${r.uploaded} fișiere în „${r.folder}”` +
+                      (r.missing.length
+                        ? ` · lipsesc ${r.missing.length}`
+                        : "") +
+                      (r.errors.length
+                        ? ` · erori: ${r.errors.slice(0, 3).join("; ")}`
+                        : ""),
+                  );
+                } catch (e) {
+                  setErr((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              ☁ Pune în arhivă
+            </button>
+          </div>
         </div>
-      </div>
-      <TemplateBox
-        orgId={orgId}
-        reportId={reportId}
-        name={v.report.template_name}
-        onChanged={(nm) =>
-          setV({ ...v, report: { ...v.report, template_name: nm } })
-        }
-      />
-      {err && <div className="msg error">{err}</div>}
-      {info && (
-        <div className="msg ok" onClick={() => setInfo(null)}>
-          {info}
-        </div>
-      )}
-      <div className="check-strip">
-        <span className="chip">
-          {v.rows.filter((r) => !r.excluded).length} plăți · {money(totalThis)}{" "}
-          MDL{fx ? ` · ${money(v.money.spent_eur)} ${cur}` : ""}
-        </span>
-        {c.no_line > 0 && (
-          <button
-            className={`chip red${filter === "noline" ? " on" : ""}`}
-            onClick={() => {
-              setPane("rows");
-              setFilter(filter === "noline" ? "all" : "noline");
-            }}
-          >
-            ⚠ {c.no_line} fără linie de buget
-          </button>
+        <TemplateBox
+          orgId={orgId}
+          reportId={reportId}
+          name={v.report.template_name}
+          onChanged={(nm) =>
+            setV({ ...v, report: { ...v.report, template_name: nm } })
+          }
+        />
+        {err && <div className="msg error">{err}</div>}
+        {info && (
+          <div className="msg ok" onClick={() => setInfo(null)}>
+            {info}
+          </div>
         )}
-        {c.unsure > 0 && (
-          <button
-            className={`chip red${filter === "bad" ? " on" : ""}`}
-            onClick={() => {
-              setPane("rows");
-              setFilter(filter === "bad" ? "all" : "bad");
-            }}
-          >
-            ⚠ {c.unsure} de verificat
-          </button>
-        )}
-        {c.no_rate > 0 && (
-          <span className="chip red">
-            ⚠ {c.no_rate} fără curs — completați cursul tranșei (③)
+        <div className="check-strip">
+          <span className="chip">
+            {v.rows.filter((r) => !r.excluded).length} plăți ·{" "}
+            {money(totalThis)} MDL
+            {fx ? ` · ${money(v.money.spent_eur)} ${cur}` : ""}
           </span>
-        )}
-        {c.over > 0 && (
-          <button className="chip red" onClick={() => setPane("lines")}>
-            ⚠ {c.over} linii peste buget
-          </button>
-        )}
-        {!c.no_line && !c.unsure && !c.no_rate && !c.over && (
-          <span className="chip green">✓ Totul pare în ordine</span>
-        )}
-      </div>
-      <nav className="pane-tabs">
-        <button
-          className={pane === "rows" ? "on" : ""}
-          onClick={() => setPane("rows")}
-        >
-          Plățile
-        </button>
-        <button
-          className={pane === "lines" ? "on" : ""}
-          onClick={() => setPane("lines")}
-        >
-          Pe linii de buget
-        </button>
-        <button
-          className={pane === "folders" ? "on" : ""}
-          onClick={() => setPane("folders")}
-        >
-          Mapele cu documente
-        </button>
-        <button
-          className={pane === "money" ? "on" : ""}
-          onClick={() => setPane("money")}
-        >
-          Bani primiți și sold
-        </button>
-        <button
-          className={pane === "adv" ? "on" : ""}
-          onClick={() => setPane("adv")}
-        >
-          Avansuri și datorii
-        </button>
-        <button
-          className={pane === "excel" ? "on" : ""}
-          onClick={() => setPane("excel")}
-        >
-          Cum arată în Excel
-        </button>
-        <span style={{ flex: 1 }} />
-        <button
-          className="b danger-link"
-          onClick={async () => {
-            if (
-              !window.confirm(
-                `Ștergeți raportul nr. ${v.report.number}? Plățile din contabilitate rămân.`,
-              )
-            )
-              return;
-            await api(`${base}/reports/${reportId}`, { method: "DELETE" });
-            onDeleted();
-          }}
-        >
-          Șterge raportul
-        </button>
-      </nav>
-
-      {pane === "rows" && (
-        <>
-          {checked.size > 0 && (
-            <div className="bulk-bar">
-              <b>{checked.size} bifate:</b>
-              <select
-                value=""
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  void patch([...checked], { budget_line_id: e.target.value });
-                  setChecked(new Set());
-                }}
-              >
-                <option value="">mută pe linia…</option>
-                {leafLines.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} {s.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="b"
-                onClick={() => {
-                  void patch([...checked], { excluded: true });
-                  setChecked(new Set());
-                }}
-              >
-                Scoate din raport
-              </button>
-              <button
-                className="b"
-                onClick={() => {
-                  void patch([...checked], { excluded: false });
-                  setChecked(new Set());
-                }}
-              >
-                Readu în raport
-              </button>
-              <button
-                className="b"
-                onClick={() => {
-                  void patch([...checked], { reset: true });
-                  setChecked(new Set());
-                }}
-              >
-                ↺ Ca în contabilitate
-              </button>
-              <button className="b" onClick={() => setChecked(new Set())}>
-                Renunță
-              </button>
-            </div>
+          {c.no_line > 0 && (
+            <button
+              className={`chip red${filter === "noline" ? " on" : ""}`}
+              onClick={() => {
+                setPane("rows");
+                setFilter(filter === "noline" ? "all" : "noline");
+              }}
+            >
+              ⚠ {c.no_line} fără linie de buget
+            </button>
           )}
-          <div className="table-scroll">
-            <table className="grid edit report-rows">
-              <thead>
-                <tr>
-                  <th>
-                    <input
-                      type="checkbox"
-                      checked={
-                        rows.length > 0 && rows.every((r) => checked.has(r.id))
-                      }
-                      onChange={(e) =>
-                        setChecked(
-                          e.target.checked
-                            ? new Set(rows.map((r) => r.id))
-                            : new Set(),
-                        )
-                      }
-                    />
-                  </th>
-                  <th>Data plății</th>
-                  <th>Nr. doc. plată</th>
-                  <th>Documente confirmative</th>
-                  <th>Destinatarul</th>
-                  <th>Descrierea</th>
-                  <th className="num">MDL</th>
-                  {fx && <th className="num">Curs</th>}
-                  {fx && <th className="num">{cur}</th>}
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((g) => (
-                  <Fragment key={g.line?.id ?? "none"}>
-                    <tr className={`line-head${g.line ? "" : " none"}`}>
-                      <td colSpan={6}>
-                        {g.line ? (
-                          <>
-                            <b>{g.line.code}</b> {g.line.name}
-                            <span className="muted">
-                              {" "}
-                              · buget {money(g.line.planned)} {cur} · cheltuit
-                              total {money(g.line.total)} ({g.line.percent ?? 0}
-                              %)
-                            </span>
-                            {g.line.over && (
-                              <span className="tag red">peste buget</span>
-                            )}
-                          </>
-                        ) : (
-                          <b>
-                            ⚠ Fără linie de buget — alegeți linia pentru fiecare
-                            plată
-                          </b>
-                        )}
-                      </td>
-                      <td className="num">
-                        <b>
-                          {money(
-                            g.rows
-                              .filter((r) => !r.excluded)
-                              .reduce((a, r) => a + n(r.amount_mdl), 0),
+          {c.unsure > 0 && (
+            <button
+              className={`chip red${filter === "bad" ? " on" : ""}`}
+              onClick={() => {
+                setPane("rows");
+                setFilter(filter === "bad" ? "all" : "bad");
+              }}
+            >
+              ⚠ {c.unsure} de verificat
+            </button>
+          )}
+          {c.no_rate > 0 && (
+            <span className="chip red">
+              ⚠ {c.no_rate} fără curs — completați cursul tranșei (③)
+            </span>
+          )}
+          {c.over > 0 && (
+            <button className="chip red" onClick={() => setPane("lines")}>
+              ⚠ {c.over} linii peste buget
+            </button>
+          )}
+          {!c.no_line && !c.unsure && !c.no_rate && !c.over && (
+            <span className="chip green">✓ Totul pare în ordine</span>
+          )}
+        </div>
+        <nav className="pane-tabs">
+          <button
+            className={pane === "rows" ? "on" : ""}
+            onClick={() => setPane("rows")}
+          >
+            Plățile
+          </button>
+          <button
+            className={pane === "lines" ? "on" : ""}
+            onClick={() => setPane("lines")}
+          >
+            Pe linii de buget
+          </button>
+          <button
+            className={pane === "folders" ? "on" : ""}
+            onClick={() => setPane("folders")}
+          >
+            Mapele cu documente
+          </button>
+          <button
+            className={pane === "money" ? "on" : ""}
+            onClick={() => setPane("money")}
+          >
+            Bani primiți și sold
+          </button>
+          <button
+            className={pane === "adv" ? "on" : ""}
+            onClick={() => setPane("adv")}
+          >
+            Avansuri și datorii
+          </button>
+          <button
+            className={pane === "excel" ? "on" : ""}
+            onClick={() => setPane("excel")}
+          >
+            Cum arată în Excel
+          </button>
+          <span style={{ flex: 1 }} />
+          <button
+            className="b danger-link"
+            onClick={async () => {
+              if (
+                !window.confirm(
+                  `Ștergeți raportul nr. ${v.report.number}? Plățile din contabilitate rămân.`,
+                )
+              )
+                return;
+              await api(`${base}/reports/${reportId}`, { method: "DELETE" });
+              onDeleted();
+            }}
+          >
+            Șterge raportul
+          </button>
+        </nav>
+
+        {pane === "rows" && (
+          <>
+            {checked.size > 0 && (
+              <div className="bulk-bar">
+                <b>{checked.size} bifate:</b>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    void patch([...checked], {
+                      budget_line_id: e.target.value,
+                    });
+                    setChecked(new Set());
+                  }}
+                >
+                  <option value="">mută pe linia…</option>
+                  {leafLines.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code} {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="b"
+                  onClick={() => {
+                    void patch([...checked], { excluded: true });
+                    setChecked(new Set());
+                  }}
+                >
+                  Scoate din raport
+                </button>
+                <button
+                  className="b"
+                  onClick={() => {
+                    void patch([...checked], { excluded: false });
+                    setChecked(new Set());
+                  }}
+                >
+                  Readu în raport
+                </button>
+                <button
+                  className="b"
+                  onClick={() => {
+                    void patch([...checked], { reset: true });
+                    setChecked(new Set());
+                  }}
+                >
+                  ↺ Ca în contabilitate
+                </button>
+                <button className="b" onClick={() => setChecked(new Set())}>
+                  Renunță
+                </button>
+              </div>
+            )}
+            <div className="table-scroll">
+              <table className="grid edit report-rows">
+                <thead>
+                  <tr>
+                    <th>
+                      <input
+                        type="checkbox"
+                        checked={
+                          rows.length > 0 &&
+                          rows.every((r) => checked.has(r.id))
+                        }
+                        onChange={(e) =>
+                          setChecked(
+                            e.target.checked
+                              ? new Set(rows.map((r) => r.id))
+                              : new Set(),
+                          )
+                        }
+                      />
+                    </th>
+                    <th>Data plății</th>
+                    <th>Nr. doc. plată</th>
+                    <th>Documente confirmative</th>
+                    <th>Destinatarul</th>
+                    <th>Descrierea</th>
+                    <th className="num">MDL</th>
+                    {fx && <th className="num">Curs</th>}
+                    {fx && <th className="num">{cur}</th>}
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.map((g) => (
+                    <Fragment key={g.line?.id ?? "none"}>
+                      <tr className={`line-head${g.line ? "" : " none"}`}>
+                        <td colSpan={6}>
+                          {g.line ? (
+                            <>
+                              <b>{g.line.code}</b> {g.line.name}
+                              <span className="muted">
+                                {" "}
+                                · buget {money(g.line.planned)} {cur} · cheltuit
+                                total {money(g.line.total)} (
+                                {g.line.percent ?? 0}
+                                %)
+                              </span>
+                              {g.line.over && (
+                                <span className="tag red">peste buget</span>
+                              )}
+                            </>
+                          ) : (
+                            <b>
+                              ⚠ Fără linie de buget — alegeți linia pentru
+                              fiecare plată
+                            </b>
                           )}
-                        </b>
-                      </td>
-                      {fx && <td />}
-                      {fx && (
+                        </td>
                         <td className="num">
                           <b>
                             {money(
                               g.rows
                                 .filter((r) => !r.excluded)
-                                .reduce((a, r) => a + n(r.amount_eur), 0),
+                                .reduce((a, r) => a + n(r.amount_mdl), 0),
                             )}
                           </b>
                         </td>
-                      )}
-                      <td>
-                        {g.line && (
-                          <FilePick
-                            compact
-                            orgId={orgId}
-                            multiple
-                            onPick={(f) =>
-                              void addFile(f, { budget_line_id: g.line!.id })
-                            }
-                          />
-                        )}
-                      </td>
-                    </tr>
-                    {g.rows.map((r) => (
-                      <tr
-                        key={r.id}
-                        className={`${r.excluded ? "excluded" : ""}${r.flags.length && !r.excluded ? " row-bad" : ""}`}
-                      >
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={checked.has(r.id)}
-                            onChange={(e) => {
-                              const s = new Set(checked);
-                              if (e.target.checked) s.add(r.id);
-                              else s.delete(r.id);
-                              setChecked(s);
-                            }}
-                          />
-                        </td>
-                        <td
-                          className={bad(r, "pay_date")}
-                          title={tip(r, "pay_date")}
-                        >
-                          <Cell
-                            type="date"
-                            value={r.pay_date}
-                            onSave={(x) =>
-                              void patch([r.id], { pay_date: x || null })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <Cell
-                            value={r.pay_doc}
-                            onSave={(x) => void patch([r.id], { pay_doc: x })}
-                          />
-                        </td>
-                        <td
-                          className={bad(r, "docs_text")}
-                          title={tip(r, "docs_text")}
-                        >
-                          <Cell
-                            value={r.docs_text}
-                            area
-                            onSave={(x) => void patch([r.id], { docs_text: x })}
-                          />
-                          <div className="doc-links">
-                            {r.doc_ids.map((d, k) => (
-                              <button
-                                key={d}
-                                className="link"
-                                onClick={() =>
-                                  void showDoc(
-                                    d,
-                                    `${r.pay_doc ?? ""} (${k + 1})`,
-                                  )
-                                }
-                              >
-                                👁{" "}
-                                {k === r.doc_ids.length - 1 &&
-                                r.doc_ids.length > 1
-                                  ? "ordinul"
-                                  : r.kind === "invoice" && k === 0
-                                    ? "factura"
-                                    : "documentul"}
-                              </button>
-                            ))}
-                            {r.files.map((f) => (
-                              <span key={f.id} className="file-chip">
-                                📎 {f.name}
-                                <button
-                                  className="link"
-                                  title="Scoate fișierul"
-                                  onClick={() =>
-                                    void call(
-                                      api<View>(`${base}/files/${f.id}`, {
-                                        method: "DELETE",
-                                      }),
-                                    )
-                                  }
-                                >
-                                  ×
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td>
-                          <Cell
-                            value={r.payee}
-                            onSave={(x) => void patch([r.id], { payee: x })}
-                          />
-                        </td>
-                        <td
-                          className={bad(r, "budget_line_id") || bad(r, "over")}
-                          title={tip(r, "budget_line_id") ?? tip(r, "over")}
-                        >
-                          <Cell
-                            value={r.description}
-                            area
-                            onSave={(x) =>
-                              void patch([r.id], { description: x })
-                            }
-                          />
-                          <select
-                            className={`line-sel${r.budget_line_id ? "" : " bad"}`}
-                            value={r.budget_line_id ?? ""}
-                            onChange={(e) =>
-                              void patch([r.id], {
-                                budget_line_id: e.target.value || null,
-                              })
-                            }
-                            title={lineName(r.budget_line_id)}
-                          >
-                            <option value="">— alegeți linia —</option>
-                            {leafLines.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.code} {s.name}
-                              </option>
-                            ))}
-                          </select>
-                          {r.kind && (
-                            <span className="tag">
-                              {KIND_TXT[r.kind] ?? r.kind}
-                            </span>
-                          )}
-                          {r.edited && !r.manual && (
-                            <span
-                              className="tag"
-                              title="Schimbat de mână — regenerarea nu-l atinge"
-                            >
-                              ✎
-                            </span>
-                          )}
-                        </td>
-                        <td
-                          className={`num ${bad(r, "amount_mdl")}`}
-                          title={tip(r, "amount_mdl")}
-                        >
-                          <Cell
-                            num
-                            value={r.amount_mdl}
-                            onSave={(x) =>
-                              void patch([r.id], { amount_mdl: dec(x) || "0" })
-                            }
-                          />
-                        </td>
+                        {fx && <td />}
                         {fx && (
-                          <>
-                            <td
-                              className={`num ${bad(r, "rate")}${r.rate ? "" : " bad"}`}
-                              title={
-                                tip(r, "rate") ??
-                                (r.tranche_no
-                                  ? `tranșa ${r.tranche_no}`
-                                  : undefined)
-                              }
-                            >
-                              <div className="rate-row">
-                                <select
-                                  className={`tr-pick${r.rate_mode === "tranche" ? " on" : ""}`}
-                                  value={
-                                    r.rate_mode === "tranche"
-                                      ? String(r.tranche_no ?? "")
-                                      : ""
-                                  }
-                                  title={
-                                    r.rate_mode === "tranche"
-                                      ? `Tranșa aleasă de mână: #${r.tranche_no} — cursul o urmează`
-                                      : `Automat: tranșele în ordine${r.tranche_no ? ` (acum #${r.tranche_no})` : ""}`
-                                  }
-                                  onChange={(e) =>
-                                    void patch([r.id], {
-                                      tranche_no: e.target.value
-                                        ? Number(e.target.value)
-                                        : null,
-                                    })
-                                  }
-                                >
-                                  <option value="">
-                                    {r.tranche_no ? `#${r.tranche_no}` : "auto"}
-                                  </option>
-                                  {v.tranches.map((t) => (
-                                    <option key={t.id} value={t.number}>
-                                      #{t.number}
-                                      {t.rate
-                                        ? ` · ${t.rate.replace(/0+$/, "").replace(/\.$/, "")}`
-                                        : ""}
-                                    </option>
-                                  ))}
-                                </select>
-                                <Cell
-                                  num
-                                  value={r.rate}
-                                  onSave={(x) =>
-                                    void patch([r.id], { rate: dec(x) || null })
-                                  }
-                                />
-                                {r.rate_mode === "rate" && (
-                                  <span
-                                    className="hand"
-                                    title="Curs scris de mână — rămâne și când se schimbă tranșa. Clic: înapoi la cursul tranșei"
-                                    onClick={() =>
-                                      void patch([r.id], { rate: null })
-                                    }
-                                  >
-                                    ✎
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="num">{money(r.amount_eur)}</td>
-                          </>
+                          <td className="num">
+                            <b>
+                              {money(
+                                g.rows
+                                  .filter((r) => !r.excluded)
+                                  .reduce((a, r) => a + n(r.amount_eur), 0),
+                              )}
+                            </b>
+                          </td>
                         )}
-                        <td className="row-act">
-                          <FilePick
-                            compact
-                            orgId={orgId}
-                            multiple
-                            onPick={(f) => void addFile(f, { row_id: r.id })}
-                          />
-                          {r.excluded ? (
-                            <button
-                              className="link"
-                              onClick={() =>
-                                void patch([r.id], { excluded: false })
+                        <td>
+                          {g.line && (
+                            <FilePick
+                              compact
+                              orgId={orgId}
+                              multiple
+                              onPick={(f) =>
+                                void addFile(f, { budget_line_id: g.line!.id })
                               }
-                            >
-                              readu
-                            </button>
-                          ) : (
-                            <button
-                              className="link"
-                              title={
-                                r.manual
-                                  ? "Șterge rândul"
-                                  : "Scoate din raport (rămâne în contabilitate)"
-                              }
-                              onClick={() =>
-                                void call(
-                                  api<View>(`${base}/rows/${r.id}`, {
-                                    method: "DELETE",
-                                  }),
-                                )
-                              }
-                            >
-                              {r.manual ? "șterge" : "scoate"}
-                            </button>
+                            />
                           )}
                         </td>
                       </tr>
-                    ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <button
-            className="b"
-            onClick={() =>
+                      {g.rows.map((r) => (
+                        <tr
+                          key={r.id}
+                          className={`${r.excluded ? "excluded" : ""}${r.flags.length && !r.excluded ? " row-bad" : ""}${docs && sel === r.id ? " row-sel" : ""}`}
+                          onClick={docs ? () => setSel(r.id) : undefined}
+                        >
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={checked.has(r.id)}
+                              onChange={(e) => {
+                                const s = new Set(checked);
+                                if (e.target.checked) s.add(r.id);
+                                else s.delete(r.id);
+                                setChecked(s);
+                              }}
+                            />
+                          </td>
+                          <td
+                            className={bad(r, "pay_date")}
+                            title={tip(r, "pay_date")}
+                          >
+                            <Cell
+                              type="date"
+                              value={r.pay_date}
+                              onSave={(x) =>
+                                void patch([r.id], { pay_date: x || null })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Cell
+                              value={r.pay_doc}
+                              onSave={(x) => void patch([r.id], { pay_doc: x })}
+                            />
+                          </td>
+                          <td
+                            className={bad(r, "docs_text")}
+                            title={tip(r, "docs_text")}
+                          >
+                            <Cell
+                              value={r.docs_text}
+                              area
+                              onSave={(x) =>
+                                void patch([r.id], { docs_text: x })
+                              }
+                            />
+                            <div className="doc-links">
+                              {r.doc_ids.map((d, k) => (
+                                <button
+                                  key={d}
+                                  className="link"
+                                  onClick={() =>
+                                    docs
+                                      ? setSel(r.id)
+                                      : void showDoc(
+                                          d,
+                                          `${r.pay_doc ?? ""} (${k + 1})`,
+                                        )
+                                  }
+                                >
+                                  👁{" "}
+                                  {k === r.doc_ids.length - 1 &&
+                                  r.doc_ids.length > 1
+                                    ? "ordinul"
+                                    : r.kind === "invoice" && k === 0
+                                      ? "factura"
+                                      : "documentul"}
+                                </button>
+                              ))}
+                              {r.files.map((f) => (
+                                <span key={f.id} className="file-chip">
+                                  📎 {f.name}
+                                  <button
+                                    className="link"
+                                    title="Scoate fișierul"
+                                    onClick={() =>
+                                      void call(
+                                        api<View>(`${base}/files/${f.id}`, {
+                                          method: "DELETE",
+                                        }),
+                                      )
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <Cell
+                              value={r.payee}
+                              onSave={(x) => void patch([r.id], { payee: x })}
+                            />
+                          </td>
+                          <td
+                            className={
+                              bad(r, "budget_line_id") || bad(r, "over")
+                            }
+                            title={tip(r, "budget_line_id") ?? tip(r, "over")}
+                          >
+                            <Cell
+                              value={r.description}
+                              area
+                              onSave={(x) =>
+                                void patch([r.id], { description: x })
+                              }
+                            />
+                            <select
+                              className={`line-sel${r.budget_line_id ? "" : " bad"}`}
+                              value={r.budget_line_id ?? ""}
+                              onChange={(e) =>
+                                void patch([r.id], {
+                                  budget_line_id: e.target.value || null,
+                                })
+                              }
+                              title={lineName(r.budget_line_id)}
+                            >
+                              <option value="">— alegeți linia —</option>
+                              {leafLines.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.code} {s.name}
+                                </option>
+                              ))}
+                            </select>
+                            {r.kind && (
+                              <span className="tag">
+                                {KIND_TXT[r.kind] ?? r.kind}
+                              </span>
+                            )}
+                            {r.edited && !r.manual && (
+                              <span
+                                className="tag"
+                                title="Schimbat de mână — regenerarea nu-l atinge"
+                              >
+                                ✎
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className={`num ${bad(r, "amount_mdl")}`}
+                            title={tip(r, "amount_mdl")}
+                          >
+                            <Cell
+                              num
+                              value={r.amount_mdl}
+                              onSave={(x) =>
+                                void patch([r.id], {
+                                  amount_mdl: dec(x) || "0",
+                                })
+                              }
+                            />
+                          </td>
+                          {fx && (
+                            <>
+                              <td
+                                className={`num ${bad(r, "rate")}${r.rate ? "" : " bad"}`}
+                                title={
+                                  tip(r, "rate") ??
+                                  (r.tranche_no
+                                    ? `tranșa ${r.tranche_no}`
+                                    : undefined)
+                                }
+                              >
+                                <div className="rate-row">
+                                  <select
+                                    className={`tr-pick${r.rate_mode === "tranche" ? " on" : ""}`}
+                                    value={
+                                      r.rate_mode === "tranche"
+                                        ? String(r.tranche_no ?? "")
+                                        : ""
+                                    }
+                                    title={
+                                      r.rate_mode === "tranche"
+                                        ? `Tranșa aleasă de mână: #${r.tranche_no} — cursul o urmează`
+                                        : `Automat: tranșele în ordine${r.tranche_no ? ` (acum #${r.tranche_no})` : ""}`
+                                    }
+                                    onChange={(e) =>
+                                      void patch([r.id], {
+                                        tranche_no: e.target.value
+                                          ? Number(e.target.value)
+                                          : null,
+                                      })
+                                    }
+                                  >
+                                    <option value="">
+                                      {r.tranche_no
+                                        ? `#${r.tranche_no}`
+                                        : "auto"}
+                                    </option>
+                                    {v.tranches.map((t) => (
+                                      <option key={t.id} value={t.number}>
+                                        #{t.number}
+                                        {t.rate
+                                          ? ` · ${t.rate.replace(/0+$/, "").replace(/\.$/, "")}`
+                                          : ""}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <Cell
+                                    num
+                                    value={r.rate}
+                                    onSave={(x) =>
+                                      void patch([r.id], {
+                                        rate: dec(x) || null,
+                                      })
+                                    }
+                                  />
+                                  {r.rate_mode === "rate" && (
+                                    <span
+                                      className="hand"
+                                      title="Curs scris de mână — rămâne și când se schimbă tranșa. Clic: înapoi la cursul tranșei"
+                                      onClick={() =>
+                                        void patch([r.id], { rate: null })
+                                      }
+                                    >
+                                      ✎
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="num">{money(r.amount_eur)}</td>
+                            </>
+                          )}
+                          <td className="row-act">
+                            <FilePick
+                              compact
+                              orgId={orgId}
+                              multiple
+                              onPick={(f) => void addFile(f, { row_id: r.id })}
+                            />
+                            {r.excluded ? (
+                              <button
+                                className="link"
+                                onClick={() =>
+                                  void patch([r.id], { excluded: false })
+                                }
+                              >
+                                readu
+                              </button>
+                            ) : (
+                              <button
+                                className="link"
+                                title={
+                                  r.manual
+                                    ? "Șterge rândul"
+                                    : "Scoate din raport (rămâne în contabilitate)"
+                                }
+                                onClick={() =>
+                                  void call(
+                                    api<View>(`${base}/rows/${r.id}`, {
+                                      method: "DELETE",
+                                    }),
+                                  )
+                                }
+                              >
+                                {r.manual ? "șterge" : "scoate"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button
+              className="b"
+              onClick={() =>
+                void call(
+                  api<View>(`${base}/reports/${reportId}/rows`, {
+                    method: "POST",
+                    body: {
+                      pay_date: v.report.period_end,
+                      amount_mdl: "0",
+                      description: "",
+                    },
+                  }),
+                )
+              }
+            >
+              ＋ Adaugă o plată de mână
+            </button>
+          </>
+        )}
+
+        {pane === "lines" && (
+          <table className="grid report-lines">
+            <thead>
+              <tr>
+                <th>Cod</th>
+                <th>Linia de buget</th>
+                <th className="num">Buget, {cur}</th>
+                <th className="num">Anterior</th>
+                <th className="num">Acest raport, MDL</th>
+                <th className="num">Acest raport, {cur}</th>
+                <th className="num">Total cheltuit</th>
+                <th className="num">Rămas</th>
+                <th>Folosit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {v.summary.map((s) => (
+                <tr
+                  key={s.id}
+                  className={`${s.is_group ? "grp" : ""}${s.over ? " over-row" : ""}`}
+                >
+                  <td>{s.code}</td>
+                  <td>{s.name}</td>
+                  <td className="num">{money(s.planned)}</td>
+                  <td className="num">{money(s.prev)}</td>
+                  <td className="num">{money(s.this_mdl)}</td>
+                  <td className="num">{money(s.this)}</td>
+                  <td className="num">{money(s.total)}</td>
+                  <td className={`num${n(s.left) < 0 ? " neg" : ""}`}>
+                    {money(s.left)}
+                  </td>
+                  <td>
+                    <span className={`bar-pct${s.over ? " over" : ""}`}>
+                      <i
+                        style={{ width: `${Math.min(100, s.percent ?? 0)}%` }}
+                      />
+                    </span>{" "}
+                    {s.percent ?? 0}%
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {pane === "folders" && (
+          <FoldersPane
+            orgId={orgId}
+            reportId={reportId}
+            stamp={v}
+            onAdd={(f, rowId) =>
+              void addFile(f, rowId ? { row_id: rowId } : {})
+            }
+            onShow={showDoc}
+          />
+        )}
+
+        {pane === "adv" && (
+          <AdvancesPane
+            orgId={orgId}
+            reportId={reportId}
+            tranches={
+              [
+                ...new Set(v.rows.map((r) => r.tranche_no).filter((x) => x)),
+              ] as number[]
+            }
+            lines={leafLines}
+            onSaved={() =>
               void call(
-                api<View>(`${base}/reports/${reportId}/rows`, {
-                  method: "POST",
-                  body: {
-                    pay_date: v.report.period_end,
-                    amount_mdl: "0",
-                    description: "",
-                  },
-                }),
+                api<View>(`${base}/reports/${reportId}`),
+                "Tabelul a fost salvat",
               )
             }
+          />
+        )}
+
+        {pane === "excel" && (
+          <ExcelPreview orgId={orgId} reportId={reportId} stamp={v} />
+        )}
+
+        {pane === "money" && (
+          <div className="money-box">
+            <div className="kpis">
+              <div>
+                <span>Primit de la finanțator</span>
+                <b>{money(v.money.received_mdl)} MDL</b>
+              </div>
+              <div>
+                <span>Cheltuit în rapoartele anterioare</span>
+                <b>{money(v.money.spent_before_mdl)} MDL</b>
+              </div>
+              <div>
+                <span>Cheltuit în acest raport</span>
+                <b>{money(v.money.spent_mdl)} MDL</b>
+              </div>
+              <div className={n(v.money.balance_mdl) < 0 ? "neg" : ""}>
+                <span>Sold la sfârșitul perioadei</span>
+                <b>{money(v.money.balance_mdl)} MDL</b>
+              </div>
+            </div>
+            <p className="muted">
+              Comparați soldul cu extrasul bancar al contului proiectului la{" "}
+              {day(v.report.period_end)}. Cursul fiecărei plăți vine din tranșa
+              din care s-a plătit (prima tranșă se consumă întâi); tranșele și
+              cursurile se schimbă la fila ③.
+            </p>
+          </div>
+        )}
+
+        {preview && (
+          <div
+            className="modal-back"
+            onClick={() => {
+              URL.revokeObjectURL(preview.url);
+              setPreview(null);
+            }}
           >
-            ＋ Adaugă o plată de mână
-          </button>
-        </>
-      )}
-
-      {pane === "lines" && (
-        <table className="grid report-lines">
-          <thead>
-            <tr>
-              <th>Cod</th>
-              <th>Linia de buget</th>
-              <th className="num">Buget, {cur}</th>
-              <th className="num">Anterior</th>
-              <th className="num">Acest raport, MDL</th>
-              <th className="num">Acest raport, {cur}</th>
-              <th className="num">Total cheltuit</th>
-              <th className="num">Rămas</th>
-              <th>Folosit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {v.summary.map((s) => (
-              <tr
-                key={s.id}
-                className={`${s.is_group ? "grp" : ""}${s.over ? " over-row" : ""}`}
-              >
-                <td>{s.code}</td>
-                <td>{s.name}</td>
-                <td className="num">{money(s.planned)}</td>
-                <td className="num">{money(s.prev)}</td>
-                <td className="num">{money(s.this_mdl)}</td>
-                <td className="num">{money(s.this)}</td>
-                <td className="num">{money(s.total)}</td>
-                <td className={`num${n(s.left) < 0 ? " neg" : ""}`}>
-                  {money(s.left)}
-                </td>
-                <td>
-                  <span className={`bar-pct${s.over ? " over" : ""}`}>
-                    <i style={{ width: `${Math.min(100, s.percent ?? 0)}%` }} />
-                  </span>{" "}
-                  {s.percent ?? 0}%
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      {pane === "folders" && (
-        <FoldersPane
-          orgId={orgId}
-          reportId={reportId}
-          stamp={v}
-          onAdd={(f, rowId) => void addFile(f, rowId ? { row_id: rowId } : {})}
-          onShow={showDoc}
-        />
-      )}
-
-      {pane === "adv" && (
-        <AdvancesPane
-          orgId={orgId}
-          reportId={reportId}
-          tranches={
-            [
-              ...new Set(v.rows.map((r) => r.tranche_no).filter((x) => x)),
-            ] as number[]
-          }
-          lines={leafLines}
-          onSaved={() =>
-            void call(
-              api<View>(`${base}/reports/${reportId}`),
-              "Tabelul a fost salvat",
-            )
-          }
-        />
-      )}
-
-      {pane === "excel" && (
-        <ExcelPreview orgId={orgId} reportId={reportId} stamp={v} />
-      )}
-
-      {pane === "money" && (
-        <div className="money-box">
-          <div className="kpis">
-            <div>
-              <span>Primit de la finanțator</span>
-              <b>{money(v.money.received_mdl)} MDL</b>
-            </div>
-            <div>
-              <span>Cheltuit în rapoartele anterioare</span>
-              <b>{money(v.money.spent_before_mdl)} MDL</b>
-            </div>
-            <div>
-              <span>Cheltuit în acest raport</span>
-              <b>{money(v.money.spent_mdl)} MDL</b>
-            </div>
-            <div className={n(v.money.balance_mdl) < 0 ? "neg" : ""}>
-              <span>Sold la sfârșitul perioadei</span>
-              <b>{money(v.money.balance_mdl)} MDL</b>
+            <div
+              className="hub-modal wide"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="modal-head">
+                <h2>{preview.name}</h2>
+                <button
+                  className="b"
+                  onClick={() => {
+                    URL.revokeObjectURL(preview.url);
+                    setPreview(null);
+                  }}
+                >
+                  ×
+                </button>
+              </header>
+              {preview.type.startsWith("image/") ? (
+                <img
+                  src={preview.url}
+                  alt=""
+                  style={{ maxWidth: "100%", overflow: "auto" }}
+                />
+              ) : (
+                <iframe
+                  title="doc"
+                  src={preview.url}
+                  style={{ flex: 1, border: 0 }}
+                />
+              )}
             </div>
           </div>
-          <p className="muted">
-            Comparați soldul cu extrasul bancar al contului proiectului la{" "}
-            {day(v.report.period_end)}. Cursul fiecărei plăți vine din tranșa
-            din care s-a plătit (prima tranșă se consumă întâi); tranșele și
-            cursurile se schimbă la fila ③.
-          </p>
-        </div>
-      )}
-
-      {preview && (
-        <div
-          className="modal-back"
-          onClick={() => {
-            URL.revokeObjectURL(preview.url);
-            setPreview(null);
+        )}
+      </div>
+      {docs && (
+        <Splitters
+          fr={dfr}
+          container={wrapRef}
+          onChange={(x, done) => {
+            setDfr(x);
+            if (done)
+              localStorage.setItem("contahub.report.docsfr", JSON.stringify(x));
           }}
-        >
-          <div className="hub-modal wide" onClick={(e) => e.stopPropagation()}>
-            <header className="modal-head">
-              <h2>{preview.name}</h2>
-              <button
-                className="b"
-                onClick={() => {
-                  URL.revokeObjectURL(preview.url);
-                  setPreview(null);
-                }}
-              >
-                ×
-              </button>
-            </header>
-            {preview.type.startsWith("image/") ? (
-              <img
-                src={preview.url}
-                alt=""
-                style={{ maxWidth: "100%", overflow: "auto" }}
-              />
-            ) : (
-              <iframe
-                title="doc"
-                src={preview.url}
-                style={{ flex: 1, border: 0 }}
-              />
-            )}
-          </div>
-        </div>
+        />
+      )}
+      {docs && (
+        <DocsPane
+          orgId={orgId}
+          rows={v.rows}
+          sel={sel}
+          setSel={setSel}
+          lineName={(code) => {
+            const l = v.summary.find((x) => x.code === code);
+            return l ? `${l.code} ${l.name}` : "fără linie de buget";
+          }}
+          onAttach={async (files, rowId) => {
+            await addFile(files, { row_id: rowId });
+          }}
+        />
       )}
     </div>
   );

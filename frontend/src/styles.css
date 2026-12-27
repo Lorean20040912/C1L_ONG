@@ -2018,3 +2018,39 @@ body.resizing iframe, body.resizing embed, body.resizing object { pointer-events
 .main.split > .pane > .pane-head button { border: 0; background: none; padding: 0 6px; min-height: 0; height: 20px; color: #57606a; box-shadow: none; }
 .main.split > .pane > .pane-head button:hover { color: #0969da; background: #eaeef2; }
 .split-tools button { border: 0; background: none; padding: 2px 6px; }
+
+/* raportare: ecran dublu cu documentele confirmative */
+.report-wrap.with-docs { display: grid; grid-template-rows: auto; align-items: start; }
+.report-wrap.with-docs > .report-ed { grid-column: 1; min-width: 0; overflow-x: auto; }
+.report-wrap.with-docs > .splitter { grid-row: 1; align-self: stretch; min-height: 60vh; }
+.docs-pane { grid-column: 3; grid-row: 1; position: sticky; top: 0; height: calc(100vh - 96px); min-height: 420px; display: flex; flex-direction: column; border: 1px solid #d0d7de; border-radius: 8px; background: #fff; overflow: hidden; min-width: 0; }
+.main.split .docs-pane { height: calc(100vh - 124px); }
+.dp-tabs { display: flex; gap: 2px; background: #f1f4f7; padding: 3px; }
+.dp-tabs button { flex: 1; border: 0; background: none; padding: 6px 8px; border-radius: 6px; font: inherit; cursor: pointer; color: #444; white-space: nowrap; }
+.dp-tabs button.on { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); color: #1f5d99; font-weight: 600; }
+.dp-pay { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #e1e6eb; }
+.dp-pay-info { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.3; }
+.dp-pay-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #e1e6eb; }
+.dp-list .chip { cursor: pointer; border: 1px solid #d0d7de; background: #f6f8fa; }
+.dp-list .chip.on { background: #ddf4ff; border-color: #54aeff; }
+.dp-browse { max-height: 38%; display: flex; flex-direction: column; border-bottom: 1px solid #e1e6eb; min-height: 120px; }
+.dp-browse .crumbs input { margin-left: auto; width: 140px; }
+.dp-files { list-style: none; margin: 0; padding: 4px 8px; overflow: auto; }
+.dp-files li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.dp-files li > .link { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-files li.on > .link { font-weight: 600; }
+.dp-drop { margin: 8px; padding: 14px; border: 2px dashed #8c959f; border-radius: 8px; text-align: center; color: #57606a; cursor: pointer; }
+.dp-drop.over { border-color: var(--green); background: #dafbe1; }
+.dp-view { flex: 1; width: 100%; border: 0; min-height: 0; background: #f6f8fa; }
+.dp-view.img { overflow: auto; display: flex; align-items: flex-start; justify-content: center; }
+.dp-view.img img { max-width: 100%; }
+.dp-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #57606a; padding: 20px; text-align: center; }
+tr.row-sel > td { background: #ddf4ff !important; }
+.report-wrap.with-docs tr { cursor: pointer; }
+/* cu documentele alături, lista proiectelor se strânge, ca raportul să aibă loc */
+.donor-layout:has(.report-wrap.with-docs) { grid-template-columns: 1fr; }
+.donor-layout:has(.report-wrap.with-docs) > .donor-list { display: none; }
+.donor:has(.report-wrap.with-docs) .donor-head .muted { display: none; }
+.dp-files li > .b { flex: none; width: auto; padding: 0 6px; border: 0; background: none; }
+.dp-view.img img { max-width: 100%; max-height: 100%; object-fit: contain; }

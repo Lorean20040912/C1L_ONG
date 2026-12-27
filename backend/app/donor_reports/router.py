@@ -813,6 +813,9 @@ def doc_original(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_conte
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu a fost găsit")
     data, mime, _ = folders.original(db, document_id)
     if data is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu are original în program")
+        copy = folders.payment_order_pdf(db, document_id)  # ordinul fără original: copia din datele programului (scrie pe ea)
+        if copy is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu are original în program")
+        return Response(copy, media_type="application/pdf", headers={"X-Generated": "1"})
     return Response(data, media_type=mime or "application/octet-stream")
 
