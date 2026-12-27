@@ -232,3 +232,28 @@ def test_izolare_si_roluri(env, client, db):
     # setări: cheie necunoscută
     assert client.put(f"{base}/depozit/settings", json={"nimic": "211"}, headers=h).status_code == 422
     assert client.put(f"{base}/depozit/settings", json={"goods": "217"}, headers=h).status_code == 200
+
+
+def test_fisa_ov2_pe_angajat(env):
+    """Fișa OV-2: eliberat (dare în exploatare pe persoană), restituit, proces-verbal de scoatere din uz."""
+    from app.payroll.models import Person
+
+    client, db, h, base, acc, grant, org = env
+    p = Person(organization_id=org.id, full_name="Ionescu Ana (fictiv)", tab_number="T-7", idnp_enc="x")
+    db.add(p)
+    db.flush()
+    a1, a2 = asset(env, name="Scaun ergonomic"), asset(env, inventory_no="OM-9", name="Lampă", method="linear", norm_months=24)
+    for a in (a1, a2):
+        ln = [{"asset_id": a["id"], "amount": "0", "quantity": "1"}]
+        post(env, doc(env, "omvsd_intake", ln))
+        post(env, doc(env, "omvsd_commission", ln, params={"person_id": str(p.id)}, doc_date=date(2026, 4, 1)))
+    post(env, doc(env, "omvsd_return", [{"asset_id": a1["id"], "amount": "0", "quantity": "1"}], doc_date=date(2026, 5, 5)))
+    post(env, doc(env, "omvsd_retire", [{"asset_id": a2["id"], "amount": "0", "quantity": "1"}], doc_date=date(2026, 6, 6)))
+    r = client.get(f"{base}/depozit/ov2/{p.id}", headers=h)
+    assert r.status_code == 200
+    t = r.text
+    assert "Nr. OV-2" in t and "Ionescu Ana (fictiv)" in t and "T-7" in t
+    assert "Scaun ergonomic" in t and "01.04.2026" in t and "05.05.2026" in t and "06.06.2026" in t and "24 luni" in t
+    import uuid as _u
+
+    assert client.get(f"{base}/depozit/ov2/{_u.uuid4()}", headers=h).status_code == 404

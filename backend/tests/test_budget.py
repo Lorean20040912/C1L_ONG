@@ -124,3 +124,25 @@ def test_api_executie_si_verificare_inainte_de_inregistrare(client, db, ong):
     intrus = make_user(db, "intrus@exemplu.md")
     make_org(db, intrus, "AO Beta")
     assert client.get(f"/organizations/{org.id}/budget-execution", headers=auth_headers(intrus)).status_code == 404
+
+
+def test_act_de_achizitie_a_marfurilor(client, db, ong):
+    """Formularul tipizat (Ordinul MF nr. 130/2010) pe factura de cumpărare de la persoană fizică."""
+    user, org, grant, bl, _ = ong
+    seller = Counterparty(organization_id=org.id, name="Popescu Ion (fictiv)", idno="2099000000011", address="s. Test")
+    db.add(seller)
+    db.flush()
+    h = auth_headers(user)
+    body = {"doc_number": "7", "doc_date": "2026-09-14", "counterparty_id": str(seller.id), "lines": [
+        {"description": "Mere", "quantity": "120", "unit": "kg", "unit_price": "6.5", "amount": "780", "line_kind": "service",
+         "budget_line_id": str(bl["3.2"].id)}]}  # fmt: skip
+    doc_id = client.post(f"/organizations/{org.id}/invoices", json=body, headers=h).json()["document_id"]
+    r = client.get(f"/organizations/{org.id}/invoices/{doc_id}/print/purchase-act", params={"withheld": "15.60"}, headers=h)
+    assert r.status_code == 200
+    t = r.text
+    assert "ACT DE ACHIZIŢIE A MĂRFURILOR" in t and "nr.130 din 30 septembrie 2010" in t
+    assert "Popescu Ion (fictiv)" in t and "2099000000011" in t and "Mere" in t
+    assert "780,00" in t and "764,40" in t  # total și total de plată după reținerea la buget
+    assert "șapte sute optzeci" in t or "şapte sute optzeci" in t
+    bad = client.get(f"/organizations/{org.id}/invoices/{doc_id}/print/purchase-act", params={"withheld": "-1"}, headers=h)
+    assert bad.status_code == 422

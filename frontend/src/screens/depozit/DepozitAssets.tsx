@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, openFile } from "../../api/client";
 import { money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
@@ -56,6 +56,13 @@ export function DepozitAssets() {
       .catch((e: Error) => setError(e.message));
   }, [base, setError]);
   useEffect(load, [load]);
+  const [people, setPeople] = useState<{ id: string; full_name: string }[]>([]);
+  const [ov2, setOv2] = useState("");
+  useEffect(() => {
+    api<{ id: string; full_name: string }[]>(`/organizations/${orgId}/persons`)
+      .then(setPeople)
+      .catch(() => setPeople([]));
+  }, [orgId]);
   const add = () =>
     run(async () => {
       await api(base, {
@@ -90,6 +97,27 @@ export function DepozitAssets() {
       <h1>Obiecte în exploatare (OMVSD, anvelope, baterii)</h1>
       <Messages error={error} info={info} />
       <ReadOnlyNote show={!editable} what="registrul nu se poate modifica" />
+      <div className="bar">
+        <label htmlFor="ov2-p">Fișa OV-2 a angajatului</label>
+        <select id="ov2-p" value={ov2} onChange={(e) => setOv2(e.target.value)}>
+          <option value="">— alegeți persoana —</option>
+          {people.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.full_name}
+            </option>
+          ))}
+        </select>
+        <button
+          className="b"
+          disabled={!ov2}
+          title="Formularul tipizat OV-2: OMVSD eliberate și restituite, din documentele înregistrate"
+          onClick={() =>
+            run(() => openFile(`/organizations/${orgId}/depozit/ov2/${ov2}`))
+          }
+        >
+          Tipărește OV-2
+        </button>
+      </div>
       <table className="grid">
         <thead>
           <tr>

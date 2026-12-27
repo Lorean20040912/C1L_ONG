@@ -5326,3 +5326,6 @@ tr.clickable:hover td {
   grid-column: 1 / -1;
 }
 .sal.old { color: #6e7781; background: #f6f8fa; }
+.act-form { margin: 8px 0; padding: 10px 12px; border: 1px solid #d0d7de; border-radius: 8px; background: #fafbfc; }
+.act-form .grid4 { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
+.act-form label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }

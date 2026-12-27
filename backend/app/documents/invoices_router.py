@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -15,9 +16,9 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.catalogs.models import Account, Counterparty
 from app.core.db import get_db
 from app.core.enums import DocumentType, LineKind
+from app.documents import purchase_act
 from app.documents.duplicates import duplicate_invoice, duplicate_message
 from app.documents.models import Document, Invoice, InvoiceLine
-from app.ffx import service as ffx_service
 from app.documents.posting import (
     apply_manual,
     auto_invoice,
@@ -28,6 +29,7 @@ from app.documents.posting import (
     save_manual,
     unpost_invoice,
 )
+from app.ffx import service as ffx_service
 from app.grants.budget import check_amounts, check_document
 from app.grants.models import BudgetLine, CostItem, Grant
 from app.grants.router import BudgetWarningOut, warnings_out
@@ -35,6 +37,7 @@ from app.posting.engine import PostingError
 from app.posting.router import EntryLineOut, PreviewLine, http_error, preview_out
 from app.storage.service import reconcile_document
 from app.taxes.models import TaxRate
+from app.workspaces.models import Organization
 
 router = APIRouter(prefix="/organizations/{organization_id}/invoices", tags=["facturi primite"])
 
@@ -246,6 +249,34 @@ def get_invoice(
     return _out(db, doc, invoice)
 
 
+@router.get("/{document_id}/print/purchase-act", response_class=HTMLResponse)
+def print_purchase_act(
+    document_id: uuid.UUID,
+    series: str = "",
+    number: str = "",
+    contract_no: str = "",
+    contract_date: str = "",
+    seller_details: str = "",
+    received_by: str = "",
+    withheld: Decimal = Decimal(0),
+    advances: Decimal = Decimal(0),
+    ctx: OrgContext = Depends(get_org_context),
+    db: Session = Depends(get_db),
+) -> HTMLResponse:
+    """Act de achiziție a mărfurilor (Ordinul MF nr. 130/2010) pentru factura de cumpărare de la o persoană fizică.
+    Reținerile la buget și avansurile se introduc de utilizator (nu se calculează aici)."""
+    doc, invoice = _get(db, ctx, document_id)
+    if withheld < 0 or advances < 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Reținerile nu pot fi negative")
+    seller = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
+    org = db.get(Organization, ctx.organization_id)
+    return HTMLResponse(purchase_act.render(
+        org, doc, invoice, seller, series=series[:20], number=number[:30] or (doc.doc_number or ""),
+        contract_no=contract_no[:40], contract_date=contract_date[:20], seller_details=seller_details[:300],
+        received_by=received_by[:120], withheld=withheld, advances=advances,
+    ))  # fmt: skip
+
+
 @router.put("/{document_id}", response_model=InvoiceOut)
 def update_invoice(
     document_id: uuid.UUID, body: InvoiceIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
@@ -271,7 +302,9 @@ def update_invoice(
     before = {ln.position: ln.account_id for ln in invoice.lines}
     _set_lines(invoice, body)
     db.flush()
-    from app.autopost.service import record_manual_edit  # corectura contului decis de aplicație → regulă
+    from app.autopost.service import (
+        record_manual_edit,  # corectura contului decis de aplicație → regulă
+    )
 
     record_manual_edit(db, ctx.organization_id, doc, before, ctx.user.id)
     write_audit(

@@ -179,6 +179,14 @@ export function DepozitDocsScreen({
       `/organizations/${orgId}/departments`,
     ).then(setDepartments, () => setDepartments([]));
   }, [orgId]);
+  const [person, setPerson] = useState("");
+  const [people, setPeople] = useState<{ id: string; full_name: string }[]>([]);
+  useEffect(() => {
+    if (group !== "omvsd") return;
+    api<{ id: string; full_name: string }[]>(
+      `/organizations/${orgId}/persons`,
+    ).then(setPeople, () => setPeople([]));
+  }, [orgId, group]);
   const [lines, setLines] = useState<Line[]>([blank(GROUPS[group].kinds[0])]);
   const { busy, error, info, run, setError } = useAction();
 
@@ -220,9 +228,11 @@ export function DepozitDocsScreen({
     params:
       kind === "overhead"
         ? { base: allocBase, ...(allocFrom ? { date_from: allocFrom } : {}) }
-        : vehicle
-          ? { vehicle }
-          : {},
+        : kind === "omvsd_commission" && person
+          ? { person_id: person }
+          : vehicle
+            ? { vehicle }
+            : {},
     lines: lines.map((l) => ({
       stock_item_id: l.stock_item_id || null,
       asset_id: l.asset_id || null,
@@ -431,6 +441,28 @@ export function DepozitDocsScreen({
                   </select>
                 </>
               )}
+            {kind === "omvsd_commission" && (
+              <>
+                <label
+                  htmlFor="d-pers"
+                  title="Persoana căreia i se eliberează obiectele — apare în fișa OV-2 a angajatului"
+                >
+                  Eliberat angajatului
+                </label>
+                <select
+                  id="d-pers"
+                  value={person}
+                  onChange={(e) => setPerson(e.target.value)}
+                >
+                  <option value="">—</option>
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             {kind === "waybill" && (
               <>
                 <label htmlFor="d-veh">Autovehicul</label>

@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ from app.auth.deps import ADMIN_ROLES, POSTING_ROLES, OrgContext, get_org_contex
 from app.catalogs.models import Account, Counterparty
 from app.core.db import get_db
 from app.core.enums import DocumentType
-from app.depozit import service
+from app.depozit import ov2, service
 from app.depozit.models import DepAsset, DepDoc, DepLine, ItemGroup, ItemPrice, PriceType, Settings, Warehouse
 from app.depozit.rules_data import ACCOUNT_LABELS
 from app.documents.models import Document
@@ -525,6 +526,15 @@ def _apply(db, ctx, d: DepDoc, doc: Document, body: DocIn) -> None:
     doc.doc_date, doc.counterparty_id = body.doc_date, body.counterparty_id
     doc.total_amount = sum((abs(ln.amount) for ln in d.lines), Decimal(0))
     db.flush()
+
+
+@router.get("/ov2/{person_id}", response_class=HTMLResponse)
+def print_ov2(person_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> HTMLResponse:
+    """Fișa OV-2 a angajatului: OMVSD eliberate și restituite (din documentele înregistrate)."""
+    try:
+        return HTMLResponse(ov2.render(db, ctx.organization_id, person_id))
+    except LookupError as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 
 
 @router.get("/kinds")

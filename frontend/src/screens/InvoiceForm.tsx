@@ -2,7 +2,7 @@ import { AccountOptions } from "../lib/accountOptions";
 import { joinNumber, splitNumber } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
 import { useDocumentActivityKind } from "../api/activityKinds";
-import { api } from "../api/client";
+import { api, openFile } from "../api/client";
 import {
   LINE_KIND_LABELS,
   type BudgetWarning,
@@ -121,6 +121,16 @@ export function InvoiceForm({
   >([]);
 
   const base = `/organizations/${orgId}/invoices`;
+  const [actOpen, setActOpen] = useState(false);
+  const [act, setAct] = useState({
+    series: "",
+    contract_no: "",
+    contract_date: "",
+    received_by: "",
+    seller_details: "",
+    withheld: "",
+    advances: "",
+  });
 
   const fill = useCallback((inv: Invoice) => {
     setDocNumber(joinNumber(inv.series, inv.doc_number));
@@ -435,7 +445,97 @@ export function InvoiceForm({
           documentId={documentId}
           canAttach={can(role, POSTING_ROLES)}
         />
+        <button
+          className="b"
+          disabled={!documentId}
+          title="Formular tipizat (Ordinul MF nr. 130/2010), la cumpărarea mărfurilor de la o persoană fizică"
+          onClick={() => setActOpen((v) => !v)}
+        >
+          Act de achiziție
+        </button>
       </div>
+      {actOpen && documentId && (
+        <div className="panel act-form">
+          <b>Act de achiziție a mărfurilor</b> — cumpărare de la o persoană
+          fizică. Rândurile și vânzătorul se iau din factură.
+          <div className="grid4">
+            <label>
+              Seria
+              <input
+                value={act.series}
+                onChange={(e) => setAct({ ...act, series: e.target.value })}
+              />
+            </label>
+            <label>
+              Contractul nr.
+              <input
+                value={act.contract_no}
+                onChange={(e) =>
+                  setAct({ ...act, contract_no: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              din
+              <input
+                value={act.contract_date}
+                onChange={(e) =>
+                  setAct({ ...act, contract_date: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              Primit mărfuri (numele)
+              <input
+                value={act.received_by}
+                onChange={(e) =>
+                  setAct({ ...act, received_by: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              Buletinul / adresa vânzătorului
+              <input
+                value={act.seller_details}
+                onChange={(e) =>
+                  setAct({ ...act, seller_details: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              Reținere la buget, lei
+              <input
+                inputMode="decimal"
+                value={act.withheld}
+                onChange={(e) => setAct({ ...act, withheld: e.target.value })}
+              />
+            </label>
+            <label>
+              Avansuri achitate, lei
+              <input
+                inputMode="decimal"
+                value={act.advances}
+                onChange={(e) => setAct({ ...act, advances: e.target.value })}
+              />
+            </label>
+          </div>
+          <button
+            className="b primary"
+            onClick={() => {
+              const q = new URLSearchParams({
+                ...act,
+                withheld: parseAmount(act.withheld || "0") ?? "0",
+                advances: parseAmount(act.advances || "0") ?? "0",
+              });
+              openFile(`${base}/${documentId}/print/purchase-act?${q}`).catch(
+                (e) => setError(String(e)),
+              );
+            }}
+          >
+            Tipărește actul
+          </button>
+        </div>
+      )}
       <WhyNote orgId={orgId} documentId={documentId} version={busy ? 0 : 1} />
       {error && (
         <div className="error" role="alert">
