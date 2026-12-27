@@ -12,6 +12,7 @@ import { countOpen, stars, usage } from "./menuPrefs";
 import { useProfile } from "./profile";
 import { SECTIONS } from "./sections";
 import { FiscalNews } from "./FiscalNews";
+import { MySalary } from "./MySalary";
 import { SCREEN_LINKS, can, tabForLink, useShell, type Tab } from "./tabs";
 
 /** Ce face zilnic un contabil, până când stelele și ecranele deschise des iau locul lor. */
@@ -207,6 +208,7 @@ export function HomeScreen({ org }: { org: OrganizationBrief | undefined }) {
   return (
     <>
       <h1>Pagina inițială</h1>
+      <MySalary />
       <div className="cols">
         <div>
           <h2>Astăzi: {today}</h2>

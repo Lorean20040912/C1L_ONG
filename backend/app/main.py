@@ -39,6 +39,7 @@ from app.treasury.router import router as treasury_router
 from app.fix6.scans import router as scans_router
 from app.fix6.donor_package import router as donor_package_router
 from app.l7.dashboard import router as l7_dashboard_router
+from app.personal.router import router as personal_router
 from app.l7.obligations import router as l7_obligations_router
 from app.l7.regulated import router as l7_regulated_router
 from app.l7.router import router as l7_router
@@ -235,3 +236,4 @@ app.include_router(registry_router)
 from app.taxes.news import router as legal_updates_router  # noqa: E402
 
 app.include_router(legal_updates_router)
+app.include_router(personal_router)
