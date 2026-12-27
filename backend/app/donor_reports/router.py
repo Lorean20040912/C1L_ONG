@@ -1,0 +1,592 @@
+"""ONG → Rapoarte către finanțator: bugetul din Excel (calculator / Google Drive) cu verificare, rapoartele
+pe perioade (plăți pe linii de buget, editabile), exportul în formularul finanțatorului și mapele confirmative."""
+
+import base64
+import binascii
+import uuid
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.audit.service import write_audit
+from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
+from app.core.db import get_db
+from app.donor_reports import export, folders, service
+from app.donor_reports.budget_parse import norm, parse_budget
+from app.donor_reports.models import DonorReport, DonorReportFile, DonorReportRow
+from app.grants.models import BudgetLine, Grant, GrantTranche
+
+router = APIRouter(prefix="/organizations/{organization_id}/donor", tags=["rapoarte către finanțator"])
+MAX = 15 * 1024 * 1024
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class FileIn(BaseModel):
+    file_name: str | None = Field(default=None, max_length=250)
+    content_base64: str | None = None
+    drive_file_id: str | None = Field(default=None, max_length=200)
+
+
+def _bytes(db: Session, ctx: OrgContext, body: FileIn) -> tuple[bytes, str]:
+    if body.drive_file_id:
+        from app.storage.base import StorageError
+        from app.storage.drive_router import _drive, _fail
+
+        _, backend = _drive(db, ctx)
+        try:
+            meta = backend.meta(body.drive_file_id)
+            if int(meta.get("size") or 0) > MAX:
+                raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Fișierul depășește 15 MB")
+            return backend.download(body.drive_file_id), meta.get("name") or body.file_name or "fisier.xlsx"
+        except StorageError as exc:
+            raise _fail(exc) from None
+    if not body.content_base64:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți fișierul")
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fișierul nu este codificat corect") from None
+    if len(data) > MAX:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Fișierul depășește 15 MB")
+    return data, body.file_name or "fisier.xlsx"
+
+
+def _grant(db: Session, ctx: OrgContext, grant_id: uuid.UUID) -> Grant:
+    g = db.scalar(select(Grant).where(Grant.id == grant_id, Grant.organization_id == ctx.organization_id))
+    if g is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proiectul (grantul) nu a fost găsit")
+    return g
+
+
+def _report(db: Session, ctx: OrgContext, report_id: uuid.UUID) -> DonorReport:
+    r = db.scalar(select(DonorReport).where(DonorReport.id == report_id, DonorReport.organization_id == ctx.organization_id))
+    if r is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Raportul nu a fost găsit")
+    return r
+
+
+def _row(db: Session, ctx: OrgContext, row_id: uuid.UUID) -> tuple[DonorReportRow, DonorReport]:
+    row = db.get(DonorReportRow, row_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu a fost găsit")
+    return row, _report(db, ctx, row.report_id)
+
+
+# ───────────── proiectele (granturile) cu cifrele principale ─────────────
+
+@router.get("/grants")
+def grants_overview(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    out = []
+    for g in db.scalars(select(Grant).where(Grant.organization_id == ctx.organization_id).order_by(Grant.is_closed.nulls_first(), Grant.start_date.desc())):
+        reps = list(db.scalars(select(DonorReport).where(DonorReport.grant_id == g.id).order_by(DonorReport.number)))
+        planned = db.scalar(select(func.coalesce(func.sum(BudgetLine.planned_amount), 0)).where(BudgetLine.grant_id == g.id, BudgetLine.parent_id.is_(None)))
+        n_lines = db.scalar(select(func.count()).select_from(BudgetLine).where(BudgetLine.grant_id == g.id)) or 0
+        rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_([r.id for r in reps]), DonorReportRow.excluded.is_(False)))) if reps else []
+        spent = sum((service.eur(r) or Decimal(0) for r in rows), Decimal(0))
+        tr = service.tranches(db, g)
+        out.append({
+            "id": str(g.id), "code": g.code, "title": g.title, "currency": g.currency, "total": str(g.total_amount),
+            "start": g.start_date.isoformat() if g.start_date else None, "end": g.end_date.isoformat() if g.end_date else None,
+            "closed": bool(g.is_closed), "lines": n_lines, "planned": str(planned), "spent": str(service.q2(spent)),
+            "periods": g.periods or [], "tranches": tr,
+            "reports": [{"id": str(r.id), "number": r.number, "period_start": r.period_start.isoformat(), "period_end": r.period_end.isoformat(),
+                         "status": r.status} for r in reps],
+        })  # fmt: skip
+    return out
+
+
+# ───────────── bugetul din Excel ─────────────
+
+@router.post("/budget/parse")
+def budget_parse(body: FileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Citește bugetul (fără să salveze nimic): liniile cu ce e nesigur, verificările subtotalurilor, perioadele."""
+    data, name = _bytes(db, ctx, body)
+    try:
+        out = parse_budget(data, name)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    out["file_name"] = name
+    title = norm(out["meta"].get("title"))
+    out["match_grant_id"] = None
+    if title:
+        for g in db.scalars(select(Grant).where(Grant.organization_id == ctx.organization_id)):
+            if norm(g.title)[:40] and (norm(g.title)[:40] in title or title[:40] in norm(g.title)):
+                out["match_grant_id"] = str(g.id)
+    return out
+
+
+class BudgetLineIn(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+    name: str = Field(default="", max_length=500)
+    kind: str = "line"
+    unit: str | None = None
+    qty: Decimal | None = None
+    unit_cost: Decimal | None = None
+    donor: Decimal = Decimal(0)
+    own: Decimal = Decimal(0)
+    other: Decimal = Decimal(0)
+    periods: list[Decimal] = []
+    spec: str | None = None
+
+
+class NewGrantIn(BaseModel):
+    code: str = Field(min_length=1, max_length=60)
+    title: str = Field(min_length=1, max_length=500)
+    currency: str = Field(default="EUR", min_length=3, max_length=3)
+    start: date
+    end: date
+
+
+class BudgetApplyIn(BaseModel):
+    grant_id: uuid.UUID | None = None
+    new_grant: NewGrantIn | None = None
+    periods: list[dict] = []
+    lines: list[BudgetLineIn] = Field(min_length=1)
+    make_tranches: bool = True
+
+
+def _parent_code(code: str, codes: set[str]) -> str | None:
+    parts = code.split(".")
+    while len(parts) > 1:
+        parts = parts[:-1]
+        c = ".".join(parts)
+        if c in codes:
+            return c
+    return None
+
+
+@router.post("/budget/apply")
+def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Bugetul verificat devine liniile proiectului. Liniile cu același cod se actualizează; cele folosite deja
+    în contabilitate nu se șterg niciodată; perioadele devin tranșele planificate."""
+    from app.grants.admin_router import current_version_id
+
+    ctx.require(POSTING_ROLES)
+    if body.grant_id:
+        grant = _grant(db, ctx, body.grant_id)
+    elif body.new_grant:
+        ng = body.new_grant
+        if db.scalar(select(Grant.id).where(Grant.organization_id == ctx.organization_id, Grant.code == ng.code)):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Există deja un proiect cu codul {ng.code}")
+        grant = Grant(organization_id=ctx.organization_id, code=ng.code, title=ng.title, currency=ng.currency.upper(),
+                      total_amount=Decimal(0), start_date=ng.start, end_date=ng.end)  # fmt: skip
+        db.add(grant)
+        db.flush()
+    else:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți proiectul sau completați datele proiectului nou")
+    codes = [ln.code.strip().strip(".") for ln in body.lines]
+    dup = {c for c in codes if codes.count(c) > 1}
+    if dup:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Coduri repetate: {', '.join(sorted(dup))}")
+    version = current_version_id(db, grant.id)
+    existing = {ln.code.strip("."): ln for ln in db.scalars(select(BudgetLine).where(BudgetLine.grant_id == grant.id,
+                                                                                    BudgetLine.budget_version_id.is_not_distinct_from(version)))}  # fmt: skip
+    code_set = set(codes)
+    leaves = {c for c in codes if not any(o.startswith(c + ".") for o in codes)}
+    by_code: dict[str, BudgetLine] = {}
+    created = updated = 0
+    for ln, code in sorted(zip(body.lines, codes, strict=True), key=lambda x: (x[1].count("."), x[1])):
+        kids = [b for b, c in zip(body.lines, codes, strict=True) if c.startswith(code + ".") and c in leaves]
+        is_leaf = code in leaves
+        donor = ln.donor if is_leaf else sum((k.donor for k in kids), Decimal(0))
+        cof = (ln.own + ln.other) if is_leaf else sum((k.own + k.other for k in kids), Decimal(0))
+        row = existing.get(code)
+        if row is None:
+            row = BudgetLine(grant_id=grant.id, budget_version_id=version, code=code, name=ln.name or code, planned_amount=donor)
+            db.add(row)
+            created += 1
+        else:
+            updated += 1
+        pc = _parent_code(code, code_set)
+        row.name = (ln.name or row.name or code)[:500]
+        row.parent_id = by_code[pc].id if pc in by_code else None
+        row.planned_amount, row.donor_amount, row.cofinancing_amount = donor, donor, cof
+        row.unit, row.quantity, row.unit_cost = (ln.unit, ln.qty, ln.unit_cost) if is_leaf else (None, None, None)
+        row.period_plan = [str(x) for x in ln.periods] if is_leaf and ln.periods else None
+        row.note = ln.spec
+        db.flush()
+        by_code[code] = row
+    kept = [c for c in existing if c not in code_set]
+    total = sum((ln.donor for ln, c in zip(body.lines, codes, strict=True) if c in leaves), Decimal(0))
+    grant.total_amount = total
+    if body.periods:
+        grant.periods = [{"no": int(p.get("no") or i + 1), "start": p.get("start"), "end": p.get("end"), "label": p.get("label")}
+                         for i, p in enumerate(body.periods)]  # fmt: skip
+        if body.make_tranches and not db.scalar(select(GrantTranche.id).where(GrantTranche.grant_id == grant.id).limit(1)):
+            for i, p in enumerate(grant.periods):
+                amt = sum((Decimal(ln.periods[i]) for ln, c in zip(body.lines, codes, strict=True) if c in leaves and len(ln.periods) > i), Decimal(0))
+                if amt > 0:
+                    db.add(GrantTranche(grant_id=grant.id, number=i + 1, amount=amt, currency=grant.currency,
+                                        planned_date=date.fromisoformat(p["start"]) if p.get("start") else None, status="planned"))  # fmt: skip
+    write_audit(db, action="import", entity="budget_lines", entity_id=grant.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"created": created, "updated": updated, "lines": len(body.lines)})  # fmt: skip
+    db.commit()
+    return {"grant_id": str(grant.id), "created": created, "updated": updated, "kept_old": kept, "total": str(total)}
+
+
+# ───────────── tranșele: cursul ─────────────
+
+class TrancheIn(BaseModel):
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    amount_mdl: Decimal | None = Field(default=None, ge=0)
+    amount: Decimal | None = Field(default=None, gt=0)
+    planned_date: date | None = None
+    received: bool | None = None
+
+
+@router.put("/tranches/{tranche_id}")
+def tranche_update(tranche_id: uuid.UUID, body: TrancheIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    t = db.get(GrantTranche, tranche_id)
+    if t is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tranșa nu a fost găsită")
+    g = _grant(db, ctx, t.grant_id)
+    for k in ("exchange_rate", "amount_mdl", "amount", "planned_date"):
+        if k in body.model_fields_set:
+            setattr(t, k, getattr(body, k))
+    if body.received is not None and t.status in ("planned", "received", None):
+        t.status = "received" if body.received else "planned"
+    db.commit()
+    return {"tranches": service.tranches(db, g)}
+
+
+@router.post("/grants/{grant_id}/tranches")
+def tranche_add(grant_id: uuid.UUID, body: TrancheIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    g = _grant(db, ctx, grant_id)
+    n = (db.scalar(select(func.max(GrantTranche.number)).where(GrantTranche.grant_id == g.id)) or 0) + 1
+    db.add(GrantTranche(grant_id=g.id, number=n, amount=body.amount or Decimal(0), currency=g.currency, planned_date=body.planned_date,
+                        exchange_rate=body.exchange_rate, amount_mdl=body.amount_mdl, status="received" if body.received else "planned"))  # fmt: skip
+    db.commit()
+    return {"tranches": service.tranches(db, g)}
+
+
+# ───────────── rapoartele ─────────────
+
+class ReportIn(BaseModel):
+    number: int | None = Field(default=None, ge=1, le=99)
+    period_start: date
+    period_end: date
+    report_date: date | None = None
+
+
+@router.post("/grants/{grant_id}/reports")
+def report_create(grant_id: uuid.UUID, body: ReportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    g = _grant(db, ctx, grant_id)
+    if body.period_end < body.period_start:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Perioada se termină înainte să înceapă")
+    n = body.number or (db.scalar(select(func.max(DonorReport.number)).where(DonorReport.grant_id == g.id)) or 0) + 1
+    if db.scalar(select(DonorReport.id).where(DonorReport.grant_id == g.id, DonorReport.number == n)):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Raportul nr. {n} există deja")
+    rep = DonorReport(organization_id=ctx.organization_id, grant_id=g.id, number=n, period_start=body.period_start,
+                      period_end=body.period_end, report_date=body.report_date or date.today())  # fmt: skip
+    prev = db.scalar(select(DonorReport).where(DonorReport.grant_id == g.id, DonorReport.template_name.is_not(None)).order_by(DonorReport.number.desc()).limit(1))
+    if prev is not None:  # formularul finanțatorului se ia de la raportul anterior
+        rep.template, rep.template_name = prev.template, prev.template_name
+    db.add(rep)
+    db.flush()
+    service.regenerate(db, rep)
+    db.commit()
+    return service.report_view(db, rep)
+
+
+@router.get("/reports/{report_id}")
+def report_get(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    return service.report_view(db, _report(db, ctx, report_id))
+
+
+class ReportPatch(BaseModel):
+    period_start: date | None = None
+    period_end: date | None = None
+    report_date: date | None = None
+    status: str | None = Field(default=None, pattern="^(draft|sent|approved)$")
+    settings: dict | None = None
+
+
+@router.patch("/reports/{report_id}")
+def report_patch(report_id: uuid.UUID, body: ReportPatch, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    for k in body.model_fields_set:
+        setattr(rep, k, getattr(body, k))
+    if rep.period_end < rep.period_start:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Perioada se termină înainte să înceapă")
+    if {"period_start", "period_end"} & body.model_fields_set:
+        service.regenerate(db, rep)
+    db.commit()
+    return service.report_view(db, rep)
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+def report_delete(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> None:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    db.delete(rep)
+    db.commit()
+
+
+@router.post("/reports/{report_id}/regenerate")
+def report_regenerate(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Preia din nou plățile din contabilitate; ce ați schimbat de mână rămâne."""
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    stats = service.regenerate(db, rep)
+    db.commit()
+    return {**service.report_view(db, rep), "stats": stats}
+
+
+class RowIn(BaseModel):
+    budget_line_id: uuid.UUID | None = None
+    pay_date: date | None = None
+    pay_doc: str | None = Field(default=None, max_length=100)
+    docs_text: str | None = Field(default=None, max_length=2000)
+    payee: str | None = Field(default=None, max_length=300)
+    description: str | None = Field(default=None, max_length=2000)
+    amount_mdl: Decimal | None = None
+    rate: Decimal | None = Field(default=None, gt=0)
+    excluded: bool | None = None
+    reset: bool = False
+
+
+@router.post("/reports/{report_id}/rows")
+def row_add(report_id: uuid.UUID, body: RowIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    _check_line(db, rep, body.budget_line_id)
+    n = db.scalar(select(func.max(DonorReportRow.position)).where(DonorReportRow.report_id == rep.id)) or 0
+    db.add(DonorReportRow(report_id=rep.id, position=n + 1, kind="manual", edited=True, excluded=False,
+                          **{k: getattr(body, k) for k in service.EDITABLE if k != "amount_mdl"}, amount_mdl=body.amount_mdl or Decimal(0)))  # fmt: skip
+    db.commit()
+    return service.report_view(db, rep)
+
+
+def _check_line(db: Session, rep: DonorReport, line_id: uuid.UUID | None) -> None:
+    if line_id and db.scalar(select(BudgetLine.id).where(BudgetLine.id == line_id, BudgetLine.grant_id == rep.grant_id)) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia nu aparține proiectului")
+
+
+class RowsPatch(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=2000)
+    changes: RowIn
+
+
+@router.patch("/rows")
+def rows_patch(body: RowsPatch, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Schimbă unul sau mai multe rânduri (de ex. linia de buget pentru toate cele bifate). `reset` = ca programul."""
+    ctx.require(POSTING_ROLES)
+    rep = None
+    for rid in body.ids:
+        row, r = _row(db, ctx, rid)
+        if rep is not None and r.id != rep.id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Rândurile sunt din rapoarte diferite")
+        rep = r
+        ch = body.changes
+        if ch.reset:
+            row.edited = False
+            continue
+        if "budget_line_id" in ch.model_fields_set:
+            _check_line(db, rep, ch.budget_line_id)
+        touched = False
+        for k in service.EDITABLE:
+            if k in ch.model_fields_set:
+                setattr(row, k, getattr(ch, k) if k != "amount_mdl" else (ch.amount_mdl or Decimal(0)))
+                touched = True
+        if "excluded" in ch.model_fields_set:
+            row.excluded = bool(ch.excluded)
+        if touched:
+            row.edited = True
+            row.flags = [f for f in (row.flags or []) if f.get("field") not in ch.model_fields_set]
+    if body.changes.reset:
+        service.regenerate(db, rep)
+    db.commit()
+    return service.report_view(db, rep)
+
+
+@router.delete("/rows/{row_id}")
+def row_delete(row_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Rândul adăugat de mână se șterge; cel venit din contabilitate se scoate din raport (se poate readuce)."""
+    ctx.require(POSTING_ROLES)
+    row, rep = _row(db, ctx, row_id)
+    if row.source_key:
+        row.excluded = True
+    else:
+        db.delete(row)
+    db.commit()
+    return service.report_view(db, rep)
+
+
+# ───────────── formularul finanțatorului și exportul ─────────────
+
+@router.put("/reports/{report_id}/template")
+def template_upload(report_id: uuid.UUID, body: FileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    data, name = _bytes(db, ctx, body)
+    view = service.report_view(db, rep)
+    try:
+        info = export.analyze_template(data, view)
+    except Exception as exc:  # noqa: BLE001 — fișier care nu e Excel
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Formularul nu se poate citi: {exc.__class__.__name__}") from None
+    rep.template, rep.template_name = data, name
+    db.commit()
+    return {**info, "template_name": name}
+
+
+@router.get("/reports/{report_id}/template")
+def template_info(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    rep = _report(db, ctx, report_id)
+    if not rep.template:
+        return {"template_name": None}
+    return {**export.analyze_template(rep.template, service.report_view(db, rep)), "template_name": rep.template_name}
+
+
+@router.delete("/reports/{report_id}/template")
+def template_remove(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    rep.template, rep.template_name = None, None
+    db.commit()
+    return {"template_name": None}
+
+
+def _xlsx(db: Session, rep: DonorReport) -> tuple[bytes, list[str], str]:
+    view = service.report_view(db, rep)
+    g = view["grant"]
+    name = folders.safe(f"Raport {rep.number} {g['code']}", 60) + ".xlsx"
+    if rep.template:
+        try:
+            data, notes = export.fill_template(rep.template, view)
+            return data, notes, name
+        except ValueError as exc:
+            return export.own_workbook(view), [f"{exc} — am făcut raportul în forma programului."], name
+    return export.own_workbook(view), [], name
+
+
+@router.get("/reports/{report_id}/export")
+def report_export(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    rep = _report(db, ctx, report_id)
+    data, notes, name = _xlsx(db, rep)
+    from urllib.parse import quote
+
+    return Response(data, media_type=XLSX, headers={
+        "Content-Disposition": f"attachment; filename=\"raport.xlsx\"; filename*=UTF-8''{quote(name)}",
+        "X-Notes": quote(" | ".join(notes))[:4000]})  # fmt: skip
+
+
+@router.get("/reports/{report_id}/export-notes")
+def report_export_notes(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    rep = _report(db, ctx, report_id)
+    _, notes, name = _xlsx(db, rep)
+    return {"notes": notes, "file_name": name}
+
+
+# ───────────── documentele confirmative ─────────────
+
+@router.get("/reports/{report_id}/folders")
+def report_folders(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    rep = _report(db, ctx, report_id)
+    items = folders.tree(db, rep)
+    return {"root": folders.root_name(rep), "items": items, "missing": sum(1 for i in items if i.get("missing"))}
+
+
+@router.get("/reports/{report_id}/archive.zip")
+def report_zip(report_id: uuid.UUID, with_excel: bool = True, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    rep = _report(db, ctx, report_id)
+    extra = {}
+    if with_excel:
+        data, _, name = _xlsx(db, rep)
+        extra[name] = data
+    blob, _ = folders.to_zip(db, rep, extra)
+    from urllib.parse import quote
+
+    return Response(blob, media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename=\"raport.zip\"; filename*=UTF-8''{quote(folders.root_name(rep))}.zip"})  # fmt: skip
+
+
+@router.post("/reports/{report_id}/archive")
+def report_archive(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Mapele raportului în stocarea organizației (Google Drive sau mapa de pe calculator), sub „Rapoarte finanțator”."""
+    from app.storage.base import StorageError
+    from app.storage.service import build_backend, get_connection
+
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    conn = get_connection(db, ctx.organization_id)
+    if conn is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Alegeți întâi unde se păstrează documentele (Setări → Arhiva documentelor)")
+    try:
+        backend = build_backend(conn)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    g = db.get(Grant, rep.grant_id)
+    data, _, name = _xlsx(db, rep)
+    base = ["Rapoarte finanțator", folders.safe(f"{g.code} {g.title}", 70)]
+    return folders.to_storage(db, rep, backend, {name: data}, base)
+
+
+class ReportFileIn(BaseModel):
+    file_name: str = Field(min_length=1, max_length=250)
+    content_base64: str | None = None
+    drive_file_id: str | None = None
+    row_id: uuid.UUID | None = None
+    budget_line_id: uuid.UUID | None = None
+
+
+@router.post("/reports/{report_id}/files")
+def report_file_add(report_id: uuid.UUID, body: ReportFileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Un fișier în plus: la un rând (de ex. aprobarea machetei), la o linie sau în „0. Documente adiționale”."""
+    import mimetypes
+
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    data, name = _bytes(db, ctx, FileIn(file_name=body.file_name, content_base64=body.content_base64, drive_file_id=body.drive_file_id))
+    if body.row_id:
+        row, r = _row(db, ctx, body.row_id)
+        if r.id != rep.id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Rândul e din alt raport")
+    _check_line(db, rep, body.budget_line_id)
+    db.add(DonorReportFile(report_id=rep.id, row_id=body.row_id, budget_line_id=body.budget_line_id, file_name=name,
+                           mime_type=mimetypes.guess_type(name)[0], content=data))  # fmt: skip
+    db.commit()
+    return service.report_view(db, rep)
+
+
+@router.delete("/files/{file_id}")
+def report_file_delete(file_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    f = db.get(DonorReportFile, file_id)
+    if f is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fișierul nu a fost găsit")
+    rep = _report(db, ctx, f.report_id)
+    db.delete(f)
+    db.commit()
+    return service.report_view(db, rep)
+
+
+@router.get("/files/{file_id}")
+def report_file_get(file_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    f = db.get(DonorReportFile, file_id)
+    if f is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fișierul nu a fost găsit")
+    _report(db, ctx, f.report_id)
+    return Response(f.content, media_type=f.mime_type or "application/octet-stream")
+
+
+@router.get("/documents/{document_id}/original")
+def doc_original(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Originalul unui document confirmativ, pentru previzualizare în raport."""
+    from app.documents.models import Document
+
+    doc = db.get(Document, document_id)
+    if doc is None or doc.organization_id != ctx.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu a fost găsit")
+    data, mime, _ = folders.original(db, document_id)
+    if data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Documentul nu are original în program")
+    return Response(data, media_type=mime or "application/octet-stream")
+

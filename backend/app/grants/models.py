@@ -8,7 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import CHAR, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -60,6 +60,7 @@ class Grant(Base):
     end_date: Mapped[date] = mapped_column(Date)
     drive_folder_id: Mapped[str | None] = mapped_column(String)
     report_template_id: Mapped[uuid.UUID | None] = mapped_column(UUID)  # FK: report_templates (modulul donor_reports)
+    periods: Mapped[list | None] = mapped_column(JSONB)  # [{"no", "start", "end", "label"}] — perioadele / tranșele din buget
 
 
 class BudgetLine(Base):
@@ -83,6 +84,8 @@ class BudgetLine(Base):
     donor_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     cofinancing_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     income_kind: Mapped[str | None] = mapped_column(String)  # cash / non_cash (5-CON)
+    period_plan: Mapped[list | None] = mapped_column(JSONB)  # suma planificată pe perioadele grantului (Grant.periods)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class Donor(Base):
@@ -138,6 +141,8 @@ class GrantTranche(Base):
     condition: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str | None] = mapped_column(String, server_default=text("'planned'"))
     received_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))  # cursul la care a venit tranșa (MDL pentru 1 unitate)
+    amount_mdl: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
 
 
 class Allocation(Base):

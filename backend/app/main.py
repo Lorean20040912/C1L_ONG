@@ -24,6 +24,7 @@ from app.documents.router import router as documents_router
 from app.efactura.router import router as efactura_router
 from app.features.router import router as features_router
 from app.fix6.router import router as fix6_router
+from app.donor_reports.router import router as donor_reports_router
 from app.ffx.router import router as ffx_router
 from app.mf.router import router as mf_router
 from app.nko.router import router as nko_router
@@ -155,6 +156,7 @@ app.include_router(fix6_router)
 from app.ai.intake import router as intake_router  # noqa: E402
 
 app.include_router(intake_router)
+app.include_router(donor_reports_router)
 app.include_router(ffx_router)
 app.include_router(mf_router)
 app.include_router(nko_router)
