@@ -17,7 +17,7 @@ from app.catalogs.models import Counterparty
 from app.core.db import get_db
 from app.documents.models import Document
 from app.fix6.models import ScannedFile
-from app.grants.budget import execution
+from app.grants.budget import execution, totals
 from app.grants.models import Grant
 from app.posting.models import EntryLine
 
@@ -89,7 +89,7 @@ def build_package(db: Session, ctx: OrgContext, grant_id: uuid.UUID, date_to: da
         grant_id=grant.id, grant_code=grant.code, title=grant.title,
         currency=rows[0].currency if rows and rows[0].currency == "MDL" else "MDL (planul în " + (grant.currency or "") + ", fără curs)",
         date_to=date_to,
-        total_planned=sum((x.planned for x in lines), Decimal(0)), total_spent=sum((x.spent for x in lines), Decimal(0)),
+        total_planned=totals(rows)[0], total_spent=totals(rows)[1],
         missing_files=sum(x.missing_files for x in lines), lines=lines,
     )  # fmt: skip
 

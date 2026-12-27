@@ -238,6 +238,9 @@ export interface BudgetLineExecution {
   remaining: string;
   over: string;
   currency?: string;
+  parent_id?: string | null;
+  /** categorie cu sublinii: cheltuitul include sublinile; nu se adună la total */
+  is_group?: boolean;
 }
 
 export interface BudgetWarning {

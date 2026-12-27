@@ -36,6 +36,8 @@ class LineExecution:
     planned: Decimal
     spent: Decimal
     currency: str = "MDL"  # moneda planului: lei (trecut cu cursul tranșelor) sau a grantului, dacă nu e niciun curs
+    parent_id: uuid.UUID | None = None
+    is_group: bool = False  # linie-categorie (are sublinii): cheltuitul = al ei + al sublinilor; nu intră în totaluri
 
     @property
     def remaining(self) -> Decimal:
@@ -155,6 +157,17 @@ def execution(
     spent = _spent(db, organization_id, [line.id for line, _ in shown], date_to)
     rates = {gid: mdl_rate(db, gid) for gid in in_force}  # cheltuielile sunt în lei: planul în valută se trece în lei
     grants_cur = dict(db.execute(select(Grant.id, Grant.currency).where(Grant.id.in_(list(in_force)))).all())
+    ids = {line.id for line, _ in shown}
+    children: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for line, _ in shown:
+        if line.parent_id in ids:
+            children.setdefault(line.parent_id, []).append(line.id)
+
+    def rolled(line_id: uuid.UUID, seen: frozenset = frozenset()) -> Decimal:
+        if line_id in seen:  # protecție la o buclă în date
+            return Decimal(0)
+        return spent.get(line_id, Decimal(0)) + sum((rolled(c, seen | {line_id}) for c in children.get(line_id, [])), Decimal(0))
+
     return [
         LineExecution(
             grant_id=line.grant_id,
@@ -163,11 +176,19 @@ def execution(
             code=line.code,
             name=line.name,
             planned=_planned_mdl(line, rates.get(line.grant_id)),
-            spent=spent.get(line.id, Decimal(0)),
+            spent=rolled(line.id),
             currency="MDL" if rates.get(line.grant_id) is not None else (grants_cur.get(line.grant_id) or "MDL"),
+            parent_id=line.parent_id if line.parent_id in ids else None,
+            is_group=line.id in children,
         )
         for line, grant_code in shown
     ]
+
+
+def totals(rows: list[LineExecution]) -> tuple[Decimal, Decimal]:
+    """Planificat și cheltuit pe proiect — doar pe liniile fără sublinii (categoriile ar dubla suma)."""
+    leaves = [r for r in rows if not r.is_group]
+    return sum((r.planned for r in leaves), Decimal(0)), sum((r.spent for r in leaves), Decimal(0))
 
 
 def check_amounts(

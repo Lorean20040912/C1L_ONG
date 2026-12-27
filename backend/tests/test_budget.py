@@ -146,3 +146,19 @@ def test_act_de_achizitie_a_marfurilor(client, db, ong):
     assert "șapte sute optzeci" in t or "şapte sute optzeci" in t
     bad = client.get(f"/organizations/{org.id}/invoices/{doc_id}/print/purchase-act", params={"withheld": "-1"}, headers=h)
     assert bad.status_code == 422
+
+
+def test_categoria_cu_sublinii_nu_dubleaza_totalul(db, ong):
+    """Linia-categorie (2) are sublinii (2.1, 3.2): cheltuitul ei = al sublinilor; totalul proiectului = doar sublinile."""
+    from app.grants.budget import totals
+
+    user, org, grant, bl, supplier = ong
+    cat = BudgetLine(grant_id=grant.id, code="2", name="Categoria", planned_amount=Decimal(21000))
+    db.add(cat)
+    db.flush()
+    bl["2.1"].parent_id = bl["3.2"].parent_id = cat.id
+    doc = make_invoice(db, org, supplier, [service(bl["2.1"], "400"), service(bl["3.2"], "100")])
+    post_invoice(db, org.id, doc.id, user.id)
+    rows = {r.code: r for r in execution(db, org.id, grant.id)}
+    assert rows["2"].is_group and rows["2"].spent == Decimal(500) and not rows["2.1"].is_group
+    assert totals(list(rows.values())) == (Decimal(21000), Decimal(500))

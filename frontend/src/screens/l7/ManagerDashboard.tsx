@@ -76,6 +76,7 @@ interface LineExec {
   remaining: string;
   over: string;
   currency: string;
+  is_group?: boolean;
 }
 
 const n = (v: string | number) => Number(v) || 0;
@@ -257,9 +258,11 @@ function ProjectsExecution({
   return (
     <div className="boss-projects">
       {[...grants.entries()].map(([gid, ls]) => {
-        const plan = ls.reduce((t, l) => t + n(l.planned), 0);
-        const spent = ls.reduce((t, l) => t + n(l.spent), 0);
-        const over = ls.filter((l) => n(l.over) > 0).length;
+        // totalul proiectului: doar liniile fără sublinii (categoriile le cuprind deja)
+        const leaves = ls.filter((l) => !l.is_group);
+        const plan = leaves.reduce((t, l) => t + n(l.planned), 0);
+        const spent = leaves.reduce((t, l) => t + n(l.spent), 0);
+        const over = leaves.filter((l) => n(l.over) > 0).length;
         const p = pct(spent, plan);
         const isOpen = openG === gid || grants.size === 1;
         return (
@@ -281,9 +284,7 @@ function ProjectsExecution({
                 {ls[0].currency} · <b>{p}%</b>
               </span>
               {over > 0 && (
-                <span className="chip-bad">
-                  ⚠ {over} linii depășite
-                </span>
+                <span className="chip-bad">⚠ {over} linii depășite</span>
               )}
               <span className="muted">{isOpen ? "▾" : "▸"}</span>
             </button>
@@ -304,10 +305,11 @@ function ProjectsExecution({
                     return (
                       <tr
                         key={l.budget_line_id}
-                        className={n(l.over) > 0 ? "row-minus" : ""}
+                        className={`${n(l.over) > 0 ? "row-minus" : ""}${l.is_group ? " group-row" : ""}`}
                       >
                         <td>
-                          <b>{l.code}</b> {l.name}
+                          <b>{l.code}</b>{" "}
+                          {l.is_group ? <b>{l.name}</b> : l.name}
                         </td>
                         <td className="num">{money(l.planned)}</td>
                         <td className="num">{money(l.spent)}</td>

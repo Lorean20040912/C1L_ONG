@@ -24,6 +24,8 @@ class BudgetLineExecutionOut(BaseModel):
     remaining: Decimal
     over: Decimal
     currency: str = "MDL"
+    parent_id: uuid.UUID | None = None
+    is_group: bool = False  # categorie cu sublinii: nu se adună la totalul proiectului
 
 
 class BudgetWarningOut(BaseModel):
@@ -69,6 +71,8 @@ def budget_execution(
             remaining=r.remaining,
             over=r.over,
             currency=r.currency,
+            parent_id=r.parent_id,
+            is_group=r.is_group,
         )
         for r in execution(db, ctx.organization_id, grant_id, date_to)
     ]

@@ -61,7 +61,7 @@ export function BudgetExecution() {
   const sum = (
     list: BudgetLineExecution[],
     key: "planned" | "spent" | "remaining",
-  ) => list.reduce((s, r) => s + Number(r[key]), 0);
+  ) => list.filter((r) => !r.is_group).reduce((s, r) => s + Number(r[key]), 0);
 
   return (
     <>
@@ -135,10 +135,10 @@ export function BudgetExecution() {
                   return (
                     <tr
                       key={l.budget_line_id}
-                      className={Number(l.over) > 0 ? "over-row" : ""}
+                      className={`${Number(l.over) > 0 ? "over-row" : ""}${l.is_group ? " group-row" : ""}`}
                     >
                       <td>{l.code}</td>
-                      <td>{l.name}</td>
+                      <td>{l.is_group ? <b>{l.name}</b> : l.name}</td>
                       <td className="num">{money(l.planned)}</td>
                       <td className="num">{money(l.spent)}</td>
                       <td
