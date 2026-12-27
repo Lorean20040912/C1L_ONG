@@ -38,7 +38,7 @@ class LineExecution:
     currency: str = "MDL"  # moneda planului: lei (trecut cu cursul tranșelor) sau a grantului, dacă nu e niciun curs
     parent_id: uuid.UUID | None = None
     is_group: bool = False  # linie-categorie (are sublinii): cheltuitul = al ei + al sublinilor; nu intră în totaluri
-    reported: Decimal = Decimal(0)  # suma din rapoartele către finanțator (rândurile neexcluse), separat de contabilitate
+    reported: Decimal = Decimal(0)  # suma din rapoartele trimise finanțatorului (rândurile neexcluse), separat de contabilitate
 
     @property
     def remaining(self) -> Decimal:
@@ -174,7 +174,8 @@ def execution(
 
     rep_q = (select(DonorReportRow.budget_line_id, func.coalesce(func.sum(DonorReportRow.amount_mdl), 0))
              .join(DonorReport, DonorReport.id == DonorReportRow.report_id)
-             .where(DonorReportRow.budget_line_id.in_(ids), DonorReportRow.excluded.is_(False))
+             .where(DonorReportRow.budget_line_id.in_(ids), DonorReportRow.excluded.is_(False),
+                    DonorReport.status.in_(("sent", "approved")))  # doar rapoartele trimise (nu ciornele)
              .group_by(DonorReportRow.budget_line_id))  # fmt: skip
     if date_to is not None:
         rep_q = rep_q.where(DonorReport.period_start <= date_to)

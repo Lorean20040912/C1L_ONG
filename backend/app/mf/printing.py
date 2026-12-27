@@ -539,7 +539,7 @@ def mf6_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> str:
         "<tr><th>Suma uzurii lunare, lei</th><th>Contul în care se trece uzura calculată</th><th>Codul de evidenţă analitică "
         "conform raportului statistic 5C</th><th>numărul motorului</th><th>numărul şasiului</th><th>numărul de înmatriculare</th></tr>"
         "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(10, 19)) + "</tr>"
-        f"<tr><td class='r'>{_m(monthly) if monthly is not None else ''}</td><td>{_e(dep_code)}</td><td></td>"
+        f"<tr><td class='r'>{_m(monthly) if monthly is not None else ''}</td><td>{escape(dep_code)}</td><td></td>"
         f"<td>{_e(asset.asset_code) if asset.asset_code else ''}</td><td></td><td>{_e(asset.manufacture_year) if asset.manufacture_year else ''}</td>"
         "<td></td><td></td><td></td></tr></table>"
     )
