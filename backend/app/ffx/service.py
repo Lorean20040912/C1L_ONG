@@ -344,20 +344,33 @@ def _funder_side(side: str, funder: Funder) -> AnalyticsInput:
 
 
 def _guard_double_receipt(db: Session, organization_id: uuid.UUID, doc_date: date, mdl: Decimal, bank_account_id,
-                          funder_id: uuid.UUID) -> None:  # fmt: skip
-    """Aceeași încasare de la finanțator (Kt 537 / 425, aceeași sumă, ±3 zile) înregistrată deja — de regulă din
-    extrasul bancar sau din tranșa legată de încasare: a doua înregistrare ar dubla fondul."""
+                          funder_id: uuid.UUID, currency: str, amount: Decimal, grant_id: uuid.UUID | None) -> None:  # fmt: skip
+    """Aceeași încasare de la finanțator înregistrată deja — din extrasul bancar, din altă intrare de finanțare sau
+    prin tranșa recunoscută (Dt 234.4 — Kt 537): a doua înregistrare ar credita fondul (537 / 425) de două ori."""
+    from app.grants.models import GrantTranche
+
+    if grant_id is not None:
+        tr = db.scalar(select(GrantTranche).where(GrantTranche.grant_id == grant_id, GrantTranche.status.in_(("recognized", "received")),
+                                                  GrantTranche.currency == currency, GrantTranche.amount == amount).limit(1))  # fmt: skip
+        if tr is not None:
+            how = ("e recunoscută (Dt 234.4 — Kt 537): încasarea ei stinge creanța 234.4 — înregistrați extrasul și legați-l "
+                   "de tranșă în „Finanțare primită”" if tr.status == "recognized" else "e deja încasată (legată de extras)")  # fmt: skip
+            raise PostingError(f"Tranșa nr. {tr.number} de {amount} {currency} a acestui proiect {how}. "
+                               "Dacă e o încasare diferită, confirmați „Înregistrează oricum”.")  # fmt: skip
     src = select(Account.id).where(Account.organization_id == organization_id,
                                    or_(Account.code.like("537%"), Account.code.like("425%")))  # fmt: skip
+    same = (and_(EntryLine.currency == currency, EntryLine.currency_amount == amount) if currency != BASE_CURRENCY
+            else EntryLine.amount == mdl)  # în valută se compară suma în valută (cursul altei zile schimbă suma în lei)
     q = (select(Document.doc_number, Document.doc_date).join(EntryLine, EntryLine.document_id == Document.id)
          .outerjoin(FfxDocument, FfxDocument.document_id == Document.id)
-         .where(or_(FfxDocument.id.is_(None), FfxDocument.funder_id == funder_id),Document.organization_id == organization_id, Document.is_posted.is_(True), EntryLine.amount == mdl,
-                EntryLine.credit_account_id.in_(src), Document.doc_date.between(doc_date - timedelta(days=3), doc_date + timedelta(days=3))))  # fmt: skip
+         .where(or_(FfxDocument.id.is_(None), FfxDocument.funder_id == funder_id), Document.organization_id == organization_id,
+                Document.is_posted.is_(True), same, EntryLine.credit_account_id.in_(src),
+                Document.doc_date.between(doc_date - timedelta(days=3), doc_date + timedelta(days=3))))  # fmt: skip
     if bank_account_id is not None:
         q = q.where(EntryLine.debit_account_id == bank_account_id)
     hit = db.execute(q.limit(1)).first()
     if hit:
-        raise PostingError(f"Încasarea de {mdl} lei pare deja înregistrată (documentul {hit[0] or ''} din "
+        raise PostingError(f"Încasarea de {amount} {currency} pare deja înregistrată (documentul {hit[0] or ''} din "
                            f"{hit[1]:%d.%m.%Y}, Kt 537/425). Dacă e o încasare diferită, confirmați „Înregistrează oricum”.")  # fmt: skip
 
 
@@ -394,7 +407,8 @@ def create_funding_receipt(
     if mdl <= 0:
         raise PostingError("Suma în lei rezultă zero")
     if not force:
-        _guard_double_receipt(db, organization_id, doc_date, mdl, bank.account_id if bank else None, funder.id)
+        _guard_double_receipt(db, organization_id, doc_date, mdl, bank.account_id if bank else None, funder.id,
+                              currency, amount, grant_id)  # fmt: skip
 
     analytics = [_funder_side("K", funder)] + ([_funder_side("D", funder)] if foreign else [])
     label = f"Intrare finanțare {funder.code}" + (f" {amount} {currency} × {used_rate}" if foreign else "")

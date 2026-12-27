@@ -131,6 +131,11 @@ def test_intrare_in_cont_valutar_si_in_lei(client, ctx, db):
     r = client.post(f"{base}/ffx/funding-receipts", json={"funder_id": f["id"], "doc_date": "2026-03-04",
                     "currency": "MDL", "amount": "5000", "force": True}, headers=h)  # fmt: skip
     assert r.status_code == 201
+    # în valută: aceeași sumă în EUR altă zi (alt curs) tot se recunoaște ca dublură
+    rate(db, org, "EUR", date(2026, 3, 4), "19.9000")
+    r = client.post(f"{base}/ffx/funding-receipts", json={"funder_id": f["id"], "doc_date": "2026-03-04",
+                    "currency": "EUR", "amount": "1000", "rate": "19.9000"}, headers=h)  # fmt: skip
+    assert r.status_code == 422 and "1000 EUR" in r.json()["detail"]
 
 
 def test_vanzare_valuta_pierdere_si_castig_pe_finantator(client, ctx, db):
@@ -445,3 +450,21 @@ def test_documentele_lotului_in_lista(client, ctx, db):
     one = client.get(f"{base}/ffx/documents/{listed[0]['id']}", headers=h).json()
     assert one["entries"][0]["debit_account"] == "242"
     assert db.scalar(select(FfxDocument).where(FfxDocument.organization_id == org.id)).status == "posted"
+
+
+def test_intrarea_nu_dubleaza_transa_recunoscuta(client, ctx, db):
+    """Tranșa recunoscută (Dt 234.4 — Kt 537): o „Intrare de finanțare” pe aceeași sumă ar credita 537 a doua oară."""
+    from app.grants.models import Grant, GrantTranche
+
+    user, org, acc, _, h, base = ctx
+    f = funder(client, base, h)
+    g = Grant(organization_id=org.id, code="T1", title="Proiect test", funding_type="grant", currency="MDL",
+              total_amount=Decimal(10000), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31))  # fmt: skip
+    db.add(g)
+    db.flush()
+    db.add(GrantTranche(grant_id=g.id, number=1, amount=Decimal(7770), currency="MDL", status="recognized"))
+    db.flush()
+    body = {"funder_id": f["id"], "doc_date": "2026-05-02", "currency": "MDL", "amount": "7770", "grant_id": str(g.id)}
+    r = client.post(f"{base}/ffx/funding-receipts", json=body, headers=h)
+    assert r.status_code == 422 and "recunoscută" in r.json()["detail"]
+    assert client.post(f"{base}/ffx/funding-receipts", json={**body, "force": True}, headers=h).status_code == 201

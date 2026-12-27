@@ -162,3 +162,10 @@ def test_categoria_cu_sublinii_nu_dubleaza_totalul(db, ong):
     rows = {r.code: r for r in execution(db, org.id, grant.id)}
     assert rows["2"].is_group and rows["2"].spent == Decimal(500) and not rows["2.1"].is_group
     assert totals(list(rows.values())) == (Decimal(21000), Decimal(500))
+    # cheltuială pusă direct pe categorie: intră în total; categoria fără plan propriu ia planul sublinilor
+    cat.planned_amount = Decimal(0)
+    doc2 = make_invoice(db, org, supplier, [service(cat, "50")])
+    post_invoice(db, org.id, doc2.id, user.id)
+    rows = {r.code: r for r in execution(db, org.id, grant.id)}
+    assert rows["2"].planned == Decimal(21000) and rows["2"].spent == Decimal(550) and rows["2"].over == 0
+    assert totals(list(rows.values())) == (Decimal(21000), Decimal(550))

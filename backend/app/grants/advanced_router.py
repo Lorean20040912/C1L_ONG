@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
@@ -804,6 +804,21 @@ def receive_tranche(
         select(exists().where(GrantTranche.received_document_id == doc.id, GrantTranche.id != tranche.id))
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "Încasarea e deja legată de altă tranșă")
+    from app.ffx.models import FfxDocument
+
+    dup = db.execute(
+        select(Document.doc_number, Document.doc_date)
+        .join(FfxDocument, FfxDocument.document_id == Document.id)
+        .join(EntryLine, EntryLine.document_id == Document.id)
+        .where(FfxDocument.organization_id == ctx.organization_id, FfxDocument.kind == "funding_receipt",
+               FfxDocument.status == "posted", FfxDocument.grant_id == tranche.grant_id,
+               or_(EntryLine.currency_amount == tranche.amount, EntryLine.amount == tranche.amount))
+        .limit(1)
+    ).first()  # fmt: skip
+    if dup is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Pentru această tranșă există deja „Intrare de finanțare” {dup[0] or ''} "
+                            f"din {dup[1]:%d.%m.%Y} (Kt 537): cu extrasul legat, fondul s-ar înregistra de două ori. "
+                            "Anulați unul dintre documente.")  # fmt: skip
     old = tranche.status
     tranche.received_document_id = doc.id
     tranche.status = "received"

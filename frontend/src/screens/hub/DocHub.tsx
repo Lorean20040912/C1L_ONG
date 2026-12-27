@@ -43,6 +43,7 @@ interface Row {
   state: "unposted" | "posted" | "marked";
   kind: string;
   kind_label: string;
+  article?: string | null;
   operation?: string | null;
   direction: "in" | "out" | "move";
   purpose: string | null;
@@ -713,6 +714,14 @@ export function DocHub({ area }: { area: Area }) {
                     {r.kind_label}
                     {r.operation && (
                       <div className="muted small">{r.operation}</div>
+                    )}
+                    {r.article && (
+                      <div
+                        className="muted small"
+                        title="Articolul de mișcare a mijloacelor bănești"
+                      >
+                        art.: {r.article}
+                      </div>
                     )}
                   </td>
                   <td>

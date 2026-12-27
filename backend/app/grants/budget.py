@@ -38,6 +38,7 @@ class LineExecution:
     currency: str = "MDL"  # moneda planului: lei (trecut cu cursul tranșelor) sau a grantului, dacă nu e niciun curs
     parent_id: uuid.UUID | None = None
     is_group: bool = False  # linie-categorie (are sublinii): cheltuitul = al ei + al sublinilor; nu intră în totaluri
+    reported: Decimal = Decimal(0)  # suma din rapoartele către finanțator (rândurile neexcluse), separat de contabilitate
 
     @property
     def remaining(self) -> Decimal:
@@ -168,6 +169,30 @@ def execution(
             return Decimal(0)
         return spent.get(line_id, Decimal(0)) + sum((rolled(c, seen | {line_id}) for c in children.get(line_id, [])), Decimal(0))
 
+    own_plan = {line.id: _planned_mdl(line, rates.get(line.grant_id)) for line, _ in shown}
+    from app.donor_reports.models import DonorReport, DonorReportRow  # import local: donor_reports depinde de grants
+
+    rep_q = (select(DonorReportRow.budget_line_id, func.coalesce(func.sum(DonorReportRow.amount_mdl), 0))
+             .join(DonorReport, DonorReport.id == DonorReportRow.report_id)
+             .where(DonorReportRow.budget_line_id.in_(ids), DonorReportRow.excluded.is_(False))
+             .group_by(DonorReportRow.budget_line_id))  # fmt: skip
+    if date_to is not None:
+        rep_q = rep_q.where(DonorReport.period_start <= date_to)
+    reported_own = dict(db.execute(rep_q).all())
+
+    def rep(line_id: uuid.UUID, seen: frozenset = frozenset()) -> Decimal:
+        if line_id in seen:
+            return Decimal(0)
+        return Decimal(reported_own.get(line_id, 0)) + sum((rep(c, seen | {line_id}) for c in children.get(line_id, [])), Decimal(0))
+
+    def plan(line_id: uuid.UUID, seen: frozenset = frozenset()) -> Decimal:
+        """Planul categoriei: al ei, dacă e completat; altfel suma sublinilor."""
+        if line_id in seen:
+            return Decimal(0)
+        if own_plan[line_id] or line_id not in children:
+            return own_plan[line_id]
+        return sum((plan(c, seen | {line_id}) for c in children[line_id]), Decimal(0))
+
     return [
         LineExecution(
             grant_id=line.grant_id,
@@ -175,20 +200,22 @@ def execution(
             budget_line_id=line.id,
             code=line.code,
             name=line.name,
-            planned=_planned_mdl(line, rates.get(line.grant_id)),
+            planned=plan(line.id),
             spent=rolled(line.id),
             currency="MDL" if rates.get(line.grant_id) is not None else (grants_cur.get(line.grant_id) or "MDL"),
             parent_id=line.parent_id if line.parent_id in ids else None,
             is_group=line.id in children,
+            reported=rep(line.id),
         )
         for line, grant_code in shown
     ]
 
 
 def totals(rows: list[LineExecution]) -> tuple[Decimal, Decimal]:
-    """Planificat și cheltuit pe proiect — doar pe liniile fără sublinii (categoriile ar dubla suma)."""
-    leaves = [r for r in rows if not r.is_group]
-    return sum((r.planned for r in leaves), Decimal(0)), sum((r.spent for r in leaves), Decimal(0))
+    """Planificat și cheltuit pe proiect — pe liniile de nivel superior (categoriile cuprind deja sublinile și
+    cheltuielile puse direct pe categorie)."""
+    top = [r for r in rows if r.parent_id is None]
+    return sum((r.planned for r in top), Decimal(0)), sum((r.spent for r in top), Decimal(0))
 
 
 def check_amounts(

@@ -72,14 +72,17 @@ def _money(db: Session, org, date_from, date_to, q) -> list[dict]:
                     "kind_label": "Încasare pe cont" if inc else "Plată din cont", "direction": "in" if inc else "out",
                     "purpose": o.purpose, "route": "payment-orders", "print": f"payment-orders/{d.id}/print",
                     "open": {"kind": "payment", "params": {"documentId": str(d.id)}}})  # fmt: skip
-    qt = (select(Document, TreasuryDoc, Counterparty.name).join(TreasuryDoc, TreasuryDoc.document_id == Document.id)
+    from app.cashfin.models import CashFlowItem
+
+    qt = (select(Document, TreasuryDoc, Counterparty.name, CashFlowItem.name).join(TreasuryDoc, TreasuryDoc.document_id == Document.id)
           .outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
+          .outerjoin(CashFlowItem, CashFlowItem.id == TreasuryDoc.cash_flow_item_id)
           .where(Document.organization_id == org, TreasuryDoc.kind != "service_act"))  # fmt: skip
     res, c2 = _fetch(db, _filters(qt, date_from, date_to, q, (TreasuryDoc.purpose, TreasuryDoc.payee_name)))
-    for d, t, cp in res:
+    for d, t, cp, article in res:
         op = OPS.get(t.kind, {}).get(t.operation or "")
         out.append({**_base(d, cp or t.payee_name), "kind": t.kind, "kind_label": KINDS.get(t.kind, "Document bănesc"),
-                    "operation": op.label if op else None,
+                    "operation": op.label if op else None, "article": article,
                     "direction": "in" if t.kind in IN_KINDS else ("out" if t.kind in OUT_KINDS else "move"),
                     "purpose": t.purpose, "route": "treasury/docs", "print": None,
                     "open": {"kind": "treasury-doc", "params": {"kind": t.kind, "documentId": str(d.id)}}})  # fmt: skip

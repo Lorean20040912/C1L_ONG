@@ -138,11 +138,7 @@ import {
   MonthlyAmortization,
 } from "../screens/ffx/AssetScreens";
 import { ControlFiguresScreen } from "../screens/ffx/ControlFiguresScreen";
-import {
-  CurrencySale,
-  FundingReceipt,
-  Revaluation,
-} from "../screens/ffx/CurrencyScreens";
+import { CurrencySale, Revaluation } from "../screens/ffx/CurrencyScreens";
 import { FundersHub } from "../screens/ffx/FundersHub";
 import { MfDocuments } from "../screens/mf/MfScreens";
 import { MfInventory, MfInventoryDoc } from "../screens/mf/MfInventory";
@@ -150,7 +146,7 @@ import { MfDocTab } from "../screens/mf/MfDocTab";
 import { Writeoff } from "../screens/fix6/Writeoff";
 import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
 import { GrantPurchases } from "../screens/fix6/GrantPurchases";
-import { FundingReceived } from "../screens/fix6/FundingReceived";
+import { FundingHub } from "../screens/fix6/FundingHub";
 import { DonorPackage } from "../screens/fix6/DonorPackage";
 import { CalcTypes } from "../screens/fix6/CalcTypes";
 import { L2Docs } from "../screens/l2/L2Docs";
@@ -180,7 +176,6 @@ import {
   CurrenciesScreen,
   FiscalRegistersScreen,
   MoneyDocsScreen,
-  MoneyRegisterScreen,
 } from "../screens/cashfin/CashFinScreens";
 import { TreasuryList } from "../screens/treasury/TreasuryList";
 import { TreasuryForm } from "../screens/treasury/TreasuryForm";
@@ -742,6 +737,7 @@ function Screen({
     case "purchase-hub":
       return <InvoiceHub side="purchase" initialState={p.state} />;
     case "money-hub":
+    case "money-register": // registrul documentelor bănești = lista bănească (intrare / ieșire, articol, filtre)
       return <DocHub area="money" />;
     case "all-docs-hub":
       return <DocHub area="all" />;
@@ -956,7 +952,7 @@ function Screen({
     case "funders":
       return <FundersHub />;
     case "funding-receipt":
-      return <FundingReceipt />;
+      return <FundingHub initial="receipt" />;
     case "currency-sale":
       return <CurrencySale />;
     case "revaluation":
@@ -988,7 +984,7 @@ function Screen({
     case "grant-purchases":
       return <GrantPurchases />;
     case "funding":
-      return <FundingReceived />;
+      return <FundingHub />;
     case "donor-package":
       return <DonorPackage />;
     case "donor-hub":
@@ -1107,8 +1103,6 @@ function Screen({
       return <CashFlowItemsScreen />;
     case "cash-book":
       return <CashBookScreen />;
-    case "money-register":
-      return <MoneyRegisterScreen />;
     case "bank-statement":
       return <BankStatementScreen />;
     case "advances-outstanding":

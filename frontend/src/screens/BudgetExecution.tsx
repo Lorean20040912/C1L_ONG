@@ -61,7 +61,7 @@ export function BudgetExecution() {
   const sum = (
     list: BudgetLineExecution[],
     key: "planned" | "spent" | "remaining",
-  ) => list.filter((r) => !r.is_group).reduce((s, r) => s + Number(r[key]), 0);
+  ) => list.filter((r) => !r.parent_id).reduce((s, r) => s + Number(r[key]), 0);
 
   return (
     <>

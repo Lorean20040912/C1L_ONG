@@ -7,6 +7,15 @@ import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { FunderSelect, decimal } from "../ffx/common";
 import { PostingView } from "../PostingView";
 import { openMfDoc } from "./MfDocTab";
+import type { AssetEvent } from "../../api/fix6";
+
+type FfxDoc = {
+  id: string;
+  doc_number: string;
+  doc_date: string;
+  status: string;
+  asset_name: string | null;
+};
 
 type Asset = {
   id: string;
@@ -511,7 +520,106 @@ export function FixedAssetsHub() {
           </aside>
         )}
       </div>
+      <OldCommissionings />
     </div>
+  );
+}
+
+/** Punerile în funcțiune făcute înainte de documentele MF (evenimente vechi și acte „AE”): se văd și se pot anula. */
+function OldCommissionings() {
+  const { orgId, role } = useShell();
+  const base = `/organizations/${orgId}`;
+  const editable = can(role, POSTING_ROLES);
+  const [events, setEvents] = useState<AssetEvent[]>([]);
+  const [acts, setActs] = useState<FfxDoc[]>([]);
+  const { error, info, run, setError } = useAction();
+  const load = useCallback(() => {
+    Promise.all([
+      api<AssetEvent[]>(`${base}/fixed-asset-events?kind=commissioning`),
+      api<FfxDoc[]>(`${base}/ffx/documents?kind=commissioning_act`),
+    ])
+      .then(([e, a]) => {
+        setEvents(e);
+        setActs(a);
+      })
+      .catch((e: Error) => setError(e.message));
+  }, [base, setError]);
+  useEffect(load, [load]);
+  if (events.length + acts.length === 0) return null;
+  const cancel = (path: string, label: string) =>
+    run(async () => {
+      await api(path, { method: "POST" });
+      load();
+      return `${label} a fost anulat(ă).`;
+    });
+  return (
+    <details className="add" style={{ marginTop: 12 }}>
+      <summary>
+        Puneri în funcțiune mai vechi ({events.length + acts.length})
+      </summary>
+      <Messages error={error} info={info} />
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Document</th>
+            <th>Mijlocul fix</th>
+            <th>Starea</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((e) => (
+            <tr key={e.id}>
+              <td>{day(e.event_date)}</td>
+              <td>punere în funcțiune</td>
+              <td>
+                {e.inventory_no} {e.asset_name}
+              </td>
+              <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
+              <td>
+                {editable && e.status === "posted" && (
+                  <button
+                    className="b"
+                    onClick={() =>
+                      cancel(
+                        `${base}/fixed-asset-events/${e.id}/cancel-commissioning`,
+                        `Punerea în funcțiune ${e.inventory_no}`,
+                      )
+                    }
+                  >
+                    Anulează
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+          {acts.map((d) => (
+            <tr key={d.id}>
+              <td>{day(d.doc_date)}</td>
+              <td>act AE {d.doc_number}</td>
+              <td>{d.asset_name}</td>
+              <td>{d.status === "posted" ? "înregistrat" : "anulat"}</td>
+              <td>
+                {editable && d.status === "posted" && (
+                  <button
+                    className="b"
+                    onClick={() =>
+                      cancel(
+                        `${base}/ffx/documents/${d.id}/cancel`,
+                        `Actul ${d.doc_number}`,
+                      )
+                    }
+                  >
+                    Anulează
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
 

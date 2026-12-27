@@ -393,7 +393,6 @@ export const SECTIONS: Section[] = [
       ],
       "2. Bani primiți și cheltuiți": [
         "Finanțare primită",
-        "Intrare de finanțare",
         "Plăți pe proiect",
         "Distribuirea cheltuielilor pe proiecte",
         "Trecere / vânzare valută",

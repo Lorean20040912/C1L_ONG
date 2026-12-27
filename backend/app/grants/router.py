@@ -26,6 +26,7 @@ class BudgetLineExecutionOut(BaseModel):
     currency: str = "MDL"
     parent_id: uuid.UUID | None = None
     is_group: bool = False  # categorie cu sublinii: nu se adună la totalul proiectului
+    reported: Decimal = Decimal(0)  # raportat finanțatorului (rapoartele de cheltuieli), nu se adună cu „spent”
 
 
 class BudgetWarningOut(BaseModel):
@@ -73,6 +74,7 @@ def budget_execution(
             currency=r.currency,
             parent_id=r.parent_id,
             is_group=r.is_group,
+            reported=r.reported,
         )
         for r in execution(db, ctx.organization_id, grant_id, date_to)
     ]

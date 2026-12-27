@@ -77,6 +77,8 @@ interface LineExec {
   over: string;
   currency: string;
   is_group?: boolean;
+  parent_id?: string | null;
+  reported?: string;
 }
 
 const n = (v: string | number) => Number(v) || 0;
@@ -258,11 +260,12 @@ function ProjectsExecution({
   return (
     <div className="boss-projects">
       {[...grants.entries()].map(([gid, ls]) => {
-        // totalul proiectului: doar liniile fără sublinii (categoriile le cuprind deja)
-        const leaves = ls.filter((l) => !l.is_group);
+        // totalul proiectului: liniile de nivel superior (categoriile cuprind sublinile)
+        const leaves = ls.filter((l) => !l.parent_id);
         const plan = leaves.reduce((t, l) => t + n(l.planned), 0);
         const spent = leaves.reduce((t, l) => t + n(l.spent), 0);
-        const over = leaves.filter((l) => n(l.over) > 0).length;
+        const over = ls.filter((l) => !l.is_group && n(l.over) > 0).length;
+        const reported = leaves.reduce((t, l) => t + n(l.reported ?? 0), 0);
         const p = pct(spent, plan);
         const isOpen = openG === gid || grants.size === 1;
         return (
@@ -282,6 +285,13 @@ function ProjectsExecution({
               <span className="num">
                 {rounded(String(spent))} / {rounded(String(plan))}{" "}
                 {ls[0].currency} · <b>{p}%</b>
+                {reported > 0 && (
+                  <span className="muted">
+                    {" "}
+                    · raportat finanțatorului {rounded(String(reported))} (
+                    {pct(reported, plan)}%)
+                  </span>
+                )}
               </span>
               {over > 0 && (
                 <span className="chip-bad">⚠ {over} linii depășite</span>
@@ -294,9 +304,20 @@ function ProjectsExecution({
                   <tr>
                     <th>Linia de buget</th>
                     <th className="num">Planificat</th>
-                    <th className="num">Cheltuit</th>
+                    <th
+                      className="num"
+                      title="Din documentele înregistrate în contabilitate"
+                    >
+                      Cheltuit (contabilitate)
+                    </th>
                     <th className="num">Rămas</th>
                     <th>Executat</th>
+                    <th
+                      className="num"
+                      title="Din rapoartele de cheltuieli către finanțator — separat, nu se adună cu contabilitatea"
+                    >
+                      Raportat finanțatorului
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -333,6 +354,9 @@ function ProjectsExecution({
                           {lp > 100 && (
                             <span className="bad small"> depășit</span>
                           )}
+                        </td>
+                        <td className="num">
+                          {n(l.reported ?? 0) ? money(l.reported ?? "0") : "—"}
                         </td>
                       </tr>
                     );
