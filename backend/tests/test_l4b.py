@@ -203,16 +203,30 @@ def test_api_flux_complet_si_tipărituri(client, db, env):
     assert html.status_code == 200 and "Act de dare în exploatare" in html.text and "Laptop Dell" in html.text
     assert "537" in html.text and "341.2" in html.text
     card = client.get(f"{base}/assets/{asset_id}/print", headers=h)
-    assert "Fișa mijlocului fix" in card.text and "SN-1" in card.text
+    assert "Formular nr. MF-6" in card.text and "SN-1" in card.text and "Laptop Dell" in card.text
+    r = client.post(f"{base}/modernizations", headers=h, json={"asset_id": asset_id, "doc_date": "2026-03-20",
+                    "amount": "1000", "credit_account": "121.3", "extend_life_months": 6})  # fmt: skip
+    assert r.status_code == 201, r.text
+    mod = r.json()
+    assert mod["payload"]["cost_before"] == "20499.00"
+    assert client.put(f"{base}/documents/{mod['id']}/form", headers=h, json={"fields": {"order_no": "7", "executor": "Atelier X"}}).status_code == 200
+    m2 = client.get(f"{base}/documents/{mod['id']}/print", headers=h).text
+    assert "Formular nr. MF-2" in m2 and "Atelier X" in m2 and "20 499,00" in m2 and "1 000,00" in m2
     r = client.post(f"{base}/movements", headers=h, json={"asset_id": asset_id, "doc_date": "2026-04-01",
                     "department_id": str(env.d1.id), "location": "Et. 2"})  # fmt: skip
     assert r.status_code == 201
     r = client.post(f"{base}/writeoffs", headers=h, json={"asset_id": asset_id, "doc_date": "2026-05-01", "reason": "damage"})
     assert r.status_code == 201, r.text
     wo = r.json()
-    assert "Act de casare" in client.get(f"{base}/documents/{wo['id']}/print", headers=h).text
+    r = client.put(f"{base}/documents/{wo['id']}/form", headers=h,
+                   json={"fields": {"order_no": "12", "chair": "Director A. Test", "members": "Contabil B. Test\nInginer C. Test", "conclusion": "Nu poate fi reparat"}})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert client.put(f"{base}/documents/{wo['id']}/form", headers=h, json={"fields": {"hack": "x"}}).status_code == 422
+    m3 = client.get(f"{base}/documents/{wo['id']}/print", headers=h).text
+    assert "Formular nr. MF-3" in m3 and "PROCES-VERBAL" in m3 and "Director A. Test" in m3 and "Inginer C. Test" in m3
+    assert "Nu poate fi reparat" in m3 and "21 499,00" in m3
     detail = client.get(f"{base}/assets/{asset_id}", headers=h).json()
-    assert detail["status"] == "written_off" and len(detail["documents"]) == 4
+    assert detail["status"] == "written_off" and len(detail["documents"]) == 5
     assert client.post(f"{base}/documents/{wo['id']}/cancel", headers=h).json()["status"] == "cancelled"
     assert client.get(f"{base}/assets/{asset_id}", headers=h).json()["status"] == "in_use"
     control(db, env)

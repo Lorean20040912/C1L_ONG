@@ -152,7 +152,10 @@ def get_asset(asset_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
 
 @router.get("/assets/{asset_id}/print", response_class=HTMLResponse)
 def print_asset_card(asset_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
-    return HTMLResponse(printing.asset_card(db, ctx.organization_id, _asset(db, ctx, asset_id)))
+    asset = _asset(db, ctx, asset_id)
+    if asset.asset_kind == "anm":
+        return HTMLResponse(printing.asset_card(db, ctx.organization_id, asset))
+    return HTMLResponse(printing.mf6_card(db, ctx.organization_id, asset))
 
 
 class CardIn(BaseModel):
@@ -214,11 +217,54 @@ def print_document(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
     doc = _own_doc(db, ctx, doc_id)
     if doc.kind in ("acceptance", "anm_acceptance"):
         return HTMLResponse(printing.commissioning_act(db, ctx.organization_id, doc))
-    if doc.kind in ("writeoff", "anm_writeoff"):
+    if doc.kind == "writeoff":
+        return HTMLResponse(printing.mf3_writeoff(db, ctx.organization_id, doc))
+    if doc.kind == "anm_writeoff":
         return HTMLResponse(printing.writeoff_act(db, ctx.organization_id, doc))
+    if doc.kind == "modernization":
+        return HTMLResponse(printing.mf2_modernization(db, ctx.organization_id, doc))
     if doc.kind == "inventory":
         return HTMLResponse(printing.inventory_sheet(db, ctx.organization_id, doc))
     raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Pentru acest document nu există formular tipărit")
+
+
+FORM_FIELDS = {
+    "writeoff": ("order_no", "order_date", "chair", "members", "property_category", "passport_no", "capital_repairs",
+                 "capital_repairs_sum", "technical_state", "place", "conclusion", "attachments"),
+    "modernization": ("order_no", "order_date", "planned", "executor", "work_from", "work_to", "works_not_done", "place",
+                      "changes", "estimate"),
+}  # fmt: skip
+
+
+class FormFieldsIn(BaseModel):
+    fields: dict[str, str | None]
+
+
+@router.put("/documents/{doc_id}/form", response_model=DocumentOut)
+def set_form_fields(doc_id: uuid.UUID, body: FormFieldsIn, ctx: OrgContext = Depends(get_org_context),
+                    db: Session = Depends(get_db)):  # fmt: skip
+    """Datele care apar doar pe formularul tipărit (MF-3, MF-2): ordinul, comisia, starea tehnică etc."""
+    ctx.require(POSTING_ROLES)
+    doc = _own_doc(db, ctx, doc_id)
+    allowed = FORM_FIELDS.get(doc.kind)
+    if not allowed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Documentul nu are câmpuri de formular")
+    bad = set(body.fields) - set(allowed)
+    if bad:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Câmpuri necunoscute: {', '.join(sorted(bad))}")
+    for k in ("order_date", "work_from", "work_to"):
+        v = body.fields.get(k)
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Dată nevalidă") from None
+    payload = dict(doc.payload or {})
+    for k, v in body.fields.items():
+        payload[k] = (v or "").strip()[:2000] or None
+    doc.payload = payload
+    db.commit()
+    return _doc_out(db, doc)
 
 
 @router.post("/documents/{doc_id}/cancel", response_model=DocumentOut)

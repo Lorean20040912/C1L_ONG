@@ -5301,3 +5301,21 @@ tr.clickable:hover td {
   color: #a40e26;
   white-space: nowrap;
 }
+.mf-form-fields {
+  margin: 10px 0;
+}
+.mf-form-fields .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+.mf-form-fields .form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.9rem;
+}
+.mf-form-fields .form-grid label.wide {
+  grid-column: 1 / -1;
+}

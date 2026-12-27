@@ -600,6 +600,8 @@ def modernize(
                          description=f"Modernizare {asset.inventory_no} {asset.name}",
                          analytics=[_on_asset("D", asset), *analytics_k])],
     )  # fmt: skip
+    before = {"cost_before": str(asset.initial_cost), "life_before": asset.useful_life_months,
+              "accumulated_before": str(accumulated(db, organization_id, [asset.id], before=doc_date).get(asset.id, Decimal(0)))}  # fmt: skip
     asset.initial_cost = asset.initial_cost + value
     asset.modernization_total = (asset.modernization_total or Decimal(0)) + value
     if extend_life_months:
@@ -619,7 +621,7 @@ def modernize(
         db, organization_id, user_id, "modernization", doc_date, number=number, document_id=acc_doc.id,
         ffx_document_id=ffx_id, fixed_asset_id=asset.id, target_asset_id=source.id if source else None,
         amount=value, credit_account=credit.code, funder_id=fid, grant_id=asset.grant_id, note=note,
-        payload={"extend_life_months": extend_life_months},
+        payload={"extend_life_months": extend_life_months, **before},
     )  # fmt: skip
 
 

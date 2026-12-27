@@ -2,6 +2,7 @@
 act de dare în exploatare, act de casare, fișa MF, fișa de inventariere."""
 
 import uuid
+from datetime import date
 from decimal import Decimal
 from html import escape
 
@@ -260,3 +261,337 @@ def inventory_sheet(db: Session, organization_id: uuid.UUID, header: FaDocument)
     css = "<style>@page{size:A4 landscape}table.inv th,table.inv td{font-size:10px;padding:2px 3px}</style>"
     return page(f"Inventariere {header.number}", css + body)
 
+
+# ─────────────── formulare tipizate MF-2, MF-3, MF-6 (structura formularelor oficiale) ───────────────
+
+FORM_CSS = (
+    ".form-no{text-align:right;font-size:11px}.under{display:inline-block;min-width:180px;border-bottom:1px solid #000;"
+    "text-align:center}.cap{font-size:9px;text-align:center;color:#333}.aprob{float:right;width:260px;text-align:center}"
+    ".f th{font-size:10px;font-weight:normal;vertical-align:middle}.f td{height:18px}.f .n td{text-align:center;font-size:10px}"
+    "p.line{margin:6px 0}.clear{clear:both}"
+)
+_MONTHS = ("ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie",
+           "noiembrie", "decembrie")  # fmt: skip
+
+
+def _b(x, width: int = 14) -> str:
+    """Câmp de completat: valoarea, sau loc gol (linie) de completat de mână, ca pe formular."""
+    return escape(str(x)) if x not in (None, "", "—") else "_" * width
+
+
+def _u(x, width: int = 0) -> str:
+    """Valoare pe o linie de completat (`.under`): goală rămâne linia, fără liniuțe dublate."""
+    return escape(str(x)) if x not in (None, "", "—") else "&nbsp;"
+
+
+def _long_date(d) -> str:
+    return (
+        f"„{d.day:02d}” {_MONTHS[d.month - 1]} {d.year}"
+        if d
+        else "„____” ______________ 20____"
+    )
+
+
+def _form_page(title: str, body: str) -> str:
+    return (f"<!doctype html><html lang='ro'><head><meta charset='utf-8'><title>{escape(title)}</title>"
+            f"<style>{CSS}{FORM_CSS}</style></head><body><button onclick='window.print()'>Tipărește</button>{body}</body></html>")  # fmt: skip
+
+
+def _form_head(
+    db: Session, organization_id: uuid.UUID, form_no: str, approve: bool
+) -> str:
+    org = db.get(Organization, organization_id)
+    left = (f"<div style='display:inline-block;text-align:center'><span class='under'>{_e(org.name)}</span><div class='cap'>(denumirea întreprinderii)</div>"
+            f"<span class='under'>{_e(org.idno)}</span><div class='cap'>(codul fiscal)</div></div>")  # fmt: skip
+    aprob = (
+        (
+            "<div class='aprob'>APROB:<br><span class='under'>&nbsp;</span><div class='cap'>(funcţia)</div>"
+            "<span class='under'>&nbsp;</span><div class='cap'>(semnătura) (numele, prenumele)</div>"
+            "„______” _______________ 20____</div>"
+        )
+        if approve
+        else ""
+    )
+    return f"<div class='form-no'>Formular nr. {form_no}</div>{aprob}{left}<div class='clear'></div>"
+
+
+def _monthly(
+    asset: FixedAsset, cost: Decimal | None = None, life: int | None = None
+) -> Decimal | None:
+    """Suma uzurii lunare pentru metoda liniară; la celelalte metode se ia din calculul lunar (necompletat aici)."""
+    cost = asset.initial_cost if cost is None else cost
+    life = asset.useful_life_months if life is None else life
+    if (asset.depreciation_method or "linear") != "linear" or not life:
+        return None
+    return ((cost - (asset.residual_value or Decimal(0))) / life).quantize(
+        Decimal("0.01")
+    )
+
+
+def _commission_html(p: dict) -> str:
+    chair = p.get("chair") or ""
+    members = [m for m in (p.get("members") or "").split("\n") if m.strip()] or ["", ""]
+    rows = (f"comisia în componenţa preşedintelui comisiei <span class='under'>{_u(chair, 30)}</span>"
+            "<div class='cap'>(funcţia, numele, prenumele)</div>şi membrilor comisiei: ")  # fmt: skip
+    rows += "".join(f"<span class='under'>{_u(m.strip(), 30)}</span> " for m in members)
+    return rows + "<div class='cap'>(funcţia, numele, prenumele)</div>"
+
+
+def mf3_writeoff(db: Session, organization_id: uuid.UUID, header: FaDocument) -> str:
+    """Formular nr. MF-3 — Proces-verbal de casare a mijloacelor fixe (structura formularului oficial)."""
+    asset = db.get(FixedAsset, header.fixed_asset_id)
+    p = header.payload or {}
+    acc = Decimal(p.get("accumulated") or 0)
+    book = Decimal(p.get("book_value") or (asset.initial_cost - acc))
+    reason = WRITEOFF_REASONS.get(p.get("reason"), "")
+    state = p.get("technical_state") or " — ".join(
+        x for x in (reason, p.get("reason_text")) if x
+    )
+    od = p.get("order_date")
+    body = _form_head(db, organization_id, "MF-3", True)
+    body += (f"<h1>PROCES-VERBAL<br>de casare a mijloacelor fixe<br><small>nr. {_b(header.number, 5)} din "
+             f"{_long_date(header.doc_date)}</small></h1>")  # fmt: skip
+    body += (f"<p class='line'>În baza ordinului nr. {_b(p.get('order_no'), 5)} din "
+             f"{_long_date(date.fromisoformat(od)) if od else _long_date(None)}, {_commission_html(p)}"
+             "a întocmit prezentul Proces-verbal de casare a următorului obiect de mijloace fixe (grupe de obiecte):</p>")  # fmt: skip
+    body += (
+        "<table class='f'><tr><th>Nr. crt.</th><th>Denumirea obiectului de mijloace fixe</th><th>Nr. de inventar</th>"
+        "<th>Data punerii în funcţiune</th><th>Valoarea de intrare, lei</th><th>Suma uzurii acumulate la data casării, lei</th>"
+        "<th>Durata de funcţionare utilă, luni</th><th>Valoarea rămasă probabilă, lei</th></tr>"
+        "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 9)) + "</tr>"
+        f"<tr><td>1</td><td>{_e(asset.name)}</td><td>{_e(asset.inventory_no)}</td><td>{_d(asset.commissioning_date)}</td>"
+        f"<td class='r'>{_m(asset.initial_cost)}</td><td class='r'>{_m(acc)}</td><td class='r'>{_e(asset.useful_life_months)}</td>"
+        f"<td class='r'>{_m(book)}</td></tr>"
+        f"<tr><td></td><td><b>Total</b></td><td></td><td></td><td class='r'><b>{_m(asset.initial_cost)}</b></td>"
+        f"<td class='r'><b>{_m(acc)}</b></td><td></td><td class='r'><b>{_m(book)}</b></td></tr></table>"
+    )
+    body += (f"<p class='line'>Codul de clasificare a obiectului de mijloace fixe conform Catalogului mijloacelor fixe şi "
+             f"activelor nemateriale {_b(asset.asset_code)}, categoria de proprietate {_b(p.get('property_category'), 5)}.</p>"
+             f"<p class='line'>Data de fabricare (de construire) {_b(asset.manufacture_year)}, nr. paşaportului tehnic "
+             f"{_b(p.get('passport_no'))}</p><p class='line'>Numărul reparaţiilor capitale {_b(p.get('capital_repairs'), 6)} "
+             f"în valoare de {_b(p.get('capital_repairs_sum'))}.</p>")  # fmt: skip
+    body += ("<h2 style='text-align:center'>Conţinutul de metale preţioase în obiectul de mijloace fixe (grupa de obiecte)</h2>"
+             "<table class='f'><tr><th>Nr. crt.</th><th>Denumirea metalului preţios</th><th>Unitatea de măsură</th>"
+             "<th>Cantitatea</th></tr><tr class='n'><td>1</td><td>2</td><td>3</td><td>4</td></tr>"
+             "<tr><td></td><td></td><td></td><td></td></tr></table>")  # fmt: skip
+    body += (f"<p class='line'>Starea tehnică şi motivele casării obiectului de mijloace fixe: {_b(state, 60)}</p>"
+             f"<p class='line'>Obiectul de mijloace fixe este casat din <span class='under'>"
+             f"{_b(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span></p>"
+             "<div class='cap'>(denumirea secţiei, sectorului, serviciului, locului de exploatare)</div>"
+             f"<p class='line'>Concluzia comisiei: {_b(p.get('conclusion'), 70)}</p>"
+             f"<p class='line'>Obiectul de mijloace fixe sus-menţionat în sumă de <b>{_m(asset.initial_cost)}</b> lei se casează.</p>"
+             f"<p class='line'>Documentele anexate: {_b(p.get('attachments'), 70)}</p>")  # fmt: skip
+    body += ("<h2 style='text-align:center'>Cheltuieli legate de casarea obiectului de mijloace fixe</h2>"
+             "<table class='f'><tr><th>Nr. crt.</th><th>Denumirea articolului de cheltuieli</th><th>Suma, lei</th>"
+             "<th>Denumirea documentului</th><th>Nr. şi data documentului</th></tr>"
+             "<tr><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td><b>Total</b></td><td></td><td></td><td></td></tr></table>"
+             "<h2 style='text-align:center'>Recuperări în urma casării obiectului de mijloace fixe</h2>"
+             "<table class='f'><tr><th>Nr. crt.</th><th>Denumirea valorilor materiale</th><th>Unitatea de măsură</th>"
+             "<th>Cantitatea</th><th>Preţul, lei</th><th>Suma, lei</th></tr>"
+             "<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>"
+             "<tr><td></td><td><b>Total</b></td><td></td><td></td><td></td><td></td></tr></table>")  # fmt: skip
+    members = [m for m in (p.get("members") or "").split("\n") if m.strip()] or ["", ""]
+    body += (f"<p class='line'>Preşedintele comisiei <span class='under'>{_u(p.get('chair'), 25)}</span> ___________________"
+             "<span class='cap'> (numele, prenumele) (semnătura)</span></p><p class='line'>Membrii comisiei: "
+             + "".join(f"<span class='under'>{_u(m.strip(), 25)}</span> ___________________<br>" for m in members) + "</p>")  # fmt: skip
+    resp = _name(db, Person, asset.responsible_person_id, "full_name").replace("—", "")
+    body += (f"<p class='line'>Obiectul de mijloace fixe sus-menţionat a fost casat din gestiunea "
+             f"_______________ <span class='under'>{_u(resp, 25)}</span> ___________________</p>"
+             "<div class='cap'>(funcţia) (numele, prenumele) (semnătura)</div>"
+             "<p class='line'>Menţiunea contabilităţii privind înregistrarea obiectului de mijloace fixe casat: "
+             f"<span class='under'>Notă contabilă</span> nr. {_b(header.number, 5)} din {_long_date(header.doc_date)}</p>"
+             "<div class='cap'>(denumirea documentului, registrului)</div>"
+             "<p class='line'>Contabil-şef ______________________ _________________________________</p>"
+             "<div class='cap'>(semnătura) (numele, prenumele)</div><p class='line'>„____” ___________________20____</p>")  # fmt: skip
+    return _form_page(f"MF-3 {header.number}", body)
+
+
+def mf2_modernization(
+    db: Session, organization_id: uuid.UUID, header: FaDocument
+) -> str:
+    """Formular nr. MF-2 — Proces-verbal de recepţie-predare a mijloacelor fixe reparate, reconstruite şi modernizate."""
+    asset = db.get(FixedAsset, header.fixed_asset_id)
+    p = header.payload or {}
+    amount = header.amount or Decimal(0)
+    cost_b = (
+        Decimal(p["cost_before"])
+        if p.get("cost_before")
+        else asset.initial_cost - amount
+    )
+    life_b = p.get("life_before") if p.get("life_before") is not None else (
+        (asset.useful_life_months or 0) - int(p.get("extend_life_months") or 0)) or None  # fmt: skip
+    acc_b = Decimal(p["accumulated_before"]) if p.get("accumulated_before") else None
+    od = p.get("order_date")
+    monthly = _monthly(asset, cost_b, life_b)
+    body = _form_head(db, organization_id, "MF-2", True)
+    body += ("<h1>PROCES-VERBAL<br>de recepţie-predare a mijloacelor fixe reparate, reconstruite şi modernizate<br>"
+             f"<small>nr. {_b(header.number, 5)} din {_long_date(header.doc_date)}</small></h1>")  # fmt: skip
+    body += (f"<p class='line'>Conform comenzii nr. {_b(p.get('order_no'), 5)} din "
+             f"{_long_date(date.fromisoformat(od)) if od else _long_date(None)}, s-a aflat în reparaţie, reconstruire, "
+             f"modernizare planificată (neplanificată) {_b(p.get('planned'), 30)} următorul obiect de mijloace fixe:</p>")  # fmt: skip
+    body += (
+        "<table class='f'><tr><th>Denumirea obiectului de mijloace fixe</th><th>Nr. de inventar</th>"
+        "<th>Codul de clasificare a obiectului de mijloace fixe conform Catalogului mijloacelor fixe şi activelor nemateriale</th>"
+        "<th>Data punerii în funcţiune</th><th>Valoarea de intrare până la reparaţie, reconstruire, modernizare, lei</th>"
+        "<th>Durata de funcţionare utilă până la reparaţie, reconstruire, modernizare, luni</th>"
+        "<th>Valoarea rămasă probabilă până la reparaţie, reconstruire, modernizare, lei</th>"
+        "<th>Suma uzurii lunare până la reparaţie, reconstruire, modernizare, lei</th></tr>"
+        "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 9)) + "</tr>"
+        f"<tr><td>{_e(asset.name)}</td><td>{_e(asset.inventory_no)}</td><td>{_b(asset.asset_code, 6)}</td>"
+        f"<td>{_d(asset.commissioning_date)}</td><td class='r'>{_m(cost_b)}</td><td class='r'>{_b(life_b, 4)}</td>"
+        f"<td class='r'>{_m(cost_b - acc_b) if acc_b is not None else '_____'}</td>"
+        f"<td class='r'>{_m(monthly) if monthly is not None else '_____'}</td></tr></table>"
+    )
+    df, dt = p.get("work_from"), p.get("work_to")
+    body += (f"<p class='line'>Reparaţia (reconstruirea, modernizarea) obiectului de mijloace fixe s-a efectuat de către "
+             f"<span class='under'>{_u(p.get('executor') or _name(db, Counterparty, header.counterparty_id).replace('—', ''), 50)}</span></p>"
+             "<div class='cap'>(denumirea secţiei, sectorului, serviciului, furnizorului)</div>"
+             f"<p class='line'>de la {_long_date(date.fromisoformat(df)) if df else _long_date(None)} până la "
+             f"{_long_date(date.fromisoformat(dt)) if dt else _long_date(None)}</p>"
+             "<p class='line'>Lucrările privind reparaţia (reconstruirea, modernizarea) obiectului de mijloace fixe prevăzute "
+             f"în situaţia de defecte au fost executate integral (parţial) {_b(p.get('works_not_done'), 50)}</p>"
+             "<div class='cap'>(se indică lucrările care nu au fost executate)</div>"
+             "<p class='line'>După terminarea reparaţiei, reconstrucţiei, modernizării obiectul de mijloace fixe a trecut "
+             f"încercările respective şi a fost pus în funcţiune în <span class='under'>"
+             f"{_b(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span> pe data de "
+             f"{_long_date(header.doc_date)}</p><div class='cap'>(denumirea secţiei, sectorului, serviciului, locului de exploatare)</div>"
+             "<p class='line'>Modificările caracteristicilor obiectului de mijloace fixe generate de reparaţia, reconstruirea, "
+             f"modernizarea acestuia: {_b(p.get('changes') or header.note, 60)}</p>"
+             "<p class='line'>A predat ____________________________ __________________________ __________________</p>"
+             "<div class='cap'>(funcţia) (numele, prenumele) (semnătura)</div>"
+             "<p class='line'>A primit ____________________________ __________________________ __________________</p>"
+             "<div class='cap'>(funcţia) (numele, prenumele) (semnătura)</div>")  # fmt: skip
+    body += ("<h2 style='text-align:center'>NOTĂ</h2><p class='line'>1. Costul de deviz al volumului de lucrări executate "
+             "efectiv: lei</p><p class='line'>&nbsp;&nbsp;Reparaţie capitală ____________________________</p>"
+             "<p class='line'>&nbsp;&nbsp;Reconstruire _________________________________</p>"
+             f"<p class='line'>&nbsp;&nbsp;Modernizare {_b(p.get('estimate'), 30)}</p>"
+             "<p class='line'>Persoana responsabilă ____________ _______________________________ ______________</p>"
+             "<div class='cap'>(funcţia) (numele, prenumele) (semnătura)</div>"
+             "<p class='line'>2. Costul efectiv: lei</p><p class='line'>&nbsp;&nbsp;Reparaţie capitală _____________________________</p>"
+             "<p class='line'>&nbsp;&nbsp;Reconstruire _________________________________</p>"
+             f"<p class='line'>&nbsp;&nbsp;Modernizare <b>{_m(amount)}</b></p>"
+             "<p class='line'>Contabil-şef ___________________________ ______________</p>"
+             "<div class='cap'>(numele, prenumele) (semnătura)</div>")  # fmt: skip
+    return _form_page(f"MF-2 {header.number}", body)
+
+
+def mf6_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> str:
+    """Formular nr. MF-6 — Fişa de evidenţă a mijloacelor fixe (structura formularului oficial)."""
+    docs = db.scalars(
+        select(FaDocument).where(FaDocument.organization_id == organization_id, FaDocument.fixed_asset_id == asset.id,
+                                 FaDocument.status != "cancelled").order_by(FaDocument.doc_date, FaDocument.created_at)
+    ).all()  # fmt: skip
+    entry = next(
+        (
+            d
+            for d in docs
+            if d.kind
+            in ("receipt", "equipment_receipt", "construction_receipt", "acceptance")
+        ),
+        None,
+    )
+    acc_code = _name(db, Account, asset.account_id, "code").replace("—", "")
+    dep_code = _name(db, Account, asset.depreciation_account_id, "code").replace(
+        "—", ""
+    )
+    monthly = _monthly(asset)
+    body = _form_head(db, organization_id, "MF-6", False)
+    body += f"<h1>FIŞA<br>de evidenţă a mijloacelor fixe<br><small>nr. {_b(asset.inventory_no, 5)} din {_long_date(asset.commissioning_date)}</small></h1>"
+    body += (f"<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>{_e(asset.name)}</span></p>"
+             "<div class='cap'>(denumirea completă şi destinaţia utilizării mijlocului fix)</div>"
+             "<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>&nbsp;</span></p>"
+             "<div class='cap'>(denumirea uzinei producătoare)</div>"
+             f"<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>{_u(asset.serial_no, 1)}</span></p>"
+             "<div class='cap'>(modelul, tipul, marca)</div>")  # fmt: skip
+    place = _name(db, Department, asset.department_id).replace("—", "") or (
+        asset.location or ""
+    )
+    body += (
+        "<table class='f'><tr><th rowspan=2>Locul de exploatare</th><th rowspan=2>Contul, subcontul</th><th colspan=2>Numărul</th>"
+        "<th colspan=2>Documentul de intrare</th><th rowspan=2>Valoarea de intrare, lei</th>"
+        "<th rowspan=2>Durata de funcţionare utilă, luni</th><th rowspan=2>Valoarea rămasă probabilă, lei</th></tr>"
+        "<tr><th>de inventar</th><th>paşaportului tehnic</th><th>numărul</th><th>data</th></tr>"
+        "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 10)) + "</tr>"
+        f"<tr><td>{escape(place or '')}</td><td>{_e(acc_code)}</td><td>{_e(asset.inventory_no)}</td><td></td>"
+        f"<td>{_e(entry.number) if entry else ''}</td><td>{_d(entry.doc_date) if entry else ''}</td>"
+        f"<td class='r'>{_m(asset.initial_cost)}</td><td class='r'>{_e(asset.useful_life_months)}</td>"
+        f"<td class='r'>{_m(asset.residual_value)}</td></tr></table>"
+    )
+    body += (
+        "<table class='f'><tr><th colspan=3>Uzura</th><th rowspan=2>Codul conform Catalogului mijloacelor fixe şi activelor "
+        "nemateriale</th><th rowspan=2>Categoria de proprietate pentru calcularea uzurii în scopuri fiscale</th>"
+        "<th rowspan=2>Data de fabricare (de construire)</th><th colspan=3>Se completează pentru mijloace de transport</th></tr>"
+        "<tr><th>Suma uzurii lunare, lei</th><th>Contul în care se trece uzura calculată</th><th>Codul de evidenţă analitică "
+        "conform raportului statistic 5C</th><th>numărul motorului</th><th>numărul şasiului</th><th>numărul de înmatriculare</th></tr>"
+        "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(10, 19)) + "</tr>"
+        f"<tr><td class='r'>{_m(monthly) if monthly is not None else ''}</td><td>{_e(dep_code)}</td><td></td>"
+        f"<td>{_e(asset.asset_code) if asset.asset_code else ''}</td><td></td><td>{_e(asset.manufacture_year) if asset.manufacture_year else ''}</td>"
+        "<td></td><td></td><td></td></tr></table>"
+    )
+    body += ("<table class='f'><tr><th colspan=3>Conţinutul de metale preţioase</th><th colspan=4>Caracteristica concisă "
+             "individuală a obiectului</th></tr><tr><th>denumirea metalului preţios</th><th>unitatea de măsură</th>"
+             "<th>cantitatea</th><th>denumirea elementelor principale</th><th>debit nominal, m3/h</th><th>consum, KW</th>"
+             "<th>dimensiuni, mm</th></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>")  # fmt: skip
+    moves = [
+        d
+        for d in docs
+        if d.kind in ("movement", "writeoff", "anm_transfer", "install_transfer")
+    ]
+    mrows = (
+        "".join(
+            f"<tr><td>{i}</td><td>{_e(d.number)} din {_d(d.doc_date)}</td><td>{_e(KINDS.get(d.kind, d.kind))}</td>"
+            f"<td>{_name(db, Department, d.department_to_id).replace('—', '')} {escape((d.payload or {}).get('location_to') or '')}</td>"
+            f"<td>{_name(db, Person, d.person_to_id, 'full_name').replace('—', '')}</td></tr>"
+            for i, d in enumerate(moves, start=1)
+        )
+        or "<tr><td></td><td></td><td></td><td></td><td></td></tr>"
+    )
+    body += ("<h2 style='text-align:center'>Mişcări interne, ieşiri (casare, vânzare, transmitere cu titlu gratuit etc.)</h2>"
+             "<table class='f'><tr><th>Nr. crt.</th><th>numărul şi data documentului</th><th>tipul operaţiunii</th>"
+             "<th>secţia, sectorul, subdiviziunea, serviciul, unde s-a transmis obiectul</th><th>numele, prenumele gestionarului</th></tr>"
+             "<tr class='n'><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td></tr>" + mrows + "</table>")  # fmt: skip
+    mods = [d for d in docs if d.kind == "modernization"]
+    modrows = (
+        "".join(
+            f"<tr><td>{i}</td><td>Modernizare</td><td>{_e(d.number)} din {_d(d.doc_date)}</td><td class='r'>{_m(d.amount)}</td>"
+            "<td></td><td></td><td></td></tr>"
+            for i, d in enumerate(mods, start=1)
+        )
+        or "<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>"
+    )
+    body += ("<table class='f'><tr><th rowspan=2>Nr. crt.</th><th colspan=3>Construcţii anexe, reconstrucţii, modernizări</th>"
+             "<th colspan=3>Reparaţii (curente sau capitale)</th></tr><tr><th>tipul operaţiunii</th><th>numărul şi data "
+             "documentului</th><th>suma, lei</th><th>tipul reparaţiei</th><th>numărul şi data documentului</th><th>suma, lei</th></tr>"
+             "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 8)) + "</tr>" + modrows + "</table>")  # fmt: skip
+    revs = []
+    for d in docs:
+        if d.kind != "depreciation_params":
+            continue
+        old, new = (
+            (d.payload or {}).get("old") or {},
+            (d.payload or {}).get("new") or {},
+        )
+        if "useful_life_months" in new and str(old.get("useful_life_months")) != str(
+            new.get("useful_life_months")
+        ):
+            revs.append(
+                (d, old.get("useful_life_months"), new.get("useful_life_months"))
+            )
+    rrows = (
+        "".join(
+            f"<tr><td>{i}</td><td></td><td></td><td></td><td class='r'>{_e(o)}</td><td class='r'>{_e(n)}</td>"
+            f"<td>{_e(d.number)} din {_d(d.doc_date)}</td></tr>"
+            for i, (d, o, n) in enumerate(revs, start=1)
+        )
+        or "<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>"
+    )
+    body += ("<table class='f'><tr><th rowspan=2>Nr. crt.</th><th colspan=3>Reevaluări</th><th colspan=3>Revizuirea duratei de "
+             "funcţionare utilă</th></tr><tr><th>numărul şi data documentului</th><th>coeficientul de reevaluare</th>"
+             "<th>suma ecartului (reducerii) de reevaluare, lei</th><th>durata de funcţionare utilă până la revizuire</th>"
+             "<th>durata de funcţionare utilă după revizuire</th><th>suma uzurii lunare după revizuire, lei</th></tr>"
+             "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(8, 15)) + "</tr>" + rrows + "</table>")  # fmt: skip
+    body += ("<table class='f'><tr><th colspan=3>Parcursul sau timpul de lucru de la începutul exploatării</th></tr>"
+             "<tr><th>anul</th><th>km</th><th>ore</th></tr><tr><td></td><td></td><td></td></tr></table>"
+             "<p class='line'>Fişa completată de ____________ ____________________ _________________</p>"
+             "<div class='cap'>(funcţia) (numele, prenumele) (semnătura)</div><p class='line'>„____” ______________20____</p>")  # fmt: skip
+    return _form_page(f"MF-6 {asset.inventory_no}", body)

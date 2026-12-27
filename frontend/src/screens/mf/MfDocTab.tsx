@@ -31,7 +31,128 @@ const PRINTABLE = new Set([
   "writeoff",
   "anm_writeoff",
   "inventory",
+  "modernization",
 ]);
+
+/** Câmpurile care apar doar pe formularul tipizat (MF-3 — casare, MF-2 — modernizare). */
+const FORM_FIELDS: Record<
+  string,
+  { form: string; fields: [string, string, "text" | "date" | "area"][] }
+> = {
+  writeoff: {
+    form: "MF-3",
+    fields: [
+      ["order_no", "Ordinul nr.", "text"],
+      ["order_date", "din data", "date"],
+      ["chair", "Președintele comisiei (funcția, numele)", "text"],
+      ["members", "Membrii comisiei (câte unul pe rând)", "area"],
+      ["property_category", "Categoria de proprietate", "text"],
+      ["passport_no", "Nr. pașaportului tehnic", "text"],
+      ["capital_repairs", "Numărul reparațiilor capitale", "text"],
+      ["capital_repairs_sum", "în valoare de, lei", "text"],
+      ["technical_state", "Starea tehnică și motivele casării", "area"],
+      ["place", "Casat din (secția, locul de exploatare)", "text"],
+      ["conclusion", "Concluzia comisiei", "area"],
+      ["attachments", "Documentele anexate", "text"],
+    ],
+  },
+  modernization: {
+    form: "MF-2",
+    fields: [
+      ["order_no", "Comanda nr.", "text"],
+      ["order_date", "din data", "date"],
+      ["planned", "Planificată / neplanificată", "text"],
+      ["executor", "Executată de (secția, furnizorul)", "text"],
+      ["work_from", "De la", "date"],
+      ["work_to", "Până la", "date"],
+      ["works_not_done", "Lucrări neexecutate (dacă parțial)", "text"],
+      ["place", "Pus în funcțiune în (locul de exploatare)", "text"],
+      ["changes", "Modificările caracteristicilor", "area"],
+      ["estimate", "Costul de deviz (modernizare), lei", "text"],
+    ],
+  },
+};
+
+function FormFields({
+  doc,
+  base,
+  editable,
+  onSaved,
+}: {
+  doc: Doc;
+  base: string;
+  editable: boolean;
+  onSaved: () => void;
+}) {
+  const spec = FORM_FIELDS[doc.kind];
+  const [open, setOpen] = useState(false);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const { busy, error, info, run } = useAction();
+  useEffect(() => {
+    const p = doc.payload ?? {};
+    setVals(
+      Object.fromEntries(
+        (spec?.fields ?? []).map(([k]) => [k, String(p[k] ?? "")]),
+      ),
+    );
+  }, [doc, spec]);
+  if (!spec) return null;
+  const filled = spec.fields.filter(([k]) => vals[k]).length;
+  return (
+    <div className="mf-form-fields">
+      <button className="b link" onClick={() => setOpen((v) => !v)}>
+        {open ? "▾" : "▸"} Date pentru formularul {spec.form} ({filled} din{" "}
+        {spec.fields.length} completate; cele goale rămân linii de completat de
+        mână)
+      </button>
+      {open && (
+        <>
+          <div className="form-grid">
+            {spec.fields.map(([k, label, type]) => (
+              <label key={k} className={type === "area" ? "wide" : ""}>
+                {label}
+                {type === "area" ? (
+                  <textarea
+                    rows={2}
+                    disabled={!editable}
+                    value={vals[k] ?? ""}
+                    onChange={(e) => setVals({ ...vals, [k]: e.target.value })}
+                  />
+                ) : (
+                  <input
+                    type={type}
+                    disabled={!editable}
+                    value={vals[k] ?? ""}
+                    onChange={(e) => setVals({ ...vals, [k]: e.target.value })}
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+          {editable && (
+            <button
+              className="b primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await api(`${base}/documents/${doc.id}/form`, {
+                    method: "PUT",
+                    body: { fields: vals },
+                  });
+                  onSaved();
+                  return "Datele formularului au fost salvate.";
+                })
+              }
+            >
+              Salvează
+            </button>
+          )}
+          <Messages error={error} info={info} />
+        </>
+      )}
+    </div>
+  );
+}
 const STATUS: Record<string, string> = {
   posted: "înregistrat",
   draft: "în lucru",
@@ -217,6 +338,8 @@ export function MfDocTab({ id }: { id: string }) {
           )}
         </div>
       )}
+
+      <FormFields doc={doc} base={base} editable={editable} onSaved={load} />
 
       <h3>Înregistrări contabile</h3>
       {doc.document_id ? (
