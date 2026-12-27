@@ -214,6 +214,9 @@ def import_invoice(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUI
     from app.autopost.service import apply_rules  # contul rândurilor după regula furnizorului, cu motivul
 
     apply_rules(db, organization_id, doc.id, user_id)
+    from app.storage.service import register_document  # originalul XML în arhiva aleasă (dacă e configurată)
+
+    register_document(db, doc, text.encode("utf-8"), f"e-Factura {p.number or p.efactura_id}.xml", "application/xml")
     return doc, msg
 
 

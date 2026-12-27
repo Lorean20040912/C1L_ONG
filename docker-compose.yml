@@ -43,6 +43,8 @@ x-backend-env: &backend-env
   SMTP_SSL: ${SMTP_SSL:-false}
   APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
   NOTIFICATIONS_TICK_MINUTES: ${NOTIFICATIONS_TICK_MINUTES:-60}
+  # arhiva originalelor pe calculator: mapa ARHIVA_DIR (implicit ./arhiva lângă docker-compose.yml) se vede în container ca /arhiva
+  STORAGE_LOCAL_ROOT: /arhiva
 
 services:
   postgres:
@@ -74,6 +76,8 @@ services:
     restart: unless-stopped
     # la pornire: migrările Alembic, datele demonstrative (dacă DEMO_EMAIL e setat), apoi uvicorn
     environment: *backend-env
+    volumes:
+      - ${ARHIVA_DIR:-./arhiva}:/arhiva
     depends_on:
       postgres:
         condition: service_healthy
@@ -91,6 +95,8 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     environment: *backend-env
+    volumes:
+      - ${ARHIVA_DIR:-./arhiva}:/arhiva
     depends_on:
       api:
         condition: service_healthy

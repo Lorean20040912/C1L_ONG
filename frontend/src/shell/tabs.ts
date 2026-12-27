@@ -90,6 +90,7 @@ export type TabKind =
   | "grant-purchases"
   | "funding"
   | "donor-package"
+  | "donor-hub"
   | "calc-types"
   | "period-adjustments"
   | "l5-params"
@@ -299,6 +300,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   Funcționalitate: "features",
   "Genuri de activitate": "activity-kinds",
   "Stocare externă": "storage",
+  "Arhiva documentelor": "storage",
   "Registru-jurnal (partidă simplă)": "simple-journal",
   "Gospodăria țărănească": "gt-household",
   Donatori: "donors",
@@ -334,6 +336,8 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Achiziții pe granturi": "grant-purchases",
   "Finanțare primită": "funding",
   "Pachet pentru donator": "donor-package",
+  "Raportare la finanțator": "donor-hub",
+  "Încarcă bugetul din Excel": "donor-hub",
   "Tipuri de calcul": "calc-types",
   "Ajustarea perioadei": "period-adjustments",
   "Parametrii de contabilizare a salariului": "l5-params",
@@ -453,6 +457,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
 
 // parametrii cu care se deschide ecranul unei legături (același ecran, secțiuni diferite)
 export const SCREEN_PARAMS: Record<string, Record<string, string>> = {
+  "Încarcă bugetul din Excel": { tab: "budget" },
   "Compensarea avansurilor acordate": { kind: "advance_offset_given" },
   "Compensarea avansurilor primite": { kind: "advance_offset_received" },
   "TVA pe avans primit": { kind: "vat_advance_received" },

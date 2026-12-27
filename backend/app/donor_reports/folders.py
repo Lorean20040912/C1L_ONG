@@ -149,9 +149,14 @@ def tree(db: Session, report: DonorReport) -> list[dict]:
             if per and ("/".join(path), per) not in borderou_done:
                 borderou_done.add(("/".join(path), per))
                 add(path, f"Borderou de calcul {per[1]:02d}.{per[0]}.pdf", borderou=f"{per[0]}-{per[1]:02d}", missing=False)
+        has_file = False
         for f in files:
             if f.row_id == r.id:
+                has_file = True
                 add(path, safe(f.file_name, 120), file_id=str(f.id), missing=False)
+        if not r.doc_ids and not has_file:  # plata fără niciun document: se vede cu roșu ce trebuie adus
+            label = " ".join(x for x in (r.pay_doc or "", r.payee or r.description or "") if x) or "plată"
+            add(path, safe(f"{label} (documente lipsă)", 120) + ".pdf", row_id=str(r.id), missing=True)
     for f in files:
         if f.row_id is None:
             path = line_path(f.budget_line_id) if f.budget_line_id else ["0. Documente adiționale"]

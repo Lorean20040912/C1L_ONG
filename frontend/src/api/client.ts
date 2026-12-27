@@ -266,14 +266,7 @@ export async function apiDownload(
     if (await refreshing) res = await send();
   }
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a); // Firefox descarcă doar din linkuri aflate în pagină
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await saveBlob(await res.blob(), fileName);
 }
 
 export const download = apiDownload;
@@ -304,17 +297,42 @@ export async function downloadFile(
     if (await refreshing) res = await send();
   }
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
-  const match = /filename="?([^";]+)"?/.exec(
-    res.headers.get("Content-Disposition") ?? "",
-  );
-  const url = URL.createObjectURL(await res.blob());
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const utf = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  const match = /filename="?([^";]+)"?/.exec(cd);
+  let name = match?.[1] ?? fallbackName;
+  if (utf) {
+    try {
+      name = decodeURIComponent(utf[1]);
+    } catch {
+      /* rămâne numele simplu */
+    }
+  }
+  await saveBlob(await res.blob(), name);
+}
+
+/** Descărcarea simplă în mapa „Descărcări” a browserului. */
+export function browserDownload(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = match?.[1] ?? fallbackName;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+type SaveHandler = (blob: Blob, name: string) => Promise<void>;
+let saveHandler: SaveHandler | null = null;
+/** Fereastra „Unde salvez?” (calculator / Google Drive) se înregistrează aici din AppShell. */
+export function setSaveHandler(h: SaveHandler | null): void {
+  saveHandler = h;
+}
+/** Orice fișier făcut de program trece pe aici: utilizatorul alege unde îl salvează. */
+export async function saveBlob(blob: Blob, name: string): Promise<void> {
+  if (saveHandler) return saveHandler(blob, name);
+  browserDownload(blob, name);
 }
 
 /** Deschide un fișier protejat (ex. un scan) într-o filă nouă a browserului, cu jetonul de acces. */

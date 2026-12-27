@@ -378,6 +378,13 @@ def report_view(db: Session, report: DonorReport) -> dict:
                             .where(DonorReportFile.report_id == report.id)).all())  # fmt: skip
     cur = (grant.currency or "MDL").upper()
 
+    def rate_of(r):  # proiect în lei: cursul e mereu 1
+        return Decimal(1) if cur == "MDL" else r.rate
+
+    def eur(r):
+        rt = rate_of(r)
+        return q2(Decimal(r.amount_mdl) / Decimal(rt)) if rt else None
+
     def agg(rs):
         m: dict = defaultdict(lambda: [ZERO, ZERO])
         for r in rs:
@@ -413,19 +420,20 @@ def report_view(db: Session, report: DonorReport) -> dict:
             "left": str(q2(planned - total_e)), "percent": int(total_e * 100 / planned) if planned else None,
             "over": bool(planned and total_e > planned + Decimal("0.5")),
         })  # fmt: skip
-    for s in summary:
-        if s["over"] and not s["is_group"]:
-            for r in rows:
-                if str(r.budget_line_id) == s["id"] and not r.excluded:
-                    r_flags = r.flags or []
-                    if not any(f["field"] == "over" for f in r_flags):
-                        r.flags = r_flags + [{"field": "over", "msg": "Linia depășește bugetul"}]
+    over_ids = {s["id"] for s in summary if s["over"] and not s["is_group"]}
+
+    def flags_of(r):
+        f = [x for x in (r.flags or []) if x.get("field") != "over"]
+        if str(r.budget_line_id) in over_ids and not r.excluded:
+            f.append({"field": "over", "msg": "Linia depășește bugetul"})
+        return f
+
     tr = tranches(db, grant)
     spent_m = sum((Decimal(r.amount_mdl) for r in rows if not r.excluded), ZERO)
     received_m = sum((Decimal(t["amount_mdl"] or 0) for t in tr if t["status"] in ("received", "recognized")), ZERO)
     prev_m = sum((Decimal(r.amount_mdl) for r in prev_rows), ZERO)
     no_line = [r for r in rows if not r.excluded and r.budget_line_id is None]
-    unsure = [r for r in rows if not r.excluded and r.flags]
+    unsure = [r for r in rows if not r.excluded and flags_of(r)]
     return {
         "report": {"id": str(report.id), "number": report.number, "period_start": report.period_start.isoformat(),
                    "period_end": report.period_end.isoformat(), "report_date": report.report_date.isoformat() if report.report_date else None,
@@ -439,9 +447,9 @@ def report_view(db: Session, report: DonorReport) -> dict:
             "code": lines[r.budget_line_id].code if r.budget_line_id in lines else None,
             "pay_date": r.pay_date.isoformat() if r.pay_date else None, "pay_doc": r.pay_doc, "docs_text": r.docs_text,
             "payee": r.payee, "description": r.description, "amount_mdl": str(q2(r.amount_mdl)),
-            "rate": str(r.rate) if r.rate is not None else None, "amount_eur": str(eur(r)) if r.rate else None,
+            "rate": str(rate_of(r)) if rate_of(r) is not None else None, "amount_eur": str(eur(r)) if rate_of(r) else None,
             "tranche_no": r.tranche_no, "kind": r.kind, "edited": r.edited, "excluded": r.excluded, "manual": not r.source_key,
-            "doc_ids": r.doc_ids or [], "flags": r.flags or [],
+            "doc_ids": r.doc_ids or [], "flags": flags_of(r),
             "files": [{"id": str(f.id), "name": f.file_name} for f in files if f.row_id == r.id],
         } for r in rows],  # fmt: skip
         "files": [{"id": str(f.id), "name": f.file_name, "row_id": str(f.row_id) if f.row_id else None,
@@ -451,6 +459,6 @@ def report_view(db: Session, report: DonorReport) -> dict:
                   "balance_mdl": str(q2(received_m - prev_m - spent_m)),
                   "spent_eur": str(q2(sum((eur(r) or ZERO for r in rows if not r.excluded), ZERO)))},  # fmt: skip
         "check": {"no_line": len(no_line), "unsure": len(unsure),
-                  "no_rate": sum(1 for r in rows if not r.excluded and r.rate is None),
+                  "no_rate": sum(1 for r in rows if not r.excluded and rate_of(r) is None),
                   "over": sum(1 for s in summary if s["over"] and not s["is_group"])},  # fmt: skip
     }

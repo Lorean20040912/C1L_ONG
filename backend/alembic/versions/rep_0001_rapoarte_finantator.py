@@ -8,6 +8,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
+from app.core.rls import disable_rls_sql, enable_rls_sql
+
 revision = "rep_0001"
 down_revision = "ent_0028"
 branch_labels = None
@@ -72,9 +74,13 @@ def upgrade() -> None:
         sa.Column("content", sa.LargeBinary, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
     )
+    for stmt in enable_rls_sql("donor_reports"):
+        op.execute(stmt)
 
 
 def downgrade() -> None:
+    for stmt in disable_rls_sql("donor_reports"):
+        op.execute(stmt)
     op.drop_table("donor_report_files")
     op.drop_index("ix_donor_report_rows_report", "donor_report_rows")
     op.drop_table("donor_report_rows")

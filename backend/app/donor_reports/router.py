@@ -86,7 +86,8 @@ def grants_overview(ctx: OrgContext = Depends(get_org_context), db: Session = De
         planned = db.scalar(select(func.coalesce(func.sum(BudgetLine.planned_amount), 0)).where(BudgetLine.grant_id == g.id, BudgetLine.parent_id.is_(None)))
         n_lines = db.scalar(select(func.count()).select_from(BudgetLine).where(BudgetLine.grant_id == g.id)) or 0
         rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_([r.id for r in reps]), DonorReportRow.excluded.is_(False)))) if reps else []
-        spent = sum((service.eur(r) or Decimal(0) for r in rows), Decimal(0))
+        mdl = (g.currency or "MDL").upper() == "MDL"
+        spent = sum(((Decimal(r.amount_mdl) if mdl else service.eur(r)) or Decimal(0) for r in rows), Decimal(0))
         tr = service.tranches(db, g)
         out.append({
             "id": str(g.id), "code": g.code, "title": g.title, "currency": g.currency, "total": str(g.total_amount),

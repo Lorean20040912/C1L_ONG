@@ -152,4 +152,8 @@ def import_issued(db: Session, ctx, f: Fetched) -> uuid.UUID:
                            status=message_status(f.remote.status), payload_xml=f.remote.xml, document_id=doc.id,
                            counterparty_id=cp.id, synced_at=datetime.now()))  # fmt: skip
     db.flush()
+    if f.remote.xml:  # originalul XML în arhiva aleasă (dacă e configurată)
+        from app.storage.service import register_document
+
+        register_document(db, doc, f.remote.xml.encode("utf-8"), f"e-Factura {f.remote.seria}{f.remote.number}.xml", "application/xml")
     return doc.id

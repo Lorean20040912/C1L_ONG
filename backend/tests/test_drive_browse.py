@@ -80,3 +80,23 @@ def test_rasfoire_previzualizare_preluare(client, db, drive, monkeypatch):
     res = client.post(f"{base}/save", json={"document_ids": [doc_id]}, headers=h).json()
     assert res["saved"] == 1 and res["folder"] == "F1" and b'"parents": ["F1"]' in UPLOADED[-1]
     _ = scans
+
+
+def test_salvare_fisier_facut_de_program_in_mapa_aleasa(client, db, drive):
+    import base64
+
+    user = make_user(db, "drive-up@exemplu.md")
+    org = make_org(db, user, "SRL Drive Salvare")
+    h, base = auth_headers(user), f"/organizations/{org.id}/drive"
+    body = {"file_name": "raport.xlsx", "content_base64": base64.b64encode(b"PK test").decode(), "folder_id": "F1"}
+    assert client.post(f"{base}/upload", headers=h, json=body).status_code == 409  # Drive neconectat
+    db.add(StorageConnection(organization_id=org.id, provider="google_drive", name="Drive", is_active=True, is_default=True,
+                             auth_mode="oauth", credentials_enc="x"))  # fmt: skip
+    db.flush()
+    UPLOADED.clear()
+    r = client.post(f"{base}/upload", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "NEW" and r.json()["folder"] == "F1"
+    assert b'"parents": ["F1"]' in UPLOADED[-1] and b"PK test" in UPLOADED[-1]
+    bad = client.post(f"{base}/upload", headers=h, json={**body, "content_base64": "@@@@"})
+    assert bad.status_code == 422

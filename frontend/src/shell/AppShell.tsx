@@ -1,3 +1,5 @@
+import { SaveChooser } from "../components/SaveChooser";
+import { DonorHub } from "../screens/donor/DonorHub";
 import { InvoiceHub } from "../screens/hub/InvoiceHub";
 import { DocHub } from "../screens/hub/DocHub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -471,6 +473,7 @@ export function AppShell() {
             ))}
           </main>
           <AssistantDock />
+          <SaveChooser orgId={orgId} />
           <ContextMenu active={active} />
         </div>
       </ProfileContext.Provider>
@@ -745,6 +748,8 @@ function Screen({
       return <FundingReceived />;
     case "donor-package":
       return <DonorPackage />;
+    case "donor-hub":
+      return <DonorHub startTab={p.tab} />;
     case "calc-types":
       return <CalcTypes />;
     case "l5-params":

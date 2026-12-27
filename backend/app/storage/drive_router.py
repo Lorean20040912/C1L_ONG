@@ -228,3 +228,36 @@ def save_to_drive(body: SaveIn, ctx: OrgContext = Depends(get_org_context), db: 
     finally:
         backend.root_id = old_root
     return out
+
+
+class UploadIn(BaseModel):
+    file_name: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=4)
+    mime_type: str | None = Field(default=None, max_length=100)
+    folder_id: str | None = Field(default=None, max_length=200)  # gol = folderul de salvare ales
+
+
+@router.post("/upload")
+def upload_file(body: UploadIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Salvează în Drive un fișier făcut de program (raport, borderou, tabel), în mapa aleasă de utilizator."""
+    import base64
+    import binascii
+
+    from app.storage.base import safe_name
+
+    conn, backend = _drive(db, ctx)
+    folder = body.folder_id or conn.root_path or "root"
+    if folder == "shared":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți un folder anume")
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Conținut invalid") from None
+    if len(data) > 50 * 1024 * 1024:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Fișierul depășește 50 MB")
+    backend.root_id = folder
+    try:
+        ref = backend.upload([], safe_name(body.file_name, "document", 150), data, body.mime_type)
+    except StorageError as exc:
+        raise _fail(exc) from None
+    return {"id": ref.remote_id, "url": ref.url, "folder": folder}

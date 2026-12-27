@@ -99,7 +99,7 @@ def test_scan_incarcat_ajunge_in_stocare_pe_cale_si_se_poate_deschide(client, db
     assert len(queued) == 1  # pusă în coadă după commit
     f = client.get(f"{base}/storage/documents/{doc_id}/original", headers=h).json()
     assert f["status"] == "pending" and f["remote_path"] is None
-    assert f["desired_path"].startswith("AO Stocare/Fără grant/Fără linie de buget/")
+    assert f["desired_path"].startswith("AO Stocare/Alte documente/")
     # cât timp e în așteptare, conținutul se poate deschide din BD
     assert client.get(f"{base}/storage/files/{f['id']}/content", headers=h).content == PDF
 

@@ -97,27 +97,53 @@ def _line_and_grant(db: Session, doc: Document) -> tuple[BudgetLine | None, Gran
     return line, grant
 
 
+KIND_FOLDERS = {
+    "invoice": "Facturi", "e_invoice": "Facturi", "payment_order": "Bancă", "bank_statement": "Bancă",
+    "contract": "Contracte", "act": "Acte", "receipt": "Casă", "individual_payment": "Bancă",
+}  # fmt: skip
+
+
+def _kind_folder(db: Session, doc: Document) -> str:
+    """Mapa documentelor fără proiect: Salarii (plata salariului și a contribuțiilor), Bancă, Casă, Facturi, Contracte…"""
+    kind = doc.type.value if doc.type else "other"
+    from app.sales.models import SalesInvoice  # import local: sales depinde indirect de stocare
+
+    if db.scalar(select(SalesInvoice.id).where(SalesInvoice.document_id == doc.id)):
+        return "Facturi emise"
+    if kind in ("invoice", "e_invoice") or db.scalar(select(Invoice.id).where(Invoice.document_id == doc.id)):
+        return "Facturi primite"
+    if kind == "payment_order":
+        po = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+        if po and (po.tax_kind or db.scalar(select(PaymentOrderLine.id).where(PaymentOrderLine.payment_order_id == po.id, PaymentOrderLine.payroll_entry_id.is_not(None)).limit(1))):
+            return "Salarii"
+    return KIND_FOLDERS.get(kind, "Alte documente")
+
+
 def compute_placement(db: Session, sf: StoredFile) -> tuple[list[str], str]:
-    """(foldere, nume fișier): `<organizație>/<grant>/<linie de buget>/<an-lună>/<fișier>`."""
+    """(foldere, nume fișier): `<organizație>/<grant>/<linie de buget>/<an-lună>/<fișier>`; fără grant: `<organizație>/<fel>/<an-lună>/<fișier>`."""
     org = db.get(Organization, sf.organization_id)
     org_name = safe_name(org.name if org else None, "Organizație")
     original = safe_name(sf.file_name, "original", 100)
     if sf.document_id:
         doc = db.get(Document, sf.document_id)
         line, grant = _line_and_grant(db, doc)
-        parts = [
-            org_name,
-            safe_name(f"{grant.code} {grant.title}" if grant else None, "Fără grant"),
-            safe_name(f"{line.code} {line.name}" if line else None, "Fără linie de buget"),
-            _month(doc.doc_date or doc.created_at),
-        ]
+        month = _month(doc.doc_date or doc.created_at)
+        if grant:  # ONG: proiect → linie de buget → lună
+            parts = [
+                org_name,
+                safe_name(f"{grant.code} {grant.title}"),
+                safe_name(f"{line.code} {line.name}" if line else None, "Fără linie de buget"),
+                month,
+            ]
+        else:  # restul: pe feluri de documente → lună
+            parts = [org_name, _kind_folder(db, doc), month]
         label = TYPE_LABELS.get(doc.type.value if doc.type else "other", "document")
         stem = " ".join(x for x in (f"{doc.doc_date:%Y-%m-%d}" if doc.doc_date else "", label, doc.doc_number or "") if x)
         return parts, safe_name(f"{stem} [{str(doc.id)[:8]}] {original}", "original", 150)
     imp = db.get(BankImport, sf.bank_import_id)
     bank = db.get(BankAccount, imp.bank_account_id)
     iban = bank.iban
-    parts = [org_name, "Extrase bancare", safe_name(f"{bank.bank_name or 'Banca'} {iban[-4:]}"), _month(imp.imported_at)]
+    parts = [org_name, "Bancă", "Extrase", safe_name(f"{bank.bank_name or 'Banca'} {iban[-4:]}"), _month(imp.imported_at)]
     return parts, safe_name(f"[{str(imp.id)[:8]}] {original}", "extras", 150)
 
 
