@@ -145,6 +145,7 @@ interface View {
   tranches: Tranche[];
   money: Record<string, string>;
   check: { no_line: number; unsure: number; no_rate: number; over: number };
+  imported?: boolean;
 }
 
 /** „15 000,50” / „15000.50” → număr (contabilii scriu cu virgulă). */
@@ -495,6 +496,13 @@ function BudgetImport({
     end: "",
   });
   const [onlyBad, setOnlyBad] = useState(false);
+  const [old, setOld] = useState<ExistingLine[] | null>(null);
+  useEffect(() => {
+    if (!target) return setOld(null);
+    api<ExistingLine[]>(`/organizations/${orgId}/grants/${target}/budget-lines`)
+      .then(setOld)
+      .catch(() => setOld(null));
+  }, [orgId, target]);
 
   const parse = async (f: Picked) => {
     setBusy(true);
@@ -850,6 +858,7 @@ function BudgetImport({
               )}
             </ul>
           )}
+          {old && old.length > 0 && <BudgetDiff old={old} lines={lines} />}
           <div className="save-box">
             {!grantId && (
               <label>
@@ -924,6 +933,71 @@ function BudgetImport({
 
 /* ───────────── ② rapoartele ───────────── */
 
+/** Bugetul încărcat din nou: ce se schimbă față de liniile din program (bugetul vechi rămâne în istoric). */
+function BudgetDiff({ old, lines }: { old: ExistingLine[]; lines: PLine[] }) {
+  const norm = (c: string) => c.trim().replace(/\.+$/, "");
+  const before = new Map(old.map((l) => [norm(l.code), l]));
+  const after = new Map(
+    lines.filter((l) => l.kind === "line").map((l) => [norm(l.code), l]),
+  );
+  const leafOld = old.filter((l) => !old.some((o) => o.parent_id === l.id));
+  const added = [...after.keys()].filter((c) => !before.has(c));
+  const changed = [...after.entries()].filter(
+    ([c, l]) =>
+      before.has(c) &&
+      Math.abs(n(before.get(c)!.planned_amount) - n(l.donor)) > 0.004,
+  );
+  const gone = leafOld.filter((l) => !after.has(norm(l.code)));
+  if (!added.length && !changed.length && !gone.length)
+    return (
+      <div className="msg">
+        Sumele și liniile sunt aceleași ca în bugetul din program.
+      </div>
+    );
+  return (
+    <div className="budget-diff">
+      <b>Ce se schimbă față de bugetul din program</b>
+      {changed.length > 0 && (
+        <div>
+          <span className="chip">✎ {changed.length} sume schimbate</span>{" "}
+          {changed.map(([c, l]) => (
+            <span key={c} className="diff-item">
+              {c}: {money(before.get(c)!.planned_amount)} →{" "}
+              <b>{money(l.donor)}</b>
+            </span>
+          ))}
+        </div>
+      )}
+      {added.length > 0 && (
+        <div>
+          <span className="chip green">＋ {added.length} linii noi</span>{" "}
+          {added.map((c) => (
+            <span key={c} className="diff-item">
+              {c} {after.get(c)!.name.slice(0, 40)}
+            </span>
+          ))}
+        </div>
+      )}
+      {gone.length > 0 && (
+        <div>
+          <span className="chip red">
+            − {gone.length} linii lipsesc din fișier
+          </span>{" "}
+          {gone.map((l) => (
+            <span key={l.id} className="diff-item">
+              {l.code} {l.name.slice(0, 40)}
+              {l.in_use ? " (folosită — rămâne)" : " (rămâne în program)"}
+            </span>
+          ))}
+        </div>
+      )}
+      <span className="muted">
+        Bugetul de dinainte se păstrează în Administrare → Jurnal de audit.
+      </span>
+    </div>
+  );
+}
+
 function nextPeriod(g: GrantOv): { start: string; end: string } {
   const used = new Set(g.reports.map((r) => r.period_start));
   const p = g.periods.find((x) => !used.has(x.start));
@@ -952,6 +1026,7 @@ function ReportsTab({
   );
   const [form, setForm] = useState<{ start: string; end: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   useEffect(
     () => setOpen(grant.reports[grant.reports.length - 1]?.id ?? null),
     [grant.id],
@@ -1000,7 +1075,27 @@ function ReportsTab({
         >
           ＋ Raport nou
         </button>
+        <button
+          className="rep-pill add"
+          onClick={() => setImporting(true)}
+          disabled={!grant.lines}
+          title="Proiect început înainte de program: rapoartele deja trimise, citite din formularul completat"
+        >
+          📥 Preia rapoartele deja depuse
+        </button>
       </div>
+      {importing && (
+        <ImportPrior
+          orgId={orgId}
+          grant={grant}
+          onClose={() => setImporting(false)}
+          onDone={(id) => {
+            setImporting(false);
+            setOpen(id);
+            onChanged();
+          }}
+        />
+      )}
       {!grant.lines && (
         <div className="msg">Întâi încărcați bugetul (fila ① Bugetul).</div>
       )}
@@ -1080,8 +1175,9 @@ function ReportEditor({
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pane, setPane] = useState<
-    "lines" | "rows" | "folders" | "money" | "excel"
+    "lines" | "rows" | "folders" | "money" | "excel" | "adv"
   >("rows");
+  // „adv” = tabelul de avansuri și datorii
   const [filter, setFilter] = useState<"all" | "bad" | "noline">("all");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -1180,6 +1276,12 @@ function ReportEditor({
             Raport nr. {v.report.number} · {day(v.report.period_start)} –{" "}
             {day(v.report.period_end)}
           </h3>
+          {v.imported && (
+            <span className="chip">
+              📥 preluat din formularul depus — se corectează aici, nu se reface
+              din contabilitate
+            </span>
+          )}
           <span className="muted">
             Data raportului{" "}
             <input
@@ -1216,8 +1318,12 @@ function ReportEditor({
         <div className="report-actions">
           <button
             className="b"
-            disabled={busy}
-            title="Preia din nou plățile din contabilitate; ce ați schimbat de mână rămâne"
+            disabled={busy || v.imported}
+            title={
+              v.imported
+                ? "Raport preluat din formularul depus — nu se reface din contabilitate"
+                : "Preia din nou plățile din contabilitate; ce ați schimbat de mână rămâne"
+            }
             onClick={() =>
               void call(
                 api<View>(`${base}/reports/${reportId}/regenerate`, {
@@ -1375,6 +1481,12 @@ function ReportEditor({
           onClick={() => setPane("money")}
         >
           Bani primiți și sold
+        </button>
+        <button
+          className={pane === "adv" ? "on" : ""}
+          onClick={() => setPane("adv")}
+        >
+          Avansuri și datorii
         </button>
         <button
           className={pane === "excel" ? "on" : ""}
@@ -1821,6 +1933,25 @@ function ReportEditor({
           stamp={v}
           onAdd={(f, rowId) => void addFile(f, rowId ? { row_id: rowId } : {})}
           onShow={showDoc}
+        />
+      )}
+
+      {pane === "adv" && (
+        <AdvancesPane
+          orgId={orgId}
+          reportId={reportId}
+          tranches={
+            [
+              ...new Set(v.rows.map((r) => r.tranche_no).filter((x) => x)),
+            ] as number[]
+          }
+          lines={leafLines}
+          onSaved={() =>
+            void call(
+              api<View>(`${base}/reports/${reportId}`),
+              "Tabelul a fost salvat",
+            )
+          }
         />
       )}
 
@@ -2429,6 +2560,680 @@ function ExcelPreview({
       {sh.cut && (
         <p className="muted">Foaia e lungă — se arată primele rânduri.</p>
       )}
+    </div>
+  );
+}
+
+/* ───────────── rapoartele deja depuse ───────────── */
+
+interface PriorRow {
+  code: string | null;
+  block: string;
+  budget_line_id: string | null;
+  pay_date: string | null;
+  pay_doc: string | null;
+  docs_text: string | null;
+  payee: string | null;
+  description: string | null;
+  amount_mdl: string;
+  rate: string | null;
+  tranche_no: number | null;
+  sheet: string;
+  excel_row: number;
+  flags: Flag[];
+}
+interface PriorRep {
+  number: number;
+  period_start: string | null;
+  period_end: string | null;
+  report_date: string | null;
+  sheets: {
+    name: string;
+    transfer: number | null;
+    rate: string | null;
+    total_mdl?: string;
+    total_eur?: string | null;
+  }[];
+  rows: PriorRow[];
+  advances: Record<string, unknown>[];
+  notes: string[];
+  total_mdl: string;
+  exists_id: string | null;
+  replace?: boolean;
+}
+
+/** Proiect început înainte de program: rapoartele trimise deja se citesc din formularul completat, se verifică
+ * (roșu = de verificat: linia ghicită într-un bloc cu mai multe linii, sume negative, date necitite) și se salvează. */
+function ImportPrior({
+  orgId,
+  grant,
+  onClose,
+  onDone,
+}: {
+  orgId: string;
+  grant: GrantOv;
+  onClose: () => void;
+  onDone: (reportId: string) => void;
+}) {
+  const base = `/organizations/${orgId}/donor`;
+  const [file, setFile] = useState<Picked | null>(null);
+  const [reps, setReps] = useState<PriorRep[] | null>(null);
+  const [lines, setLines] = useState<
+    { id: string; code: string; name: string }[]
+  >([]);
+  const [only, setOnly] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ id: string; code: string; name: string }[]>(
+      `/organizations/${orgId}/grants/${grant.id}/budget-lines`,
+    )
+      .then(setLines)
+      .catch(() => setLines([]));
+  }, [orgId, grant.id]);
+  const parse = async (f: Picked) => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const d = await api<{ reports: PriorRep[] }>(
+        `${base}/grants/${grant.id}/reports/import/parse`,
+        { method: "POST", body: f },
+      );
+      setFile(f);
+      setReps(d.reports.map((r) => ({ ...r, replace: false })));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setRep = (i: number, ch: Partial<PriorRep>) =>
+    setReps((rs) => rs && rs.map((r, k) => (k === i ? { ...r, ...ch } : r)));
+  const setRow = (i: number, j: number, ch: Partial<PriorRow>) =>
+    setReps(
+      (rs) =>
+        rs &&
+        rs.map((r, k) =>
+          k === i
+            ? {
+                ...r,
+                rows: r.rows.map((x, m) =>
+                  m === j
+                    ? {
+                        ...x,
+                        ...ch,
+                        flags: x.flags.filter(
+                          (f) => !Object.keys(ch).includes(f.field),
+                        ),
+                      }
+                    : x,
+                ),
+              }
+            : r,
+        ),
+    );
+  const apply = async () => {
+    if (!reps || !file) return;
+    setErr(null);
+    setBusy(true);
+    try {
+      const d = await api<{ reports: { id: string; number: number }[] }>(
+        `${base}/grants/${grant.id}/reports/import/apply`,
+        {
+          method: "POST",
+          body: {
+            file,
+            reports: reps.map((r) => ({
+              number: r.number,
+              period_start: r.period_start,
+              period_end: r.period_end,
+              report_date: r.report_date,
+              replace: !!r.replace,
+              advances: r.advances,
+              rows: r.rows.map((x) => ({
+                budget_line_id: x.budget_line_id,
+                pay_date: x.pay_date,
+                pay_doc: x.pay_doc,
+                docs_text: x.docs_text,
+                payee: x.payee,
+                description: x.description,
+                amount_mdl: dec(x.amount_mdl),
+                rate: x.rate,
+                tranche_no: x.tranche_no,
+              })),
+            })),
+          },
+        },
+      );
+      onDone(d.reports[d.reports.length - 1].id);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fx = grant.currency !== "MDL";
+  return (
+    <div className="import-prior">
+      <div className="bar">
+        <b>📥 Rapoartele deja depuse</b>
+        <span className="muted">
+          Încărcați formularul finanțatorului completat (cu foile „#1 Raport”,
+          „#2 Raport”…). Programul citește plățile, cursul, perioada și tabelul
+          de avansuri; formularul rămâne pentru rapoartele următoare.
+        </span>
+        <span style={{ flex: 1 }} />
+        <button className="b" onClick={onClose}>
+          Închide
+        </button>
+      </div>
+      {!reps && (
+        <FilePick
+          orgId={orgId}
+          accept=".xlsx,.xlsm"
+          onPick={(f) => void parse(f[0])}
+          disabled={busy}
+          label="Formularul completat (Excel)"
+        />
+      )}
+      {err && <div className="msg error">{err}</div>}
+      {reps && (
+        <>
+          <label className="muted">
+            <input
+              type="checkbox"
+              checked={only}
+              onChange={(e) => setOnly(e.target.checked)}
+            />{" "}
+            arată doar rândurile de verificat (roșii)
+          </label>
+          {reps.map((r, i) => {
+            const fileTotal = r.sheets.reduce(
+              (a, s) => a + n(s.total_mdl ?? "0"),
+              0,
+            );
+            const ours = r.rows.reduce((a, x) => a + n(x.amount_mdl), 0);
+            const same = Math.abs(fileTotal - ours) < 0.005;
+            const red = r.rows.filter((x) => x.flags.length).length;
+            return (
+              <div key={r.number} className="prior-rep">
+                <div className="prior-head">
+                  <b>Raport nr. {r.number}</b>
+                  <input
+                    type="date"
+                    value={r.period_start ?? ""}
+                    className={r.period_start ? "" : "bad"}
+                    onChange={(e) =>
+                      setRep(i, { period_start: e.target.value })
+                    }
+                  />
+                  –
+                  <input
+                    type="date"
+                    value={r.period_end ?? ""}
+                    className={r.period_end ? "" : "bad"}
+                    onChange={(e) => setRep(i, { period_end: e.target.value })}
+                  />
+                  <span className="muted">
+                    {r.sheets
+                      .map(
+                        (s) =>
+                          `${s.name.trim()}${s.rate && fx ? ` · curs ${s.rate}` : ""}`,
+                      )
+                      .join(" · ")}
+                  </span>
+                  <span className={`chip ${same ? "green" : "red"}`}>
+                    {r.rows.length} plăți · {money(ours)} lei
+                    {same
+                      ? " = „TOTAL Raport” din fișier"
+                      : ` ≠ fișier ${money(fileTotal)}`}
+                  </span>
+                  {red > 0 && (
+                    <span className="chip red">⚠ {red} de verificat</span>
+                  )}
+                  <span className="chip">
+                    {r.advances.length} rânduri de avansuri
+                  </span>
+                  {r.exists_id && (
+                    <label className="chip red">
+                      <input
+                        type="checkbox"
+                        checked={!!r.replace}
+                        onChange={(e) =>
+                          setRep(i, { replace: e.target.checked })
+                        }
+                      />{" "}
+                      există deja în program — înlocuiește
+                    </label>
+                  )}
+                </div>
+                {r.notes.map((x) => (
+                  <div key={x} className="msg">
+                    {x}
+                  </div>
+                ))}
+                <div className="table-scroll">
+                  <table className="grid prior-rows">
+                    <thead>
+                      <tr>
+                        <th>Linia de buget</th>
+                        <th>Data</th>
+                        <th>Nr. plată</th>
+                        <th>Destinatar</th>
+                        <th>Descriere</th>
+                        <th className="num">MDL</th>
+                        {fx && <th className="num">Curs</th>}
+                        <th>Foaia / rândul</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.rows.map((x, j) =>
+                        only && !x.flags.length ? null : (
+                          <tr key={j} className={x.flags.length ? "warn" : ""}>
+                            <td
+                              className={
+                                x.flags.some(
+                                  (f) => f.field === "budget_line_id",
+                                )
+                                  ? "bad"
+                                  : ""
+                              }
+                              title={x.flags.map((f) => f.msg).join("\n")}
+                            >
+                              <select
+                                value={x.budget_line_id ?? ""}
+                                onChange={(e) =>
+                                  setRow(i, j, {
+                                    budget_line_id: e.target.value || null,
+                                  })
+                                }
+                              >
+                                <option value="">— alegeți —</option>
+                                {lines.map((l) => (
+                                  <option key={l.id} value={l.id}>
+                                    {l.code} {l.name.slice(0, 50)}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td
+                              className={
+                                x.flags.some((f) => f.field === "pay_date")
+                                  ? "bad"
+                                  : ""
+                              }
+                            >
+                              <input
+                                type="date"
+                                value={x.pay_date ?? ""}
+                                onChange={(e) =>
+                                  setRow(i, j, { pay_date: e.target.value })
+                                }
+                              />
+                            </td>
+                            <td>{x.pay_doc}</td>
+                            <td>{x.payee}</td>
+                            <td title={x.docs_text ?? undefined}>
+                              {x.description}
+                            </td>
+                            <td
+                              className={`num${x.flags.some((f) => f.field === "amount_mdl") ? " bad" : ""}`}
+                            >
+                              <input
+                                className="inline-num"
+                                value={x.amount_mdl}
+                                onChange={(e) =>
+                                  setRow(i, j, { amount_mdl: e.target.value })
+                                }
+                              />
+                            </td>
+                            {fx && <td className="num">{x.rate}</td>}
+                            <td className="muted">
+                              {x.sheet.trim()} / {x.excel_row}
+                            </td>
+                          </tr>
+                        ),
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })}
+          <div className="bar">
+            <button
+              className="b primary"
+              disabled={
+                busy ||
+                reps.some(
+                  (r) =>
+                    !r.period_start ||
+                    !r.period_end ||
+                    (r.exists_id && !r.replace),
+                )
+              }
+              onClick={() => void apply()}
+            >
+              Salvează rapoartele în program
+            </button>
+            <button className="b" onClick={() => setReps(null)}>
+              Alt fișier
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ───────────── avansuri acordate și angajamente ───────────── */
+
+interface Adv {
+  id: string;
+  section: "unrecognized" | "advance" | "commitment";
+  code: string | null;
+  pay_date: string | null;
+  pay_doc: string | null;
+  description: string | null;
+  payee: string | null;
+  opening: string;
+  paid: string;
+  recognized: string;
+  closing?: string;
+  tranche_no: number | null;
+  flags?: Flag[];
+  carried?: boolean;
+  suggested?: boolean;
+}
+const ADV_SECTIONS: { key: Adv["section"]; title: string; hint: string }[] = [
+  {
+    key: "unrecognized",
+    title: "Plăți-cheltuieli nerecunoscute",
+    hint: "s-a plătit mai mult decât s-a trecut în raport (ex. factura plătită integral, raportată parțial)",
+  },
+  {
+    key: "advance",
+    title: "Avansuri acordate",
+    hint: "plătit înainte, marfa sau serviciul vine mai târziu (combustibil, avans la furnizor)",
+  },
+  {
+    key: "commitment",
+    title: "Angajamente (datorii)",
+    hint: "cheltuieli trecute în raport, dar neplătite la sfârșitul perioadei (salariul, impozitele lunii)",
+  },
+];
+
+/** Tabelul de avansuri acordate și angajamente: sold inițial + plăți − recunoaștere = sold final, pe trei secțiuni.
+ * Soldurile inițiale vin din raportul anterior; datoriile din salarii se pot propune din contabilitate. */
+function AdvancesPane({
+  orgId,
+  reportId,
+  tranches,
+  lines,
+  onSaved,
+}: {
+  orgId: string;
+  reportId: string;
+  tranches: number[];
+  lines: SumLine[];
+  onSaved: () => void;
+}) {
+  const url = `/organizations/${orgId}/donor/reports/${reportId}/advances`;
+  const [rows, setRows] = useState<Adv[] | null>(null);
+  const [carry, setCarry] = useState<Adv[]>([]);
+  const [suggest, setSuggest] = useState<Adv[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ advances: Adv[]; carry: Adv[]; suggest: Adv[] }>(url)
+      .then((d) => {
+        setRows(d.advances);
+        setCarry(d.carry);
+        setSuggest(d.suggest);
+      })
+      .catch((e: Error) => setErr(e.message));
+  }, [url]);
+  if (err) return <div className="msg error">{err}</div>;
+  if (!rows) return <p className="muted">Se încarcă…</p>;
+  const closing = (a: Adv) => n(a.opening) + n(a.paid) - n(a.recognized);
+  const upd = (id: string, ch: Partial<Adv>) => {
+    setRows((rs) => rs && rs.map((a) => (a.id === id ? { ...a, ...ch } : a)));
+    setDirty(true);
+  };
+  const add = (list: Adv[]) => {
+    setRows((rs) => [...(rs ?? []), ...list]);
+    setDirty(true);
+  };
+  const save = async () => {
+    setErr(null);
+    try {
+      const d = await api<{ advances: Adv[] }>(url, {
+        method: "PUT",
+        body: {
+          advances: rows.map((a) => ({
+            ...a,
+            opening: dec(a.opening),
+            paid: dec(a.paid),
+            recognized: dec(a.recognized),
+          })),
+        },
+      });
+      setRows(d.advances);
+      setDirty(false);
+      onSaved();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const blank = (section: Adv["section"]): Adv => ({
+    id: crypto.randomUUID(),
+    section,
+    code: null,
+    pay_date: null,
+    pay_doc: null,
+    description: "",
+    payee: "",
+    opening: "0",
+    paid: "0",
+    recognized: "0",
+    tranche_no: tranches[0] ?? null,
+  });
+  const fresh = carry.filter(
+    (c) =>
+      !rows.some(
+        (r) => r.description === c.description && n(r.opening) === n(c.opening),
+      ),
+  );
+  return (
+    <div className="adv-pane">
+      <div className="bar">
+        <button
+          className="b"
+          disabled={!fresh.length}
+          title="Soldurile finale nenule din raportul anterior devin soldurile inițiale"
+          onClick={() => add(fresh)}
+        >
+          ↧ Soldurile din raportul anterior ({fresh.length})
+        </button>
+        <button
+          className="b"
+          disabled={!suggest.length}
+          title="Salariul și impozitele lunilor din perioadă, calculate dar neplătite până la sfârșitul ei"
+          onClick={() => {
+            add(suggest);
+            setSuggest([]);
+          }}
+        >
+          ＋ Datoriile din salarii ({suggest.length})
+        </button>
+        <span style={{ flex: 1 }} />
+        <button
+          className="b primary"
+          disabled={!dirty}
+          onClick={() => void save()}
+        >
+          Salvează tabelul
+        </button>
+      </div>
+      <datalist id="adv-codes">
+        {lines.map((l) => (
+          <option key={l.id} value={l.code}>
+            {l.name}
+          </option>
+        ))}
+      </datalist>
+      {ADV_SECTIONS.map((sec) => {
+        const list = rows.filter((a) => a.section === sec.key);
+        const tot = (k: "opening" | "paid" | "recognized") =>
+          list.reduce((s, a) => s + n(a[k]), 0);
+        return (
+          <div key={sec.key} className="adv-sec">
+            <h4>
+              {sec.title} <span className="muted">— {sec.hint}</span>
+            </h4>
+            <div className="table-scroll">
+              <table className="grid adv-grid">
+                <thead>
+                  <tr>
+                    <th>Linia</th>
+                    <th>Data plății</th>
+                    <th>Nr. doc.</th>
+                    <th>Descrierea</th>
+                    <th>Destinatar</th>
+                    {tranches.length > 1 && <th>Tranșa</th>}
+                    <th className="num">Sold inițial</th>
+                    <th className="num">Plăți</th>
+                    <th className="num">Recunoscut</th>
+                    <th className="num">Sold final</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((a) => (
+                    <tr
+                      key={a.id}
+                      className={a.flags?.length || a.suggested ? "warn" : ""}
+                      title={a.flags?.map((f) => f.msg).join("\n") || undefined}
+                    >
+                      <td>
+                        <input
+                          list="adv-codes"
+                          className="w-code"
+                          value={a.code ?? ""}
+                          onChange={(e) => upd(a.id, { code: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={a.pay_date ?? ""}
+                          onChange={(e) =>
+                            upd(a.id, { pay_date: e.target.value || null })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className="w-doc"
+                          value={a.pay_doc ?? ""}
+                          onChange={(e) =>
+                            upd(a.id, { pay_doc: e.target.value })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className="w-desc"
+                          value={a.description ?? ""}
+                          onChange={(e) =>
+                            upd(a.id, { description: e.target.value })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={a.payee ?? ""}
+                          onChange={(e) => upd(a.id, { payee: e.target.value })}
+                        />
+                      </td>
+                      {tranches.length > 1 && (
+                        <td>
+                          <select
+                            value={a.tranche_no ?? ""}
+                            onChange={(e) =>
+                              upd(a.id, {
+                                tranche_no: e.target.value
+                                  ? Number(e.target.value)
+                                  : null,
+                              })
+                            }
+                          >
+                            <option value="">—</option>
+                            {tranches.map((t) => (
+                              <option key={t} value={t}>
+                                #{t}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
+                      {(["opening", "paid", "recognized"] as const).map((k) => (
+                        <td key={k} className="num">
+                          <input
+                            className="inline-num"
+                            value={a[k]}
+                            onChange={(e) => upd(a.id, { [k]: e.target.value })}
+                          />
+                        </td>
+                      ))}
+                      <td className={`num${closing(a) < 0 ? " neg" : ""}`}>
+                        {money(closing(a))}
+                      </td>
+                      <td>
+                        <button
+                          className="b danger-link"
+                          title="Scoate rândul"
+                          onClick={() => {
+                            setRows(
+                              (rs) => rs && rs.filter((x) => x.id !== a.id),
+                            );
+                            setDirty(true);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={tranches.length > 1 ? 6 : 5}>
+                      <button
+                        className="b"
+                        onClick={() => add([blank(sec.key)])}
+                      >
+                        ＋ rând
+                      </button>
+                    </td>
+                    <td className="num">{money(tot("opening"))}</td>
+                    <td className="num">{money(tot("paid"))}</td>
+                    <td className="num">{money(tot("recognized"))}</td>
+                    <td className="num">
+                      <b>
+                        {money(
+                          tot("opening") + tot("paid") - tot("recognized"),
+                        )}
+                      </b>
+                    </td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

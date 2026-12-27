@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.donor_reports import export, folders, service
+from app.donor_reports import export, folders, prior, service
 from app.donor_reports.budget_parse import norm, parse_budget
 from app.donor_reports.models import DonorReport, DonorReportFile, DonorReportRow
 from app.grants.models import BudgetLine, Grant, GrantTranche
@@ -188,6 +188,7 @@ def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context)
     version = current_version_id(db, grant.id)
     existing = {ln.code.strip("."): ln for ln in db.scalars(select(BudgetLine).where(BudgetLine.grant_id == grant.id,
                                                                                     BudgetLine.budget_version_id.is_not_distinct_from(version)))}  # fmt: skip
+    snapshot = {c: {"name": ln.name, "planned": str(ln.planned_amount or 0)} for c, ln in existing.items()}  # bugetul de dinainte
     code_set = set(codes)
     leaves = {c for c in codes if not any(o.startswith(c + ".") for o in codes)}
     by_code: dict[str, BudgetLine] = {}
@@ -226,6 +227,7 @@ def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context)
                     db.add(GrantTranche(grant_id=grant.id, number=i + 1, amount=amt, currency=grant.currency,
                                         planned_date=date.fromisoformat(p["start"]) if p.get("start") else None, status="planned"))  # fmt: skip
     write_audit(db, action="import", entity="budget_lines", entity_id=grant.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                old_values={"lines": snapshot} if snapshot else None,
                 new_values={"created": created, "updated": updated, "lines": len(body.lines)})  # fmt: skip
     db.commit()
     return {"grant_id": str(grant.id), "created": created, "updated": updated, "kept_old": kept, "total": str(total)}
@@ -289,13 +291,157 @@ def report_create(grant_id: uuid.UUID, body: ReportIn, ctx: OrgContext = Depends
     rep = DonorReport(organization_id=ctx.organization_id, grant_id=g.id, number=n, period_start=body.period_start,
                       period_end=body.period_end, report_date=body.report_date or date.today())  # fmt: skip
     prev = db.scalar(select(DonorReport).where(DonorReport.grant_id == g.id, DonorReport.template_name.is_not(None)).order_by(DonorReport.number.desc()).limit(1))
-    if prev is not None:  # formularul finanțatorului se ia de la raportul anterior
+    if prev is not None:  # formularul finanțatorului: fișierul raportului anterior, cu foile lui completate (cumulativ)
         rep.template, rep.template_name = prev.template, prev.template_name
+        try:
+            rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev))
+        except Exception:  # noqa: BLE001 — formular care nu se poate completa: rămâne cel încărcat
+            pass
     db.add(rep)
     db.flush()
     service.regenerate(db, rep)
     db.commit()
     return service.report_view(db, rep)
+
+
+# ───────────── rapoartele deja depuse (din formularul completat) ─────────────
+
+@router.post("/grants/{grant_id}/reports/import/parse")
+def import_parse(grant_id: uuid.UUID, body: FileIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Citește rapoartele din formularul deja completat (fără să salveze): plățile, cursul, perioada, avansurile."""
+    g = _grant(db, ctx, grant_id)
+    data, name = _bytes(db, ctx, body)
+    lines = list(db.scalars(select(BudgetLine).where(BudgetLine.grant_id == g.id)))
+    by_code = {ln.code.strip("."): ln for ln in lines}
+    try:
+        reps = prior.read_reports(data, {ln.code.strip("."): ln.name for ln in lines})
+    except Exception as exc:  # noqa: BLE001 — fișier care nu e Excel
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Fișierul nu se poate citi: {exc.__class__.__name__}") from None
+    if not reps:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "În fișier nu am găsit foi „#N Raport” cu plăți")
+    existing = {r.number: str(r.id) for r in db.scalars(select(DonorReport).where(DonorReport.grant_id == g.id))}
+    for rep in reps:
+        rep["exists_id"] = existing.get(rep["number"])
+        for r in rep["rows"]:
+            ln = prior.line_for(r["code"], by_code)
+            r["budget_line_id"] = str(ln.id) if ln else None
+            if ln is None:
+                r["flags"].append({"field": "budget_line_id", "msg": f"Linia „{r['code'] or r['block']}” nu e în bugetul din program — alegeți-o"})
+        for a in rep["advances"]:
+            a["id"] = str(uuid.uuid4())
+    return {"file_name": name, "reports": reps}
+
+
+class ImportRow(BaseModel):
+    budget_line_id: uuid.UUID | None = None
+    pay_date: date | None = None
+    pay_doc: str | None = Field(default=None, max_length=100)
+    docs_text: str | None = Field(default=None, max_length=2000)
+    payee: str | None = Field(default=None, max_length=300)
+    description: str | None = Field(default=None, max_length=2000)
+    amount_mdl: Decimal
+    rate: Decimal | None = Field(default=None, gt=0)
+    tranche_no: int | None = None
+
+
+class ImportReport(BaseModel):
+    number: int = Field(ge=1)
+    period_start: date
+    period_end: date
+    report_date: date | None = None
+    rows: list[ImportRow] = []
+    advances: list[dict] = []
+    replace: bool = False
+
+
+class ImportIn(BaseModel):
+    reports: list[ImportReport]
+    file: FileIn | None = None  # formularul se păstrează pentru rapoartele următoare
+
+
+@router.post("/grants/{grant_id}/reports/import/apply")
+def import_apply(grant_id: uuid.UUID, body: ImportIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    g = _grant(db, ctx, grant_id)
+    lines = set(db.scalars(select(BudgetLine.id).where(BudgetLine.grant_id == g.id)))
+    data = name = None
+    if body.file is not None:
+        data, name = _bytes(db, ctx, body.file)
+    made = []
+    for ir in sorted(body.reports, key=lambda x: x.number):
+        if ir.period_end < ir.period_start:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Raportul nr. {ir.number}: perioada se termină înainte să înceapă")
+        old = db.scalar(select(DonorReport).where(DonorReport.grant_id == g.id, DonorReport.number == ir.number))
+        if old is not None:
+            if not ir.replace:
+                raise HTTPException(status.HTTP_409_CONFLICT, f"Raportul nr. {ir.number} există deja — bifați „înlocuiește”")
+            db.delete(old)
+            db.flush()
+        rep = DonorReport(organization_id=ctx.organization_id, grant_id=g.id, number=ir.number, period_start=ir.period_start,
+                          period_end=ir.period_end, report_date=ir.report_date, status="sent")  # fmt: skip
+        adv = []
+        for a in ir.advances:
+            e = {k: a.get(k) for k in service.ADV_FIELDS}
+            e["id"] = str(uuid.uuid4())
+            for k in ("opening", "paid", "recognized"):
+                e[k] = str(Decimal(str(e.get(k) or 0)))
+            e["flags"] = a.get("flags") or []
+            adv.append(e)
+        rep.settings = {"imported": True, "source_file": name, "advances": adv}
+        if data is not None:
+            rep.template, rep.template_name = data, name
+        db.add(rep)
+        db.flush()
+        for i, r in enumerate(ir.rows):
+            db.add(DonorReportRow(report_id=rep.id, budget_line_id=r.budget_line_id if r.budget_line_id in lines else None, position=i,
+                                  pay_date=r.pay_date, pay_doc=r.pay_doc, docs_text=r.docs_text, payee=r.payee, description=r.description,
+                                  amount_mdl=service.q2(r.amount_mdl), rate=r.rate if (g.currency or "MDL").upper() != "MDL" else Decimal(1),
+                                  tranche_no=r.tranche_no, kind="imported", edited=True, excluded=False, flags=[]))  # fmt: skip
+        made.append(rep)
+    db.flush()
+    write_audit(db, action="import", entity="donor_reports", entity_id=g.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"reports": [r.number for r in made], "file": name})  # fmt: skip
+    db.commit()
+    return {"reports": [{"id": str(r.id), "number": r.number} for r in made]}
+
+
+# ───────────── avansuri acordate și angajamente ─────────────
+
+@router.get("/reports/{report_id}/advances")
+def advances_get(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    rep = _report(db, ctx, report_id)
+    return {"advances": service.advances(db, rep), "carry": service.carry_advances(db, rep), "suggest": service.suggest_commitments(db, rep)}
+
+
+class AdvancesIn(BaseModel):
+    advances: list[dict]
+
+
+@router.put("/reports/{report_id}/advances")
+def advances_put(report_id: uuid.UUID, body: AdvancesIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    clean = []
+    for a in body.advances:
+        if a.get("section") not in ("unrecognized", "advance", "commitment"):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Secțiune necunoscută")
+        e = {k: a.get(k) for k in service.ADV_FIELDS}
+        try:
+            for k in ("opening", "paid", "recognized"):
+                e[k] = str(Decimal(str(e.get(k) or 0).replace(" ", "").replace(",", ".")))
+        except ArithmeticError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Sumă greșită în tabelul de avansuri") from None
+        if e.get("pay_date"):
+            try:
+                date.fromisoformat(str(e["pay_date"]))
+            except ValueError:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Dată greșită în tabelul de avansuri") from None
+        e["id"] = str(a.get("id") or uuid.uuid4())
+        e["flags"] = []
+        clean.append(e)
+    rep.settings = {**(rep.settings or {}), "advances": clean}
+    db.commit()
+    return {"advances": service.advances(db, rep)}
 
 
 @router.get("/reports/{report_id}")

@@ -274,6 +274,9 @@ def assign_rates(rows: list[DonorReportRow], tr: list[dict], spent_before: Decim
             no, left, rate = slot
             if remaining <= left or piece.edited:
                 piece.rate, piece.tranche_no = rate, no
+                if piece.edited and remaining > left > 0:
+                    piece.flags = [f for f in (piece.flags or []) if f.get("field") != "rate"] + [
+                        {"field": "rate", "msg": f"Din tranșa {no} au rămas {q2(left)} lei — restul plății e din tranșa următoare (alt curs)"}]
                 out.append(piece)
                 used += remaining
                 break
@@ -305,6 +308,8 @@ def spent_before(db: Session, report: DonorReport) -> Decimal:
 
 
 def regenerate(db: Session, report: DonorReport) -> dict:
+    if (report.settings or {}).get("imported"):  # preluat din formularul depus: nu se reface din contabilitate
+        return {"added": 0, "removed": 0, "rows": 0, "imported": True}
     grant = db.get(Grant, report.grant_id)
     fresh = collect(db, report.organization_id, grant, report.period_start, report.period_end)
     old = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id == report.id)))
@@ -385,13 +390,17 @@ def report_view(db: Session, report: DonorReport) -> dict:
         rt = rate_of(r)
         return q2(Decimal(r.amount_mdl) / Decimal(rt)) if rt else None
 
+    def eur_exact(r):  # ca în formular: totalurile adună sumele neîmpărțite, nu rotunjite pe rând
+        rt = rate_of(r)
+        return Decimal(r.amount_mdl) / Decimal(rt) if rt else ZERO
+
     def agg(rs):
         m: dict = defaultdict(lambda: [ZERO, ZERO])
         for r in rs:
             if r.excluded:
                 continue
             m[r.budget_line_id][0] += Decimal(r.amount_mdl)
-            m[r.budget_line_id][1] += eur(r) or ZERO
+            m[r.budget_line_id][1] += eur_exact(r)
         return m
 
     now, before = agg(rows), agg(prev_rows)
@@ -458,10 +467,105 @@ def report_view(db: Session, report: DonorReport) -> dict:
         "files": [{"id": str(f.id), "name": f.file_name, "row_id": str(f.row_id) if f.row_id else None,
                    "budget_line_id": str(f.budget_line_id) if f.budget_line_id else None} for f in files],  # fmt: skip
         "tranches": tr,
+        "advances": advances(db, report),
+        "imported": bool((report.settings or {}).get("imported")),
         "money": {"received_mdl": str(q2(received_m)), "spent_before_mdl": str(q2(prev_m)), "spent_mdl": str(q2(spent_m)),
                   "balance_mdl": str(q2(received_m - prev_m - spent_m)),
-                  "spent_eur": str(q2(sum((eur(r) or ZERO for r in rows if not r.excluded), ZERO)))},  # fmt: skip
+                  "spent_eur": str(q2(sum((eur_exact(r) for r in rows if not r.excluded), ZERO)))},  # fmt: skip
         "check": {"no_line": len(no_line), "unsure": len(unsure),
                   "no_rate": sum(1 for r in rows if not r.excluded and rate_of(r) is None),
                   "over": sum(1 for s in summary if s["over"] and not s["is_group"])},  # fmt: skip
     }
+
+
+# ───────────── tabelul de avansuri acordate și angajamente ─────────────
+
+ADV_FIELDS = ("section", "code", "pay_date", "pay_doc", "description", "payee", "opening", "paid", "recognized", "tranche_no", "note")
+
+
+def _closing(e: dict) -> Decimal:
+    return q2(Decimal(e.get("opening") or 0) + Decimal(e.get("paid") or 0) - Decimal(e.get("recognized") or 0))
+
+
+def advances(db: Session, report: DonorReport) -> list[dict]:
+    """Rândurile tabelului (păstrate în raport) cu soldul final calculat: sold inițial + plăți − recunoaștere."""
+    out = []
+    for e in (report.settings or {}).get("advances") or []:
+        x = {k: e.get(k) for k in ADV_FIELDS} | {"id": e.get("id") or str(uuid.uuid4()), "flags": e.get("flags") or []}
+        x["closing"] = str(_closing(e))
+        out.append(x)
+    order = {"unrecognized": 0, "advance": 1, "commitment": 2}
+    out.sort(key=lambda x: (order.get(x["section"], 3), x.get("tranche_no") or 0))
+    return out
+
+
+def previous_report(db: Session, report: DonorReport) -> DonorReport | None:
+    return db.scalar(select(DonorReport).where(DonorReport.grant_id == report.grant_id, DonorReport.period_end < report.period_start)
+                     .order_by(DonorReport.period_end.desc(), DonorReport.number.desc()).limit(1))  # fmt: skip
+
+
+def carry_advances(db: Session, report: DonorReport) -> list[dict]:
+    """Soldurile finale nenule ale raportului anterior devin soldurile inițiale ale acestuia."""
+    prev = previous_report(db, report)
+    if prev is None:
+        return []
+    out = []
+    for e in advances(db, prev):
+        c = Decimal(e["closing"])
+        if c == 0:
+            continue
+        out.append({**{k: e.get(k) for k in ADV_FIELDS}, "id": str(uuid.uuid4()), "opening": str(c), "paid": "0", "recognized": "0",
+                    "flags": [], "carried": True})  # fmt: skip
+    return out
+
+
+def suggest_commitments(db: Session, report: DonorReport) -> list[dict]:
+    """Angajamentele (datorii la sfârșitul perioadei) din salariile proiectului: ce s-a calculat pentru lunile perioadei
+    și nu s-a plătit până la sfârșitul ei — salariul net, impozitul, CNAS, CNAM, pe linia de buget a finanțării."""
+    grant = db.get(Grant, report.grant_id)
+    lines = grant_lines(db, grant.id)
+    out: list[dict] = []
+    periods = list(db.scalars(select(PayrollPeriod).where(PayrollPeriod.organization_id == report.organization_id)))
+    for period in periods:
+        last = date(period.year, period.month, 28)
+        if not (report.period_start <= last.replace(day=1) <= report.period_end):
+            continue
+        for entry in db.scalars(select(PayrollEntry).where(PayrollEntry.period_id == period.id)):
+            parts = [p for p in ((entry.calc_details or {}).get("funding") or []) if p.get("grant_id") == str(grant.id)]
+            if not parts and entry.budget_line_id not in lines:
+                continue
+            contract = db.get(Contract, entry.contract_id)
+            person = db.get(Person, contract.person_id) if contract else None
+            mm = f"{period.month:02d}.{period.year}"
+            from app.documents.models import PaymentOrderLine
+
+            paid_rows = db.execute(select(PaymentOrderLine.amount, PaymentOrder.tax_kind).join(PaymentOrder, PaymentOrder.id == PaymentOrderLine.payment_order_id)
+                                   .join(Document, Document.id == PaymentOrder.document_id)
+                                   .where(PaymentOrderLine.payroll_entry_id == entry.id, Document.doc_date <= report.period_end,
+                                          Document.deletion_mark.is_not(True))).all()  # fmt: skip
+            paid: dict = defaultdict(lambda: ZERO)
+            for amount, kind in paid_rows:
+                paid[kind if kind in TAX_KEY else "net_salary"] += Decimal(amount or 0)
+            details = entry.calc_details or {}
+            for key, kind, text in (("net", "net_salary", "Salariu"), ("income_tax", "income_tax", "12% impozit pe venit"),
+                                    ("cnam", "cnam", "9% prima de asigurare obligatorie de asistență medicală"),
+                                    ("cnas", "cnas", "24% contribuții de asigurări sociale de stat")):  # fmt: skip
+                total_key = sum((Decimal(p.get(key) or 0) for p in (details.get("funding") or [])), ZERO)
+                if parts and total_key > 0:
+                    shares = [(uuid.UUID(p["budget_line_id"]) if p.get("budget_line_id") else None, Decimal(p.get(key) or 0)) for p in parts]
+                    paid_share = paid[kind] * sum((x for _, x in shares), ZERO) / total_key
+                else:
+                    amount = Decimal({"net": entry.net, "income_tax": entry.income_tax, "cnam": entry.cnam_employee,
+                                      "cnas": entry.cnas_employer}[key] or 0)
+                    shares, paid_share = [(entry.budget_line_id, amount)], paid[kind]
+                due = sum((x for _, x in shares), ZERO) - paid_share
+                if due <= Decimal("0.005"):
+                    continue
+                lid = shares[0][0]
+                code = lines[lid].code if lid in lines else None
+                who = person.full_name if person and kind == "net_salary" else "Min. Fin. — Trezoreria de Stat"
+                out.append({"id": str(uuid.uuid4()), "section": "commitment", "code": code, "pay_date": None, "pay_doc": None,
+                            "description": f"{text} luna {mm}" + (f" — {person.full_name}" if person and kind != "net_salary" else ""),
+                            "payee": who, "opening": "0", "paid": "0", "recognized": str(q2(due)), "tranche_no": None,
+                            "flags": [{"field": "recognized", "msg": "Propus din salarii — verificați"}], "suggested": True})  # fmt: skip
+    return out

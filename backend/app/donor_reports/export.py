@@ -107,9 +107,73 @@ def _period_of(wb, ws) -> set[date]:
     return found
 
 
+def _summary_ws(wb):
+    for ws in wb.worksheets:
+        for r in range(1, min(ws.max_row, 40) + 1):
+            for c in range(1, min(ws.max_column, 60) + 1):
+                if re.search(r"raport de cheltuieli #\s*\d", norm(ws.cell(r, c).value)):
+                    return ws
+    return None
+
+
+def _span(ws, r: int, c: int) -> tuple[int, int]:
+    for mr in ws.merged_cells.ranges:
+        if mr.min_row <= r <= mr.max_row and mr.min_col <= c <= mr.max_col:
+            return mr.min_col, mr.max_col
+    return c, c
+
+
+def summary_plan(wb, number: int, start: date | None = None) -> dict | None:
+    """Din foaia de sinteză: coloana perioadei raportului și rapoartele de cheltuieli din ea — [(nr. foii, transferul)].
+    Un raport financiar (o perioadă) poate avea mai multe „rapoarte de cheltuieli”, câte unul pe transfer."""
+    sws = _summary_ws(wb)
+    if sws is None:
+        return None
+    groups = []
+    for r in range(1, min(sws.max_row, 40) + 1):
+        for c in range(1, sws.max_column + 1):
+            v = sws.cell(r, c).value
+            if norm(v).startswith("perioada raportata"):
+                c1, c2 = _span(sws, r, c)
+                ds = [date(int(y), int(m), int(d)) for d, m, y in re.findall(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", str(v))]
+                groups.append({"row": r, "col": c, "c1": c1, "c2": c2, "dates": ds})
+    if not groups:
+        return None
+    groups.sort(key=lambda g: g["c1"])
+    pick = next((g for g in groups if start is not None and start in g["dates"]), None)
+    if pick is None and 0 < number <= len(groups) and start is None:
+        pick = groups[number - 1]
+    if pick is None:
+        return None
+    expense = []
+    for r in range(pick["row"], pick["row"] + 4):
+        for c in range(pick["c1"], pick["c2"] + 1):
+            t = norm(sws.cell(r, c).value)
+            m = re.search(r"raport de cheltuieli #\s*(\d+)", t)
+            if m:
+                tm = re.search(r"transfer\s*#?\s*(\d+)", t)
+                expense.append((int(m.group(1)), int(tm.group(1)) if tm else None, c))
+    return {"summary": sws, "period_cell": f"{sws.cell(pick['row'], pick['col']).coordinate}", "expense": expense, "dates": pick["dates"]}
+
+
+def _rate_cell(sws, transfer: int | None) -> str | None:
+    """Celula cursului tranșei în sinteză: sub coloana „Acordat (transfer #t)”, pe rândul „Curs”."""
+    if transfer is None:
+        return None
+    for r in range(1, min(sws.max_row, 40) + 1):
+        for c in range(1, sws.max_column + 1):
+            t = norm(sws.cell(r, c).value)
+            if t.startswith("acordat") and re.search(rf"transfer\s*#?\s*{transfer}(?!\d)", t):
+                for rr in range(r + 1, sws.max_row + 1):
+                    if norm(sws.cell(rr, c).value) == "curs":
+                        return sws.cell(rr, c + 1).coordinate
+    return None
+
+
 def _detail_sheets(wb, number: int, start: date | None = None) -> dict[int | None, object]:
     """Foile de completat pentru raport, pe tranșe. Un raport financiar poate avea mai multe „rapoarte de cheltuieli”
-    (câte unul pe transfer) — se recunosc după perioada din antet; altfel după numărul din numele foii."""
+    (câte unul pe transfer) — se recunosc după perioada din antet, apoi după coloanele perioadei din foaia de sinteză
+    (inclusiv foile încă goale sau lipsă — valoarea e atunci numele foii de făcut), apoi după numărul din numele foii."""
     out: dict[int | None, object] = {}
     for ws in wb.worksheets:
         k, t = _sheet_no(ws)
@@ -118,6 +182,14 @@ def _detail_sheets(wb, number: int, start: date | None = None) -> dict[int | Non
         if start is not None and start in _period_of(wb, ws):
             out[t] = ws
     if out:
+        return out
+    plan = summary_plan(wb, number, start)
+    if plan and plan["expense"]:
+        for k, t, _ in plan["expense"]:
+            ws = next((w for w in wb.worksheets if _sheet_no(w)[0] == k), None)
+            out[t] = ws if ws is not None else f"#{k}Raport (transfer {t})" if t else f"#{k}Raport"
+        return out
+    if plan is not None:  # perioada există în sinteză, dar fără rapoarte de cheltuieli — nu scriem peste alte foi
         return out
     for ws in wb.worksheets:
         k, t = _sheet_no(ws)
@@ -200,6 +272,247 @@ def _covers(block_codes: list[str], code: str | None) -> bool:
     return any(c == b or c.startswith(b + ".") for b in block_codes)
 
 
+def _shift_merges(ws, at: int, delta: int, drop_from: int | None = None, drop_to: int | None = None) -> None:
+    for mr in list(ws.merged_cells.ranges):
+        if drop_from is not None and mr.min_row >= drop_from and mr.max_row <= drop_to:
+            ws.merged_cells.remove(mr)
+        elif mr.min_row >= at:
+            ws.merged_cells.remove(mr)
+            mr.shift(0, delta)
+            ws.merged_cells.add(mr)
+
+
+def _total_row(ws, hr: int) -> int | None:
+    for r in range(hr, ws.max_row + 1):
+        for c in range(1, 8):
+            if norm(ws.cell(r, c).value).startswith("total raport"):
+                return r
+    return None
+
+
+def build_sheet(wb, src, title: str, index: int, rows: list[dict], plan: dict, k: int, t: int | None) -> object:
+    """Foaia „#k Raport (transfer t)” lipsă sau goală, făcută după o foaie completată: același cap, aceleași stiluri,
+    câte un bloc (antet → rânduri goale → SUBTOTAL) pentru fiecare linie cu plăți, grupat pe categorii, cu
+    „SUBTOTAL PENTRU” și „TOTAL Raport”. Rândurile se completează apoi ca în orice foaie a formularului."""
+    from openpyxl.utils import get_column_letter
+
+    sws = plan["summary"]
+    new = wb.copy_worksheet(src)
+    new.title = title[:31]
+    wb.move_sheet(new, offset=index - wb.index(new))
+    hr = _header_row(new)
+    cols = _columns(new, hr)
+    total = _total_row(new, hr)
+    # rândurile-model din foaia sursă
+    kinds: dict[str, int] = {}
+    for r in range(hr + 2, total):
+        a = new.cell(r, 1).value
+        ta = norm(a)
+        sh, ref, val = _resolve(wb, new, a)
+        if sh is not None and sh is not new:
+            key = "cat" if "." not in (norm_code(val) or "") else "line"
+            kinds.setdefault(key, r)
+        elif ta.startswith("subtotal pentru"):
+            kinds.setdefault("catsub", r)
+        elif ta.startswith("subtotal"):
+            kinds.setdefault("sub", r)
+        elif "line" in kinds:
+            kinds.setdefault("item", r)
+    kinds.setdefault("cat", kinds.get("line", hr + 2))
+    kinds.setdefault("item", kinds.get("line", hr + 2) + 1)
+    kinds.setdefault("catsub", kinds.get("sub", total))
+    width = max(new.max_column, 9)
+    styles = {kk: ([copy(new.cell(r, c)._style) for c in range(1, width + 1)], new.row_dimensions[r].height) for kk, r in kinds.items()}
+    rate_ref = None
+    for r in (hr, hr + 1):
+        v = new.cell(r, cols["rate"]).value
+        if isinstance(v, str) and v.startswith("="):
+            rate_ref = f"${get_column_letter(cols['rate'])}${r}"
+    # structura nouă: categorii → linii cu plăți
+    srows = []
+    for r in range(1, sws.max_row + 1):
+        code = sws.cell(r, 1).value
+        if norm(sws.cell(r, 2).value).startswith("total"):
+            break
+        cs = codes_in(code) or ([norm_code(code)] if norm_code(code) else [])
+        if cs and isinstance(sws.cell(r, 2).value, str):
+            srows.append((r, cs, "." not in cs[0] and len(cs) == 1))
+    plan_rows: list[tuple[str, int | None, int]] = []  # (fel, rândul din sinteză, câte rânduri de plăți)
+    cat = None
+    pending: list = []
+
+    def flush():
+        if cat is not None and pending:
+            plan_rows.append(("cat", cat, 0))
+            for x in pending:
+                plan_rows.append(x)
+            plan_rows.append(("catsub", cat, 0))
+
+    for r, cs, is_cat in srows:
+        if is_cat:
+            flush()
+            cat, pending = r, []
+            continue
+        n = sum(1 for x in rows if _covers(cs, x["code"]))
+        if n:
+            pending.append(("line", r, n))
+    flush()
+    out_len = sum(1 + n + 1 if kind == "line" else 1 for kind, _, n in plan_rows)
+    old_len = total - (hr + 2)
+    delta = out_len - old_len
+    if delta > 0:
+        new.insert_rows(hr + 2, delta)
+    elif delta < 0:
+        new.delete_rows(hr + 2, -delta)
+    _shift_merges(new, hr + 2 + max(old_len, 0), delta, drop_from=hr + 2, drop_to=hr + 1 + old_len)
+    heights = {i: new.row_dimensions[i].height for i in range(total, new.max_row + 1)}
+    for i, h in sorted(heights.items(), reverse=delta > 0):
+        new.row_dimensions[i + delta].height = h
+
+    def styled(r, kind):
+        st, h = styles[kind]
+        for c in range(1, width + 1):
+            cell = new.cell(r, c)
+            cell.value = None
+            cell._style = copy(st[c - 1])
+        new.row_dimensions[r].height = h
+
+    ref = f"'{sws.title}'!"
+    cur = hr + 2
+    cat_head = None
+    line_subs: list[int] = []
+    cat_subs: list[int] = []
+    for kind, sr, n in plan_rows:
+        if kind == "cat":
+            styled(cur, "cat")
+            new.cell(cur, 1).value, new.cell(cur, 2).value = f"={ref}A{sr}", f"={ref}B{sr}"
+            cat_head, line_subs = cur, []
+            cur += 1
+        elif kind == "line":
+            styled(cur, "line")
+            new.cell(cur, 1).value, new.cell(cur, 2).value = f"={ref}A{sr}", f"={ref}B{sr}"
+            head = cur
+            cur += 1
+            first = cur
+            for _ in range(n):
+                styled(cur, "item")
+                new.cell(cur, cols["eur"]).value = f"=G{cur}/I{cur}".replace("G", get_column_letter(cols["mdl"]), 1).replace(
+                    "I", get_column_letter(cols["rate"]), 1)
+                if rate_ref:
+                    new.cell(cur, cols["rate"]).value = f"={rate_ref}"
+                cur += 1
+            last = cur - 1
+            styled(cur, "sub")
+            m, e, rt = (get_column_letter(cols[x]) for x in ("mdl", "eur", "rate"))
+            new.cell(cur, 1).value = "SUBTOTAL"
+            new.cell(cur, cols["payee"]).value = f"=A{head}"
+            new.cell(cur, cols["mdl"]).value = f"=SUM({m}{first}:{m}{last})"
+            new.cell(cur, cols["eur"]).value = f"=SUM({e}{first}:{e}{last})"
+            new.cell(cur, cols["rate"]).value = f"=IFERROR({m}{cur}/{e}{cur},0)"
+            line_subs.append(cur)
+            cur += 1
+        else:
+            styled(cur, "catsub")
+            m, e, rt = (get_column_letter(cols[x]) for x in ("mdl", "eur", "rate"))
+            new.cell(cur, 1).value = "SUBTOTAL PENTRU"
+            new.cell(cur, cols["payee"]).value = f"=A{cat_head}"
+            new.cell(cur, cols["desc"]).value = f"=B{cat_head}"
+            new.cell(cur, cols["mdl"]).value = "=" + "+".join(f"{m}{x}" for x in line_subs)
+            new.cell(cur, cols["eur"]).value = "=" + "+".join(f"{e}{x}" for x in line_subs)
+            new.cell(cur, cols["rate"]).value = f"=IFERROR({m}{cur}/{e}{cur},0)"
+            cat_subs.append(cur)
+            cur += 1
+    total = cur
+    m, e = get_column_letter(cols["mdl"]), get_column_letter(cols["eur"])
+    new.cell(total, cols["mdl"]).value = "=" + "+".join(f"{m}{x}" for x in cat_subs) if cat_subs else 0
+    new.cell(total, cols["eur"]).value = "=" + "+".join(f"{e}{x}" for x in cat_subs) if cat_subs else 0
+    new.cell(total, cols["rate"]).value = f"=IFERROR({m}{total}/{e}{total},0)"
+    # capul foii: numărul, transferul, perioada și cursul din sinteză
+    rc = _rate_cell(sws, t)
+    for r in range(1, hr):
+        label = norm(_resolve(wb, new, new.cell(r, 1).value)[2])
+        target = new.cell(r, 4)
+        if label.startswith("raportul de cheltuieli"):
+            target.value = f"#{k}"
+        elif label.startswith("transferul") and t:
+            target.value = f"#{t}"
+        elif label.startswith("perioada de raportare"):
+            target.value = f"={ref}{plan['period_cell']}"
+        elif label.startswith("cursul transei") and rc:
+            target.value = f"={ref}{rc}"
+    return new
+
+
+ADV_SECTIONS = ("unrecognized", "advance", "commitment")
+
+
+def _adv_layout(ws) -> tuple[int, list[int]] | None:
+    """Capul tabelului de avansuri și rândurile „Total …” ale celor trei secțiuni."""
+    head = None
+    for r in range(1, ws.max_row + 1):
+        if norm(ws.cell(r, 1).value).startswith("tabel de avansuri"):
+            head = r + 1
+            break
+    if head is None:
+        return None
+    totals = []
+    for r in range(head + 1, ws.max_row + 1):
+        a = norm(ws.cell(r, 1).value)
+        if a.startswith("total"):
+            totals.append(r)
+            if len(totals) == 3:
+                break
+        elif a.startswith(("administrator", "contabil")):
+            break
+    return (head, totals) if len(totals) == 3 else None
+
+
+def fill_advances(wb, ws, entries: list[dict]) -> bool:
+    """Tabelul de avansuri acordate și angajamente: rândurile fiecărei secțiuni, sold final = sold inițial + plăți −
+    recunoaștere (formulă), totalurile pe secțiuni. Rândurile lipsă se inserează, cele în plus se golesc."""
+    lay = _adv_layout(ws)
+    if lay is None:
+        return False
+    for i, sec in enumerate(ADV_SECTIONS):
+        head, totals = _adv_layout(ws)
+        first = head + 1 if i == 0 else totals[i - 1] + 1
+        last = totals[i] - 1
+        want = [e for e in entries if e.get("section") == sec]
+        have = max(last - first + 1, 0)
+        model = first if have else totals[i]
+        if len(want) > have:
+            extra = len(want) - have
+            at = last if have else totals[i]
+            insert_rows(wb, ws, at, extra)
+            for nr in range(at, at + extra):
+                for c in range(1, 10):
+                    src = ws.cell(model if model < at else model + extra, c)
+                    if src.has_style:
+                        ws.cell(nr, c)._style = copy(src._style)
+            last += extra
+            totals = [x + extra for x in totals]
+        for mr in list(ws.merged_cells.ranges):
+            if mr.min_row >= first and mr.max_row <= last:
+                ws.unmerge_cells(str(mr))
+        for r in range(first, last + 1):
+            for c in range(1, 10):
+                _set(ws, r, c, None)
+        for r, e in zip(range(first, last + 1), want, strict=False):
+            _set(ws, r, 1, e.get("code"))
+            _set(ws, r, 2, date.fromisoformat(e["pay_date"]) if e.get("pay_date") else "x")
+            ws.cell(r, 2).number_format = "dd.mm.yyyy"
+            _set(ws, r, 3, e.get("pay_doc") or "x")
+            _set(ws, r, 4, e.get("description"))
+            _set(ws, r, 5, e.get("payee"))
+            for c, key in ((6, "opening"), (7, "paid"), (8, "recognized")):
+                _set(ws, r, c, float(Decimal(e.get(key) or 0)))
+            _set(ws, r, 9, f"=F{r}+G{r}-H{r}")
+        tr = totals[i]
+        for c in "FGHI":
+            _set(ws, tr, "FGHI".index(c) + 6, f"=SUM({c}{first}:{c}{last})")
+    return True
+
+
 def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
     import openpyxl
 
@@ -213,27 +526,40 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
         by_tr[r["tranche_no"]].append(r)
     start = date.fromisoformat(rep["period_start"]) if rep.get("period_start") else None
     sheets = _detail_sheets(wb, number, start)
-    usable = {k: ws for k, ws in sheets.items() if ws.max_row > 5}
-    if not usable:
+    usable = {k: ws for k, ws in sheets.items() if not isinstance(ws, str) and ws.max_row > 5}
+    empty = {k: ws for k, ws in sheets.items() if k not in usable}
+    if empty or not sheets:
         src = None
         for ws in wb.worksheets:
-            m = re.search(r"#\s*(\d+)", ws.title)
-            if m and int(m.group(1)) < number and ws.max_row > 5 and _header_row(ws):
-                src = ws
-        if src is None:
+            k_, _ = _sheet_no(ws)
+            if k_ is not None and ws.max_row > 5 and _header_row(ws) and _total_row(ws, _header_row(ws)):
+                src = ws  # ultima foaie completată, ca model
+        plan = summary_plan(wb, number, start)
+        if not sheets:
+            if src is None or plan is None:
+                if not usable and src is None:
+                    raise ValueError("În formular nu există nicio foaie „#N Raport” completabilă")
+            else:
+                empty = {t: f"#{number}Raport (transfer {t})" if t else f"#{number}Raport" for t in (sorted(by_tr, key=lambda x: x or 0) or [None])}
+        for t, ws in sorted(empty.items(), key=lambda x: x[0] or 0):
+            if not by_tr.get(t):
+                continue
+            if src is None or plan is None:
+                raise ValueError("În formular nu există nicio foaie „#N Raport” completabilă")
+            title = ws if isinstance(ws, str) else ws.title
+            index = len(wb.worksheets) if isinstance(ws, str) else wb.index(ws)
+            if not isinstance(ws, str):
+                wb.remove(ws)
+            k_ = _sheet_no(type("S", (), {"title": title})())[0] or number
+            usable[t] = build_sheet(wb, src, title, index, by_tr[t], plan, k_, t)
+            notes.append(f"Foaia „{title}” era goală — am făcut-o după „{src.title}”, cu blocurile liniilor care au plăți.")
+        if not usable and not rows and sheets:
+            notes.append("Raportul nu are încă plăți — foile lui se completează când apar plățile.")
+            out = io.BytesIO()
+            wb.save(out)
+            return out.getvalue(), notes
+        if not usable:
             raise ValueError("În formular nu există nicio foaie „#N Raport” completabilă")
-        for k, ws in sheets.items():
-            wb.remove(ws)
-        usable = {}
-        for t in sorted({k for k in by_tr} or {None}, key=lambda x: x or 0):
-            new = wb.copy_worksheet(src)
-            new.title = f"#{number}Raport (transfer {t})" if t else f"#{number}Raport"
-            usable[t] = new
-            for b in _blocks(wb, new, _header_row(new)):
-                for ir in b["items"]:
-                    for c in range(1, 8):
-                        _set(new, ir, c, None)
-        notes.append(f"Foaia raportului #{number} lipsea în formular — am făcut-o după „{src.title}”.")
     # rândurile fiecărei tranșe merg pe foaia ei; tranșă fără foaie → prima foaie
     plan: dict = defaultdict(list)
     keys = sorted(usable, key=lambda x: x or 0)
@@ -248,14 +574,14 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
         cols = _columns(ws, hr)
         rate = next((Decimal(r["rate"]) for r in plan.get(t, []) if r["rate"]), None)
         for r in range(1, hr):
-            label = norm(ws.cell(r, 1).value)
+            label = norm(_resolve(wb, ws, ws.cell(r, 1).value)[2])
             target = ws.cell(r, 4)
             if not label:
                 continue
             if label.startswith("nr. si data prezentarii") and not str(target.value or "").startswith("="):
                 target.value = f"Raport nr.{number} din {date.fromisoformat(rep['report_date']):%d.%m.%Y}" if rep["report_date"] else f"Raport nr.{number}"
             elif label.startswith("raportul de cheltuieli") and not str(target.value or "").startswith("="):
-                target.value = f"#{number}"
+                target.value = f"#{_sheet_no(ws)[0] or number}"
             elif label.startswith("transferul") and t and not str(target.value or "").startswith("="):
                 target.value = f"#{t}"
             elif label.startswith("cursul transei") and rate:
@@ -329,6 +655,19 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
             for r in left:
                 extra_ws.append([r["code"], r["pay_date"], r["pay_doc"], r["docs_text"], r["payee"], r["description"],
                                  float(r["amount_mdl"]), float(r["rate"]) if r["rate"] else None, float(r["amount_eur"]) if r["amount_eur"] else None])  # fmt: skip
+    # tabelul de avansuri și angajamente, pe foaia fiecărui transfer
+    adv = view.get("advances")
+    if adv is not None:
+        for t, ws in usable.items():
+            mine_adv = [e for e in adv if e.get("tranche_no") in (t, None) or len(usable) == 1]
+            if not fill_advances(wb, ws, mine_adv) and mine_adv:
+                notes.append(f"Foaia „{ws.title}” nu are „Tabel de avansuri acordate” — avansurile sunt doar în program.")
+    # antetul sintezei: numărul și data raportului
+    sws0 = _summary_ws(wb)
+    if sws0 is not None and rep.get("report_date"):
+        for r in range(1, 20):
+            if norm(sws0.cell(r, 1).value).startswith("nr. si data prezentarii") and not str(sws0.cell(r, 4).value or "").startswith("="):
+                sws0.cell(r, 4).value = f"Raport nr.{number} din {date.fromisoformat(rep['report_date']):%d.%m.%Y}"
     # foaia de sinteză: coloanele raportului #N trimit la subtotaluri
     for (sheet, ref), parts in summary_cells.items():
         sws = wb[sheet]
@@ -449,6 +788,32 @@ def own_workbook(view: dict) -> bytes:
             c.font = bold
         for col, w in zip("ABCDEFGHI", (12, 12, 16, 40, 24, 44, 12, 12, 8), strict=True):
             d.column_dimensions[col].width = w
+    adv = view.get("advances") or []
+    if adv:
+        a = wb.create_sheet("Avansuri și angajamente")
+        a.append(["Tabel de avansuri acordate și angajamente (MDL)"])
+        a["A1"].font = Font(bold=True, size=13)
+        a.append(["Codul liniei de buget", "Data plății", "Nr. doc. de plată", "Descrierea", "Vânzătorul / destinatarul",
+                  "Sold la începutul perioadei", "Plăți", "Recunoaștere", "Sold la finele perioadei"])  # fmt: skip
+        for c in a[2]:
+            c.font, c.fill, c.border, c.alignment = bold, head_fill, box, wrap
+        titles = {"unrecognized": "Total PLĂȚI-CHELTUIELI nerecunoscute", "advance": "Total AVANSURI ACORDATE",
+                  "commitment": "Total ANGAJAMENTE (datorii)"}  # fmt: skip
+        for sec in ADV_SECTIONS:
+            first = a.max_row + 1
+            for e in (x for x in adv if x.get("section") == sec):
+                a.append([e.get("code"), date.fromisoformat(e["pay_date"]) if e.get("pay_date") else "x", e.get("pay_doc") or "x",
+                          e.get("description"), e.get("payee"), float(Decimal(e.get("opening") or 0)), float(Decimal(e.get("paid") or 0)),
+                          float(Decimal(e.get("recognized") or 0))])  # fmt: skip
+                r = a.max_row
+                a.cell(r, 9).value = f"=F{r}+G{r}-H{r}"
+                a.cell(r, 2).number_format = "dd.mm.yyyy"
+            last = a.max_row
+            a.append([titles[sec], "", "", "x", "", *(f"=SUM({c}{first}:{c}{last})" if last >= first else 0 for c in "FGHI")])
+            for c in a[a.max_row]:
+                c.font = bold
+        for col, w in zip("ABCDEFGHI", (14, 12, 14, 44, 26, 14, 14, 14, 14), strict=True):
+            a.column_dimensions[col].width = w
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -479,77 +844,280 @@ def analyze_template(template: bytes, view: dict) -> dict:
 
 # ───────────── previzualizarea fișierului completat ─────────────
 
-CELL = re.compile(r"(?:('(?:[^']|'')+'|[A-Za-z0-9_.#]+)!)?\$?([A-Z]{1,3})\$?(\d+)")
+
+class _NA:
+    """O formulă pe care previzualizarea nu o poate calcula (Excel o calculează la deschidere)."""
+
+    def __repr__(self):
+        return "NA"
+
+
+NA = _NA()
+_TOK = re.compile(r"""\s*(?:(?P<num>\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)|(?P<str>"(?:[^"]|"")*")"""
+                  r"""|(?P<ref>(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_.#]+)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)(?![A-Za-z0-9_(])"""
+                  r"""|(?P<fn>[A-Za-z][A-Za-z0-9.]*)\s*\(|(?P<op><=|>=|<>|[-+*/&(),=<>%^]))""")  # fmt: skip
 
 
 def _evaluator(wb):
-    """Calcul minim pentru previzualizare: referințe (și din alte foi), SUM/SUBTOTAL pe intervale, + − × ÷.
-    Ce nu se poate calcula rămâne formulă (în Excel se calculează la deschidere)."""
-    from openpyxl.utils import column_index_from_string
+    """Calcul pentru previzualizare: referințe (și din alte foi), intervale, + − × ÷ &, comparații și funcțiile
+    SUM, SUBTOTAL, ROUND, IFERROR, IF, ABS, MIN, MAX, AVERAGE, COUNT. Ce nu se poate calcula → NA, niciodată 0 inventat."""
+    from openpyxl.utils import column_index_from_string, get_column_letter
 
     memo: dict = {}
+
+    def sheet_of(raw, ws):
+        if not raw:
+            return ws
+        name = _sheet_name(raw)
+        return wb[name] if name in wb.sheetnames else None
 
     def cell(ws, col: str, row: int, depth: int):
         key = (ws.title, col, row)
         if key not in memo:
-            memo[key] = None  # ciclu → necalculabil
+            memo[key] = NA  # ciclu → necalculabil
             memo[key] = value(ws, ws[f"{col}{row}"].value, depth + 1)
         return memo[key]
 
-    def rng(ws, a: str, b: str, depth: int) -> float | None:
-        ma, mb = CELL.fullmatch(a), CELL.fullmatch(b)
-        if not (ma and mb):
-            return None
-        sh = wb[_sheet_name(ma.group(1))] if ma.group(1) and _sheet_name(ma.group(1)) in wb.sheetnames else ws
-        c1, c2 = sorted((column_index_from_string(ma.group(2)), column_index_from_string(mb.group(2))))
-        r1, r2 = sorted((int(ma.group(3)), int(mb.group(3))))
-        if (r2 - r1 + 1) * (c2 - c1 + 1) > 5000:
-            return None
-        total = 0.0
-        for r in range(r1, r2 + 1):
-            for c in range(c1, c2 + 1):
-                v = cell(sh, sh.cell(r, c).column_letter, r, depth)
+    def ref_value(tok: str, ws, depth: int):
+        sheet, _, addr = tok.rpartition("!")
+        sh = sheet_of(sheet, ws)
+        if sh is None:
+            return NA
+        if ":" in addr:
+            a, b = addr.replace("$", "").split(":")
+            ma, mb = re.match(r"([A-Z]+)(\d+)", a), re.match(r"([A-Z]+)(\d+)", b)
+            c1, c2 = sorted((column_index_from_string(ma.group(1)), column_index_from_string(mb.group(1))))
+            r1, r2 = sorted((int(ma.group(2)), int(mb.group(2))))
+            if (r2 - r1 + 1) * (c2 - c1 + 1) > 20000:
+                return NA
+            return [cell(sh, get_column_letter(c), r, depth) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
+        m = re.match(r"\$?([A-Z]+)\$?(\d+)", addr)
+        return cell(sh, m.group(1), int(m.group(2)), depth)
+
+    def nums(args):
+        out = []
+        for a in args:
+            for v in (a if isinstance(a, list) else [a]):
+                if v is NA:
+                    raise ValueError
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    total += v
-        return total
+                    out.append(float(v))
+        return out
+
+    def scalar(v):
+        if isinstance(v, list):
+            raise ValueError
+        if v is NA:
+            raise ValueError
+        return v
+
+    def number(v):
+        v = scalar(v)
+        if v is None or v == "":
+            return 0.0
+        if isinstance(v, bool):
+            return float(v)
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, Decimal):
+            return float(v)
+        try:
+            return float(str(v).replace(",", "."))
+        except ValueError:
+            raise ValueError from None
+
+    def parse(tokens: list, ws, depth: int):
+        pos = 0
+
+        def peek():
+            return tokens[pos] if pos < len(tokens) else (None, None)
+
+        def take():
+            nonlocal pos
+            pos += 1
+            return tokens[pos - 1]
+
+        def comparison():
+            left = concat()
+            while peek()[1] in ("=", "<>", "<", ">", "<=", ">="):
+                op = take()[1]
+                right = concat()
+                a, b = scalar(left), scalar(right)
+                if isinstance(a, (int, float)) or isinstance(b, (int, float)):
+                    a, b = number(a), number(b)
+                else:
+                    a, b = str(a or "").lower(), str(b or "").lower()
+                left = {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+            return left
+
+        def concat():
+            left = additive()
+            while peek()[1] == "&":
+                take()
+                a, b = scalar(left), scalar(additive())
+                left = f"{'' if a is None else (f'{a:g}' if isinstance(a, float) else a)}{'' if b is None else (f'{b:g}' if isinstance(b, float) else b)}"
+            return left
+
+        def additive():
+            left = term()
+            while peek()[1] in ("+", "-"):
+                op = take()[1]
+                right = term()
+                left = number(left) + number(right) if op == "+" else number(left) - number(right)
+            return left
+
+        def term():
+            left = unary()
+            while peek()[1] in ("*", "/"):
+                op = take()[1]
+                right = unary()
+                if op == "*":
+                    left = number(left) * number(right)
+                else:
+                    d = number(right)
+                    if d == 0:
+                        raise ZeroDivisionError
+                    left = number(left) / d
+            return left
+
+        def unary():
+            if peek()[1] == "-":
+                take()
+                return -number(unary())
+            if peek()[1] == "+":
+                take()
+                return number(unary())
+            v = atom()
+            if peek()[1] == "%":
+                take()
+                v = number(v) / 100
+            return v
+
+        def args():
+            out = []
+            if peek()[1] == ")":
+                take()
+                return out
+            while True:
+                out.append(comparison())
+                t = take()[1]
+                if t == ")":
+                    return out
+                if t != ",":
+                    raise ValueError
+
+        def atom():
+            kind, tok = take()
+            if kind == "num":
+                return float(tok)
+            if kind == "str":
+                return tok[1:-1].replace('""', '"')
+            if kind == "ref":
+                return ref_value(tok, ws, depth)
+            if kind == "op" and tok == "(":
+                v = comparison()
+                if take()[1] != ")":
+                    raise ValueError
+                return v
+            if kind == "fn":
+                name = tok.upper()
+                if name == "IFERROR":
+                    start = pos
+                    try:
+                        first = comparison()
+                        scalar(first)
+                        if take()[1] != ",":
+                            raise ValueError
+                        skip()
+                        return first
+                    except (ValueError, ArithmeticError):
+                        jump(start)
+                        skip_arg()
+                        take()
+                        rest = args()
+                        return rest[0] if rest else None
+                a = args()
+                if name in ("SUM",):
+                    return sum(nums(a))
+                if name == "SUBTOTAL":
+                    return sum(nums(a[1:]))
+                if name == "ROUND":
+                    return round(number(a[0]), int(number(a[1])) if len(a) > 1 else 0)
+                if name == "ABS":
+                    return abs(number(a[0]))
+                if name in ("MIN", "MAX"):
+                    n = nums(a)
+                    return (min if name == "MIN" else max)(n) if n else 0.0
+                if name == "AVERAGE":
+                    n = nums(a)
+                    return sum(n) / len(n) if n else NA
+                if name == "COUNT":
+                    return float(len(nums(a)))
+                if name == "IF":
+                    cond = scalar(a[0])
+                    ok = bool(number(cond)) if not isinstance(cond, str) else bool(cond)
+                    return a[1] if ok else (a[2] if len(a) > 2 else False)
+                raise ValueError
+            raise ValueError
+
+        def jump(p):
+            nonlocal pos
+            pos = p
+
+        def skip_arg():
+            depth_ = 0
+            while pos < len(tokens):
+                t = tokens[pos][1]
+                if tokens[pos][0] == "fn" or t == "(":
+                    depth_ += 1
+                elif t == ")":
+                    if depth_ == 0:
+                        return
+                    depth_ -= 1
+                elif t == "," and depth_ == 0:
+                    return
+                take()
+
+        def skip():  # restul argumentelor până la „)” de închidere
+            skip_arg()
+            while peek()[1] == ",":
+                take()
+                skip_arg()
+            take()
+
+        v = comparison()
+        if pos != len(tokens):
+            raise ValueError
+        return v
 
     def value(ws, v, depth: int = 0):
         if not (isinstance(v, str) and v.startswith("=")):
             return float(v) if isinstance(v, Decimal) else v
-        if depth > 40:
-            return None
-        expr = v[1:].strip()
-        expr = re.sub(r"(?i)\b(?:SUM|SUBTOTAL\(\s*\d+\s*,)\s*\(?\s*([^():,]+):([^():,]+)\s*\)\)?",
-                      lambda m: repr(rng(ws, m.group(1).strip(), m.group(2).strip(), depth) or 0.0), expr)  # fmt: skip
-
-        def ref(m):
-            sh = wb[_sheet_name(m.group(1))] if m.group(1) and _sheet_name(m.group(1)) in wb.sheetnames else ws
-            got = cell(sh, m.group(2), int(m.group(3)), depth)
-            if isinstance(got, (int, float)) and not isinstance(got, bool):
-                return repr(float(got))
-            if got is None:
-                return "0.0"
-            raise ValueError("text")
-
+        if depth > 60:
+            return NA
+        text = v[1:]
+        tokens, p = [], 0
+        while p < len(text):
+            if text[p:].strip() == "":
+                break
+            m = _TOK.match(text, p)
+            if not m or m.end() == p:
+                return NA
+            kind = m.lastgroup
+            tokens.append((kind, m.group(kind)))
+            p = m.end()
         try:
-            expr = CELL.sub(ref, expr)
-        except ValueError:
-            m = CELL.fullmatch(v[1:].strip())  # o referință simplă la un text (ex. codul liniei din sinteză)
-            if m:
-                sh = wb[_sheet_name(m.group(1))] if m.group(1) and _sheet_name(m.group(1)) in wb.sheetnames else ws
-                return cell(sh, m.group(2), int(m.group(3)), depth)
-            return None
-        if not re.fullmatch(r"[\d.\s+\-*/()e]+", expr):
-            return None
-        try:
-            return float(eval(expr, {"__builtins__": {}}, {}))  # noqa: S307 — doar cifre și + − × ÷ (verificat mai sus)
-        except (ArithmeticError, SyntaxError, ValueError):
-            return None
+            out = parse(tokens, ws, depth)
+        except (ValueError, ArithmeticError, IndexError, KeyError, TypeError):
+            return NA
+        if isinstance(out, list):
+            return out[0] if len(out) == 1 else NA
+        return out
 
     return value
 
 
-def preview(data: bytes, view: dict, max_rows: int = 160, max_cols: int = 12) -> list[dict]:
+def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40) -> list[dict]:
     """Foile raportului din fișierul completat (sinteza + foile acestui raport), ca tabele de afișat."""
     import openpyxl
 
@@ -572,6 +1140,8 @@ def preview(data: bytes, view: dict, max_rows: int = 160, max_cols: int = 12) ->
             for c in range(1, min(ws.max_column, max_cols) + 1):
                 raw = ws.cell(r, c).value
                 v = calc(ws, raw)
+                if v is NA:
+                    v = "(formulă)"
                 if isinstance(v, (date,)):
                     v = v.strftime("%d.%m.%Y")
                 elif isinstance(v, float):

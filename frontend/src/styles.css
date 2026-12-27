@@ -1938,3 +1938,23 @@ button.chip { cursor: pointer; }
 .xl-grid td { border: 1px solid #e6eaee; padding: 2px 6px; max-width: 260px; white-space: pre-wrap; vertical-align: top; }
 .xl-grid td.num { text-align: right; white-space: nowrap; }
 .xl-grid td.fx { background: #f6f7f8; color: #4a5560; font-style: italic; }
+.import-prior { border: 1px solid #cfd8e1; border-radius: 10px; padding: 12px; margin: 10px 0; background: #fbfcfd; }
+.import-prior .bar, .adv-pane .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.prior-rep { margin: 12px 0; border-top: 1px solid #e3e8ee; padding-top: 10px; }
+.prior-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.prior-head input.bad { border-color: #c0392b; background: #fdecea; }
+.prior-rows td.bad select, .prior-rows td.bad input { border-color: #c0392b; background: #fdecea; }
+.prior-rows select { max-width: 260px; }
+.chip.green { background: #e6f4ea; color: #1d6b3a; }
+.adv-sec { margin: 14px 0; }
+.adv-sec h4 { margin: 4px 0 6px; font-size: 14px; }
+.adv-grid input { width: 100%; min-width: 70px; font: inherit; border: 1px solid transparent; background: transparent; padding: 2px 4px; }
+.adv-grid input:hover, .adv-grid input:focus { border-color: #cfd8e1; background: #fff; }
+.adv-grid .w-desc { min-width: 220px; }
+.adv-grid .w-code { min-width: 80px; }
+.adv-grid td.neg { color: #b03a2e; }
+.adv-grid tr.warn td { background: #fff7e6; }
+.prior-rows td:nth-child(5) { min-width: 320px; }
+.prior-rows td:nth-child(4) { min-width: 140px; }
+.budget-diff { border: 1px solid #e0c97a; background: #fffaf0; border-radius: 8px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 6px; }
+.budget-diff .diff-item { display: inline-block; margin: 2px 10px 2px 0; font-size: 13px; }
