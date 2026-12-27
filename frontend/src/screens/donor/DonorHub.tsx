@@ -12,6 +12,7 @@ import { day, money } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { TrancheChips, TrancheRates, type TrancheRow } from "./TrancheRates";
 import { DocsPane } from "./DocsPane";
+import { SheetGrid } from "./SheetGrid";
 import { Splitters, columns } from "../../shell/split";
 
 /* ───────────── tipuri ───────────── */
@@ -1562,7 +1563,7 @@ function ReportEditor({
             className={pane === "excel" ? "on" : ""}
             onClick={() => setPane("excel")}
           >
-            Cum arată în Excel
+            Foaia raportului
           </button>
           <span style={{ flex: 1 }} />
           <button
@@ -2092,7 +2093,15 @@ function ReportEditor({
         )}
 
         {pane === "excel" && (
-          <ExcelPreview orgId={orgId} reportId={reportId} stamp={v} />
+          <SheetGrid
+            orgId={orgId}
+            reportId={reportId}
+            stamp={v}
+            onChanged={() =>
+              void call(api<View>(`${base}/reports/${reportId}`))
+            }
+            onRow={docs ? setSel : undefined}
+          />
         )}
 
         {pane === "money" && (
@@ -2508,116 +2517,6 @@ function TranchesTab({
 }) {
   return (
     <TrancheRates orgId={orgId} grantId={grant.id} onChanged={onChanged} />
-  );
-}
-
-interface PCell {
-  v: string | number | null;
-  f: boolean;
-}
-interface PSheet {
-  name: string;
-  rows: (PCell | null)[][];
-  cut: boolean;
-}
-
-/** Fișierul Excel completat, foaie cu foaie, înainte de descărcare: ce scrie programul și ce calculează formulele. */
-function ExcelPreview({
-  orgId,
-  reportId,
-  stamp,
-}: {
-  orgId: string;
-  reportId: string;
-  stamp: unknown;
-}) {
-  const [d, setD] = useState<{
-    sheets: PSheet[];
-    notes: string[];
-    file_name: string;
-  } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [k, setK] = useState(0);
-  useEffect(() => {
-    setErr(null);
-    api<{ sheets: PSheet[]; notes: string[]; file_name: string }>(
-      `/organizations/${orgId}/donor/reports/${reportId}/preview`,
-    )
-      .then(setD)
-      .catch((e: Error) => setErr(e.message));
-  }, [orgId, reportId, stamp]);
-  if (err) return <div className="msg error">{err}</div>;
-  if (!d) return <p className="muted">Se pregătește fișierul…</p>;
-  const sh = d.sheets[Math.min(k, d.sheets.length - 1)];
-  const cols = Math.max(0, ...sh.rows.map((r) => r.length));
-  const letter = (i: number) => String.fromCharCode(65 + i);
-  const show = (c: PCell | null) =>
-    !c || c.v === null || c.v === ""
-      ? ""
-      : typeof c.v === "number"
-        ? Math.abs(c.v) >= 1000 || !Number.isInteger(c.v)
-          ? money(c.v)
-          : String(c.v)
-        : String(c.v);
-  return (
-    <div className="xl-preview">
-      <div className="bar">
-        <b>📗 {d.file_name}</b>
-        {d.notes.map((x) => (
-          <span key={x} className="chip red">
-            {x}
-          </span>
-        ))}
-        <span className="muted">
-          Celulele gri sunt formule (se recalculează în Excel). Corecturile se
-          fac la „Plățile” — previzualizarea se actualizează singură.
-        </span>
-      </div>
-      <nav className="xl-tabs">
-        {d.sheets.map((x, i) => (
-          <button
-            key={x.name}
-            className={i === k ? "on" : ""}
-            onClick={() => setK(i)}
-          >
-            {x.name}
-          </button>
-        ))}
-      </nav>
-      <div className="table-scroll">
-        <table className="xl-grid">
-          <thead>
-            <tr>
-              <th />
-              {Array.from({ length: cols }, (_, i) => (
-                <th key={i}>{letter(i)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sh.rows.map((r, i) => (
-              <tr key={i}>
-                <th>{i + 1}</th>
-                {Array.from({ length: cols }, (_, j) => {
-                  const c = r[j] ?? null;
-                  return (
-                    <td
-                      key={j}
-                      className={`${c?.f ? "fx" : ""}${typeof c?.v === "number" ? " num" : ""}`}
-                    >
-                      {show(c)}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {sh.cut && (
-        <p className="muted">Foaia e lungă — se arată primele rânduri.</p>
-      )}
-    </div>
   );
 }
 

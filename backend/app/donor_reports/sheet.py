@@ -1,0 +1,194 @@
+"""Foaia raportului editată ca în Google Sheets: fiecare celulă știe de unde vine.
+
+* Celula unei plăți (data, nr., documente, destinatar, descriere, MDL, curs) → se schimbă plata din raport, ca totalurile,
+  mapele și sinteza să rămână la fel peste tot.
+* Celula unui rând din tabelul de avansuri → se schimbă rândul din tabel.
+* Orice altă celulă (antet, text, o cifră scrisă de mână, o formulă) → „corectura” se ține în raport și se pune peste
+  fișierul completat de fiecare dată (previzualizare, descărcare, arhivă, raportul următor).
+
+Corectura nu se leagă de numărul rândului din fișierul completat (se schimbă când se inserează plăți), ci de cel mai apropiat
+rând cu text de deasupra (de ex. „SUBTOTAL PENTRU”, „1.1.1.”, „Perioada de raportare:”), al câtelea e și cât de jos e față de el.
+"""
+
+import io
+import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+
+ROW_FIELDS = {"pay_date", "pay_doc", "docs_text", "payee", "description", "amount_mdl", "rate"}
+ADV_FIELDS = {"code", "pay_date", "pay_doc", "description", "payee", "opening", "paid", "recognized"}
+_NUM = re.compile(r"^-?(\d{1,3}([ \u00a0.]\d{3})+|\d+)([.,]\d+)?$")
+_DATE = re.compile(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})$")
+
+
+def parse(text):
+    """Ce a scris omul în celulă → valoarea pentru Excel: „1 234,56” → număr, „05.11.2026” → dată, „=…” → formulă."""
+    if text is None:
+        return None
+    s = str(text).strip()
+    if s == "":
+        return None
+    if s.startswith("="):
+        return s
+    m = _DATE.match(s)
+    if m:
+        try:
+            return datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return s
+    if _NUM.match(s) and not re.match(r"^\d+\.\d+\.\d", s):
+        t = s.replace("\u00a0", " ")
+        if "," in t:
+            t = t.replace(" ", "").replace(".", "").replace(",", ".")
+        elif re.search(r"[ ]\d{3}", t) or re.search(r"\.\d{3}\.", t):
+            t = t.replace(" ", "").replace(".", "")
+        try:
+            v = Decimal(t)
+            return int(v) if v == v.to_integral_value() and "." not in t else float(v)
+        except InvalidOperation:
+            return s
+    return s
+
+
+def _key(ws, r: int) -> str:
+    for c in range(1, 10):
+        v = ws.cell(r, c).value
+        if isinstance(v, str) and v.strip():
+            return re.sub(r"\s+", " ", v.strip())[:80]
+    return ""
+
+
+def anchors(ws) -> dict[int, tuple[str, int, int]]:
+    """Rândul r → (textul celui mai apropiat rând cu text de deasupra, al câtelea rând cu acel text e, cât de jos e r)."""
+    out: dict[int, tuple[str, int, int]] = {}
+    seen: dict[str, int] = {}
+    last, occ, off = "", 0, 0
+    for r in range(1, ws.max_row + 1):
+        k = _key(ws, r)
+        if k:
+            seen[k] = seen.get(k, 0) + 1
+            last, occ, off = k, seen[k], 0
+        else:
+            off += 1
+        out[r] = (last, occ, off)
+    return out
+
+
+def anchor_of(ws, r: int) -> dict:
+    k, occ, off = anchors(ws).get(r, ("", 0, r))
+    return {"k": k, "occ": occ, "off": off}
+
+
+def _top_left(ws, r: int, c: int) -> tuple[int, int]:
+    for mr in ws.merged_cells.ranges:
+        if mr.min_row <= r <= mr.max_row and mr.min_col <= c <= mr.max_col:
+            return mr.min_row, mr.min_col
+    return r, c
+
+
+def apply_overrides(data: bytes, cells: list[dict]) -> tuple[bytes, set[tuple[str, int, int]]]:
+    """Corecturile de mână peste fișierul completat. Întoarce și celulele atinse (pentru semnul din previzualizare)."""
+    if not cells:
+        return data, set()
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    done: set[tuple[str, int, int]] = set()
+    index: dict[str, dict] = {}
+    for o in cells:
+        if o.get("sheet") not in wb.sheetnames:
+            continue
+        ws = wb[o["sheet"]]
+        if ws.title not in index:
+            index[ws.title] = {v: r for r, v in anchors(ws).items()}
+        r = index[ws.title].get((o.get("k", ""), int(o.get("occ", 0)), int(o.get("off", 0))))
+        if r is None:
+            continue
+        r, c = _top_left(ws, r, int(o["c"]))
+        v = parse(o.get("v"))
+        cell = ws.cell(r, c)
+        cell.value = v
+        if isinstance(v, datetime):
+            cell.number_format = "dd.mm.yyyy"
+        done.add((ws.title, r, c))
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue(), done
+
+
+def as_text(v) -> str:
+    """Valoarea din celulă, cum se scrie în bara de formule."""
+    if v is None:
+        return ""
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%d.%m.%Y")
+    if isinstance(v, float):
+        return f"{v:.10g}".replace(".", ",")
+    if isinstance(v, (int, Decimal)):
+        return str(v).replace(".", ",")
+    return str(v)
+
+
+def field_value(field: str, text: str):
+    """Textul din celulă → valoarea câmpului plății / rândului de avans (cu verificare)."""
+    v = parse(text)
+    if field in ("pay_date",):
+        if v is None:
+            return None
+        if isinstance(v, datetime):
+            return v.date()
+        raise ValueError("Scrieți data ca zz.ll.aaaa")
+    if field in ("amount_mdl", "rate", "opening", "paid", "recognized"):
+        if v is None:
+            return None if field == "rate" else Decimal(0)
+        if isinstance(v, (int, float)):
+            return Decimal(str(v))
+        raise ValueError("Scrieți un număr (ex. 1 234,56)")
+    return (str(text).strip() or None) if text is not None else None
+
+
+
+def _norm(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, float, Decimal)):
+        return f"{float(v):.2f}"
+    if isinstance(v, str) and v.startswith("="):
+        return re.sub(r"\s|\$", "", v).upper()
+    return as_text(v).strip()
+
+
+def snapshot(data: bytes, sheets: list[str], max_rows: int = 600, max_cols: int = 60) -> dict:
+    """Ce s-a trimis în foaia Google: textul fiecărei celule nevide (pentru a vedea apoi ce s-a schimbat acolo)."""
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    out: dict = {}
+    for name in sheets:
+        if name not in wb.sheetnames:
+            continue
+        ws = wb[name]
+        out[name] = {f"{r}:{c}": t for r in range(1, min(ws.max_row, max_rows) + 1) for c in range(1, min(ws.max_column, max_cols) + 1)
+                     if (t := _norm(ws.cell(r, c).value))}  # fmt: skip
+    return out
+
+
+def diff(base: dict, theirs: bytes, max_rows: int = 600, max_cols: int = 60) -> list[dict]:
+    """Ce s-a schimbat în foaia Google față de ce i s-a trimis, celulă cu celulă, pe foile raportului."""
+    import openpyxl
+
+    b = openpyxl.load_workbook(io.BytesIO(theirs))
+    out = []
+    for name, cells in base.items():
+        if name not in b.sheetnames:
+            continue
+        ws = b[name]
+        rows = max(ws.max_row, *(int(k.split(":")[0]) for k in cells)) if cells else ws.max_row
+        for r in range(1, min(rows, max_rows) + 1):
+            for c in range(1, min(ws.max_column, max_cols) + 1):
+                y = ws.cell(r, c).value
+                if _norm(y) != cells.get(f"{r}:{c}", ""):
+                    out.append({"sheet": name, "r": r, "c": c, "before": cells.get(f"{r}:{c}", ""), "after": as_text(y)})
+    return out

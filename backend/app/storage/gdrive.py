@@ -25,6 +25,8 @@ from app.storage.base import StorageBackend, StorageError, StoredRef, join_path
 
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
+SHEET_MIME = "application/vnd.google-apps.spreadsheet"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SCOPE = "https://www.googleapis.com/auth/drive"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -186,6 +188,30 @@ class GoogleDriveStorage(StorageBackend):
             headers={"Content-Type": f"multipart/related; boundary={boundary}"},
         )  # fmt: skip
         return StoredRef(res["id"], res.get("webViewLink"), join_path(parts, filename))
+
+    def to_sheet(self, parts: list[str], filename: str, data: bytes) -> dict:
+        """Fișierul xlsx urcat și convertit în foaie Google (se poate edita și se poate arăta în program)."""
+        parent = self._ensure(parts)
+        boundary = "contahub" + uuid.uuid4().hex
+        meta = json.dumps({"name": filename, "parents": [parent], "mimeType": SHEET_MIME})
+        body = (
+            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
+            f"--{boundary}\r\nContent-Type: {XLSX_MIME}\r\n\r\n"
+        ).encode() + data + f"\r\n--{boundary}--".encode()
+        return self._json(
+            "POST", f"{UPLOAD_API}?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink", body=body,
+            headers={"Content-Type": f"multipart/related; boundary={boundary}"},
+        )  # fmt: skip
+
+    def replace_sheet(self, file_id: str, data: bytes) -> dict:
+        """Același link, conținut nou (ce s-a scris în Google și nu s-a preluat se pierde)."""
+        return self._json(
+            "PATCH", f"{UPLOAD_API}/{urllib.parse.quote(file_id)}?uploadType=media&supportsAllDrives=true&fields=id,webViewLink",
+            body=data, headers={"Content-Type": XLSX_MIME},
+        )  # fmt: skip
+
+    def export_xlsx(self, file_id: str) -> bytes:
+        return self._call("GET", f"{API}/{urllib.parse.quote(file_id)}/export?mimeType={urllib.parse.quote(XLSX_MIME)}")
 
     def move(self, remote_id, parts, filename):
         fid = urllib.parse.quote(remote_id)

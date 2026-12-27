@@ -467,7 +467,10 @@ def _adv_layout(ws) -> tuple[int, list[int]] | None:
     return (head, totals) if len(totals) == 3 else None
 
 
-def fill_advances(wb, ws, entries: list[dict]) -> bool:
+ADV_COLS = {1: "code", 2: "pay_date", 3: "pay_doc", 4: "description", 5: "payee", 6: "opening", 7: "paid", 8: "recognized"}
+
+
+def fill_advances(wb, ws, entries: list[dict], cellmap: dict | None = None) -> bool:
     """Tabelul de avansuri acordate și angajamente: rândurile fiecărei secțiuni, sold final = sold inițial + plăți −
     recunoaștere (formulă), totalurile pe secțiuni. Rândurile lipsă se inserează, cele în plus se golesc."""
     lay = _adv_layout(ws)
@@ -507,13 +510,16 @@ def fill_advances(wb, ws, entries: list[dict]) -> bool:
             for c, key in ((6, "opening"), (7, "paid"), (8, "recognized")):
                 _set(ws, r, c, float(Decimal(e.get(key) or 0)))
             _set(ws, r, 9, f"=F{r}+G{r}-H{r}")
+            if cellmap is not None and e.get("id"):
+                cellmap[(ws.title, r)] = {"adv": e["id"], "cols": ADV_COLS}
         tr = totals[i]
         for c in "FGHI":
             _set(ws, tr, "FGHI".index(c) + 6, f"=SUM({c}{first}:{c}{last})")
     return True
 
 
-def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
+def fill_template(template: bytes, view: dict, cellmap: dict | None = None) -> tuple[bytes, list[str]]:
+    """`cellmap`: dacă e dat, se trece în el de unde vine fiecare rând scris — (foaia, rândul) → plata sau rândul de avans."""
     import openpyxl
 
     wb = openpyxl.load_workbook(io.BytesIO(template))
@@ -643,6 +649,9 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
                 eur_c = ws.cell(ir, cols["eur"])
                 if not (isinstance(eur_c.value, str) and eur_c.value.startswith("=")) and r["amount_eur"]:
                     eur_c.value = float(r["amount_eur"])
+                if cellmap is not None:
+                    cellmap[(ws.title, ir)] = {"row": r["id"], "cols": {cols["date"]: "pay_date", cols["doc"]: "pay_doc", cols["docs"]: "docs_text", cols["payee"]: "payee",
+                                                 cols["desc"]: "description", cols["mdl"]: "amount_mdl", cols["rate"]: "rate"}}
             if b.get("summary"):
                 summary_cells[b["summary"]].append((ws.title, b["subtotal"], cols, _sheet_no(ws)[0] or number))
         left = [r for r in mine if r["id"] not in placed]
@@ -675,7 +684,7 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
                          f"„{usable[order[0]].title}” (soldurile preluate) sau „{usable[order[-1]].title}”.")  # fmt: skip
         for t in order:
             ws = usable[t]
-            if not fill_advances(wb, ws, per.get(t, [])) and per.get(t):
+            if not fill_advances(wb, ws, per.get(t, []), cellmap) and per.get(t):
                 notes.append(f"Foaia „{ws.title}” nu are „Tabel de avansuri acordate” — avansurile sunt doar în program.")
     # antetul sintezei: numărul și data raportului
     sws0 = _summary_ws(wb)
@@ -714,7 +723,7 @@ def fill_template(template: bytes, view: dict) -> tuple[bytes, list[str]]:
     return out.getvalue(), notes
 
 
-def own_workbook(view: dict) -> bytes:
+def own_workbook(view: dict, cellmap: dict | None = None) -> bytes:
     """Raportul fără formularul finanțatorului: sinteză + detalii pe linii, cu formule."""
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -788,6 +797,9 @@ def own_workbook(view: dict) -> bytes:
                 d.append([f"{s['code']}.{n}." if s else "", date.fromisoformat(r["pay_date"]) if r["pay_date"] else None, r["pay_doc"],
                           r["docs_text"], r["payee"], r["description"], float(r["amount_mdl"]), None, float(r["rate"]) if r["rate"] else None])  # fmt: skip
                 row = d.max_row
+                if cellmap is not None:
+                    cellmap[(d.title, row)] = {"row": r["id"], "cols": {2: "pay_date", 3: "pay_doc", 4: "docs_text", 5: "payee",
+                                                                        6: "description", 7: "amount_mdl", 9: "rate"}}
                 d.cell(row, 8).value = f"=IF(I{row}>0,ROUND(G{row}/I{row},2),0)"
                 d.cell(row, 2).number_format = "dd.mm.yyyy"
                 for c in d[row]:
@@ -822,6 +834,8 @@ def own_workbook(view: dict) -> bytes:
                           float(Decimal(e.get("recognized") or 0))])  # fmt: skip
                 r = a.max_row
                 a.cell(r, 9).value = f"=F{r}+G{r}-H{r}"
+                if cellmap is not None and e.get("id"):
+                    cellmap[(a.title, r)] = {"adv": e["id"], "cols": ADV_COLS}
                 a.cell(r, 2).number_format = "dd.mm.yyyy"
             last = a.max_row
             a.append([titles[sec], "", "", "x", "", *(f"=SUM({c}{first}:{c}{last})" if last >= first else 0 for c in "FGHI")])
@@ -1132,9 +1146,21 @@ def _evaluator(wb):
     return value
 
 
-def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40) -> list[dict]:
-    """Foile raportului din fișierul completat (sinteza + foile acestui raport), ca tabele de afișat."""
+def _rgb(color) -> str | None:
+    v = getattr(color, "rgb", None)
+    if isinstance(v, str) and len(v) == 8 and v not in ("00000000", "FFFFFFFF"):
+        return "#" + v[2:]
+    return None
+
+
+def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40, cellmap: dict | None = None,
+            touched: set | None = None) -> list[dict]:
+    """Foile raportului din fișierul completat (sinteza + foile acestui raport), ca tabele de afișat și de editat:
+    valoarea calculată, formula, de unde vine celula (plată / avans / corectură), aspectul din fișier (unite, lățimi, aldin, fundal)."""
     import openpyxl
+    from openpyxl.utils import get_column_letter
+
+    from app.donor_reports.sheet import as_text
 
     wb = openpyxl.load_workbook(io.BytesIO(data))
     rep = view["report"]
@@ -1143,17 +1169,36 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40) ->
     for ws in _detail_sheets(wb, rep["number"], start).values():
         if not isinstance(ws, str) and ws not in sheets:
             sheets.append(ws)
-    if "Neplasate" in wb.sheetnames:
-        sheets.append(wb["Neplasate"])
+    for extra in ("Neplasate", "Avansuri și angajamente"):
+        if extra in wb.sheetnames and wb[extra] not in sheets:
+            sheets.append(wb[extra])
     calc = _evaluator(wb)
+    cellmap = cellmap or {}
+    touched = touched or set()
     out = []
     for ws in sheets:
+        nr, nc = min(ws.max_row, max_rows), min(ws.max_column, max_cols)
+        covered: set[tuple[int, int]] = set()
+        merges = []
+        for mr in ws.merged_cells.ranges:
+            if mr.min_row > nr or mr.min_col > nc:
+                continue
+            merges.append([mr.min_row, mr.min_col, min(mr.max_row, nr), min(mr.max_col, nc)])
+            for r in range(mr.min_row, min(mr.max_row, nr) + 1):
+                for c in range(mr.min_col, min(mr.max_col, nc) + 1):
+                    if (r, c) != (mr.min_row, mr.min_col):
+                        covered.add((r, c))
         rows = []
         last = 0
-        for r in range(1, min(ws.max_row, max_rows) + 1):
+        for r in range(1, nr + 1):
+            src = cellmap.get((ws.title, r))
             line = []
-            for c in range(1, min(ws.max_column, max_cols) + 1):
-                raw = ws.cell(r, c).value
+            for c in range(1, nc + 1):
+                if (r, c) in covered:
+                    line.append(None)
+                    continue
+                cell = ws.cell(r, c)
+                raw = cell.value
                 v = calc(ws, raw)
                 if v is NA:
                     v = "(formulă)"
@@ -1161,9 +1206,34 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40) ->
                     v = v.strftime("%d.%m.%Y")
                 elif isinstance(v, float):
                     v = round(v, 2)
-                line.append({"v": v, "f": isinstance(raw, str) and raw.startswith("=")} if v is not None or raw is not None else None)
-            if any(x and x["v"] not in (None, "") for x in line):
+                x: dict = {"v": v, "f": isinstance(raw, str) and raw.startswith("=")}
+                if x["f"] or raw is not None:
+                    x["x"] = as_text(raw)
+                if src and c in src["cols"]:
+                    x["s"] = ("row:" if "row" in src else "adv:") + f"{src.get('row') or src.get('adv')}:{src['cols'][c]}"
+                if (ws.title, r, c) in touched:
+                    x["o"] = True
+                font, fill = cell.font, cell.fill
+                if font is not None and font.b:
+                    x["b"] = 1
+                if fill is not None and fill.fill_type == "solid" and (bg := _rgb(fill.fgColor)):
+                    x["bg"] = bg
+                if cell.alignment is not None and cell.alignment.wrap_text:
+                    x["w"] = 1
+                if isinstance(cell.number_format, str) and "%" in cell.number_format and isinstance(v, (int, float)):
+                    x["p"] = 1
+                if v is None and raw is None and len(x) <= 3 and "s" not in x and "o" not in x:
+                    line.append({k: x[k] for k in ("b", "bg") if k in x} or None)
+                    continue
+                line.append(x)
+            if any(x and x.get("v") not in (None, "") for x in line):
                 last = len(rows) + 1
             rows.append(line)
-        out.append({"name": ws.title, "rows": rows[:last], "cut": ws.max_row > max_rows})
+        widths = {}
+        for c in range(1, nc + 1):
+            w = ws.column_dimensions[get_column_letter(c)].width
+            if w:
+                widths[c] = round(w * 7 + 5)
+        out.append({"name": ws.title, "rows": rows[:last], "cut": ws.max_row > max_rows,
+                    "merges": [m for m in merges if m[0] <= last], "widths": widths})
     return out

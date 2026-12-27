@@ -3,6 +3,7 @@ pe perioade (plăți pe linii de buget, editabile), exportul în formularul fina
 
 import base64
 import binascii
+import io
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
-from app.donor_reports import export, folders, prior, service
+from app.donor_reports import export, folders, prior, service, sheet
 from app.donor_reports.budget_parse import norm, parse_budget
 from app.donor_reports.models import DonorReport, DonorReportFile, DonorReportRow
 from app.grants.models import BudgetLine, Grant, GrantTranche
@@ -351,6 +352,8 @@ def report_create(grant_id: uuid.UUID, body: ReportIn, ctx: OrgContext = Depends
                 rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev))
             except Exception:  # noqa: BLE001 — formular care nu se poate completa: rămâne cel încărcat
                 pass
+        if (prev.settings or {}).get("cells"):  # corecturile de mână din raportul anterior rămân în fișier
+            rep.template, _ = sheet.apply_overrides(rep.template, prev.settings["cells"])
     db.add(rep)
     db.flush()
     service.regenerate(db, rep)
@@ -672,17 +675,33 @@ def template_remove(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_cont
     return {"template_name": None}
 
 
-def _xlsx(db: Session, rep: DonorReport) -> tuple[bytes, list[str], str]:
+def _filled(db: Session, rep: DonorReport, cellmap: dict | None = None) -> tuple[bytes, list[str], str, dict]:
+    """Fișierul completat din plăți și avansuri, fără corecturile de mână."""
     view = service.report_view(db, rep)
     g = view["grant"]
     name = folders.safe(f"Raport {rep.number} {g['code']}", 60) + ".xlsx"
     if rep.template:
         try:
-            data, notes = export.fill_template(rep.template, view)
-            return data, notes, name
+            data, notes = export.fill_template(rep.template, view, cellmap)
+            return data, notes, name, view
         except ValueError as exc:
-            return export.own_workbook(view), [f"{exc} — am făcut raportul în forma programului."], name
-    return export.own_workbook(view), [], name
+            if cellmap is not None:
+                cellmap.clear()
+            return export.own_workbook(view, cellmap), [f"{exc} — am făcut raportul în forma programului."], name, view
+    return export.own_workbook(view, cellmap), [], name, view
+
+
+def _xlsx(db: Session, rep: DonorReport, cellmap: dict | None = None, touched: set | None = None) -> tuple[bytes, list[str], str]:
+    """Fișierul raportului cum pleacă: completat + corecturile de mână. Același pentru previzualizare, descărcare, mape, arhivă."""
+    data, notes, name, _ = _filled(db, rep, cellmap)
+    cells = (rep.settings or {}).get("cells") or []
+    if cells:
+        data, done = sheet.apply_overrides(data, cells)
+        if touched is not None:
+            touched |= done
+        if len(done) < len(cells):
+            notes.append(f"{len(cells) - len(done)} corecturi de mână nu și-au mai găsit locul în foaie (s-a schimbat formularul).")
+    return data, notes, name
 
 
 @router.get("/reports/{report_id}/export")
@@ -707,8 +726,181 @@ def report_export_notes(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_
 def report_preview(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Cum arată fișierul Excel completat (foile acestui raport), înainte de descărcare."""
     rep = _report(db, ctx, report_id)
-    data, notes, name = _xlsx(db, rep)
-    return {"file_name": name, "notes": notes, "sheets": export.preview(data, service.report_view(db, rep))}
+    cellmap: dict = {}
+    touched: set = set()
+    data, notes, name = _xlsx(db, rep, cellmap, touched)
+    return {"file_name": name, "notes": notes, "locked": service.locked(rep),
+            "sheets": export.preview(data, service.report_view(db, rep), cellmap=cellmap, touched=touched)}
+
+
+class CellEdit(BaseModel):
+    sheet: str
+    r: int = Field(ge=1)
+    c: int = Field(ge=1, le=200)
+    v: str | None = None
+    revert: bool = False  # celula corectată de mână → înapoi cum o completează programul (formula)
+
+
+class CellsIn(BaseModel):
+    edits: list[CellEdit] = Field(min_length=1, max_length=2000)
+    unlock: bool = False  # raport trimis / preluat: se schimbă doar dacă omul o cere anume
+
+
+@router.put("/reports/{report_id}/cells")
+def report_cells(report_id: uuid.UUID, body: CellsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Celulele schimbate în foaia raportului. Celula unei plăți sau a unui rând de avans schimbă plata / rândul (totalurile
+    se refac peste tot); orice altă celulă rămâne corectură de mână în raport, pusă peste fișier la fiecare completare."""
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    if service.locked(rep) and not body.unlock:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Raportul e trimis sau preluat din formularul depus — deblocați-l ca să-l schimbați")
+    cellmap: dict = {}
+    data, _, _, _ = _filled(db, rep, cellmap)
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    cells = list((rep.settings or {}).get("cells") or [])
+    adv = list((rep.settings or {}).get("advances") or [])
+    adv_changed = rerate = False
+    changed_rows: set = set()
+    anchors: dict = {}
+    for e in body.edits:
+        if e.sheet not in wb.sheetnames:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Foaia „{e.sheet}” nu e în raport")
+        src = cellmap.get((e.sheet, e.r))
+        field = src["cols"].get(e.c) if src else None
+        if field and not e.revert:
+            try:
+                val = sheet.field_value(field, e.v)
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{e.sheet}!{_a1(e.r, e.c)}: {exc}") from None
+            if "row" in src:
+                row = db.get(DonorReportRow, uuid.UUID(src["row"]))
+                if row is None or row.report_id != rep.id:
+                    continue
+                if field == "rate":
+                    row.rate = val
+                    row.rate_mode = "rate" if val else None
+                    rerate = True
+                else:
+                    setattr(row, field, val if field != "amount_mdl" else (val or Decimal(0)))
+                    rerate = rerate or field == "amount_mdl"
+                row.edited = True
+                row.flags = [f for f in (row.flags or []) if f.get("field") != field]
+                changed_rows.add(row.id)
+                continue
+            hit = next((a for a in adv if str(a.get("id")) == src["adv"]), None)
+            if hit is not None:
+                hit[field] = val.isoformat() if hasattr(val, "isoformat") else (str(val) if isinstance(val, Decimal) else val)
+                adv_changed = True
+                continue
+        ws = wb[e.sheet]
+        if e.sheet not in anchors:
+            anchors[e.sheet] = sheet.anchors(ws)
+        k, occ, off = anchors[e.sheet].get(e.r, ("", 0, e.r))
+        c = e.c
+        for mr in ws.merged_cells.ranges:
+            if mr.min_row <= e.r <= mr.max_row and mr.min_col <= c <= mr.max_col:
+                c = mr.min_col
+        cells = [o for o in cells if not (o.get("sheet") == e.sheet and o.get("k") == k and o.get("occ") == occ
+                                           and o.get("off") == off and o.get("c") == c)]  # fmt: skip
+        if not e.revert:
+            cells.append({"sheet": e.sheet, "k": k, "occ": occ, "off": off, "c": c, "v": e.v, "was": sheet.as_text(ws.cell(e.r, c).value)})
+    rep.settings = {**(rep.settings or {}), "cells": cells, **({"advances": adv} if adv_changed else {})}
+    if rerate:
+        db.flush()
+        service.rerate(db, rep)
+    write_audit(db, action="update", entity="donor_report_cells", entity_id=rep.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"edits": [e.model_dump() for e in body.edits][:50], "unlock": body.unlock})  # fmt: skip
+    db.commit()
+    return report_preview(report_id, ctx, db)
+
+
+def _drive(db: Session, ctx: OrgContext):
+    from app.storage.service import build_backend, get_connection
+
+    conn = get_connection(db, ctx.organization_id, provider="google_drive")
+    if conn is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Legați întâi Google Drive (Administrare → Arhivă și Google Drive)")
+    be = build_backend(conn)
+    if not hasattr(be, "to_sheet"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Arhiva legată nu e Google Drive")
+    return be
+
+
+class GSheetIn(BaseModel):
+    fresh: bool = False  # foaia Google primește din nou fișierul din program (ce nu s-a preluat de acolo se pierde)
+
+
+@router.post("/reports/{report_id}/gsheet")
+def report_gsheet(report_id: uuid.UUID, body: GSheetIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Raportul ca foaie Google în Drive-ul organizației: se lucrează în ea din program (sau în fila Google), apoi se preiau
+    modificările. Fără `fresh`, foaia deja făcută rămâne cum e."""
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    gs = (rep.settings or {}).get("gsheet") or {}
+    if gs.get("id") and not body.fresh:
+        return {k: gs[k] for k in ("id", "url", "at")}
+    return _push_gsheet(db, ctx, rep)
+
+
+def _push_gsheet(db: Session, ctx: OrgContext, rep: DonorReport) -> dict:
+    from app.storage.base import StorageError
+
+    gs = (rep.settings or {}).get("gsheet") or {}
+    data, _, name = _xlsx(db, rep)
+    be = _drive(db, ctx)
+    g = db.get(Grant, rep.grant_id)
+    try:
+        res = be.replace_sheet(gs["id"], data) if gs.get("id") else be.to_sheet(["Rapoarte finanțator", folders.safe(g.code, 40)], name[:-5], data)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    gs = {"id": res["id"], "url": res.get("webViewLink") or f"https://docs.google.com/spreadsheets/d/{res['id']}/edit",
+          "at": date.today().isoformat()}  # fmt: skip
+    names = [s["name"] for s in export.preview(data, service.report_view(db, rep), max_rows=1, max_cols=1)]
+    rep.settings = {**(rep.settings or {}), "gsheet": {**gs, "base": sheet.snapshot(data, names)}}
+    write_audit(db, action="export", entity="donor_reports", entity_id=rep.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"gsheet": gs["id"]})  # fmt: skip
+    db.commit()
+    return gs
+
+
+@router.get("/reports/{report_id}/gsheet/changes")
+def report_gsheet_changes(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Ce s-a schimbat în foaia Google față de raportul din program; se preiau cu PUT /cells (după ce omul le vede)."""
+    from app.storage.base import StorageError
+
+    rep = _report(db, ctx, report_id)
+    gs = (rep.settings or {}).get("gsheet") or {}
+    if not gs.get("id"):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Raportul nu are încă foaie Google")
+    cellmap: dict = {}
+    _filled(db, rep, cellmap)
+    try:
+        theirs = _drive(db, ctx).export_xlsx(gs["id"])
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    out = sheet.diff(gs.get("base") or {}, theirs)
+    for x in out:
+        src = cellmap.get((x["sheet"], x["r"]))
+        x["kind"] = ("plata" if "row" in src else "avans") if src and x["c"] in src["cols"] else "corectura"
+        x["a1"] = _a1(x["r"], x["c"])
+    return {"changes": out[:2000], "more": max(len(out) - 2000, 0)}
+
+
+@router.post("/reports/{report_id}/gsheet/apply")
+def report_gsheet_apply(report_id: uuid.UUID, body: CellsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Preia în program modificările alese din foaia Google, apoi foaia Google primește raportul refăcut (totaluri, plăți)."""
+    report_cells(report_id, body, ctx, db)
+    rep = _report(db, ctx, report_id)
+    gs = _push_gsheet(db, ctx, rep)
+    return {"gsheet": gs, **report_preview(report_id, ctx, db)}
+
+
+def _a1(r: int, c: int) -> str:
+    from openpyxl.utils import get_column_letter
+
+    return f"{get_column_letter(c)}{r}"
 
 
 # ───────────── documentele confirmative ─────────────

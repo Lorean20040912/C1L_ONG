@@ -44,6 +44,22 @@ class InMemoryStorage(StorageBackend):
             raise StorageError("Fișierul nu mai există în stocare")
         return self.files[remote_id][1]
 
+    def to_sheet(self, parts, filename, data):
+        """Ca Google Drive: xlsx → foaie Google (aici rămâne xlsx)."""
+        self.calls.append("to_sheet")
+        self._maybe_fail()
+        rid = self.put(join_path(parts, filename), data)
+        return {"id": rid, "webViewLink": f"https://docs.example/{rid}/edit"}
+
+    def replace_sheet(self, file_id, data):
+        self.calls.append("replace_sheet")
+        self._maybe_fail()
+        self.files[file_id] = (self.files[file_id][0], data)
+        return {"id": file_id, "webViewLink": f"https://docs.example/{file_id}/edit"}
+
+    def export_xlsx(self, file_id):
+        return self.download(file_id)
+
     def put(self, path: str, data: bytes) -> str:
         """Pune un fișier „de mână” (ca utilizatorul care îl urcă în Drive)."""
         self._n += 1

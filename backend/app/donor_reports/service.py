@@ -404,6 +404,15 @@ def rerate(db: Session, report: DonorReport) -> int:
     return sum(1 for k, v in after.items() if before.get(k) != v)
 
 
+def _public_settings(st: dict | None) -> dict:
+    """Setările raportului de trimis paginii: fără instantaneul foii Google (mare, intern)."""
+    st = dict(st or {})
+    if isinstance(st.get("gsheet"), dict):
+        st["gsheet"] = {k: v for k, v in st["gsheet"].items() if k != "base"}
+    st["cells_count"] = len(st.get("cells") or [])
+    return st
+
+
 def locked(report: DonorReport) -> bool:
     """Raportul trimis finanțatorului (sau preluat din formularul depus) nu se mai schimbă singur."""
     return report.status in ("sent", "approved") or bool((report.settings or {}).get("imported"))
@@ -533,7 +542,7 @@ def report_view(db: Session, report: DonorReport) -> dict:
     return {
         "report": {"id": str(report.id), "number": report.number, "period_start": report.period_start.isoformat(),
                    "period_end": report.period_end.isoformat(), "report_date": report.report_date.isoformat() if report.report_date else None,
-                   "status": report.status, "template_name": report.template_name, "settings": report.settings or {}},
+                   "status": report.status, "template_name": report.template_name, "settings": _public_settings(report.settings)},
         "grant": {"id": str(grant.id), "code": grant.code, "title": grant.title, "currency": cur,
                   "start": grant.start_date.isoformat() if grant.start_date else None, "end": grant.end_date.isoformat() if grant.end_date else None,
                   "total": str(grant.total_amount), "periods": grant.periods or []},
