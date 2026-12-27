@@ -206,7 +206,8 @@ export interface ShellApi {
   orgId: string;
   /** rolul utilizatorului în organizația curentă (pentru a arăta doar acțiunile permise) */
   role: UserRole | undefined;
-  openTab: (tab: Tab) => void;
+  /** `side`: fila se deschide alături (ecran împărțit), nu în locul celei curente */
+  openTab: (tab: Tab, opts?: { side?: boolean }) => void;
   closeTab: (id: string, options?: { force?: boolean }) => void;
   updateTab: (id: string, patch: Partial<Tab>) => void;
 }

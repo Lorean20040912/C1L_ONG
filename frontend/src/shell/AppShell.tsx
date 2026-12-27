@@ -1,4 +1,13 @@
 import { SaveChooser } from "../components/SaveChooser";
+import {
+  DropLayer,
+  MAX_PANES,
+  Splitters,
+  TabMenu,
+  columns,
+  useNarrow,
+  useSplitView,
+} from "./split";
 import { DonorHub } from "../screens/donor/DonorHub";
 import { InvoiceHub } from "../screens/hub/InvoiceHub";
 import { DocHub } from "../screens/hub/DocHub";
@@ -213,7 +222,16 @@ export function AppShell() {
   const [orgs, setOrgs] = useState<OrganizationBrief[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([HOME]);
-  const [active, setActive] = useState(HOME.id);
+  const split = useSplitView(HOME.id);
+  const { view, setActive } = split;
+  const active = view.active;
+  const narrow = useNarrow();
+  const mainRef = useRef<HTMLElement>(null);
+  const [fr, setFr] = useState<number[] | null>(null); // în timpul tragerii despărțitorului
+  const [dragTab, setDragTab] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     api<Workspace[]>("/workspaces")
@@ -228,11 +246,11 @@ export function AppShell() {
     if (title && SCREEN_LINKS[title]) {
       const tab = tabForLink(title);
       setTabs([HOME, { ...tab, key: tab.id }]);
-      setActive(tab.id);
+      split.reset(tab.id);
       return;
     }
     setTabs([HOME]);
-    setActive(HOME.id);
+    split.reset(HOME.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
 
@@ -244,7 +262,7 @@ export function AppShell() {
   const profile = useProfileLoader(orgId);
   const org = useMemo(() => orgs.find((o) => o.id === orgId), [orgs, orgId]);
 
-  const openTab = useCallback((tab: Tab) => {
+  const openTab = useCallback((tab: Tab, opts?: { side?: boolean }) => {
     setTabs((t) =>
       t.some((x) => x.id === tab.id)
         ? // fila deschisă primește parametrii noi (ex. filtrul ales pe pagina inițială)
@@ -253,7 +271,9 @@ export function AppShell() {
           )
         : [...t, { ...tab, key: tab.key ?? tab.id }],
     );
-    setActive(tab.id);
+    if (opts?.side) split.openSide(tab.id);
+    else setActive(tab.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // filele curente pentru închidere: un formular poate închide fila imediat după ce
@@ -278,7 +298,8 @@ export function AppShell() {
     const next = current.filter((x) => x.id !== id);
     tabsRef.current = next;
     setTabs(next);
-    setActive((a) => (a === id ? next[Math.max(0, i - 1)].id : a));
+    split.dropTab(id, next[Math.max(0, i - 1)].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const updateTab = useCallback((id: string, patch: Partial<Tab>) => {
@@ -289,8 +310,8 @@ export function AppShell() {
     tabsRef.current = next;
     setTabs(next);
     // un document nou salvat primește id-ul lui real; fila activă îl urmează
-    if (patch.id && patch.id !== id)
-      setActive((a) => (a === id ? patch.id! : a));
+    if (patch.id && patch.id !== id) split.renameTab(id, patch.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // tastele ca în 1C (docs/08 §3). Ctrl+Tab e luat de browser: și Alt+PageDown / Alt+PageUp schimbă fila.
@@ -359,6 +380,18 @@ export function AppShell() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
+
+  const vis = narrow
+    ? [active]
+    : view.panes.filter((p) => tabs.some((t) => t.id === p));
+  const splitOn = vis.length > 1;
+  const widths =
+    fr && fr.length === vis.length
+      ? fr
+      : split.fr.length === vis.length
+        ? split.fr
+        : vis.map(() => 1);
+  const sideCandidate = [...tabs].reverse().find((t) => !vis.includes(t.id));
 
   const shell: ShellApi = useMemo(
     () => ({ orgId, role: org?.role, openTab, closeTab, updateTab }),
@@ -441,10 +474,33 @@ export function AppShell() {
                 role="tab"
                 tabIndex={0}
                 aria-selected={t.id === active}
-                className={`tab${t.id === active ? " active" : ""}`}
+                className={`tab${t.id === active ? " active" : ""}${splitOn && vis.includes(t.id) ? " shown" : ""}`}
+                title={
+                  splitOn && vis.includes(t.id)
+                    ? `${t.title} — pe ecran (panoul ${vis.indexOf(t.id) + 1})`
+                    : "Clic dreapta sau trageți fila pe ecran: deschide alături"
+                }
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("text/plain", t.title);
+                  e.dataTransfer.effectAllowed = "move";
+                  setDragTab(t.id);
+                }}
+                onDragEnd={() => setDragTab(null)}
                 onClick={() => setActive(t.id)}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && !t.fixed) closeTab(t.id);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenu({ id: t.id, x: e.clientX, y: e.clientY });
+                }}
                 onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
               >
+                {splitOn && vis.includes(t.id) && (
+                  <span className="pane-no">{vis.indexOf(t.id) + 1}</span>
+                )}
                 {t.title}
                 {t.dirty ? " *" : ""}
                 {!t.fixed && (
@@ -461,17 +517,152 @@ export function AppShell() {
                 )}
               </div>
             ))}
+            {!narrow && (
+              <span className="split-tools">
+                {splitOn ? (
+                  <button
+                    className="b link"
+                    title="Înapoi la o singură filă pe ecran"
+                    onClick={() => split.single()}
+                  >
+                    ▭ Un ecran
+                  </button>
+                ) : null}
+                {vis.length < MAX_PANES && (
+                  <button
+                    className="b link"
+                    disabled={!sideCandidate}
+                    title={
+                      sideCandidate
+                        ? `Deschide „${sideCandidate.title}” alături (sau trageți orice filă pe ecran)`
+                        : "Deschideți încă o filă, apoi împărțiți ecranul"
+                    }
+                    onClick={() =>
+                      sideCandidate && split.openSide(sideCandidate.id)
+                    }
+                  >
+                    ⧉ Alături
+                  </button>
+                )}
+              </span>
+            )}
           </div>
 
-          <main className="main">
+          <main
+            ref={mainRef}
+            className={`main${splitOn ? " split" : ""}${dragTab ? " dragging" : ""}`}
+            style={
+              splitOn ? { gridTemplateColumns: columns(widths) } : undefined
+            }
+          >
             {error && <div className="error">{error}</div>}
-            {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare */}
-            {tabs.map((t) => (
-              <div key={t.key ?? t.id} hidden={t.id !== active} data-tab={t.id}>
-                <Screen tab={t} org={org} />
-              </div>
-            ))}
+            {/* filele rămân montate (ascunse), ca un formular început să nu se piardă la comutare sau la împărțirea ecranului */}
+            {tabs.map((t) => {
+              const at = vis.indexOf(t.id);
+              return (
+                <div
+                  key={t.key ?? t.id}
+                  hidden={at < 0}
+                  data-tab={t.id}
+                  className={`pane${splitOn && t.id === active ? " focused" : ""}`}
+                  style={
+                    splitOn && at >= 0
+                      ? { gridColumn: 2 * at + 1, gridRow: 1 }
+                      : undefined
+                  }
+                  onMouseDownCapture={
+                    splitOn && t.id !== active
+                      ? () => setActive(t.id)
+                      : undefined
+                  }
+                >
+                  {splitOn && (
+                    <div className="pane-head">
+                      <span className="pane-no">{at + 1}</span>
+                      <b title={t.title}>{t.title}</b>
+                      <button
+                        className="b link"
+                        title="Doar această filă pe ecran"
+                        onClick={() => {
+                          setActive(t.id);
+                          split.single();
+                        }}
+                      >
+                        ⤢
+                      </button>
+                      <button
+                        className="b link"
+                        title="Scoate din ecranul împărțit (fila rămâne deschisă sus)"
+                        onClick={() => split.closePane(t.id)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                  <div className="pane-body">
+                    <Screen tab={t} org={org} />
+                  </div>
+                </div>
+              );
+            })}
+            {splitOn && (
+              <Splitters
+                fr={widths}
+                container={mainRef}
+                onChange={(x, done) => {
+                  if (done) {
+                    split.saveFr(x);
+                    setFr(null);
+                  } else setFr(x);
+                }}
+              />
+            )}
+            {dragTab && !narrow && (
+              <DropLayer
+                count={vis.length}
+                fr={splitOn ? widths : [1]}
+                onReplace={(i) => {
+                  split.placeAt(dragTab, i);
+                  setDragTab(null);
+                }}
+                onSide={(i) => {
+                  split.openSide(dragTab, i);
+                  setDragTab(null);
+                }}
+              />
+            )}
           </main>
+          {menu && (
+            <TabMenu
+              at={menu}
+              onClose={() => setMenu(null)}
+              items={[
+                {
+                  label: "⧉ Deschide alături",
+                  run: () => split.openSide(menu.id),
+                  disabled: narrow || (vis.includes(menu.id) && splitOn),
+                },
+                {
+                  label: "⤢ Doar ea pe ecran",
+                  run: () => {
+                    setActive(menu.id);
+                    split.single();
+                  },
+                  disabled: !splitOn,
+                },
+                {
+                  label: "▭ Scoate din ecranul împărțit",
+                  run: () => split.closePane(menu.id),
+                  disabled: !(splitOn && vis.includes(menu.id)),
+                },
+                {
+                  label: "× Închide fila",
+                  run: () => closeTab(menu.id),
+                  disabled: !!tabs.find((x) => x.id === menu.id)?.fixed,
+                },
+              ]}
+            />
+          )}
           <AssistantDock />
           <SaveChooser orgId={orgId} />
           <ContextMenu active={active} />
