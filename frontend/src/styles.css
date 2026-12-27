@@ -334,7 +334,7 @@ table.grid {
 }
 .navgroups {
   display: grid;
-  grid-template-columns: repeat(3, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 20px;
 }
 .navgroups ul {
@@ -344,6 +344,12 @@ table.grid {
 }
 .navgroups li {
   padding: 5px 0;
+  display: flex;
+  align-items: baseline;
+}
+.navgroups li > button:not(.star),
+.navgroups li > a {
+  text-align: left;
 }
 .cols {
   display: grid;
