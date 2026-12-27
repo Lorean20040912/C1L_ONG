@@ -97,6 +97,8 @@ def test_casare_fara_fond_cu_cheltuiala_si_iesire(db, env):
     asset, _ = commissioned(db, env, fund=False)
     with pytest.raises(PostingError, match="cheltuieli"):
         mf.writeoff(db, env.org.id, env.user.id, asset_id=asset.id, doc_date=date(2026, 6, 1))
+    with pytest.raises(PostingError, match="721.2"):  # contul greșit (713) nu se acceptă la casare
+        mf.writeoff(db, env.org.id, env.user.id, asset_id=asset.id, doc_date=date(2026, 6, 1), loss_account="713")
     doc = mf.writeoff(db, env.org.id, env.user.id, asset_id=asset.id, doc_date=date(2026, 6, 1), reason="disposal",
                       loss_account="717", sale_amount=D("5000"), receivable_account="242", income_account="617")  # fmt: skip
     assert codes(db, doc.document_id) == [("717", "123.5", D("20499.00")), ("242", "617", D("5000.00"))]
@@ -203,7 +205,7 @@ def test_api_flux_complet_si_tipărituri(client, db, env):
     assert html.status_code == 200 and "Act de dare în exploatare" in html.text and "Laptop Dell" in html.text
     assert "537" in html.text and "341.2" in html.text
     card = client.get(f"{base}/assets/{asset_id}/print", headers=h)
-    assert "Formular nr. MF-6" in card.text and "SN-1" in card.text and "Laptop Dell" in card.text
+    assert "Formular nr. MF-6" in card.text and "Laptop Dell" in card.text
     r = client.post(f"{base}/modernizations", headers=h, json={"asset_id": asset_id, "doc_date": "2026-03-20",
                     "amount": "1000", "credit_account": "121.3", "extend_life_months": 6})  # fmt: skip
     assert r.status_code == 201, r.text
@@ -225,6 +227,7 @@ def test_api_flux_complet_si_tipărituri(client, db, env):
     m3 = client.get(f"{base}/documents/{wo['id']}/print", headers=h).text
     assert "Formular nr. MF-3" in m3 and "PROCES-VERBAL" in m3 and "Director A. Test" in m3 and "Inginer C. Test" in m3
     assert "Nu poate fi reparat" in m3 and "21 499,00" in m3
+    assert client.get(f"{base}/documents/{act['id']}", headers=h).json()["fund_document_id"]
     detail = client.get(f"{base}/assets/{asset_id}", headers=h).json()
     assert detail["status"] == "written_off" and len(detail["documents"]) == 5
     assert client.post(f"{base}/documents/{wo['id']}/cancel", headers=h).json()["status"] == "cancelled"

@@ -100,7 +100,12 @@ export function MySalary() {
     }
   };
 
-  const notTaken = watched.filter((f) => !f.months[0]?.taken);
+  // restante: luna curentă și lunile trecute neluate (doar de la luna în care a început urmărirea — prima lună marcată)
+  const firstMarked = (f: Firm) =>
+    f.months.reduce((k, m, i) => (m.taken ? i : k), -1);
+  const isDue = (f: Firm) =>
+    f.months.some((m, i) => !m.taken && (i === 0 || i < firstMarked(f)));
+  const notTaken = watched.filter(isDue);
   return (
     <section className={`my-salary ${notTaken.length ? "due" : "ok"}`}>
       <div className="my-salary-head">
@@ -152,7 +157,7 @@ export function MySalary() {
                       </button>
                     ) : (
                       <button
-                        className={`sal ${i === 0 ? "now" : "late"}`}
+                        className={`sal ${i === 0 ? "now" : i < firstMarked(f) ? "late" : "old"}`}
                         title="Clic: am luat salariul"
                         onClick={() => mark(f, m, true)}
                       >

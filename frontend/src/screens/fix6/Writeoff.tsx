@@ -40,7 +40,8 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
   const [events, setEvents] = useState<AssetEvent[]>([]);
   const [docs, setDocs] = useState<MfDoc[]>([]);
   const [reasonCode, setReasonCode] = useState("wear");
-  const [commission, setCommission] = useState("");
+  const [chair, setChair] = useState("");
+  const [members, setMembers] = useState("");
   const [assetId, setAssetId] = useState(initialAsset ?? "");
   useEffect(() => {
     if (initialAsset) setAssetId(initialAsset);
@@ -127,9 +128,15 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
           reason: reasonCode,
           reason_text: reason.trim() || null,
           loss_account: needsLoss ? code : null,
-          commission: commission.trim() || null,
+          commission:
+            [chair.trim(), members.trim()].filter(Boolean).join("; ") || null,
         },
       });
+      if (chair.trim() || members.trim())
+        await api(`${base}/mf/documents/${doc.id}/form`, {
+          method: "PUT",
+          body: { fields: { chair: chair.trim(), members: members.trim() } },
+        });
       setAssetId("");
       setReason("");
       load();
@@ -198,12 +205,20 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
               onChange={(e) => setReason(e.target.value)}
               placeholder="de ex.: carcasa spartă, nu se poate repara"
             />
-            <label htmlFor="w-com">Comisia</label>
+            <label htmlFor="w-chair">Președintele comisiei</label>
             <input
-              id="w-com"
-              value={commission}
-              onChange={(e) => setCommission(e.target.value)}
-              placeholder="președintele și membrii"
+              id="w-chair"
+              value={chair}
+              onChange={(e) => setChair(e.target.value)}
+              placeholder="funcția, numele, prenumele"
+            />
+            <label htmlFor="w-mem">Membrii comisiei</label>
+            <textarea
+              id="w-mem"
+              rows={2}
+              value={members}
+              onChange={(e) => setMembers(e.target.value)}
+              placeholder="câte unul pe rând: funcția, numele"
             />
             {selected?.fund_managed && (
               <>

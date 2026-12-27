@@ -14,6 +14,7 @@ from app.audit.service import write_audit
 from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.fixed_assets.models import FixedAsset
+from app.ffx.models import FfxDocument
 from app.mf import printing, service
 from app.mf.models import FaCatalogGroup, FaDocument, FaDocumentLine
 from app.month_close.depreciation import accumulated
@@ -51,6 +52,7 @@ class DocumentOut(BaseModel):
     note: str | None
     payload: dict | None
     document_id: uuid.UUID | None = None  # documentul contabil (Dt/Kt)
+    fund_document_id: uuid.UUID | None = None  # formarea fondului de imobilizări (Dt 537/425 — Kt 341), la ONG
 
 
 def _doc_out(db: Session, d: FaDocument) -> DocumentOut:
@@ -60,6 +62,8 @@ def _doc_out(db: Session, d: FaDocument) -> DocumentOut:
         status=d.status, fixed_asset_id=d.fixed_asset_id, inventory_no=asset.inventory_no if asset else None,
         asset_name=asset.name if asset else None, amount=d.amount, credit_account=d.credit_account, note=d.note,
         payload=d.payload, document_id=d.document_id,
+        fund_document_id=db.scalar(select(FfxDocument.document_id).where(FfxDocument.id == d.ffx_document_id))
+        if d.ffx_document_id else None,
     )  # fmt: skip
 
 

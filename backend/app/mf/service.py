@@ -665,6 +665,11 @@ def writeoff(
         code = loss_account or (l4_settings(db, organization_id, doc_date)["l4_acc_deficit"] if reason == "deficit" else None)
         if not code:
             raise PostingError("Alegeți contul de cheltuieli pentru valoarea rămasă")
+        # Planul general de conturi: ieșirea activelor imobilizate → 721 (721.2); lipsuri și furt → 714.4;
+        # organizația necomercială: 716 / 717 / 718
+        if not code.replace(".", "").startswith(("721", "7144", "716", "717", "718")):
+            raise PostingError("Valoarea rămasă la casare se trece în 721.2 (cheltuieli cu active imobilizate), la lipsuri "
+                               "și furt în 714.4; la organizația necomercială în 716, 717 sau 718")  # fmt: skip
         loss = account(db, organization_id, code)
     if sale_amount is not None:
         sale_amount = money(sale_amount)

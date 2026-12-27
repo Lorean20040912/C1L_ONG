@@ -94,6 +94,23 @@ def _signatures(*roles: str) -> str:
     return "<div class='sign'>" + "".join(f"<div>{escape(r)}<br>(semnătura)</div>" for r in roles) + "</div>"
 
 
+def _fund_doc(db: Session, header: FaDocument):
+    if not header.ffx_document_id:
+        return None
+    from app.ffx.models import FfxDocument
+
+    return db.scalar(select(FfxDocument.document_id).where(FfxDocument.id == header.ffx_document_id))
+
+
+def _fund_entry(db: Session, header: FaDocument) -> str:
+    """Formula reală a formării fondului (Dt 537 sau 425 — Kt 341), luată din înregistrare."""
+    doc_id = _fund_doc(db, header)
+    e = db.scalar(select(EntryLine).where(EntryLine.document_id == doc_id).order_by(EntryLine.line_no)) if doc_id else None
+    if e is None:
+        return "fond de imobilizări"
+    return f"Dt {db.get(Account, e.debit_account_id).code} — Kt {db.get(Account, e.credit_account_id).code}"
+
+
 def commissioning_act(db: Session, organization_id: uuid.UUID, header: FaDocument) -> str:
     """Actul de dare în exploatare (acceptare spre contabilizare), formular intern."""
     asset = db.get(FixedAsset, header.fixed_asset_id)
@@ -106,10 +123,11 @@ def commissioning_act(db: Session, organization_id: uuid.UUID, header: FaDocumen
         ("Metoda de amortizare", _e(METHODS.get(asset.depreciation_method or "linear"))),
         ("Norma anuală, % / durata, luni", f"{_e(asset.depreciation_rate)} / {_e(asset.useful_life_months)}"),
         ("Furnizor", _name(db, Counterparty, asset.supplier_id)),
-        ("Sursa de finanțare / fond de imobilizări", f"{funder} (Dt 537 — Kt 341.2)" if fund else "fără fond"),
+        ("Sursa de finanțare / fond de imobilizări", f"{funder} ({_fund_entry(db, header)})" if fund else "fără fond"),
     ]
     title = "Act de dare în exploatare a activelor nemateriale" if asset.asset_kind == "anm" else "Act de dare în exploatare a mijlocului fix"
     body = _header(db, organization_id, title, header) + _kv(rows) + _entries(db, header.document_id)
+    body += _entries(db, _fund_doc(db, header)).replace("Înregistrări contabile", "Formarea fondului de imobilizări")
     body += f"<p>Nota: {_e(header.note)}</p>" + _signatures("Președintele comisiei", "Membru", "Persoana responsabilă", "Contabil-șef")
     return page(f"{title} {header.number}", body)
 
@@ -342,7 +360,6 @@ def mf3_writeoff(db: Session, organization_id: uuid.UUID, header: FaDocument) ->
     asset = db.get(FixedAsset, header.fixed_asset_id)
     p = header.payload or {}
     acc = Decimal(p.get("accumulated") or 0)
-    book = Decimal(p.get("book_value") or (asset.initial_cost - acc))
     reason = WRITEOFF_REASONS.get(p.get("reason"), "")
     state = p.get("technical_state") or " — ".join(
         x for x in (reason, p.get("reason_text")) if x
@@ -361,9 +378,9 @@ def mf3_writeoff(db: Session, organization_id: uuid.UUID, header: FaDocument) ->
         "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 9)) + "</tr>"
         f"<tr><td>1</td><td>{_e(asset.name)}</td><td>{_e(asset.inventory_no)}</td><td>{_d(asset.commissioning_date)}</td>"
         f"<td class='r'>{_m(asset.initial_cost)}</td><td class='r'>{_m(acc)}</td><td class='r'>{_e(asset.useful_life_months)}</td>"
-        f"<td class='r'>{_m(book)}</td></tr>"
+        f"<td class='r'>{_m(asset.residual_value or 0)}</td></tr>"
         f"<tr><td></td><td><b>Total</b></td><td></td><td></td><td class='r'><b>{_m(asset.initial_cost)}</b></td>"
-        f"<td class='r'><b>{_m(acc)}</b></td><td></td><td class='r'><b>{_m(book)}</b></td></tr></table>"
+        f"<td class='r'><b>{_m(acc)}</b></td><td></td><td class='r'><b>{_m(asset.residual_value or 0)}</b></td></tr></table>"
     )
     body += (f"<p class='line'>Codul de clasificare a obiectului de mijloace fixe conform Catalogului mijloacelor fixe şi "
              f"activelor nemateriale {_b(asset.asset_code)}, categoria de proprietate {_b(p.get('property_category'), 5)}.</p>"
@@ -376,7 +393,7 @@ def mf3_writeoff(db: Session, organization_id: uuid.UUID, header: FaDocument) ->
              "<tr><td></td><td></td><td></td><td></td></tr></table>")  # fmt: skip
     body += (f"<p class='line'>Starea tehnică şi motivele casării obiectului de mijloace fixe: {_b(state, 60)}</p>"
              f"<p class='line'>Obiectul de mijloace fixe este casat din <span class='under'>"
-             f"{_b(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span></p>"
+             f"{_u(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span></p>"
              "<div class='cap'>(denumirea secţiei, sectorului, serviciului, locului de exploatare)</div>"
              f"<p class='line'>Concluzia comisiei: {_b(p.get('conclusion'), 70)}</p>"
              f"<p class='line'>Obiectul de mijloace fixe sus-menţionat în sumă de <b>{_m(asset.initial_cost)}</b> lei se casează.</p>"
@@ -420,7 +437,6 @@ def mf2_modernization(
     )
     life_b = p.get("life_before") if p.get("life_before") is not None else (
         (asset.useful_life_months or 0) - int(p.get("extend_life_months") or 0)) or None  # fmt: skip
-    acc_b = Decimal(p["accumulated_before"]) if p.get("accumulated_before") else None
     od = p.get("order_date")
     monthly = _monthly(asset, cost_b, life_b)
     body = _form_head(db, organization_id, "MF-2", True)
@@ -439,7 +455,7 @@ def mf2_modernization(
         "<tr class='n'>" + "".join(f"<td>{i}</td>" for i in range(1, 9)) + "</tr>"
         f"<tr><td>{_e(asset.name)}</td><td>{_e(asset.inventory_no)}</td><td>{_b(asset.asset_code, 6)}</td>"
         f"<td>{_d(asset.commissioning_date)}</td><td class='r'>{_m(cost_b)}</td><td class='r'>{_b(life_b, 4)}</td>"
-        f"<td class='r'>{_m(cost_b - acc_b) if acc_b is not None else '_____'}</td>"
+        f"<td class='r'>{_m(asset.residual_value or 0)}</td>"
         f"<td class='r'>{_m(monthly) if monthly is not None else '_____'}</td></tr></table>"
     )
     df, dt = p.get("work_from"), p.get("work_to")
@@ -453,7 +469,7 @@ def mf2_modernization(
              "<div class='cap'>(se indică lucrările care nu au fost executate)</div>"
              "<p class='line'>După terminarea reparaţiei, reconstrucţiei, modernizării obiectul de mijloace fixe a trecut "
              f"încercările respective şi a fost pus în funcţiune în <span class='under'>"
-             f"{_b(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span> pe data de "
+             f"{_u(p.get('place') or _name(db, Department, asset.department_id).replace('—', ''), 40)}</span> pe data de "
              f"{_long_date(header.doc_date)}</p><div class='cap'>(denumirea secţiei, sectorului, serviciului, locului de exploatare)</div>"
              "<p class='line'>Modificările caracteristicilor obiectului de mijloace fixe generate de reparaţia, reconstruirea, "
              f"modernizarea acestuia: {_b(p.get('changes') or header.note, 60)}</p>"
@@ -491,9 +507,8 @@ def mf6_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> str:
         None,
     )
     acc_code = _name(db, Account, asset.account_id, "code").replace("—", "")
-    dep_code = _name(db, Account, asset.depreciation_account_id, "code").replace(
-        "—", ""
-    )
+    # contul în care se trece uzura calculată: contul de cheltuieli al fișei; la ONG cu fond — 341 (fondul)
+    dep_code = "341" if asset.fund_managed else _name(db, Account, asset.expense_account_id, "code").replace("—", "")
     monthly = _monthly(asset)
     body = _form_head(db, organization_id, "MF-6", False)
     body += f"<h1>FIŞA<br>de evidenţă a mijloacelor fixe<br><small>nr. {_b(asset.inventory_no, 5)} din {_long_date(asset.commissioning_date)}</small></h1>"
@@ -501,7 +516,7 @@ def mf6_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> str:
              "<div class='cap'>(denumirea completă şi destinaţia utilizării mijlocului fix)</div>"
              "<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>&nbsp;</span></p>"
              "<div class='cap'>(denumirea uzinei producătoare)</div>"
-             f"<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>{_u(asset.serial_no, 1)}</span></p>"
+             f"<p class='line' style='text-align:center'><span class='under' style='min-width:70%'>&nbsp;</span></p>"
              "<div class='cap'>(modelul, tipul, marca)</div>")  # fmt: skip
     place = _name(db, Department, asset.department_id).replace("—", "") or (
         asset.location or ""
@@ -580,7 +595,7 @@ def mf6_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> str:
     rrows = (
         "".join(
             f"<tr><td>{i}</td><td></td><td></td><td></td><td class='r'>{_e(o)}</td><td class='r'>{_e(n)}</td>"
-            f"<td>{_e(d.number)} din {_d(d.doc_date)}</td></tr>"
+            f"<td class='r'>{_m(_monthly(asset, life=int(n))) if _monthly(asset, life=int(n)) is not None else ''}</td></tr>"
             for i, (d, o, n) in enumerate(revs, start=1)
         )
         or "<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>"

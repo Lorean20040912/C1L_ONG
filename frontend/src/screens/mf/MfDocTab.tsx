@@ -22,6 +22,7 @@ type Doc = {
   note: string | null;
   payload: Record<string, unknown> | null;
   document_id: string | null;
+  fund_document_id?: string | null;
 };
 type Asset = { id: string; status: string | null; asset_kind: string | null };
 
@@ -358,6 +359,17 @@ export function MfDocTab({ id }: { id: string }) {
           Documentul nu are înregistrări contabile (de exemplu, mutarea doar
           schimbă subdiviziunea sau gestionarul pe fișă).
         </p>
+      )}
+      {doc.fund_document_id && (
+        <>
+          <h3>Formarea fondului de imobilizări</h3>
+          <PostingView
+            route="documents"
+            documentId={doc.fund_document_id}
+            title=""
+            compact
+          />
+        </>
       )}
 
       {related.length > 0 && (
