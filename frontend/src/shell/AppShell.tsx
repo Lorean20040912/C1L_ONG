@@ -148,7 +148,8 @@ import {
   Revaluation,
 } from "../screens/ffx/CurrencyScreens";
 import { FundersScreen } from "../screens/ffx/FundersScreen";
-import { MfDocuments, MfInventory } from "../screens/mf/MfScreens";
+import { MfDocuments } from "../screens/mf/MfScreens";
+import { MfInventory, MfInventoryDoc } from "../screens/mf/MfInventory";
 import { Writeoff } from "../screens/fix6/Writeoff";
 import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
 import { GrantPurchases } from "../screens/fix6/GrantPurchases";
@@ -974,6 +975,8 @@ function Screen({
       return <MfDocuments />;
     case "mf-inventory":
       return <MfInventory />;
+    case "mf-inventory-doc":
+      return <MfInventoryDoc id={p.id} />;
     case "commissioning-act":
       return <CommissioningAct />;
     case "fund-formation":

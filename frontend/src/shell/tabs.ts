@@ -164,6 +164,7 @@ export type TabKind =
   | "mf-register"
   | "mf-docs"
   | "mf-inventory"
+  | "mf-inventory-doc"
   | "fund-formation"
   | "monthly-amortization"
   | "control-figures"

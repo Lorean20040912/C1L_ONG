@@ -161,30 +161,102 @@ def asset_card(db: Session, organization_id: uuid.UUID, asset: FixedAsset) -> st
 
 
 def inventory_sheet(db: Session, organization_id: uuid.UUID, header: FaDocument) -> str:
-    """Fișa de inventariere (INV-1): situația din evidență, constatările comisiei, excedent / deficit."""
+    """Lista de inventariere a mijloacelor fixe — structura formularului INV-1 (Anexa 2): coloanele A, 1–16,
+    totalul, semnăturile comisiei și ale gestionarului, declarația gestionarului."""
     p = header.payload or {}
+    org = db.get(Organization, organization_id)
+    anm = p.get("asset_kind", "mf") == "anm"
+    what = "activelor nemateriale" if anm else "mijloacelor fixe"
+    nom = "activele nemateriale" if anm else "mijloacele fixe"
+
+    def blank(x) -> str:  # câmp necompletat: loc gol de completat de mână, ca pe formular
+        return escape(str(x)) if x not in (None, "", "—") else "______________"
+
     rows = ""
-    tot_cost = tot_acc = Decimal(0)
-    for ln in header.lines:
-        state = "plus (fără fișă)" if ln.surplus else {True: "găsit", False: "LIPSĂ (deficit)", None: ""}[ln.found]
-        tot_cost += ln.book_cost or 0
-        tot_acc += ln.book_accumulated or 0
-        rows += (f"<tr><td>{ln.position}</td><td>{_e(ln.description)}</td><td class='r'>{_m(ln.book_cost)}</td>"
-                 f"<td class='r'>{_m(ln.book_accumulated)}</td><td>{state}</td>"
-                 f"<td class='r'>{_m(ln.surplus_value) if ln.surplus else ''}</td><td>{_e(ln.condition)}</td>"
-                 f"<td>{_e(ln.actual_location)}</td></tr>")  # fmt: skip
-    summary = ""
-    if header.status == "posted":
-        summary = (f"<p>Rezultat: lipsă {p.get('missing', 0)}, excedent {p.get('surplus', 0)}, mutate "
-                   f"{p.get('relocated', 0)}.</p>")
-    body = _header(db, organization_id, "Fișa de inventariere a mijloacelor fixe" if p.get("asset_kind", "mf") == "mf"
-                   else "Fișa de inventariere a activelor nemateriale", header)  # fmt: skip
-    body += _kv([("Comisia", _e(p.get("commission"))), ("Subdiviziunea", _name(db, Department, header.department_to_id)),
-                 ("Persoana responsabilă", _name(db, Person, header.person_to_id, "full_name")),
-                 ("Starea documentului", _e(header.status))])  # fmt: skip
-    body += ("<table><tr><th>Nr.</th><th>Obiect</th><th>Valoare contabilă</th><th>Amortizare</th><th>Constatare</th>"
-             f"<th>Valoare excedent</th><th>Starea</th><th>Amplasare</th></tr>{rows}"
-             f"<tr><td></td><td><b>Total</b></td><td class='r'>{_m(tot_cost)}</td><td class='r'>{_m(tot_acc)}</td>"
-             "<td colspan='4'></td></tr></table>") + summary
-    body += _signatures("Președintele comisiei", "Membru", "Membru", "Persoana responsabilă")
-    return page(f"Inventariere {header.number}", body)
+    tot = {k: Decimal(0) for k in ("cost", "book", "pc", "pb", "lc", "lb")}
+    fact_n = book_n = plus_n = minus_n = 0
+    for n, ln in enumerate(header.lines, start=1):
+        asset = db.get(FixedAsset, ln.fixed_asset_id) if ln.fixed_asset_id else None
+        inv_no = asset.inventory_no if asset else ""
+        name = asset.name if asset else ln.description
+        if ln.surplus:
+            fact, book = 1, 0
+            cost = Decimal(0)
+            bal = Decimal(0)
+            pc = pb = ln.surplus_value or Decimal(0)
+            lc = lb = Decimal(0)
+        else:
+            cost = ln.book_cost or Decimal(0)
+            bal = cost - (ln.book_accumulated or Decimal(0))
+            book = 1
+            fact = 1 if ln.found else (0 if ln.found is False else None)
+            pc = pb = Decimal(0)
+            lc, lb = (cost, bal) if ln.found is False else (Decimal(0), Decimal(0))
+        plus = 1 if ln.surplus else 0
+        minus = 1 if (not ln.surplus and ln.found is False) else 0
+        fact_n += fact or 0
+        book_n += book
+        plus_n += plus
+        minus_n += minus
+        for k, v in (("cost", cost), ("book", bal), ("pc", pc), ("pb", pb), ("lc", lc), ("lb", lb)):
+            tot[k] += v
+        note = "; ".join(x for x in (ln.condition, ln.actual_location, ln.note) if x)
+        note = escape(note)
+        cells = [str(n), _e(name), "", "", "", _e(inv_no), "" if fact is None else str(fact), str(book) if book else "",
+                 str(plus) if plus else "", str(minus) if minus else "", _m(cost) if cost else "", _m(bal) if book else "",
+                 _m(pc) if pc else "", _m(pb) if pb else "", _m(lc) if lc else "", _m(lb) if minus else "", note]  # fmt: skip
+        rows += "<tr>" + "".join(
+            f"<td class='{'r' if 6 <= i <= 15 else ''}'>{c}</td>" for i, c in enumerate(cells)
+        ) + "</tr>"
+    head = (
+        "<tr><th rowspan='3'>Nr. d/o</th><th rowspan='3'>Denumirea mijloacelor fixe inventariate</th>"
+        "<th colspan='3' rowspan='2'>Document primar privind mijloacele fixe primite spre utilizare temporară</th>"
+        "<th rowspan='3'>Numărul de inventar</th><th rowspan='3'>Mijloace fixe efectiv (unităţi)</th>"
+        "<th rowspan='3'>Mijloace fixe înregistrate în contabilitate (unităţi)</th>"
+        "<th colspan='2' rowspan='2'>Diferenţa cantitativă</th><th rowspan='3'>Valoarea de intrare (lei)</th>"
+        "<th rowspan='3'>Valoarea de bilanţ (lei)</th><th colspan='4'>Diferenţe (lei)</th><th rowspan='3'>Menţiuni</th></tr>"
+        "<tr><th colspan='2'>plusuri</th><th colspan='2'>lipsuri</th></tr>"
+        "<tr><th>denumirea documentului</th><th>numărul şi seria</th><th>data</th><th>plusuri</th><th>lipsuri</th>"
+        "<th>valoarea de intrare</th><th>valoarea de bilanţ</th><th>valoarea de intrare</th><th>valoarea de bilanţ</th></tr>"
+        "<tr>" + "".join(f"<th>{x}</th>" for x in ["A"] + [str(i) for i in range(1, 17)]) + "</tr>"
+    )
+    total = ("<tr><td></td><td><b>TOTAL:</b></td><td>X</td><td>X</td><td>X</td><td>X</td>"
+             f"<td class='r'>{fact_n}</td><td class='r'>{book_n}</td><td class='r'>{plus_n or ''}</td>"
+             f"<td class='r'>{minus_n or ''}</td><td class='r'>{_m(tot['cost'])}</td><td class='r'>{_m(tot['book'])}</td>"
+             f"<td class='r'>{_m(tot['pc']) if tot['pc'] else ''}</td><td class='r'>{_m(tot['pb']) if tot['pb'] else ''}</td>"
+             f"<td class='r'>{_m(tot['lc']) if tot['lc'] else ''}</td><td class='r'>{_m(tot['lb']) if tot['lb'] else ''}</td>"
+             "<td></td></tr>")  # fmt: skip
+    dept = blank(_name(db, Department, header.department_to_id) if header.department_to_id else None)
+    keeper = _name(db, Person, header.person_to_id, "full_name") if header.person_to_id else ""
+    keeper = keeper if keeper not in ("", "—") else ""
+    chair = escape(p.get("chair")) if p.get("chair") else "______________________________"
+    members = [m for m in (p.get("members") or []) if m] or ["", ""]
+    order = ""
+    if p.get("order_no") or p.get("order_date"):
+        od = p.get("order_date") or ""
+        od = f"{od[8:10]}.{od[5:7]}.{od[:4]}" if len(od) == 10 else od
+        order = f"<p>În baza ordinului nr. {blank(p.get('order_no'))} din {blank(od)}</p>"
+    period = f"{header.doc_date.day:02d}.{header.doc_date.month:02d}.{header.doc_date.year}"
+    body = (
+        "<div class='hdr'><div></div><div><b>Formular INV-1</b></div></div>"
+        f"<div class='hdr'><div><b>{_e(org.name)}</b><br>Cod (IDNO) {_e(org.idno)}<br>Subdiviziunea: {dept}</div>"
+        f"<div>Nr. {_e(header.number)}</div></div>"
+        f"<h1>LISTA DE INVENTARIERE<br>a {what} din {period}</h1>{order}"
+        f"<table class='inv'>{head}{rows}{total}</table>"
+        "<p><b>Comisia de inventariere:</b></p>"
+        f"<p>Preşedintele comisiei de inventariere: {chair} _________________ (semnătura)</p>"
+        "<p>Membrii comisiei de inventariere:</p>"
+        + "".join(f"<p>{escape(m) if m else '______________________________'} _________________ (semnătura)</p>"
+                  for m in members)
+        + f"<p>Gestionar: {keeper or '______________'} ______________ (semnătura)</p>"
+        f"<p>Toate {nom} înregistrate în prezenta listă de la nr. 1 pînă la nr. {len(header.lines)} au fost verificate "
+        "efectiv de către comisia de inventariere în prezenţa mea (noastră), pentru care nu am (avem) obiecţii către "
+        f"comisia de inventariere. {nom[0].upper() + nom[1:]} enumerate în prezenta listă se află la păstrare în "
+        "răspunderea mea (noastră).</p>"
+        f"<p>Gestionar (i): {keeper or '______________________________'} _________________ (semnătura)</p>"
+        f"<p>{header.doc_date.day:02d}.{header.doc_date.month:02d}.{header.doc_date.year}</p>"
+        "<p>Contabil: ______________ (numele, prenumele) ______________ (semnătura)</p>"
+    )
+    css = "<style>@page{size:A4 landscape}table.inv th,table.inv td{font-size:10px;padding:2px 3px}</style>"
+    return page(f"Inventariere {header.number}", css + body)
+

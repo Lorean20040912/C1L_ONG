@@ -237,7 +237,7 @@ def test_api_inventar_si_izolare(client, db, env):
     r = client.post(f"{base}/inventories/{inv['id']}/close", headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["payload"]["missing"] == 1 and r.json()["payload"]["surplus"] == 1
-    assert "Fișa de inventariere" in client.get(f"{base}/documents/{inv['id']}/print", headers=h).text
+    assert "LISTA DE INVENTARIERE" in client.get(f"{base}/documents/{inv['id']}/print", headers=h).text
     control(db, env)
     # altă organizație nu vede documentele
     other_user = make_user(db, "x@test.md")
@@ -246,3 +246,32 @@ def test_api_inventar_si_izolare(client, db, env):
     assert client.get(f"{obase}/documents", headers=oh).json() == []
     assert client.get(f"{obase}/documents/{inv['id']}/print", headers=oh).status_code == 404
     assert client.get(f"{obase}/assets/{asset.id}", headers=oh).status_code == 404
+
+
+def test_api_inventar_antet_toate_gasite_redeschidere(client, db, env):
+    """Antetul (ordin, comisie), „toate găsite”, închiderea cu deficit, documentele create, redeschiderea care
+    anulează casarea și lasă constatările pentru corectare; tipăritura INV-1 are comisia."""
+    h, base = auth_headers(env.user), f"/organizations/{env.org.id}/mf"
+    commissioned(db, env)
+    inv = client.post(f"{base}/inventories", headers=h, json={
+        "doc_date": "2026-06-30", "order_no": "7", "order_date": "2026-06-20", "chair": "Ion Test",
+        "members": ["Ana Test", " "]}).json()  # fmt: skip
+    assert inv["payload"]["commission"] == "Ion Test, Ana Test" and inv["payload"]["members"] == ["Ana Test"]
+    r = client.put(f"{base}/inventories/{inv['id']}/header", headers=h,
+                   json={"order_no": "8", "chair": "Ion Test", "members": ["Ana Test", "Dan Test"]})  # fmt: skip
+    assert r.status_code == 200 and r.json()["payload"]["order_no"] == "8"
+    r = client.post(f"{base}/inventories/{inv['id']}/mark-all", headers=h, json={"found": True})
+    assert all(ln["found"] for ln in r.json()["lines"])
+    line = r.json()["lines"][0]
+    client.patch(f"{base}/inventories/{inv['id']}/lines/{line['id']}", headers=h, json={"found": False})
+    r = client.post(f"{base}/inventories/{inv['id']}/close", headers=h)
+    assert r.status_code == 200, r.text
+    kids = client.get(f"{base}/inventories/{inv['id']}/children", headers=h).json()
+    assert len(kids) == 1 and kids[0]["kind"] in ("writeoff", "anm_writeoff") and kids[0]["document_id"]
+    html = client.get(f"{base}/documents/{inv['id']}/print", headers=h).text
+    assert "Dan Test" in html and "Formular INV-1" in html
+    r = client.post(f"{base}/inventories/{inv['id']}/reopen", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "draft" and r.json()["lines"][0]["found"] is False
+    assert client.get(f"{base}/documents/{kids[0]['id']}", headers=h).json()["status"] == "cancelled"
+    control(db, env)

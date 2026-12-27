@@ -485,6 +485,21 @@ class InventoryIn(BaseModel):
     person_id: uuid.UUID | None = None
     commission: str | None = None
     note: str | None = None
+    order_no: str | None = None
+    order_date: date | None = None
+    chair: str | None = None
+    members: list[str] = Field(default_factory=list)
+
+
+_HEADER_KEYS = ("order_no", "order_date", "chair", "members")
+
+
+class InventoryHeaderIn(BaseModel):
+    order_no: str | None = None
+    order_date: date | None = None
+    chair: str | None = None
+    members: list[str] = Field(default_factory=list)
+    note: str | None = None
 
 
 class LineOut(BaseModel):
@@ -515,8 +530,75 @@ def _inv_out(db: Session, d: FaDocument) -> InventoryOut:
 @router.post("/inventories", response_model=InventoryOut, status_code=201)
 def create_inventory(body: InventoryIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     ctx.require(POSTING_ROLES)
-    doc = _commit(db, ctx, "l4_documents", lambda: service.create_inventory(db, ctx.organization_id, ctx.user.id, **body.model_dump()))
+    args = body.model_dump()
+    extra = {k: args.pop(k) for k in _HEADER_KEYS}
+    if extra["order_date"]:
+        extra["order_date"] = extra["order_date"].isoformat()
+    extra["members"] = [m.strip() for m in extra["members"] if m and m.strip()]
+    if not args.get("commission") and (extra["chair"] or extra["members"]):
+        args["commission"] = ", ".join([x for x in [extra["chair"], *extra["members"]] if x])
+
+    def work():
+        doc = service.create_inventory(db, ctx.organization_id, ctx.user.id, **args)
+        doc.payload = {**(doc.payload or {}), **extra}
+        return doc
+
+    doc = _commit(db, ctx, "l4_documents", work)
     return _inv_out(db, doc)
+
+
+def _draft_inventory(db: Session, ctx: OrgContext, doc_id: uuid.UUID) -> FaDocument:
+    doc = _own_doc(db, ctx, doc_id)
+    if doc.kind != "inventory" or doc.status != "draft":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Inventarierea nu este în lucru")
+    return doc
+
+
+@router.put("/inventories/{doc_id}/header", response_model=InventoryOut)
+def update_inventory_header(doc_id: uuid.UUID, body: InventoryHeaderIn, ctx: OrgContext = Depends(get_org_context),
+                            db: Session = Depends(get_db)):  # fmt: skip
+    """Ordinul, comisia (președintele și membrii) și nota — cât inventarierea e în lucru."""
+    ctx.require(POSTING_ROLES)
+    doc = _draft_inventory(db, ctx, doc_id)
+    members = [m.strip() for m in body.members if m and m.strip()]
+    doc.payload = {**(doc.payload or {}), "order_no": body.order_no, "chair": body.chair, "members": members,
+                   "order_date": body.order_date.isoformat() if body.order_date else None,
+                   "commission": ", ".join([x for x in [body.chair, *members] if x]) or None}  # fmt: skip
+    doc.note = body.note
+    db.commit()
+    return _inv_out(db, doc)
+
+
+class MarkAllIn(BaseModel):
+    found: bool | None = True
+
+
+@router.post("/inventories/{doc_id}/mark-all", response_model=InventoryOut)
+def mark_all(doc_id: uuid.UUID, body: MarkAllIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Marchează dintr-odată rândurile nemarcate (de regulă „găsit”); `found: null` golește toate constatările."""
+    ctx.require(POSTING_ROLES)
+    doc = _draft_inventory(db, ctx, doc_id)
+    for ln in doc.lines:
+        if ln.surplus:
+            continue
+        if body.found is None or ln.found is None:
+            ln.found = body.found
+    db.commit()
+    return _inv_out(db, doc)
+
+
+@router.delete("/inventories/{doc_id}/lines/{line_id}", status_code=204)
+def delete_surplus(doc_id: uuid.UUID, line_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
+                   db: Session = Depends(get_db)):  # fmt: skip
+    """Șterge un rând de excedent introdus greșit (rândurile din evidență rămân)."""
+    ctx.require(POSTING_ROLES)
+    doc = _draft_inventory(db, ctx, doc_id)
+    line = next((ln for ln in doc.lines if ln.id == line_id), None)
+    if line is None or not line.surplus:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Se pot șterge doar rândurile de excedent")
+    doc.lines.remove(line)
+    db.delete(line)
+    db.commit()
 
 
 @router.get("/inventories/{doc_id}", response_model=InventoryOut)
@@ -601,3 +683,35 @@ def close_inventory(doc_id: uuid.UUID, body: CloseIn | None = None, ctx: OrgCont
     doc = _commit(db, ctx, "l4_documents", lambda: service.close_inventory(
         db, ctx.organization_id, ctx.user.id, doc, **(body or CloseIn()).model_dump()), "update")  # fmt: skip
     return _inv_out(db, doc)
+
+
+@router.post("/inventories/{doc_id}/reopen", response_model=InventoryOut)
+def reopen_inventory(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Redeschide o inventariere închisă (ca „anularea înregistrării” din 1C): documentele de casare / excedent create
+    la închidere se anulează, mutările se întorc, iar constatările rămân pentru corectare."""
+    ctx.require(POSTING_ROLES)
+    doc = _own_doc(db, ctx, doc_id)
+    if doc.kind != "inventory" or doc.status != "posted":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Se redeschide doar o inventariere închisă")
+
+    def work():
+        service.cancel(db, ctx.organization_id, ctx.user.id, doc.id)
+        doc.status = "draft"
+        for ln in doc.lines:  # fișele de excedent anulate nu mai sunt ale rândului
+            if ln.surplus:
+                ln.fixed_asset_id = None
+        doc.payload = {k: v for k, v in (doc.payload or {}).items()
+                       if k not in ("children", "relocations", "missing", "surplus", "relocated", "posted_differences")}  # fmt: skip
+        db.flush()
+        return doc
+
+    return _inv_out(db, _commit(db, ctx, "l4_documents", work, "update"))
+
+
+@router.get("/inventories/{doc_id}/children", response_model=list[DocumentOut])
+def inventory_children(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Documentele create la închiderea inventarierii (casarea deficitului, intrarea excedentului), cu Dt/Kt."""
+    doc = _own_doc(db, ctx, doc_id)
+    ids = [uuid.UUID(x) for x in (doc.payload or {}).get("children") or []]
+    rows = db.scalars(select(FaDocument).where(FaDocument.id.in_(ids), FaDocument.organization_id == ctx.organization_id)).all() if ids else []
+    return [_doc_out(db, d) for d in rows]

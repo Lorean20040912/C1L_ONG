@@ -4880,3 +4880,130 @@ tr.row-sel > td {
 .fa-catalog-form input.short {
   width: 7em;
 }
+/* inventarierea MF / ANM */
+.inv-new,
+.inv-close,
+.inv-plus,
+.inv-children,
+details.inv-head {
+  border: 1px solid #d8dee4;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 10px 0;
+  background: #fff;
+}
+.inv-new {
+  background: #fffcf0;
+  border-color: #f0d98a;
+}
+.inv-close {
+  background: #f6fbf7;
+  border-color: #a6d8b4;
+}
+.inv-new h3,
+.inv-close h3,
+.inv-plus h3,
+.inv-children h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+details.inv-head summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.form.two {
+  grid-template-columns: max-content minmax(0, 420px);
+}
+.inv-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 8px 12px;
+  background: #f6f8fa;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+.inv-stats .ok b {
+  color: #1f6b35;
+}
+.inv-stats .warn b {
+  color: #8a5a00;
+}
+.inv-stats .bad b {
+  color: #b42318;
+}
+.inv-table td {
+  vertical-align: middle;
+}
+.inv-table tr.row-ok td:first-child {
+  box-shadow: inset 3px 0 #2da44e;
+}
+.inv-table tr.row-minus {
+  background: #fff1f0;
+}
+.inv-table tr.row-minus td:first-child {
+  box-shadow: inset 3px 0 #cf222e;
+}
+.inv-table tr.row-plus {
+  background: #f0f7ff;
+}
+.inv-table .inline {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.inv-table .inline select,
+.inv-table .inline input {
+  max-width: 170px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid #c9d1d9;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seg button {
+  border: 0;
+  background: #fff;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.seg button + button {
+  border-left: 1px solid #c9d1d9;
+}
+.seg button.on.ok {
+  background: #dafbe1;
+  color: #1a7f37;
+  font-weight: 600;
+}
+.seg button.on.bad {
+  background: #ffebe9;
+  color: #b42318;
+  font-weight: 600;
+}
+.st-inv-draft {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+.st-inv-posted {
+  background: #e3f4e8;
+  color: #1f6b35;
+}
+.st-inv-cancelled {
+  background: #eee;
+  color: #666;
+}
+.st-plus {
+  background: #ddf4ff;
+  color: #0969da;
+  margin-left: 6px;
+}
+.bad {
+  color: #b42318;
+}
+tr.clickable {
+  cursor: pointer;
+}
+tr.clickable:hover td {
+  background: #f6f8fa;
+}

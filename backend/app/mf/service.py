@@ -27,6 +27,7 @@ from app.ffx import service as ffx
 from app.ffx.models import Funder
 from app.fix6.models import FixedAssetEvent
 from app.fixed_assets.models import FixedAsset
+from app.workspaces.models import Organization
 from app.grants.models import Grant
 from app.mf.models import FaDocument, FaDocumentLine, FaOutput
 from app.month_close.depreciation import accumulated
@@ -99,10 +100,20 @@ def money(x) -> Decimal:
 # ───────────────────────── setări și conturi ─────────────────────────
 
 
+# entitatea comercială (Planul general de conturi): plusurile de active la inventariere — Kt 6124, lipsurile —
+# Dt 7144; 617 / 717 rămân implicite doar la organizațiile necomerciale
+_COMMERCIAL_DEFAULTS = {"l4_acc_surplus": "6124", "l4_acc_deficit": "7144"}
+
+
 def l4_settings(db: Session, organization_id: uuid.UUID, on_date: date) -> dict:
     policy = policy_in_force(db, organization_id, on_date)
     stored = (policy.settings or {}) if policy else {}
-    return {key: stored.get(key) or default for key, (default, _) in L4_ACCOUNTS.items()}
+    org = db.get(Organization, organization_id)
+    ngo = org is not None and str(getattr(org.entity_type, "value", org.entity_type)).startswith("ngo")
+    defaults = {key: default for key, (default, _) in L4_ACCOUNTS.items()}
+    if not ngo:
+        defaults.update(_COMMERCIAL_DEFAULTS)
+    return {key: stored.get(key) or defaults[key] for key in L4_ACCOUNTS}
 
 
 def account(db: Session, organization_id: uuid.UUID, code: str, name: str | None = None) -> Account:
