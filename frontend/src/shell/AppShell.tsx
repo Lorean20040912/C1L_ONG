@@ -1,3 +1,4 @@
+import { FixedAssetsHub } from "../screens/mf/FixedAssetsHub";
 import { SaveChooser } from "../components/SaveChooser";
 import {
   DropLayer,
@@ -147,7 +148,7 @@ import {
   Revaluation,
 } from "../screens/ffx/CurrencyScreens";
 import { FundersScreen } from "../screens/ffx/FundersScreen";
-import { MfDocuments, MfInventory, MfRegister } from "../screens/mf/MfScreens";
+import { MfDocuments, MfInventory } from "../screens/mf/MfScreens";
 import { Writeoff } from "../screens/fix6/Writeoff";
 import { GrantDepreciation } from "../screens/fix6/GrantDepreciation";
 import { GrantPurchases } from "../screens/fix6/GrantPurchases";
@@ -916,7 +917,7 @@ function Screen({
     case "revaluation":
       return <Revaluation />;
     case "mf-register":
-      return <MfRegister />;
+      return <FixedAssetsHub />;
     case "mf-docs":
       return <MfDocuments />;
     case "mf-inventory":

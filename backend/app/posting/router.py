@@ -105,6 +105,9 @@ class PreviewLine(BaseModel):
     source_ref: str
     debit_analytics: list[str] = []  # subconto Dt / Kt, ca în 1C
     credit_analytics: list[str] = []
+    description: str | None = None
+    key: str | None = None  # cheia rândului (pentru corectarea manuală a formulei)
+    manual: bool = False  # Dt / Kt / conținutul ales de mână
 
 
 class EntryLineOut(BaseModel):
@@ -123,6 +126,7 @@ class EntryLineOut(BaseModel):
     quantity: Decimal | None = None
     debit_analytics: list[str] = []  # subconto Dt / Kt, ca în 1C
     credit_analytics: list[str] = []
+    manual: bool = False  # înregistrările documentului au fost corectate de mână după înregistrare
 
     model_config = {"from_attributes": True}
 
@@ -162,7 +166,8 @@ def analytics_labels(db: Session, items: list[tuple[object, str, str, uuid.UUID]
     return out
 
 
-def preview_out(db: Session, generated: list[GeneratedLine]) -> list[PreviewLine]:
+def preview_out(db: Session, generated: list[GeneratedLine], keys: list[str] | None = None,
+                manual: set[str] | None = None) -> list[PreviewLine]:
     """Rândurile generate, cu codurile conturilor și sursa regulii (pentru ecranul Dt/Kt)."""
     if generated:  # aceleași subconturi ca la înregistrare (242 → 242.1 etc.)
         from app.catalogs.subaccounts import resolve_lines
@@ -186,6 +191,9 @@ def preview_out(db: Session, generated: list[GeneratedLine]) -> list[PreviewLine
             source_ref=g.rule.source_ref,
             debit_analytics=labels.get((i, "D"), []),
             credit_analytics=labels.get((i, "K"), []),
+            description=g.line.description,
+            key=keys[i] if keys else None,
+            manual=bool(keys and manual and keys[i] in manual),
         )
         for i, g in enumerate(generated)
     ]
@@ -366,12 +374,86 @@ def entries(
         return []
     rows = db.scalars(select(EntryLineAnalytics).where(EntryLineAnalytics.entry_line_id.in_([ln.id for ln in lines]))).all()
     labels = analytics_labels(db, [(a.entry_line_id, a.side, getattr(a.subconto_type, "value", a.subconto_type), a.ref_id) for a in rows])
+    doc = db.get(Document, document_id)
+    manual = bool(doc and doc.manual_entries and doc.manual_entries.get("__posted"))
     out = []
     for ln in lines:
         o = EntryLineOut.model_validate(ln)
+        o.manual = manual
         o.debit_analytics, o.credit_analytics = labels.get((ln.id, "D"), []), labels.get((ln.id, "K"), [])
         out.append(o)
     return out
+
+
+class EntryEditIn(BaseModel):
+    debit: str = Field(min_length=1, max_length=20)
+    credit: str = Field(min_length=1, max_length=20)
+    amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
+    description: str | None = Field(default=None, max_length=500)
+    source_id: int | None = None  # rândul existent din care se păstrează data, proiectul, linia de buget, subconto
+
+
+class EntriesEditIn(BaseModel):
+    lines: list[EntryEditIn] = Field(min_length=1, max_length=500)
+
+
+@router.put("/documents/{document_id}/entries", response_model=list[EntryLineOut])
+def edit_entries(document_id: uuid.UUID, body: EntriesEditIn, ctx: OrgContext = Depends(get_org_context),
+                 db: Session = Depends(get_db)) -> list[EntryLineOut]:  # fmt: skip
+    """Corectarea manuală a înregistrărilor unui document înregistrat (ca „ручная корректировка” în 1C): Dt, Kt, suma,
+    conținutul; subconto-urile, data, proiectul și linia de buget rămân de pe rândul din care pornește corectarea.
+    Subconto-ul legat de cont (material, mijloc fix) se scoate dacă contul se schimbă."""
+    from app.posting.models import EntryLineAnalytics
+
+    ctx.require(POSTING_ROLES)
+    doc = _document(db, ctx, document_id)
+    if not doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Documentul nu e înregistrat")
+    old = {ln.id: ln for ln in db.scalars(select(EntryLine).where(EntryLine.organization_id == ctx.organization_id,
+                                                                    EntryLine.document_id == doc.id))}  # fmt: skip
+    codes = {c for ln in body.lines for c in (ln.debit, ln.credit)}
+    by_code = dict(db.execute(select(Account.code, Account.id).where(Account.organization_id == ctx.organization_id,
+                                                                     Account.code.in_(codes))).all())  # fmt: skip
+    missing = sorted(codes - set(by_code))
+    if missing:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Contul {', '.join(missing)} nu există în planul de conturi")
+    analytics: dict[int, list] = {}
+    if old:
+        for a in db.scalars(select(EntryLineAnalytics).where(EntryLineAnalytics.entry_line_id.in_(list(old)))):
+            analytics.setdefault(a.entry_line_id, []).append(a)
+    bound = {SubcontoType.item, SubcontoType.fixed_asset}
+    lines = []
+    for i, ln in enumerate(body.lines, start=1):
+        src = old.get(ln.source_id) if ln.source_id is not None else None
+        if ln.source_id is not None and src is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Rândul {i}: rândul de pornire nu e al documentului")
+        dt, kt = by_code[ln.debit], by_code[ln.credit]
+        an = []
+        for a in analytics.get(src.id, []) if src else []:
+            changed = (a.side == "D" and dt != src.debit_account_id) or (a.side == "K" and kt != src.credit_account_id)
+            if changed and a.subconto_type in bound:
+                continue
+            an.append(AnalyticsInput(side=a.side, subconto_type=a.subconto_type, ref_id=a.ref_id))
+        lines.append(LineInput(
+            debit_account_id=dt, credit_account_id=kt, amount=ln.amount,
+            entry_date=src.entry_date if src else None, tax_amount=src.tax_amount if src else None,
+            currency=src.currency if src else None, currency_amount=src.currency_amount if src else None,
+            quantity=src.quantity if src else None, department_id=src.department_id if src else None,
+            grant_id=src.grant_id if src else None, budget_line_id=src.budget_line_id if src else None,
+            cost_item_id=src.cost_item_id if src else None, activity_type=src.activity_type if src else None,
+            activity_kind_id=src.activity_kind_id if src else None,
+            is_non_statutory=bool(src.is_non_statutory) if src else False,
+            description=ln.description, analytics=an,
+        ))  # fmt: skip
+    try:
+        post_document(db, organization_id=ctx.organization_id, document_id=doc.id, lines=lines, user_id=ctx.user.id,
+                      rule_refs=["corectare manuală"])  # fmt: skip
+    except PostingError as exc:
+        db.rollback()
+        raise http_error(exc) from None
+    doc.manual_entries = {**(doc.manual_entries or {}), "__posted": True}
+    db.commit()
+    return entries(document_id, ctx, db)
 
 
 @router.post("/periods/{year}/{month}/close", response_model=PeriodOut)

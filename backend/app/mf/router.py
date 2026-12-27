@@ -7,7 +7,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
@@ -15,7 +15,7 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.core.db import get_db
 from app.fixed_assets.models import FixedAsset
 from app.mf import printing, service
-from app.mf.models import FaDocument, FaDocumentLine
+from app.mf.models import FaCatalogGroup, FaDocument, FaDocumentLine
 from app.month_close.depreciation import accumulated
 from app.posting.engine import PostingError
 from app.posting.router import http_error
@@ -50,6 +50,7 @@ class DocumentOut(BaseModel):
     credit_account: str | None
     note: str | None
     payload: dict | None
+    document_id: uuid.UUID | None = None  # documentul contabil (Dt/Kt)
 
 
 def _doc_out(db: Session, d: FaDocument) -> DocumentOut:
@@ -58,7 +59,7 @@ def _doc_out(db: Session, d: FaDocument) -> DocumentOut:
         id=d.id, kind=d.kind, kind_label=service.KINDS.get(d.kind, d.kind), number=d.number, doc_date=d.doc_date,
         status=d.status, fixed_asset_id=d.fixed_asset_id, inventory_no=asset.inventory_no if asset else None,
         asset_name=asset.name if asset else None, amount=d.amount, credit_account=d.credit_account, note=d.note,
-        payload=d.payload,
+        payload=d.payload, document_id=d.document_id,
     )  # fmt: skip
 
 
@@ -91,6 +92,15 @@ class AssetOut(BaseModel):
     useful_life_months: int | None
     fund_managed: bool | None
     acceleration_factor: Decimal | None = None
+    residual_value: Decimal | None = None
+    total_output: Decimal | None = None
+    output_unit: str | None = None
+    grant_id: uuid.UUID | None = None
+    funder_id: uuid.UUID | None = None
+    acquired_date: date | None = None
+    document_id: uuid.UUID | None = None  # factura de intrare
+    asset_code: str | None = None
+    tax_useful_life_months: int | None = None
 
 
 def _asset_out(a: FixedAsset, acc: Decimal) -> AssetOut:
@@ -100,7 +110,9 @@ def _asset_out(a: FixedAsset, acc: Decimal) -> AssetOut:
         department_id=a.department_id, responsible_person_id=a.responsible_person_id, location=a.location,
         commissioning_date=a.commissioning_date, depreciation_method=a.depreciation_method,
         depreciation_rate=a.depreciation_rate, useful_life_months=a.useful_life_months, fund_managed=a.fund_managed,
-        acceleration_factor=a.acceleration_factor,
+        acceleration_factor=a.acceleration_factor, residual_value=a.residual_value, total_output=a.total_output,
+        output_unit=a.output_unit, grant_id=a.grant_id, funder_id=a.funder_id, acquired_date=a.acquired_date,
+        document_id=a.document_id, asset_code=a.asset_code, tax_useful_life_months=a.tax_useful_life_months,
     )  # fmt: skip
 
 
@@ -108,7 +120,9 @@ def _asset_out(a: FixedAsset, acc: Decimal) -> AssetOut:
 def list_assets(kind: str | None = None, asset_status: str | None = Query(default=None, alias="status"),
                 ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):  # fmt: skip
     q = select(FixedAsset).where(FixedAsset.organization_id == ctx.organization_id).order_by(FixedAsset.inventory_no)
-    if kind:
+    if kind == "mf":  # fișele create din factura primită nu au tipul completat: sunt mijloace fixe
+        q = q.where(or_(FixedAsset.asset_kind == "mf", FixedAsset.asset_kind.is_(None)))
+    elif kind:
         q = q.where(FixedAsset.asset_kind == kind)
     if asset_status:
         q = q.where(FixedAsset.status == asset_status)
@@ -268,6 +282,79 @@ def install_transfer(body: InstallTransferIn, ctx: OrgContext = Depends(get_org_
     return _doc_out(db, doc)
 
 
+class CatalogGroupIn(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=300)
+    life_min_years: Decimal | None = Field(default=None, gt=0, le=200)
+    life_max_years: Decimal | None = Field(default=None, gt=0, le=200)
+    note: str | None = None
+
+
+class CatalogGroupOut(CatalogGroupIn):
+    id: uuid.UUID
+
+
+def _group(db: Session, ctx: OrgContext, group_id: uuid.UUID) -> FaCatalogGroup:
+    g = db.get(FaCatalogGroup, group_id)
+    if g is None or g.organization_id != ctx.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Grupa nu există")
+    return g
+
+
+def _check_group(db: Session, ctx: OrgContext, body: CatalogGroupIn, own: uuid.UUID | None = None) -> None:
+    if body.life_min_years and body.life_max_years and body.life_min_years > body.life_max_years:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Durata minimă nu poate depăși durata maximă")
+    other = db.scalar(select(FaCatalogGroup).where(
+        FaCatalogGroup.organization_id == ctx.organization_id, FaCatalogGroup.code == body.code.strip()))
+    if other is not None and other.id != own:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Grupa {body.code} există deja")
+
+
+@router.get("/catalog-groups", response_model=list[CatalogGroupOut])
+def catalog_groups(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Grupele catalogului mijloacelor fixe ale entității (completate după textul oficial în vigoare)."""
+    rows = db.scalars(select(FaCatalogGroup).where(FaCatalogGroup.organization_id == ctx.organization_id)
+                      .order_by(FaCatalogGroup.code)).all()  # fmt: skip
+    return [CatalogGroupOut.model_validate(r, from_attributes=True) for r in rows]
+
+
+@router.post("/catalog-groups", response_model=CatalogGroupOut, status_code=201)
+def add_catalog_group(body: CatalogGroupIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    ctx.require(POSTING_ROLES)
+    _check_group(db, ctx, body)
+    g = FaCatalogGroup(organization_id=ctx.organization_id, **{**body.model_dump(), "code": body.code.strip()})
+    db.add(g)
+    db.flush()
+    write_audit(db, action="create", entity="fa_catalog_groups", entity_id=g.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, old_values=None, new_values={"code": g.code})  # fmt: skip
+    db.commit()
+    return CatalogGroupOut.model_validate(g, from_attributes=True)
+
+
+@router.put("/catalog-groups/{group_id}", response_model=CatalogGroupOut)
+def edit_catalog_group(group_id: uuid.UUID, body: CatalogGroupIn, ctx: OrgContext = Depends(get_org_context),
+                       db: Session = Depends(get_db)):  # fmt: skip
+    ctx.require(POSTING_ROLES)
+    g = _group(db, ctx, group_id)
+    _check_group(db, ctx, body, g.id)
+    for k, v in body.model_dump().items():
+        setattr(g, k, v.strip() if k == "code" else v)
+    write_audit(db, action="update", entity="fa_catalog_groups", entity_id=g.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, old_values=None, new_values={"code": g.code})  # fmt: skip
+    db.commit()
+    return CatalogGroupOut.model_validate(g, from_attributes=True)
+
+
+@router.delete("/catalog-groups/{group_id}", status_code=204)
+def delete_catalog_group(group_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    ctx.require(POSTING_ROLES)
+    g = _group(db, ctx, group_id)
+    write_audit(db, action="delete", entity="fa_catalog_groups", entity_id=g.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, old_values={"code": g.code}, new_values=None)  # fmt: skip
+    db.delete(g)
+    db.commit()
+
+
 class AcceptanceIn(BaseModel):
     asset_id: uuid.UUID
     act_date: date
@@ -356,7 +443,7 @@ class DepreciationParamsIn(BaseModel):
     residual_value: Decimal | None = Field(default=None, ge=0)
     total_output: Decimal | None = Field(default=None, gt=0)
     output_unit: str | None = None
-    acceleration_factor: Decimal | None = Field(default=None, gt=0, le=10)
+    acceleration_factor: Decimal | None = Field(default=None, ge=1, le=2)
     note: str | None = None
 
 

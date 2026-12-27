@@ -930,6 +930,7 @@ class InvoiceKindIn(BaseModel):
     line: int = Field(ge=0, le=999)
     kind: str
     in_use: bool | None = None  # MF / OMVSD: dat în exploatare chiar la cumpărare (MF → 123.5 în loc de 121.3)
+    repost: bool = False  # factura înregistrată: se anulează înregistrarea, se schimbă felul și se reînregistrează
 
 
 @router.post("/{doc_id}/invoice-line-kind")
@@ -950,8 +951,18 @@ def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = 
     invoice = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
     if invoice is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Factura din acest document nu a fost creată încă")
+    reposted = False
     if doc.is_posted:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Factura e înregistrată: anulați înregistrarea, apoi schimbați felul")
+        if not body.repost:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Factura e înregistrată: confirmați reînregistrarea ca să schimbați felul")
+        from app.documents.posting import unpost_invoice
+        from app.posting.engine import PostingError
+
+        try:
+            unpost_invoice(db, ctx.organization_id, doc.id, ctx.user.id)
+        except PostingError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        reposted = True
     line = next((ln for ln in invoice.lines if ln.position == body.line), None)
     if line is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu există")
@@ -988,12 +999,21 @@ def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = 
         if not used and old is not None and re.fullmatch(r"N\d{5}", old.code or ""):
             old.is_active = False
     apply_rules(db, ctx.organization_id, doc.id, ctx.user.id)
+    if reposted:
+        from app.documents.posting import post_invoice
+        from app.posting.engine import PostingError
+
+        try:
+            post_invoice(db, ctx.organization_id, doc.id, ctx.user.id)
+        except PostingError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Nu s-a putut reînregistra: {exc}") from None
     write_audit(db, action="scan_line_kind", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
                 user_id=ctx.user.id, old_values={"line": body.line, "kind": old_kind}, new_values={"kind": body.kind})  # fmt: skip
     db.commit()
     _, items = _known_items(db, ctx.organization_id)
     return {"line": body.line, "kind": body.kind, "reason": f"Ales de contabil: {LABELS[body.kind]}.", "confidence": "high",
-            "in_use": bool(line.put_into_use),
+            "in_use": bool(line.put_into_use), "reposted": reposted,
             **_item_view(items, line.stock_item_id, line.description, "nou" if line.stock_item_id and line.stock_item_id != old_item else None)}  # fmt: skip
 
 

@@ -21,7 +21,7 @@ from app.posting.engine import LineInput, post_document
 from app.posting.models import EntryLine
 from tests.conftest import auth_headers, make_accounts, make_org, make_user
 
-CHART = ("123", "124", "341.2", "623", "628", "521", "532")
+CHART = ("123", "124", "341.2", "623", "628", "521", "532", "721.2")
 
 
 @pytest.fixture
@@ -90,15 +90,18 @@ def test_casare_inregistreaza_si_se_anuleaza(client, db, ctx):
     body = {"writeoff_date": "2026-06-01", "reason": "uzură"}
     assert client.post(url, json=body, headers=h).status_code == 422  # lipsește contul de cheltuieli
     assert client.post(url, json={**body, "writeoff_date": "2026-01-01"}, headers=h).status_code == 422  # înainte de punere în funcțiune
+    # valoarea rămasă la casare: 721 (cheltuieli cu active imobilizate), nu un cont de venituri sau oarecare
     r = client.post(url, json={**body, "loss_account_id": str(acc["628"].id)}, headers=h)
+    assert r.status_code == 422 and "721.2" in r.json()["detail"]
+    r = client.post(url, json={**body, "loss_account_id": str(acc["721.2"].id)}, headers=h)
     assert r.status_code == 201, r.text
     event = r.json()
     assert Decimal(event["amount"]) == Decimal("1200.00")
     db.refresh(asset)
     assert asset.status == "written_off"
     line = db.scalar(select(EntryLine).where(EntryLine.document_id == event["document_id"]))
-    assert line.debit_account_id == acc["628"].id and line.credit_account_id == acc["123"].id and line.amount == Decimal("1200.00")
-    assert client.post(url, json={**body, "loss_account_id": str(acc["628"].id)}, headers=h).status_code == 409
+    assert line.debit_account_id == acc["721.2"].id and line.credit_account_id == acc["123"].id and line.amount == Decimal("1200.00")
+    assert client.post(url, json={**body, "loss_account_id": str(acc["721.2"].id)}, headers=h).status_code == 409
 
     r = client.post(f"{base}/fixed-asset-events/{event['id']}/cancel-writeoff", headers=h)
     assert r.status_code == 200, r.text

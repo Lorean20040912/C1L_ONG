@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import CHAR, Boolean, Date, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -52,6 +52,8 @@ class Document(Base):
     validated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     validated_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     created_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, server_default=text("now()"))
+    # formulele corectate de mână: {cheia rândului generat: {auto: [Dt, Kt, suma], dt, kt, text}}
+    manual_entries: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class Invoice(Base):

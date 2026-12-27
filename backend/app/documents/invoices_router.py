@@ -18,7 +18,16 @@ from app.core.enums import DocumentType, LineKind
 from app.documents.duplicates import duplicate_invoice, duplicate_message
 from app.documents.models import Document, Invoice, InvoiceLine
 from app.ffx import service as ffx_service
-from app.documents.posting import post_invoice, preview_invoice, unpost_invoice
+from app.documents.posting import (
+    apply_manual,
+    auto_invoice,
+    line_keys,
+    manual_status,
+    post_invoice,
+    preview_invoice,
+    save_manual,
+    unpost_invoice,
+)
 from app.grants.budget import check_amounts, check_document
 from app.grants.models import BudgetLine, CostItem, Grant
 from app.grants.router import BudgetWarningOut, warnings_out
@@ -283,11 +292,54 @@ def update_invoice(
 def preview(
     document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)
 ) -> list[PreviewLine]:
-    _get(db, ctx, document_id)
+    doc, _ = _get(db, ctx, document_id)
     try:
-        return preview_out(db, preview_invoice(db, ctx.organization_id, document_id))
+        auto = auto_invoice(db, ctx.organization_id, document_id)
+        manual = {k for k, v in manual_status(db, doc, auto).items() if v == "manual"}
+        return preview_out(db, apply_manual(db, ctx.organization_id, doc, auto), line_keys(auto), manual)
     except PostingError as exc:
         raise http_error(exc) from None
+
+
+class ManualRow(BaseModel):
+    key: str
+    dt: str | None = Field(default=None, max_length=20)
+    kt: str | None = Field(default=None, max_length=20)
+    text: str | None = Field(default=None, max_length=500)
+
+
+class ManualIn(BaseModel):
+    rows: list[ManualRow] | None = None  # None: revine la formulele după reguli
+
+
+@router.get("/{document_id}/manual-entries")
+def manual_entries_get(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Formulele corectate de mână: câte se aplică și câte nu mai corespund facturii (rândul s-a schimbat)."""
+    doc, _ = _get(db, ctx, document_id)
+    try:
+        status_ = manual_status(db, doc, auto_invoice(db, ctx.organization_id, document_id))
+    except PostingError:
+        status_ = {k: "stale" for k in (doc.manual_entries or {})}
+    return {"manual": bool(doc.manual_entries), "applied": sum(v == "manual" for v in status_.values()),
+            "stale": sum(v == "stale" for v in status_.values())}
+
+
+@router.put("/{document_id}/manual-entries")
+def manual_entries_put(document_id: uuid.UUID, body: ManualIn, ctx: OrgContext = Depends(get_org_context),
+                       db: Session = Depends(get_db)):  # fmt: skip
+    """Corectarea manuală a formulelor (Dt / Kt / conținut) pe rândurile generate, înainte de înregistrare."""
+    ctx.require(POSTING_ROLES)
+    doc, _ = _get(db, ctx, document_id, lock=True)
+    if doc.is_posted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Factura e înregistrată: anulați înregistrarea, apoi corectați formulele")
+    try:
+        save_manual(db, ctx.organization_id, doc, None if body.rows is None else [r.model_dump() for r in body.rows])
+    except PostingError as exc:
+        raise http_error(exc) from None
+    write_audit(db, action="manual_entries", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id,
+                user_id=ctx.user.id, new_values={"rows": doc.manual_entries})  # fmt: skip
+    db.commit()
+    return manual_entries_get(document_id, ctx, db)
 
 
 class ThresholdWarningOut(BaseModel):

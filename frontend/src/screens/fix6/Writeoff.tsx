@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { AssetEvent } from "../../api/fix6";
 import type { FixedAsset } from "../../api/types";
@@ -7,6 +7,7 @@ import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { PostingView } from "../PostingView";
 
 /** Casarea mijloacelor fixe: Dt amortizarea acumulată — Kt mijlocul fix; valoarea rămasă — Dt contul de cheltuieli. */
 export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
@@ -21,6 +22,7 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
   const [date, setDate] = useState(today());
   const [reason, setReason] = useState("");
   const [lossAccount, setLossAccount] = useState("");
+  const [open, setOpen] = useState<string | null>(null); // actul deschis: Dt/Kt, corectabile de mână
   const { busy, error, info, run, setError } = useAction();
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}`;
@@ -39,6 +41,36 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
   useEffect(load, [load]);
 
   const selected = assets.find((a) => a.id === assetId);
+  // Planul general de conturi: ieșirea (casarea) → 721 (7212 mijloace fixe); lipsuri, furt → 714 (7144);
+  // organizația necomercială: 716 (mijloace cu destinație specială), 717 (alte), 718 (activitatea economică)
+  const [ngo, setNgo] = useState(false);
+  useEffect(() => {
+    api<{ entity_type: string }>(`${base}/info`)
+      .then((i) => setNgo(String(i.entity_type).startsWith("ngo")))
+      .catch(() => undefined);
+  }, [base]);
+  const lossAccounts = catalogs.accounts.filter((a) => {
+    const c = a.code.replace(/\./g, "");
+    if (a.is_group) return false;
+    return ngo
+      ? /^71[678]/.test(c)
+      : c.startsWith("721") || c.startsWith("7144");
+  });
+  const shortage = /furt|lips|sustra|pierd|inventar/i.test(reason);
+  const suggested = lossAccounts.find((a) =>
+    a.code
+      .replace(/\./g, "")
+      .startsWith(
+        ngo ? (selected?.grant_id ? "716" : "717") : shortage ? "7144" : "7212",
+      ),
+  );
+  useEffect(() => {
+    if (suggested && !lossAccounts.some((a) => a.id === lossAccount))
+      setLossAccount(suggested.id);
+  }, [suggested, lossAccounts, lossAccount]);
+  useEffect(() => {
+    if (suggested) setLossAccount(suggested.id);
+  }, [shortage]); // eslint-disable-line react-hooks/exhaustive-deps
   const needsLoss = selected !== undefined && Number(selected.book_value) > 0;
 
   const post = () =>
@@ -131,14 +163,18 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
                   onChange={(e) => setLossAccount(e.target.value)}
                 >
                   <option value="">— alegeți —</option>
-                  {catalogs.accounts
-                    .filter((a) => /^[67]/.test(a.code) && !a.is_group)
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.code} {a.name}
-                      </option>
-                    ))}
+                  {lossAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} {a.name}
+                    </option>
+                  ))}
                 </select>
+                <span />
+                <span className="muted small">
+                  {ngo
+                    ? "Organizație necomercială: 716 dacă e din proiect (fără fond), 717 alte cheltuieli, 718 activitatea economică (Planul general de conturi)."
+                    : "Casare (uzură, deteriorare): 721.2; lipsuri sau furt constatate la inventariere: 714.4 (Planul general de conturi, conturile 721 și 714)."}
+                </span>
               </>
             )}
           </div>
@@ -168,25 +204,51 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
         </thead>
         <tbody>
           {events.map((e) => (
-            <tr key={e.id}>
-              <td>{day(e.event_date)}</td>
-              <td>{e.inventory_no}</td>
-              <td>{e.asset_name}</td>
-              <td>{e.reason}</td>
-              <td className="num">{money(e.amount)}</td>
-              <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
-              <td>
-                {editable && e.status === "posted" && (
-                  <button
-                    className="b"
-                    onClick={() => cancel(e)}
-                    disabled={busy}
-                  >
-                    Anulează
-                  </button>
-                )}
-              </td>
-            </tr>
+            <Fragment key={e.id}>
+              <tr
+                className={open === e.id ? "row-sel" : undefined}
+                onDoubleClick={() => setOpen(open === e.id ? null : e.id)}
+              >
+                <td>{day(e.event_date)}</td>
+                <td>{e.inventory_no}</td>
+                <td>{e.asset_name}</td>
+                <td>{e.reason}</td>
+                <td className="num">{money(e.amount)}</td>
+                <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
+                <td>
+                  {e.document_id && (
+                    <button
+                      className="b"
+                      title="Formulele contabile ale actului (se pot corecta de mână)"
+                      onClick={() => setOpen(open === e.id ? null : e.id)}
+                    >
+                      {open === e.id ? "Închide" : "Dt/Kt"}
+                    </button>
+                  )}{" "}
+                  {editable && e.status === "posted" && (
+                    <button
+                      className="b"
+                      onClick={() => cancel(e)}
+                      disabled={busy}
+                    >
+                      Anulează
+                    </button>
+                  )}
+                </td>
+              </tr>
+              {open === e.id && e.document_id && (
+                <tr>
+                  <td colSpan={7}>
+                    <PostingView
+                      route="documents"
+                      documentId={e.document_id}
+                      title={`Casare ${e.inventory_no}`}
+                      compact
+                    />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
           {events.length === 0 && (
             <tr>

@@ -316,6 +316,9 @@ def post_document(
 
     doc.is_posted = True
     doc.version = (doc.version or 1) + 1
+    if doc.manual_entries and "__posted" in doc.manual_entries and rule_refs != ["corectare manuală"]:
+        # reînregistrat din ecranul lui: formulele se refac după reguli (corectarea de după înregistrare nu mai e)
+        doc.manual_entries = {k: v for k, v in doc.manual_entries.items() if k != "__posted"} or None
     write_audit(
         db,
         action="repost" if was_posted else "post",

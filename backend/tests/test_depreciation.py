@@ -354,25 +354,60 @@ def test_pasii_nu_ruleaza_si_nu_se_anuleaza_intr_o_luna_inchisa(db, ong):
         revert_step(db, org.id, 2026, 6, "payroll", user.id)
 
 
-def test_metodele_degresiva_si_suma_cifrelor_anilor_ca_in_1c(db, ong, monkeypatch):
+def test_metoda_de_diminuare_a_soldului_dupa_snc(db, ong, monkeypatch):
+    """SNC pct. 25 (exemplul 5): norma majorată (cel mult de 2 ori) se aplică întâi la costul de intrare, apoi la
+    valoarea contabilă de la începutul anului; în ultimul an se amortizează restul până la valoarea reziduală.
+    Metoda „suma cifrelor anilor” nu e în SNC (pct. 22) și nu se mai acceptă."""
     from app.mf import service as mf
 
     user, org, acc, grant, lines, supplier = ong
     asset = buy_asset(db, org, user, supplier, lines["2.1"], amount="36000", life=60)  # 5 ani, din 01.04.2026
     asset.depreciation_start, asset.residual_value = date(2026, 4, 1), Decimal(6000)
-    # soldul degresiv: în anul începerii (36 000 − 6 000) / 60 × 2 = 1 000 pe lună
     asset.depreciation_method = "declining"
-    with pytest.raises(PostingError, match="accelerare"):
+    with pytest.raises(PostingError, match="coeficientul"):
         mf.special_amount(db, asset, Decimal(0), 2026, 4)
     asset.acceleration_factor = Decimal(2)
-    assert mf.special_amount(db, asset, Decimal(0), 2026, 4) == Decimal("1000.00")
-    # anul următor: valoarea rămasă la 01.01 (36 000 − 9 000) / 60 × 2 = 900
-    monkeypatch.setattr(mf, "_accumulated_before", lambda db_, a, before: Decimal(9000))
-    assert mf.special_amount(db, asset, Decimal(9000), 2027, 1) == Decimal("900.00")
-    assert mf.special_amount(db, asset, Decimal(29500), 2030, 1) == Decimal("500.00")  # nu depășește restul
-    # suma cifrelor anilor: N = 5, S = 15; primul an 30 000 × 5/15 / 12 = 833.33; al doilea 30 000 × 4/15 / 12 = 666.67
-    asset.depreciation_method = "sum_years"
-    assert mf.special_amount(db, asset, Decimal(0), 2026, 4) == Decimal("833.33")
-    assert mf.special_amount(db, asset, Decimal(0), 2027, 3) == Decimal("833.33")
-    assert mf.special_amount(db, asset, Decimal(0), 2027, 4) == Decimal("666.67")
-    assert mf.special_amount(db, asset, Decimal(0), 2031, 4) == Decimal("0.00")
+    # norma 20% × 2 = 40%: primul an 36 000 × 40% / 12 = 1 200 pe lună
+    assert mf.special_amount(db, asset, Decimal(0), 2026, 4) == Decimal("1200.00")
+    # anul următor: valoarea contabilă la 01.01.2027 = 36 000 − 9 × 1 200 = 25 200 → 25 200 × 40% / 12 = 840
+    monkeypatch.setattr(mf, "_accumulated_before", lambda db_, a, before: Decimal(10800))
+    assert mf.special_amount(db, asset, Decimal(10800), 2027, 1) == Decimal("840.00")
+    # ultimul an (ian.–mar. 2031): (valoarea contabilă 9 000 − reziduala 6 000) / 3 luni = 1 000
+    monkeypatch.setattr(mf, "_accumulated_before", lambda db_, a, before: Decimal(27000))
+    assert mf.special_amount(db, asset, Decimal(27000), 2031, 1) == Decimal("1000.00")
+    assert mf.special_amount(db, asset, Decimal(29500), 2031, 3) == Decimal("500.00")  # nu depășește restul
+    with pytest.raises(PostingError, match="SNC"):
+        mf.validate_card(db, org.id, {"depreciation_method": "sum_years"})
+    with pytest.raises(PostingError, match="de la 1 la 2"):
+        mf.validate_card(db, org.id, {"acceleration_factor": Decimal(3)})
+    asset.depreciation_method = "sum_years"  # fișă veche
+    with pytest.raises(PostingError, match="nu mai e prevăzută"):
+        mf.special_amount(db, asset, Decimal(0), 2026, 4)
+
+
+def test_clasa_8_nu_se_inchide_in_rezultat_ci_se_deconteaza(db):
+    """Planul general de conturi: 821 se repartizează în 811 (Dt 811 — Kt 821), 811 se decontează în 711, abia apoi
+    6/7 se închid în 351; conturile 8xx nu ajung direct în 351."""
+    from app.core.enums import DocumentType, EntityType
+    from app.documents.models import Document
+    from app.month_close.steps import closing_plan
+    from app.posting.engine import LineInput, post_document
+    from tests.conftest import make_accounts, make_org, make_user
+
+    user = make_user(db, "srl-cost@exemplu.md")
+    org = make_org(db, user, "SRL Servicii (fictiv)")
+    org.entity_type = EntityType.srl
+    acc = make_accounts(db, org, "811", "821", "711", "351", "531", "611", "221")
+    db.add(AccountingPolicy(organization_id=org.id, valid_from=date(2026, 1, 1)))
+    doc = Document(organization_id=org.id, type=DocumentType.other, doc_date=date(2026, 4, 10), doc_number="T-1")
+    db.add(doc)
+    db.flush()
+    post_document(db, organization_id=org.id, document_id=doc.id, user_id=user.id, lines=[
+        LineInput(acc["811"].id, acc["531"].id, Decimal(300)), LineInput(acc["821"].id, acc["531"].id, Decimal(100)),
+        LineInput(acc["221"].id, acc["611"].id, Decimal(1000)),
+    ])  # fmt: skip
+    result = closing_plan(db, org.id, 2026, 4, None)
+    assert result.errors == []
+    pairs = {(r.debit_account, r.credit_account, r.amount) for r in result.rows}
+    assert pairs == {("811", "821", Decimal(100)), ("711", "811", Decimal(400)),
+                     ("611", "351", Decimal(1000)), ("351", "711", Decimal(400))}  # fmt: skip

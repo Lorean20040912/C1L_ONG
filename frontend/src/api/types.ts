@@ -202,6 +202,9 @@ export interface PreviewLine {
   source_ref: string;
   debit_analytics?: string[];
   credit_analytics?: string[];
+  description?: string | null;
+  key?: string | null; // cheia rândului pentru corectarea manuală a formulei
+  manual?: boolean;
 }
 
 export interface EntryLine {
@@ -219,6 +222,7 @@ export interface EntryLine {
   quantity?: string | null;
   debit_analytics?: string[];
   credit_analytics?: string[];
+  manual?: boolean; // corectat de mână după înregistrare
 }
 
 // ───────────── buget, închiderea lunii, mijloace fixe ─────────────

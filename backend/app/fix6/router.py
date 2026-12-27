@@ -232,10 +232,17 @@ def writeoff_asset(asset_id: uuid.UUID, body: WriteoffIn, ctx: OrgContext = Depe
         raise _422("Fișa nu are contul amortizării")
     if book > 0 and body.loss_account_id is None and not asset.fund_managed:
         raise _422("Alegeți contul de cheltuieli pentru valoarea de bilanț rămasă")
-    if body.loss_account_id and db.scalar(
-        select(Account.id).where(Account.id == body.loss_account_id, Account.organization_id == ctx.organization_id)
-    ) is None:
-        raise _422("Contul nu aparține organizației")
+    if body.loss_account_id:
+        loss_code = db.scalar(
+            select(Account.code).where(Account.id == body.loss_account_id, Account.organization_id == ctx.organization_id)
+        )
+        if loss_code is None:
+            raise _422("Contul nu aparține organizației")
+        # Planul general de conturi: ieșirea activelor imobilizate → 721; lipsurile și furtul → 714 (7144);
+        # organizația necomercială: 716 / 717 / 718
+        if not loss_code.replace(".", "").startswith(("721", "7144", "716", "717", "718")):
+            raise _422("Valoarea rămasă la casare se trece în 721.2 (cheltuieli cu active imobilizate), la lipsuri și "
+                       "furt în 714.4; la organizația necomercială în 716, 717 sau 718")
 
     doc = Document(organization_id=ctx.organization_id, type=DocumentType.other, doc_number=f"CAS-{asset.inventory_no}",
                    doc_date=body.writeoff_date, total_amount=asset.initial_cost, uploaded_by=ctx.user.id)  # fmt: skip

@@ -40,7 +40,7 @@ STEPS = [
     ("deferred_expenses", "Casarea cheltuielilor anticipate", True),
     ("trade_markup", "Adaos comercial pentru mărfurile vândute", True),
     ("nko_closing_537", "ONG: închiderea contului 537 pe contul proiectului", True),
-    ("account_closing", "Închiderea conturilor (6/7, 811/812/821/824)", True),
+    ("account_closing", "Închiderea conturilor 6/7 în rezultat (821–824 → 811 → 711)", True),
     ("nko_checks", "ONG: cifre de control 616 = 716 și 123 − 124 = 341", True),
     ("checks", "Verificări (Dt = Kt, solduri negative, documente neînregistrate)", True),
 ]

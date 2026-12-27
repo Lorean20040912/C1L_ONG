@@ -93,3 +93,19 @@ class FaOutput(Base):
     year: Mapped[int] = mapped_column(Integer)
     month: Mapped[int] = mapped_column(Integer)
     quantity: Mapped[Decimal] = mapped_column(Numeric(15, 3))
+
+
+class FaCatalogGroup(Base):
+    """Grupele din catalogul mijloacelor fixe, completate de entitate după textul oficial în vigoare (codul,
+    denumirea, intervalul duratei de funcționare utilă în ani). Actul de dare în exploatare propune durata din grupă."""
+
+    __tablename__ = "fa_catalog_groups"
+    __table_args__ = (UniqueConstraint("organization_id", "code", name="uq_fa_catalog_groups_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    code: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    life_min_years: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
+    life_max_years: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
+    note: Mapped[str | None] = mapped_column(Text)

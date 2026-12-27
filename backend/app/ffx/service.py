@@ -848,7 +848,7 @@ def amortization_plan(
         remaining = base - row.accumulated_before
         if remaining <= 0:
             continue  # amortizat integral
-        if not asset.depreciation_rate:
+        if not asset.depreciation_rate and asset.depreciation_method != "units":
             row.error = "lipsește norma de amortizare în fișă"
             plan.rows.append(row)
             continue

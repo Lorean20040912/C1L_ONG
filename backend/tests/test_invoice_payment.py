@@ -368,3 +368,66 @@ def test_incasare_fara_grant_si_plata_cumulata(db, ong):
     # plata cumulată fără tipul obligației și fără rânduri pe persoane (vezi tests/test_payroll.py)
     with pytest.raises(PostingError, match="alegeți obligația"):
         post_payment(db, org.id, tax.id, user.id)
+
+
+def test_mf_din_proiect_fondul_se_formeaza_o_singura_data_la_exploatare(db, ong):
+    """MF cumpărat din grant, nedat în exploatare: la cumpărare doar Dt 121.3 — Kt 521 (fără fond); actul de dare în
+    exploatare face Dt 123.5 — Kt 121.3 și Dt 537 — Kt 341.2. Fondul nu se dublează; fără finanțator actul e refuzat."""
+    from app.ffx import service as ffx
+    from app.ffx.models import Funder
+    from app.mf import service as mf
+
+    user, org, acc, _, bl, supplier, _ = ong
+    doc = make_invoice(db, org, supplier, [dict(description="Laptop", amount=Decimal(15000), line_kind=LineKind.fixed_asset,
+                                                budget_line_id=bl["2.1"].id, put_into_use=False)])  # fmt: skip
+    post_invoice(db, org.id, doc.id, user.id)
+    assert entries(db, doc) == [("121.3", "521", Decimal(15000))]
+    asset = db.scalar(select(FixedAsset).where(FixedAsset.document_id == doc.id))
+    an = db.scalar(select(EntryLineAnalytics).where(EntryLineAnalytics.subconto_type == SubcontoType.fixed_asset))
+    assert asset.status == "suspended" and an.ref_id == asset.id  # subconto MF pe 121.3
+    asset.depreciation_rate = Decimal(20)
+    card = {"useful_life_months": 60, "depreciation_method": "linear"}
+    with pytest.raises(PostingError, match="finanțatorul"):
+        mf.accept_for_accounting(db, org.id, user.id, asset_id=asset.id, act_date=date(2026, 11, 20), card=card)
+    funder = Funder(organization_id=org.id, code="SOR", name="Soros")
+    db.add(funder)
+    db.flush()
+    act = mf.accept_for_accounting(db, org.id, user.id, asset_id=asset.id, act_date=date(2026, 11, 20), card=card,
+                                   funder_id=funder.id)  # fmt: skip
+    rows = db.execute(select(EntryLine.amount, Account.code).join(Account, Account.id == EntryLine.credit_account_id)
+                      .where(EntryLine.organization_id == org.id)).all()  # fmt: skip
+    assert sum(a for a, c in rows if c.startswith("341")) == Decimal(15000)
+    assert act and ffx.configured_account(db, org.id, date(2026, 11, 20), "ffx_fa_in_use").id == asset.account_id
+
+
+def test_act_exploatare_ong_proiect_fond_din_425_si_amortizarea_din_fond(db, ong):
+    """Actul de dare în exploatare la ONG: proiectul (grantul), finanțatorul și sursa 425 → Dt 123.5 — Kt 121.3 și
+    Dt 425 — Kt 341; parametrii altei metode (coeficientul) nu rămân pe fișă; durata fiscală se păstrează;
+    amortizarea lunii următoare diminuează fondul (Dt 341 — Kt 124), nu cheltuielile."""
+    from app.ffx import service as ffx
+    from app.ffx.models import Funder
+    from app.mf import service as mf
+
+    user, org, acc, grant, bl, supplier, _ = ong
+    doc = make_invoice(db, org, supplier, [dict(description="Copiator", amount=Decimal(28000), line_kind=LineKind.fixed_asset,
+                                                budget_line_id=bl["2.1"].id, put_into_use=False)])  # fmt: skip
+    post_invoice(db, org.id, doc.id, user.id)
+    asset = db.scalar(select(FixedAsset).where(FixedAsset.document_id == doc.id))
+    funder = Funder(organization_id=org.id, code="FIN", name="Finanțator fictiv")
+    db.add(funder)
+    db.flush()
+    card = {"useful_life_months": 56, "depreciation_method": "linear", "acceleration_factor": Decimal(2),
+            "tax_useful_life_months": 60, "grant_id": grant.id, "residual_value": Decimal(0)}  # fmt: skip
+    mf.accept_for_accounting(db, org.id, user.id, asset_id=asset.id, act_date=date(2026, 11, 20), card=card,
+                             funder_id=funder.id, source_account="425")  # fmt: skip
+    db.refresh(asset)
+    assert asset.acceleration_factor is None and asset.tax_useful_life_months == 60 and asset.grant_id == grant.id
+    pairs = db.execute(
+        select(Account.code, EntryLine.amount).join(Account, Account.id == EntryLine.debit_account_id)
+        .where(EntryLine.organization_id == org.id)
+    ).all()  # fmt: skip
+    assert ("425", Decimal(28000)) in pairs and any(c.startswith("123") for c, _ in pairs)
+    plan = ffx.amortization_plan(db, org.id, 2026, 12)
+    row = next(r for r in plan.rows if r.asset.id == asset.id)
+    assert row.error is None and row.amount == Decimal(500)
+    assert ffx.configured_account(db, org.id, date(2026, 12, 31), "ffx_fund").code.startswith("341")

@@ -134,7 +134,7 @@ def plan(
         remaining = base - row.accumulated_before
         if remaining <= 0:
             continue  # amortizat integral
-        if not asset.useful_life_months:
+        if not asset.useful_life_months and asset.depreciation_method != "units":
             row.error = "lipsește durata de utilizare (luni)"
             result.rows.append(row)
             continue
@@ -146,11 +146,11 @@ def plan(
             row.error = str(exc)
             result.rows.append(row)
             continue
-        monthly = (base / asset.useful_life_months).quantize(CENT, rounding=ROUND_HALF_UP)
-        last_month = _months_between(asset.depreciation_start, start) >= asset.useful_life_months
         if special is not None:
             row.amount = special
         else:
+            monthly = (base / asset.useful_life_months).quantize(CENT, rounding=ROUND_HALF_UP)
+            last_month = _months_between(asset.depreciation_start, start) >= asset.useful_life_months
             row.amount = remaining if last_month else min(monthly, remaining)
         if row.amount <= 0:
             continue

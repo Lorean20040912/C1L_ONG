@@ -129,6 +129,78 @@ def closing_account(db: Session, organization_id: uuid.UUID, on_date) -> Account
     return account
 
 
+def _cost_accounts(db: Session, organization_id: uuid.UUID, end, raw, result: "StepResult") -> list:
+    """Conturile de gestiune (clasa 8) nu se închid în rezultat (Planul general de conturi): costurile indirecte
+    821–824 se repartizează în 811 (Dt 811 — Kt 82x), activitățile auxiliare 812 în 811, iar 811 se decontează în
+    costul vânzărilor (Dt 711 — Kt 811; contul se alege în politica contabilă, `cost_811_account`). Producția
+    fabricată (Dt 215/216 — Kt 811) se înregistrează cu documentul ei înainte de închidere. ONG: 824.2 se distribuie
+    la pasul „distribuirea costurilor din 824.2”. Întoarce rândurile 6/7 cu decontarea adăugată."""
+    from app.features.service import is_commercial
+    from app.posting.rules import policy_in_force
+
+    commercial = is_commercial(db, organization_id)
+    policy = policy_in_force(db, organization_id, end)
+    wanted = ((policy.settings or {}).get("cost_811_account") if policy else None) or ("711" if commercial else "718")
+    base = select(Account).where(Account.organization_id == organization_id, Account.is_group.is_not(True))
+
+    def find(code):
+        return db.scalar(base.where(Account.code == code)) or db.scalar(base.where(Account.code.like(f"{code}.%")).order_by(Account.code).limit(1))
+
+    net: dict = {}
+    accounts: dict = {}
+    for account, grant_id, amount in raw:
+        accounts[account.id] = account
+        net[(account.id, grant_id)] = net.get((account.id, grant_id), Decimal(0)) + Decimal(amount or 0)
+    eight = {k: v for k, v in net.items() if accounts[k[0]].code.startswith("8") and v}
+    if not eight:
+        return [(accounts[a], g, v) for (a, g), v in net.items()]
+    basic = find("811")
+
+    def move(debit: Account, credit: Account, grant_id, amount: Decimal, label: str) -> bool:
+        if amount < 0:
+            debit, credit, amount = credit, debit, -amount
+        try:
+            generated = build_lines(db, organization_id=organization_id, document_type="month_close.account_closing",
+                                    doc_date=end, operations=[OperationInput(
+                                        operation="close_expense", amount=amount, grant_id=grant_id,
+                                        debit_account_id=debit.id, credit_account_id=credit.id, description=label)])[0]  # fmt: skip
+        except PostingError as exc:
+            result.errors.append(f"{credit.code}: {exc}")
+            return False
+        result.lines.append(generated)
+        result.rows.append(StepRow(label=label, amount=amount, debit_account=debit.code, credit_account=credit.code,
+                                   note="Planul general de conturi: clasa 8 se decontează, nu se închide în 351"))  # fmt: skip
+        for acc, sign in ((debit, 1), (credit, -1)):
+            accounts[acc.id] = acc
+            net[(acc.id, grant_id)] = net.get((acc.id, grant_id), Decimal(0)) + sign * amount
+        return True
+
+    for (acc_id, grant_id), amount in sorted(eight.items(), key=lambda kv: accounts[kv[0][0]].code):
+        code = accounts[acc_id].code
+        if code.startswith("811") or code.startswith("83"):
+            continue
+        if code.startswith("824") and not commercial:
+            result.errors.append(f"Contul {code} are sold {amount}: distribuiți-l pe proiecte (pasul 824.2) înainte de închidere")
+            continue
+        if basic is None:
+            result.errors.append(f"Contul {code} are sold {amount}, dar contul 811 lipsește din plan: nu se poate repartiza")
+            continue
+        move(basic, accounts[acc_id], grant_id, amount, f"Repartizarea costurilor {code} în 811")
+    target = find(wanted)
+    for (acc_id, grant_id), amount in list(net.items()):
+        code = accounts[acc_id].code
+        if not code.startswith("811") or not amount:
+            continue
+        if target is None:
+            result.errors.append(f"Contul {code} are sold {amount}: contul {wanted} pentru decontare lipsește din plan")
+            continue
+        move(target, accounts[acc_id], grant_id, amount, f"Decontarea costurilor {code} în {target.code}")
+    leftover = [(accounts[a].code, v) for (a, g), v in net.items() if accounts[a].code.startswith("83") and v]
+    for code, amount in leftover:
+        result.errors.append(f"Contul {code} are sold {amount}: se decontează cu documentul lui, nu la închidere")
+    return [(accounts[a], g, v) for (a, g), v in net.items() if accounts[a].code[0] in "67"]
+
+
 def closing_plan(
     db: Session, organization_id: uuid.UUID, year: int, month: int, exclude_document: uuid.UUID | None
 ) -> StepResult:
@@ -153,7 +225,7 @@ def closing_plan(
         return query.where(EntryLine.document_id != exclude_document) if exclude_document else query
 
     union = side(EntryLine.debit_account_id, 1).union_all(side(EntryLine.credit_account_id, -1)).subquery()
-    rows = db.execute(
+    raw = db.execute(
         select(Account, union.c.grant_id, func.sum(union.c.amount))
         .join(Account, Account.id == union.c.account_id)
         .where(Account.organization_id == organization_id, Account.code.like("6%") | Account.code.like("7%") | Account.code.like("81%") | Account.code.like("82%"))
@@ -161,6 +233,7 @@ def closing_plan(
         .order_by(Account.code)
     ).all()
     grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.organization_id == organization_id))}
+    rows = _cost_accounts(db, organization_id, end, raw, result)  # clasa 8 nu se închide în 33x: se decontează
     for account, grant_id, net in rows:
         if not net:
             continue

@@ -42,6 +42,7 @@ class FixedAsset(Base):
     asset_kind: Mapped[str | None] = mapped_column(String, server_default=text("'mf'"))  # mf / anm
     asset_stage: Mapped[str | None] = mapped_column(String, server_default=text("'asset'"))  # asset / equipment / construction
     asset_code: Mapped[str | None] = mapped_column(String)  # codul din clasificator (clasă / grupă)
+    tax_useful_life_months: Mapped[int | None] = mapped_column(Integer)  # durata în scopuri fiscale, dacă diferă
     responsible_person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("persons.id"))
     location: Mapped[str | None] = mapped_column(String)
     serial_no: Mapped[str | None] = mapped_column(String)

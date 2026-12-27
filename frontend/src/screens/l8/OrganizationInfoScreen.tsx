@@ -449,7 +449,7 @@ const PARAM_LABELS: Record<string, [string, [string, string][] | null]> = {
     "Metoda de amortizare",
     [
       ["linear", "liniară"],
-      ["declining", "degresivă"],
+      ["declining", "de diminuare a soldului"],
       ["production", "pe unități de producție"],
     ],
   ],

@@ -434,6 +434,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Reevaluarea valutei": "revaluation",
   "Act de dare în exploatare": "commissioning-act",
   "Registrul MF și ANM": "mf-register",
+  "Mijloace fixe": "mf-register",
   "Documente MF și ANM": "mf-docs",
   "Inventariere MF și ANM": "mf-inventory",
   "Formare fond de imobilizări": "fund-formation",

@@ -473,9 +473,21 @@ export function ScannedDocuments({
   const setInvoiceKind = (k: KindRow, kind: string, inUse?: boolean) =>
     run(async () => {
       if (!kinds) return;
+      // factura înregistrată: se reînregistrează cu felul nou (anulare + înregistrare), după confirmare
+      const repost = !!sel?.is_posted;
+      if (
+        repost &&
+        !window.confirm(
+          "Factura e înregistrată. Anulez înregistrarea, schimb rândul și o reînregistrez?",
+        )
+      )
+        return;
       const r = await api<Partial<KindRow>>(
         `${base}/${kinds.scanId}/invoice-line-kind`,
-        { method: "POST", body: { line: k.line, kind, in_use: inUse ?? null } },
+        {
+          method: "POST",
+          body: { line: k.line, kind, in_use: inUse ?? null, repost },
+        },
       );
       setKinds(
         (cur) =>
@@ -1053,7 +1065,7 @@ export function ScannedDocuments({
                             <tr key={k.line}>
                               <td>{k.description}</td>
                               <td title={k.reason}>
-                                {editable && !sel.is_posted ? (
+                                {editable ? (
                                   <select
                                     className={`kind-sel${k.confidence !== "high" ? " check" : ""}`}
                                     aria-label={`Felul: ${k.description}`}
@@ -1090,9 +1102,7 @@ export function ScannedDocuments({
                                     <input
                                       type="checkbox"
                                       checked={!!k.in_use}
-                                      disabled={
-                                        busy || !editable || sel.is_posted
-                                      }
+                                      disabled={busy || !editable}
                                       onChange={(e) =>
                                         setInvoiceKind(
                                           k,

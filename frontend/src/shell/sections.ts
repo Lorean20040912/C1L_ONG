@@ -261,41 +261,30 @@ export const SECTIONS: Section[] = [
     title: "Mijloace fixe și INM",
     start: [
       {
-        link: "Registrul MF și ANM",
+        link: "Mijloace fixe",
         icon: "📋",
-        desc: "Toate mijloacele fixe într-o pagină: valoarea, uzura, operațiile",
-      },
-      {
-        link: "Mijloace fixe (din factură)",
-        icon: "🧾",
-        desc: "Înregistrați un mijloc fix dintr-o factură primită",
-      },
-
-      {
-        link: "Amortizare lunară",
-        icon: "📉",
-        desc: "Uzura lunii, calculată de program",
+        desc: "Lista, fișa, darea în exploatare cu amortizarea, documentele cu Dt/Kt",
       },
       {
         link: "Casare",
         icon: "🗑",
-        desc: "Scoaterea din uz a unui mijloc fix",
+        desc: "Scoaterea din uz: 721.2 (lipsuri 714.4; ONG 716/717/718)",
+      },
+      {
+        link: "Închiderea lunii",
+        icon: "📉",
+        desc: "Amortizarea lunii se calculează la închiderea lunii",
       },
     ],
     groups: {
       Documente: [
-        "Mijloace fixe (din factură)",
-        "Act de dare în exploatare",
-        "Formare fond de imobilizări",
-        "Amortizare lunară",
-        "Punere în funcțiune",
+        "Mijloace fixe",
         "Casare",
         "Documente MF și ANM",
         "Inventariere MF și ANM",
       ],
       Servicii: ["Închiderea lunii"],
       Rapoarte: [
-        "Registrul MF și ANM",
         "Fișa mijloacelor fixe",
         "Amortizarea pe granturi",
         "Cifre de control",

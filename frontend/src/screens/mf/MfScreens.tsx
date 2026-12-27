@@ -558,11 +558,14 @@ export function MfDocuments() {
               value={form}
               onChange={(e) => setForm(e.target.value as Form)}
             >
-              {(Object.keys(FORMS) as Form[]).map((k) => (
-                <option key={k} value={k}>
-                  {FORMS[k]}
-                </option>
-              ))}
+              {(Object.keys(FORMS) as Form[])
+                // darea în exploatare și parametrii amortizării: în fișa obiectului (fila „Mijloace fixe”)
+                .filter((k) => k !== "params" && k !== "acceptance")
+                .map((k) => (
+                  <option key={k} value={k}>
+                    {FORMS[k]}
+                  </option>
+                ))}
             </select>
             <label htmlFor="m-date">Data</label>
             <input
@@ -716,12 +719,11 @@ export function MfDocuments() {
                   onChange={set("method")}
                 >
                   <option value="">— neschimbată —</option>
-                  <option value="linear">Liniară</option>
-                  <option value="declining">Soldul degresiv</option>
-                  <option value="sum_years">
-                    Suma cifrelor anilor (cumulativă)
+                  <option value="linear">Metoda liniară</option>
+                  <option value="declining">
+                    Metoda de diminuare a soldului
                   </option>
-                  <option value="units">Proporțională cu volumul</option>
+                  <option value="units">Metoda unităților de producție</option>
                 </select>
                 <label htmlFor="m-pmonths">Durata, luni</label>
                 <input
@@ -731,17 +733,21 @@ export function MfDocuments() {
                   value={v.months ?? ""}
                   onChange={set("months")}
                 />
-                <label htmlFor="m-accel">
-                  Coeficientul de accelerare (soldul degresiv)
-                </label>
-                <input
-                  id="m-accel"
-                  className="num"
-                  inputMode="decimal"
-                  placeholder="de ex. 2"
-                  value={v.accel ?? ""}
-                  onChange={set("accel")}
-                />
+                {v.method === "declining" && (
+                  <>
+                    <label htmlFor="m-accel">
+                      Coeficientul de majorare a normei (1–2)
+                    </label>
+                    <input
+                      id="m-accel"
+                      className="num"
+                      inputMode="decimal"
+                      placeholder="2"
+                      value={v.accel ?? ""}
+                      onChange={set("accel")}
+                    />
+                  </>
+                )}
               </>
             )}
             {form === "writeoff" && (
@@ -770,7 +776,7 @@ export function MfDocuments() {
                 <input
                   id="m-loss"
                   value={v.loss ?? ""}
-                  placeholder="ex. 717"
+                  placeholder="721.2 (ONG: 716 / 717 / 718)"
                   onChange={set("loss")}
                 />
                 <label htmlFor="m-com">Comisia</label>
