@@ -122,6 +122,12 @@ export function InvoiceForm({
 
   const base = `/organizations/${orgId}/invoices`;
   const [actOpen, setActOpen] = useState(false);
+  // actul de achiziție: doar la cumpărarea de la o persoană fizică (IDNP începe cu 2) sau fără cod
+  const sellerIdno = catalogs.counterparties.find(
+    (c) => c.id === counterpartyId,
+  )?.idno;
+  const sellerIsPerson =
+    !!counterpartyId && (!sellerIdno || sellerIdno.startsWith("2"));
   const [act, setAct] = useState({
     series: "",
     contract_no: "",
@@ -445,16 +451,18 @@ export function InvoiceForm({
           documentId={documentId}
           canAttach={can(role, POSTING_ROLES)}
         />
-        <button
-          className="b"
-          disabled={!documentId}
-          title="Formular tipizat (Ordinul MF nr. 130/2010), la cumpărarea mărfurilor de la o persoană fizică"
-          onClick={() => setActOpen((v) => !v)}
-        >
-          Act de achiziție
-        </button>
+        {sellerIsPerson && (
+          <button
+            className="b"
+            disabled={!documentId}
+            title="Formular tipizat (Ordinul MF nr. 130/2010), la cumpărarea mărfurilor de la o persoană fizică"
+            onClick={() => setActOpen((v) => !v)}
+          >
+            Act de achiziție
+          </button>
+        )}
       </div>
-      {actOpen && documentId && (
+      {actOpen && documentId && sellerIsPerson && (
         <div className="panel act-form">
           <b>Act de achiziție a mărfurilor</b> — cumpărare de la o persoană
           fizică. Rândurile și vânzătorul se iau din factură.
@@ -522,11 +530,13 @@ export function InvoiceForm({
           <button
             className="b primary"
             onClick={() => {
-              const q = new URLSearchParams({
-                ...act,
-                withheld: parseAmount(act.withheld || "0") ?? "0",
-                advances: parseAmount(act.advances || "0") ?? "0",
-              });
+              const withheld = parseAmount(act.withheld || "0");
+              const advances = parseAmount(act.advances || "0");
+              if (withheld === null || advances === null) {
+                setError("Reținerea și avansul: sume în lei, de ex. 15,60");
+                return;
+              }
+              const q = new URLSearchParams({ ...act, withheld, advances });
               openFile(`${base}/${documentId}/print/purchase-act?${q}`).catch(
                 (e) => setError(String(e)),
               );

@@ -270,10 +270,17 @@ def print_purchase_act(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Reținerile nu pot fi negative")
     seller = db.get(Counterparty, doc.counterparty_id) if doc.counterparty_id else None
     org = db.get(Organization, ctx.organization_id)
+    from app.service_admin.models import OrganizationProfile
+
+    prof = db.get(OrganizationProfile, ctx.organization_id)
+    if seller is not None and seller.idno and not seller.idno.startswith("2"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Actul de achiziție se întocmește la cumpărarea de la o persoană fizică (IDNP începe cu 2)")  # fmt: skip
     return HTMLResponse(purchase_act.render(
         org, doc, invoice, seller, series=series[:20], number=number[:30] or (doc.doc_number or ""),
         contract_no=contract_no[:40], contract_date=contract_date[:20], seller_details=seller_details[:300],
         received_by=received_by[:120], withheld=withheld, advances=advances,
+        org_address=prof.legal_address if prof else None,
     ))  # fmt: skip
 
 

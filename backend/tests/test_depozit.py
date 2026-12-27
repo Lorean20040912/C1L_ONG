@@ -257,3 +257,11 @@ def test_fisa_ov2_pe_angajat(env):
     import uuid as _u
 
     assert client.get(f"{base}/depozit/ov2/{_u.uuid4()}", headers=h).status_code == 404
+    # obiectul returnat e eliberat altui angajat: restituirea primului nu apare pe fișa celui de-al doilea
+    p2 = Person(organization_id=org.id, full_name="Rusu Dan (fictiv)", idnp_enc="x")
+    db.add(p2)
+    db.flush()
+    post(env, doc(env, "omvsd_commission", [{"asset_id": a1["id"], "amount": "0", "quantity": "1"}],
+                  params={"person_id": str(p2.id)}, doc_date=date(2026, 7, 1)))  # fmt: skip
+    t2 = client.get(f"{base}/depozit/ov2/{p2.id}", headers=h).text
+    assert "01.07.2026" in t2 and "05.05.2026" not in t2

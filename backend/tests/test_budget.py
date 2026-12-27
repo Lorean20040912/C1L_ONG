@@ -146,6 +146,14 @@ def test_act_de_achizitie_a_marfurilor(client, db, ong):
     assert "șapte sute optzeci" in t or "şapte sute optzeci" in t
     bad = client.get(f"/organizations/{org.id}/invoices/{doc_id}/print/purchase-act", params={"withheld": "-1"}, headers=h)
     assert bad.status_code == 422
+    # vânzătorul e persoană juridică (IDNO 1…): actul nu se întocmește
+    firm = Counterparty(organization_id=org.id, name="SRL Test (fictiv)", idno="1099000000011")
+    db.add(firm)
+    db.flush()
+    body["counterparty_id"] = str(firm.id)
+    body["doc_number"] = "8"
+    d2 = client.post(f"/organizations/{org.id}/invoices", json=body, headers=h).json()["document_id"]
+    assert client.get(f"/organizations/{org.id}/invoices/{d2}/print/purchase-act", headers=h).status_code == 422
 
 
 def test_categoria_cu_sublinii_nu_dubleaza_totalul(db, ong):

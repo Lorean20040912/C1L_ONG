@@ -38,7 +38,8 @@ def _q(x) -> str:
 
 def render(org: Organization, doc: Document, invoice: Invoice, seller: Counterparty | None, *, series: str = "",
            number: str = "", contract_no: str = "", contract_date: str = "", seller_details: str = "",
-           received_by: str = "", withheld: Decimal = Decimal(0), advances: Decimal = Decimal(0)) -> str:  # fmt: skip
+           received_by: str = "", withheld: Decimal = Decimal(0), advances: Decimal = Decimal(0),
+           org_address: str | None = None) -> str:  # fmt: skip
     d = doc.doc_date
     when = f"„{d.day:02d}” {_MONTHS[d.month - 1]} {d.year}" if d else "_________________ 20___"
     total = sum((ln.amount for ln in invoice.lines), Decimal(0))
@@ -58,7 +59,7 @@ def render(org: Organization, doc: Document, invoice: Invoice, seller: Counterpa
         f"<div>Seria <span class='ru'>/ Серия</span> {_u(series, 60)} Nr. <span class='ru'>/ №</span> {_u(number, 80)}<br><br>"
         f"Primit în baza contractului <span class='ru'>/ Принято в счет договора</span><br>nr. {_u(contract_no, 60)} din "
         f"{_u(contract_date, 100)}</div></div>"
-        f"<p>{_u(f'{org.name}', 600)}<br><span class='cap'>denumirea entităţii, adresa (наименование субъекта, адрес)</span></p>"
+        f"<p>{_u(org.name + (', ' + org_address if org_address else ''), 600)}<br><span class='cap'>denumirea entităţii, adresa (наименование субъекта, адрес)</span></p>"
         f"<p>Cod fiscal / IDNO <span class='ru'>/ Фискальный код</span> {_u(org.idno, 140)} &nbsp; Conducătorul entităţii / "
         f"persoana împuternicită <span class='ru'>/ Руководитель субъекта</span> {_u(org.director_name, 200)}</p>"
         f"<p>Primit mărfuri <span class='ru'>/ Принял товары</span> {_u(received_by, 400)}<br>"

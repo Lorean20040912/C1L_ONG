@@ -42,8 +42,17 @@ def rows_for(db: Session, organization_id: uuid.UUID, person_id: uuid.UUID) -> l
     out = []
     for ln, _dd, doc in issued:
         a = db.get(DepAsset, ln.asset_id)
-        back = db.execute(posted.where(DepDoc.kind.in_(("omvsd_return", "omvsd_retire")), DepLine.asset_id == ln.asset_id,
-                                       Document.doc_date >= doc.doc_date).order_by(Document.doc_date)).first()  # fmt: skip
+        # restituirea: primul document de returnare / retragere după această eliberare și înaintea următoarei eliberări
+        # a aceluiași obiect (altui angajat); ordinea în aceeași zi — după data creării documentului
+        after = ((Document.doc_date > doc.doc_date)
+                 | ((Document.doc_date == doc.doc_date) & (Document.created_at >= doc.created_at)))  # fmt: skip
+        nxt = db.execute(posted.where(DepDoc.kind == "omvsd_commission", DepLine.asset_id == ln.asset_id, after,
+                                      Document.id != doc.id).order_by(Document.doc_date, Document.created_at)).first()  # fmt: skip
+        q = posted.where(DepDoc.kind.in_(("omvsd_return", "omvsd_retire")), DepLine.asset_id == ln.asset_id, after)
+        if nxt is not None:
+            nd = nxt[2]
+            q = q.where((Document.doc_date < nd.doc_date) | ((Document.doc_date == nd.doc_date) & (Document.created_at < nd.created_at)))
+        back = db.execute(q.order_by(Document.doc_date, Document.created_at)).first()
         row = {"name": a.name, "nom": a.inventory_no, "issued_on": doc.doc_date, "qty": ln.quantity,
                "back_on": None, "back_qty": None, "act_no": "", "act_date": None,
                "life": f"{a.norm_months} luni" if a.norm_months else ""}  # fmt: skip
