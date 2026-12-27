@@ -769,6 +769,8 @@ class TrancheRowOut(BaseModel):
     status: str
     received_document_id: uuid.UUID | None
     received_date: date | None
+    exchange_rate: Decimal | None = None
+    amount_mdl: Decimal | None = None
 
 
 @router.get("/tranches", response_model=list[TrancheRowOut])
@@ -784,7 +786,8 @@ def list_all_tranches(ctx: OrgContext = Depends(get_org_context), db: Session = 
     return [
         TrancheRowOut(id=t.id, grant_id=t.grant_id, grant_code=code, donor_id=t.donor_id, donor_name=donor,
                       number=t.number, planned_date=t.planned_date, amount=t.amount, currency=t.currency,
-                      status=t.status or "planned", received_document_id=t.received_document_id, received_date=rdate)
+                      status=t.status or "planned", received_document_id=t.received_document_id, received_date=rdate,
+                      exchange_rate=t.exchange_rate or (t.amount_mdl / t.amount if t.amount_mdl and t.amount else None), amount_mdl=t.amount_mdl)
         for t, code, donor, rdate in rows
     ]  # fmt: skip
 

@@ -6,8 +6,14 @@ import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { TrancheRates } from "../donor/TrancheRates";
 
-const STATUS: Record<string, string> = { planned: "planificată", recognized: "recunoscută (creanță)", received: "încasată", cancelled: "anulată" };
+const STATUS: Record<string, string> = {
+  planned: "planificată",
+  recognized: "recunoscută (creanță)",
+  received: "încasată",
+  cancelled: "anulată",
+};
 
 /** Finanțare primită: tranșele tuturor granturilor — recunoaștere și legarea de încasarea din bancă. */
 export function FundingReceived() {
@@ -16,12 +22,16 @@ export function FundingReceived() {
   const [incoming, setIncoming] = useState<PaymentOrder[]>([]);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
+  const [rateGrant, setRateGrant] = useState<TrancheRow | null>(null);
   const { busy, error, info, run, setError } = useAction();
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}`;
 
   const load = useCallback(() => {
-    Promise.all([api<TrancheRow[]>(`${base}/tranches`), api<PaymentOrder[]>(`${base}/payment-orders`)])
+    Promise.all([
+      api<TrancheRow[]>(`${base}/tranches`),
+      api<PaymentOrder[]>(`${base}/payment-orders`),
+    ])
       .then(([t, p]) => {
         setRows(t);
         setIncoming(p.filter((x) => x.direction === "incoming" && x.is_posted));
@@ -43,22 +53,42 @@ export function FundingReceived() {
       setError("Alegeți încasarea înregistrată din bancă");
       return;
     }
-    return act(t, "receive", { document_id: doc }, `Tranșa ${t.grant_code} / ${t.number} este marcată ca încasată.`);
+    return act(
+      t,
+      "receive",
+      { document_id: doc },
+      `Tranșa ${t.grant_code} / ${t.number} este marcată ca încasată.`,
+    );
   };
 
   const visible = (rows ?? []).filter((t) => !filter || t.status === filter);
-  const open = (t: TrancheRow) => openTab({ id: "grant-advanced", title: "Versiuni și tranșe", kind: "grant-advanced", params: { grantId: t.grant_id } });
+  const open = (t: TrancheRow) =>
+    openTab({
+      id: "grant-advanced",
+      title: "Versiuni și tranșe",
+      kind: "grant-advanced",
+      params: { grantId: t.grant_id },
+    });
   const totals = new Map<string, number>();
-  for (const t of visible) if (t.status !== "cancelled") totals.set(t.currency, (totals.get(t.currency) ?? 0) + Number(t.amount));
+  for (const t of visible)
+    if (t.status !== "cancelled")
+      totals.set(t.currency, (totals.get(t.currency) ?? 0) + Number(t.amount));
 
   return (
     <>
       <h1>Finanțare primită</h1>
-      <ReadOnlyNote show={!editable} what="finanțarea o înregistrează contabilul" />
+      <ReadOnlyNote
+        show={!editable}
+        what="finanțarea o înregistrează contabilul"
+      />
       <div className="bar">
         <label>
           Starea{" "}
-          <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Starea">
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            aria-label="Starea"
+          >
             <option value="">toate</option>
             {Object.entries(STATUS).map(([k, v]) => (
               <option key={k} value={k}>
@@ -80,6 +110,7 @@ export function FundingReceived() {
             <th>Tranșa</th>
             <th>Data planificată</th>
             <th className="num">Suma</th>
+            <th className="num">Curs · lei</th>
             <th>Starea</th>
             <th>Încasarea</th>
             <th />
@@ -99,21 +130,48 @@ export function FundingReceived() {
               <td className="num">
                 {money(t.amount)} {t.currency}
               </td>
+              <td className="num">
+                {t.currency === "MDL" ? (
+                  "—"
+                ) : (
+                  <button
+                    className={`link${t.exchange_rate ? "" : " bad"}`}
+                    title="Cursul tranșei — clic pentru a-l schimba"
+                    onClick={() => setRateGrant(t)}
+                  >
+                    {t.exchange_rate
+                      ? `${Number(t.exchange_rate).toLocaleString("ro-RO", { maximumFractionDigits: 4 })} · ${money(t.amount_mdl ?? "0")}`
+                      : "fără curs ✎"}
+                  </button>
+                )}
+              </td>
               <td>{STATUS[t.status] ?? t.status}</td>
               <td>
                 {t.status === "received" ? (
                   day(t.received_date)
-                ) : editable && (t.status === "planned" || t.status === "recognized") ? (
+                ) : editable &&
+                  (t.status === "planned" || t.status === "recognized") ? (
                   <span className="pair">
-                    <select aria-label={`Încasarea tranșei ${t.number} ${t.grant_code}`} value={pick[t.id] ?? ""} onChange={(e) => setPick((p) => ({ ...p, [t.id]: e.target.value }))}>
+                    <select
+                      aria-label={`Încasarea tranșei ${t.number} ${t.grant_code}`}
+                      value={pick[t.id] ?? ""}
+                      onChange={(e) =>
+                        setPick((p) => ({ ...p, [t.id]: e.target.value }))
+                      }
+                    >
                       <option value="">— alegeți —</option>
                       {incoming.map((p) => (
                         <option key={p.document_id} value={p.document_id}>
-                          {day(p.doc_date)} {p.doc_number} · {money(p.amount)} {p.currency}
+                          {day(p.doc_date)} {p.doc_number} · {money(p.amount)}{" "}
+                          {p.currency}
                         </option>
                       ))}
                     </select>
-                    <button className="b" onClick={() => receive(t)} disabled={busy}>
+                    <button
+                      className="b"
+                      onClick={() => receive(t)}
+                      disabled={busy}
+                    >
                       Leagă
                     </button>
                   </span>
@@ -121,12 +179,34 @@ export function FundingReceived() {
               </td>
               <td>
                 {editable && t.status === "planned" && (
-                  <button className="b" onClick={() => act(t, "recognize", {}, "Tranșa a fost recunoscută ca venit.")} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() =>
+                      act(
+                        t,
+                        "recognize",
+                        {},
+                        "Tranșa a fost recunoscută ca venit.",
+                      )
+                    }
+                    disabled={busy}
+                  >
                     Recunoaște
                   </button>
                 )}
                 {editable && t.status === "recognized" && (
-                  <button className="b" onClick={() => act(t, "unrecognize", undefined, "Recunoașterea a fost anulată.")} disabled={busy}>
+                  <button
+                    className="b"
+                    onClick={() =>
+                      act(
+                        t,
+                        "unrecognize",
+                        undefined,
+                        "Recunoașterea a fost anulată.",
+                      )
+                    }
+                    disabled={busy}
+                  >
                     Anulează recunoașterea
                   </button>
                 )}
@@ -153,6 +233,25 @@ export function FundingReceived() {
           </tfoot>
         )}
       </table>
+      {rateGrant && (
+        <div className="modal-back" onClick={() => setRateGrant(null)}>
+          <div className="hub-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Tranșele și cursul — {rateGrant.grant_code}</h2>
+              <button className="b" onClick={() => setRateGrant(null)}>
+                ✕
+              </button>
+            </div>
+            <div style={{ padding: "8px 16px 16px" }}>
+              <TrancheRates
+                orgId={orgId}
+                grantId={rateGrant.grant_id}
+                onChanged={load}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

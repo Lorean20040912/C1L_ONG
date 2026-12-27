@@ -243,20 +243,68 @@ class TrancheIn(BaseModel):
     received: bool | None = None
 
 
+def _apply_tranche(t: GrantTranche, body: TrancheIn) -> None:
+    """Ultimul câmp scris câștigă, ca suma în lei și cursul să nu se contrazică: cursul → suma în lei = suma × curs;
+    suma în lei (din extras) → cursul = lei / sumă; suma tranșei → lei din curs (sau cursul din lei, dacă nu e curs)."""
+    f = body.model_fields_set
+    if "planned_date" in f:
+        t.planned_date = body.planned_date
+    if "amount" in f and body.amount:
+        t.amount = body.amount
+        if t.exchange_rate:
+            t.amount_mdl = service.q2(t.amount * t.exchange_rate)
+        elif t.amount_mdl:
+            t.exchange_rate = (Decimal(t.amount_mdl) / t.amount).quantize(Decimal("0.0001"))
+    if "exchange_rate" in f:
+        t.exchange_rate = body.exchange_rate
+        t.amount_mdl = service.q2(t.amount * body.exchange_rate) if body.exchange_rate and t.amount else None
+    if "amount_mdl" in f:
+        t.amount_mdl = body.amount_mdl
+        t.exchange_rate = (body.amount_mdl / t.amount).quantize(Decimal("0.0001")) if body.amount_mdl and t.amount else None
+    if body.received is not None and t.status in ("planned", "received", None):
+        t.status = "received" if body.received else "planned"
+
+
 @router.put("/tranches/{tranche_id}")
-def tranche_update(tranche_id: uuid.UUID, body: TrancheIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+def tranche_update(tranche_id: uuid.UUID, body: TrancheIn, dry_run: bool = False, ctx: OrgContext = Depends(get_org_context),
+                   db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Schimbă tranșa și recalculează rapoartele în lucru. `dry_run`: doar spune ce s-ar schimba (nimic nu se salvează)."""
     ctx.require(POSTING_ROLES)
     t = db.get(GrantTranche, tranche_id)
     if t is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tranșa nu a fost găsită")
     g = _grant(db, ctx, t.grant_id)
-    for k in ("exchange_rate", "amount_mdl", "amount", "planned_date"):
-        if k in body.model_fields_set:
-            setattr(t, k, getattr(body, k))
-    if body.received is not None and t.status in ("planned", "received", None):
-        t.status = "received" if body.received else "planned"
+    old = (t.exchange_rate, t.amount_mdl, t.amount, t.status)
+    _apply_tranche(t, body)
+    db.flush()
+    changed = old != (t.exchange_rate, t.amount_mdl, t.amount, t.status)
+    effect = service.rerate_grant(db, g, {t.number}) if changed else []
+    out = {"tranches": service.tranches(db, g), "effect": effect}
+    if dry_run:
+        db.rollback()
+        return out
+    if changed:
+        write_audit(db, action="update", entity="grant_tranches", entity_id=t.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                    old_values={"rate": str(old[0]), "amount_mdl": str(old[1]), "amount": str(old[2])},
+                    new_values={"rate": str(t.exchange_rate), "amount_mdl": str(t.amount_mdl), "amount": str(t.amount)})  # fmt: skip
     db.commit()
-    return {"tranches": service.tranches(db, g)}
+    return out
+
+
+@router.get("/grants/{grant_id}/tranches")
+def tranche_list(grant_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    g = _grant(db, ctx, grant_id)
+    return {"grant": {"id": str(g.id), "code": g.code, "currency": g.currency}, "tranches": service.tranches(db, g)}
+
+
+@router.get("/grants/{grant_id}/tranches/bnm")
+def tranche_bnm(grant_id: uuid.UUID, on: date, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
+    """Cursul oficial BNM din program la data dată — doar ca sugestie (cursul tranșei e cel la care a convertit banca)."""
+    from app.bank.rates import rate_on
+
+    g = _grant(db, ctx, grant_id)
+    r = rate_on(db, ctx.organization_id, g.currency or "MDL", on) if (g.currency or "MDL").upper() != "MDL" else None
+    return {"rate": str(r.rate) if r else None, "date": r.rate_date.isoformat() if r else None, "currency": g.currency}
 
 
 @router.post("/grants/{grant_id}/tranches")
@@ -264,10 +312,15 @@ def tranche_add(grant_id: uuid.UUID, body: TrancheIn, ctx: OrgContext = Depends(
     ctx.require(POSTING_ROLES)
     g = _grant(db, ctx, grant_id)
     n = (db.scalar(select(func.max(GrantTranche.number)).where(GrantTranche.grant_id == g.id)) or 0) + 1
-    db.add(GrantTranche(grant_id=g.id, number=n, amount=body.amount or Decimal(0), currency=g.currency, planned_date=body.planned_date,
-                        exchange_rate=body.exchange_rate, amount_mdl=body.amount_mdl, status="received" if body.received else "planned"))  # fmt: skip
+    if not body.amount:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Scrieți suma tranșei")
+    t = GrantTranche(grant_id=g.id, number=n, amount=body.amount, currency=g.currency, status="planned")
+    db.add(t)
+    _apply_tranche(t, body)
+    db.flush()
+    effect = service.rerate_grant(db, g, {n}) if t.status == "received" else []
     db.commit()
-    return {"tranches": service.tranches(db, g)}
+    return {"tranches": service.tranches(db, g), "effect": effect}
 
 
 # ───────────── rapoartele ─────────────
@@ -499,6 +552,7 @@ class RowIn(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     amount_mdl: Decimal | None = None
     rate: Decimal | None = Field(default=None, gt=0)
+    tranche_no: int | None = Field(default=None, ge=1, le=99)  # tranșa aleasă de mână; gol = automat (în ordinea tranșelor)
     excluded: bool | None = None
     reset: bool = False
 
@@ -510,7 +564,11 @@ def row_add(report_id: uuid.UUID, body: RowIn, ctx: OrgContext = Depends(get_org
     _check_line(db, rep, body.budget_line_id)
     n = db.scalar(select(func.max(DonorReportRow.position)).where(DonorReportRow.report_id == rep.id)) or 0
     db.add(DonorReportRow(report_id=rep.id, position=n + 1, kind="manual", edited=True, excluded=False,
-                          **{k: getattr(body, k) for k in service.EDITABLE if k != "amount_mdl"}, amount_mdl=body.amount_mdl or Decimal(0)))  # fmt: skip
+                          **{k: getattr(body, k) for k in service.EDITABLE if k != "amount_mdl"}, amount_mdl=body.amount_mdl or Decimal(0),
+                          tranche_no=body.tranche_no, rate_mode="rate" if body.rate else "tranche" if body.tranche_no else None))  # fmt: skip
+    db.flush()
+    if not body.rate:
+        service.rerate(db, rep)
     db.commit()
     return service.report_view(db, rep)
 
@@ -530,6 +588,7 @@ def rows_patch(body: RowsPatch, ctx: OrgContext = Depends(get_org_context), db: 
     """Schimbă unul sau mai multe rânduri (de ex. linia de buget pentru toate cele bifate). `reset` = ca programul."""
     ctx.require(POSTING_ROLES)
     rep = None
+    rate_touched = False
     for rid in body.ids:
         row, r = _row(db, ctx, rid)
         if rep is not None and r.id != rep.id:
@@ -537,8 +596,14 @@ def rows_patch(body: RowsPatch, ctx: OrgContext = Depends(get_org_context), db: 
         rep = r
         ch = body.changes
         if ch.reset:
-            row.edited = False
+            row.edited, row.rate_mode = False, None
             continue
+        if "tranche_no" in ch.model_fields_set:  # tranșa aleasă: cursul o urmează; gol = înapoi la automat
+            row.tranche_no, row.rate_mode = ch.tranche_no, "tranche" if ch.tranche_no else None
+            rate_touched = True
+        if "rate" in ch.model_fields_set:  # cursul scris de mână; gol = cursul tranșei
+            row.rate_mode = "rate" if ch.rate else ("tranche" if row.tranche_no and row.rate_mode == "tranche" else None)
+            rate_touched = True
         if "budget_line_id" in ch.model_fields_set:
             _check_line(db, rep, ch.budget_line_id)
         touched = False
@@ -553,6 +618,9 @@ def rows_patch(body: RowsPatch, ctx: OrgContext = Depends(get_org_context), db: 
             row.flags = [f for f in (row.flags or []) if f.get("field") not in ch.model_fields_set]
     if body.changes.reset:
         service.regenerate(db, rep)
+    elif rate_touched or "amount_mdl" in body.changes.model_fields_set:
+        db.flush()
+        service.rerate(db, rep)
     db.commit()
     return service.report_view(db, rep)
 

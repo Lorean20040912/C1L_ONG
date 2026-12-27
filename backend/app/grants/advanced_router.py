@@ -807,7 +807,15 @@ def receive_tranche(
     old = tranche.status
     tranche.received_document_id = doc.id
     tranche.status = "received"
+    if doc.total_amount and (doc.currency or "MDL").upper() == "MDL" and (tranche.currency or "MDL").upper() != "MDL" and tranche.amount:
+        # suma în lei din extras = cursul la care a convertit banca; rapoartele în lucru se recalculează cu el
+        tranche.amount_mdl = doc.total_amount
+        tranche.exchange_rate = (Decimal(doc.total_amount) / Decimal(tranche.amount)).quantize(Decimal("0.0001"))
     db.flush()
+    from app.donor_reports.service import rerate_grant
+
+    grant = db.get(Grant, tranche.grant_id)
+    rerate_grant(db, grant, {tranche.number})
     write_audit(
         db, action="update", entity="grant_tranches", entity_id=tranche.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
         old_values={"status": old}, new_values={"status": "received", "document_id": str(doc.id)},

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.bank.models import BankAccount
@@ -219,6 +219,11 @@ def collect(db: Session, org: uuid.UUID, grant: Grant, start: date, end: date) -
 def tranches(db: Session, grant: Grant) -> list[dict]:
     """Tranșele primite (sau planificate) cu cursul și suma în lei."""
     out = []
+    used = dict(db.execute(
+        select(DonorReportRow.tranche_no, func.sum(DonorReportRow.amount_mdl))
+        .join(DonorReport, DonorReport.id == DonorReportRow.report_id)
+        .where(DonorReport.grant_id == grant.id, DonorReportRow.excluded.is_not(True), DonorReportRow.tranche_no.is_not(None))
+        .group_by(DonorReportRow.tranche_no)).all())  # fmt: skip — cât s-a raportat din fiecare tranșă (toate rapoartele)
     for t in db.scalars(select(GrantTranche).where(GrantTranche.grant_id == grant.id).order_by(GrantTranche.number)):
         rate = t.exchange_rate
         mdl = t.amount_mdl
@@ -233,9 +238,15 @@ def tranches(db: Session, grant: Grant) -> list[dict]:
             if d and d.total_amount and (d.currency or "MDL") == "MDL":
                 mdl = q2(d.total_amount)
                 rate = (mdl / Decimal(t.amount)).quantize(Decimal("0.0001")) if t.amount else None
+        # de unde e cursul: lei (proiect în lei) · extras (din încasarea legată) · scris (de contabil) · None (lipsește)
+        source = ("lei" if (grant.currency or "MDL").upper() == "MDL" else "extras" if t.received_document_id
+                  else "scris" if rate is not None else None)  # fmt: skip
+        u = used.get(t.number, ZERO)
         out.append({"id": str(t.id), "number": t.number, "amount": str(t.amount), "currency": t.currency, "status": t.status,
                     "date": t.planned_date.isoformat() if t.planned_date else None,
-                    "rate": str(rate) if rate is not None else None, "amount_mdl": str(mdl) if mdl is not None else None})  # fmt: skip
+                    "rate": str(rate) if rate is not None else None, "amount_mdl": str(mdl) if mdl is not None else None,
+                    "source": source, "document_id": str(t.received_document_id) if t.received_document_id else None,
+                    "used_mdl": str(q2(u)), "left_mdl": str(q2(Decimal(mdl) - u)) if mdl is not None else None})  # fmt: skip
     return out
 
 
@@ -246,13 +257,27 @@ def assign_rates(rows: list[DonorReportRow], tr: list[dict], spent_before: Decim
             r.rate, r.tranche_no = Decimal(1), r.tranche_no or (tr[0]["number"] if tr else None)
         return rows
     caps = [(t["number"], Decimal(t["amount_mdl"]), Decimal(t["rate"])) for t in tr if t["amount_mdl"] and t["rate"]]
+    rate_of_t = {t["number"]: Decimal(t["rate"]) for t in tr if t["rate"]}
     used = spent_before
     out: list[DonorReportRow] = []
     for r in rows:
-        if r.excluded or (r.edited and r.rate is not None):
+        mode = getattr(r, "rate_mode", None)
+        if r.excluded:
             out.append(r)
-            if not r.excluded:
-                used += r.amount_mdl
+            continue
+        if mode == "tranche" and r.tranche_no:  # tranșa aleasă de contabil: cursul urmează tranșa (și când i se schimbă cursul)
+            r.rate = rate_of_t.get(r.tranche_no)
+            r.flags = [f for f in (r.flags or []) if f.get("field") != "rate"] + (
+                [] if r.rate else [{"field": "rate", "msg": f"Tranșa {r.tranche_no} nu are curs — completați-l la „Tranșele și cursul”"}])
+            out.append(r)
+            used += r.amount_mdl
+            continue
+        if mode == "rate" and r.rate is not None:  # cursul scris de mână rămâne
+            t_rate = rate_of_t.get(r.tranche_no)
+            r.flags = [f for f in (r.flags or []) if f.get("field") != "rate"] + (
+                [{"field": "rate", "msg": f"Curs scris de mână; tranșa {r.tranche_no} are {t_rate}"}] if t_rate and t_rate != r.rate else [])
+            out.append(r)
+            used += r.amount_mdl
             continue
         remaining = Decimal(r.amount_mdl)
         piece = r
@@ -344,6 +369,65 @@ def regenerate(db: Session, report: DonorReport) -> dict:
         elif not r.source_key:
             keep.append(r)  # adăugat de mână
     keep = [r for r in keep if not (r.source_key or "").endswith(":rest")]
+    final = _place(db, report, grant, keep)
+    return {"added": added, "removed": removed, "rows": len(final)}
+
+
+SPLIT_MSG = "Plata s-a împărțit între două tranșe"
+
+
+def rerate(db: Session, report: DonorReport) -> int:
+    """Doar tranșele și cursul, din nou (după ce s-a schimbat cursul sau suma unei tranșe): plățile împărțite între tranșe se
+    unesc la loc și se împart iar după tranșele noi; nimic altceva nu se schimbă. Întoarce câte plăți au alt curs."""
+    grant = db.get(Grant, report.grant_id)
+    rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id == report.id)))
+    before = {}
+    for r in rows:
+        k = (r.source_key or str(r.id)).split(":rest")[0]
+        before.setdefault(k, set()).add((r.tranche_no, str(r.rate)))
+    by_key = {r.source_key: r for r in rows if r.source_key}
+    keep = []
+    for r in sorted(rows, key=lambda x: -len(x.source_key or "")):
+        if (r.source_key or "").endswith(":rest") and r.source_key[:-5] in by_key and not r.edited:
+            parent = by_key[r.source_key[:-5]]
+            parent.amount_mdl = Decimal(parent.amount_mdl) + Decimal(r.amount_mdl)
+            db.delete(r)
+            continue
+        keep.append(r)
+    for r in keep:
+        r.flags = [f for f in (r.flags or []) if f.get("field") != "rate" and f.get("msg") != SPLIT_MSG]
+    db.flush()
+    final = _place(db, report, grant, keep)
+    after = {}
+    for r in final:
+        after.setdefault((r.source_key or str(r.id)).split(":rest")[0], set()).add((r.tranche_no, str(r.rate)))
+    return sum(1 for k, v in after.items() if before.get(k) != v)
+
+
+def locked(report: DonorReport) -> bool:
+    """Raportul trimis finanțatorului (sau preluat din formularul depus) nu se mai schimbă singur."""
+    return report.status in ("sent", "approved") or bool((report.settings or {}).get("imported"))
+
+
+def rerate_grant(db: Session, grant: Grant, tranche_numbers: set[int] | None = None) -> list[dict]:
+    """După schimbarea unei tranșe: rapoartele în lucru se recalculează (în ordine, fiecare pornește de unde a rămas cel
+    dinainte); cele trimise rămân cum sunt și se spune dacă folosesc tranșa schimbată."""
+    out = []
+    for rep in db.scalars(select(DonorReport).where(DonorReport.grant_id == grant.id).order_by(DonorReport.number)):
+        if locked(rep):
+            used = db.scalar(select(func.count()).select_from(DonorReportRow).where(
+                DonorReportRow.report_id == rep.id, DonorReportRow.excluded.is_not(True),
+                DonorReportRow.tranche_no.in_(tranche_numbers or {-1})))  # fmt: skip
+            if used:
+                out.append({"number": rep.number, "locked": True, "rows": used, "status": rep.status})
+            continue
+        n = rerate(db, rep)
+        db.flush()
+        out.append({"number": rep.number, "locked": False, "rows": n, "status": rep.status})
+    return out
+
+
+def _place(db: Session, report: DonorReport, grant: Grant, keep: list[DonorReportRow]) -> list[DonorReportRow]:
     keep.sort(key=lambda r: (r.pay_date or date.max, r.pay_doc or "", r.source_key or ""))
     db.flush()
     final = assign_rates(keep, tranches(db, grant), spent_before(db, report), grant.currency)
@@ -355,7 +439,7 @@ def regenerate(db: Session, report: DonorReport) -> dict:
     for i, r in enumerate(final):
         r.position = i
     db.flush()
-    return {"added": added, "removed": removed, "rows": len(final)}
+    return final
 
 
 def _code_key(code: str) -> tuple:
@@ -460,7 +544,7 @@ def report_view(db: Session, report: DonorReport) -> dict:
             "pay_date": r.pay_date.isoformat() if r.pay_date else None, "pay_doc": r.pay_doc, "docs_text": r.docs_text,
             "payee": r.payee, "description": r.description, "amount_mdl": str(q2(r.amount_mdl)),
             "rate": str(rate_of(r)) if rate_of(r) is not None else None, "amount_eur": str(eur(r)) if rate_of(r) else None,
-            "tranche_no": r.tranche_no, "kind": r.kind, "edited": r.edited, "excluded": r.excluded, "manual": not r.source_key,
+            "tranche_no": r.tranche_no, "rate_mode": r.rate_mode, "kind": r.kind, "edited": r.edited, "excluded": r.excluded, "manual": not r.source_key,
             "doc_ids": r.doc_ids or [], "flags": flags_of(r),
             "files": [{"id": str(f.id), "name": f.file_name} for f in files if f.row_id == r.id],
         } for r in rows],  # fmt: skip

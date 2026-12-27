@@ -3,6 +3,7 @@ import { api, downloadFile, fileUrl } from "../../api/client";
 import { FilePick, type Picked } from "../../components/FilePick";
 import { day, money } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
+import { TrancheChips, TrancheRates, type TrancheRow } from "./TrancheRates";
 
 /* ───────────── tipuri ───────────── */
 
@@ -10,16 +11,7 @@ interface Flag {
   field: string;
   msg: string;
 }
-interface Tranche {
-  id: string;
-  number: number;
-  amount: string;
-  currency: string;
-  status: string | null;
-  date: string | null;
-  rate: string | null;
-  amount_mdl: string | null;
-}
+type Tranche = TrancheRow;
 interface Period {
   no: number;
   start: string;
@@ -94,6 +86,7 @@ interface Row {
   rate: string | null;
   amount_eur: string | null;
   tranche_no: number | null;
+  rate_mode?: "tranche" | "rate" | null;
   kind: string | null;
   edited: boolean;
   excluded: boolean;
@@ -1181,6 +1174,7 @@ function ReportEditor({
   const [filter, setFilter] = useState<"all" | "bad" | "noline">("all");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [rates, setRates] = useState(false);
   const [preview, setPreview] = useState<{
     url: string;
     type: string;
@@ -1276,6 +1270,33 @@ function ReportEditor({
             Raport nr. {v.report.number} · {day(v.report.period_start)} –{" "}
             {day(v.report.period_end)}
           </h3>
+          <TrancheChips
+            tranches={v.tranches}
+            currency={cur}
+            onOpen={() => setRates(true)}
+          />
+          {rates && (
+            <div className="modal-back" onClick={() => setRates(false)}>
+              <div className="hub-modal" onClick={(e) => e.stopPropagation()}>
+                <div className="modal-head">
+                  <h2>Tranșele și cursul — {v.grant.code}</h2>
+                  <button className="b" onClick={() => setRates(false)}>
+                    ✕
+                  </button>
+                </div>
+                <div style={{ padding: "8px 16px 16px" }}>
+                  <TrancheRates
+                    orgId={orgId}
+                    grantId={v.grant.id}
+                    onChanged={() => {
+                      void call(api<View>(`${base}/reports/${reportId}`));
+                      onChanged();
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
           {v.imported && (
             <span className="chip">
               📥 preluat din formularul depus — se corectează aici, nu se reface
@@ -1809,13 +1830,58 @@ function ReportEditor({
                                   : undefined)
                               }
                             >
-                              <Cell
-                                num
-                                value={r.rate}
-                                onSave={(x) =>
-                                  void patch([r.id], { rate: dec(x) || null })
-                                }
-                              />
+                              <div className="rate-row">
+                                <select
+                                  className={`tr-pick${r.rate_mode === "tranche" ? " on" : ""}`}
+                                  value={
+                                    r.rate_mode === "tranche"
+                                      ? String(r.tranche_no ?? "")
+                                      : ""
+                                  }
+                                  title={
+                                    r.rate_mode === "tranche"
+                                      ? `Tranșa aleasă de mână: #${r.tranche_no} — cursul o urmează`
+                                      : `Automat: tranșele în ordine${r.tranche_no ? ` (acum #${r.tranche_no})` : ""}`
+                                  }
+                                  onChange={(e) =>
+                                    void patch([r.id], {
+                                      tranche_no: e.target.value
+                                        ? Number(e.target.value)
+                                        : null,
+                                    })
+                                  }
+                                >
+                                  <option value="">
+                                    {r.tranche_no ? `#${r.tranche_no}` : "auto"}
+                                  </option>
+                                  {v.tranches.map((t) => (
+                                    <option key={t.id} value={t.number}>
+                                      #{t.number}
+                                      {t.rate
+                                        ? ` · ${t.rate.replace(/0+$/, "").replace(/\.$/, "")}`
+                                        : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                                <Cell
+                                  num
+                                  value={r.rate}
+                                  onSave={(x) =>
+                                    void patch([r.id], { rate: dec(x) || null })
+                                  }
+                                />
+                                {r.rate_mode === "rate" && (
+                                  <span
+                                    className="hand"
+                                    title="Curs scris de mână — rămâne și când se schimbă tranșa. Clic: înapoi la cursul tranșei"
+                                    onClick={() =>
+                                      void patch([r.id], { rate: null })
+                                    }
+                                  >
+                                    ✎
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="num">{money(r.amount_eur)}</td>
                           </>
@@ -2340,117 +2406,8 @@ function TranchesTab({
   grant: GrantOv;
   onChanged: () => void;
 }) {
-  const base = `/organizations/${orgId}/donor`;
-  const [err, setErr] = useState<string | null>(null);
-  const save = async (t: Tranche, body: Record<string, unknown>) => {
-    setErr(null);
-    try {
-      await api(`${base}/tranches/${t.id}`, { method: "PUT", body });
-      onChanged();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
   return (
-    <div>
-      <p className="muted">
-        Pentru fiecare tranșă primită completați suma în lei (din extras) sau
-        cursul — programul calculează cealaltă. Plățile se acoperă din tranșe în
-        ordine: întâi prima, apoi a doua.
-      </p>
-      {err && <div className="msg error">{err}</div>}
-      <table className="grid edit">
-        <thead>
-          <tr>
-            <th>Nr.</th>
-            <th>Data</th>
-            <th className="num">Suma, {grant.currency}</th>
-            <th className="num">Curs</th>
-            <th className="num">Primit, MDL</th>
-            <th>Primită</th>
-          </tr>
-        </thead>
-        <tbody>
-          {grant.tranches.map((t) => (
-            <tr
-              key={t.id}
-              className={
-                t.status === "received" || t.status === "recognized"
-                  ? ""
-                  : "muted-row"
-              }
-            >
-              <td>#{t.number}</td>
-              <td>
-                <input
-                  type="date"
-                  defaultValue={t.date ?? ""}
-                  onBlur={(e) =>
-                    e.target.value !== (t.date ?? "") &&
-                    void save(t, { planned_date: e.target.value || null })
-                  }
-                />
-              </td>
-              <td className="num">
-                <input
-                  className="short"
-                  defaultValue={t.amount}
-                  onBlur={(e) =>
-                    e.target.value !== t.amount &&
-                    void save(t, { amount: dec(e.target.value) })
-                  }
-                />
-              </td>
-              <td className={`num${t.rate ? "" : " bad"}`}>
-                <input
-                  className="short"
-                  defaultValue={t.rate ?? ""}
-                  placeholder="ex. 20,00"
-                  onBlur={(e) =>
-                    e.target.value !== (t.rate ?? "") &&
-                    void save(t, {
-                      exchange_rate: dec(e.target.value) || null,
-                    })
-                  }
-                />
-              </td>
-              <td className="num">
-                <input
-                  className="short"
-                  defaultValue={t.amount_mdl ?? ""}
-                  onBlur={(e) =>
-                    e.target.value !== (t.amount_mdl ?? "") &&
-                    void save(t, {
-                      amount_mdl: dec(e.target.value) || null,
-                    })
-                  }
-                />
-              </td>
-              <td>
-                <input
-                  type="checkbox"
-                  checked={t.status === "received" || t.status === "recognized"}
-                  disabled={t.status === "recognized"}
-                  onChange={(e) => void save(t, { received: e.target.checked })}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <button
-        className="b"
-        onClick={async () => {
-          await api(`${base}/grants/${grant.id}/tranches`, {
-            method: "POST",
-            body: { amount: "1" },
-          });
-          onChanged();
-        }}
-      >
-        ＋ Tranșă
-      </button>
-    </div>
+    <TrancheRates orgId={orgId} grantId={grant.id} onChanged={onChanged} />
   );
 }
 

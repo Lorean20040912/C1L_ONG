@@ -14,6 +14,7 @@ import { day, money, parseAmount, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { ADMIN_ROLES, POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { TrancheRates } from "../donor/TrancheRates";
 
 /** Donatorii, versiunile de buget și tranșele unui grant (docs/02 §9a). */
 export function GrantAdvancedScreen() {
@@ -584,6 +585,12 @@ export function GrantAdvancedScreen() {
               Încasarea unei tranșe se înregistrează prin ordinul de plată de
               intrare pe grant.
             </div>
+            {(grant.currency ?? "MDL") !== "MDL" && tranches.length > 0 && (
+              <>
+                <h3>Cursul tranșelor</h3>
+                <TrancheRates orgId={orgId} grantId={grantId} compact />
+              </>
+            )}
             {editable && (
               <div className="bar">
                 <input

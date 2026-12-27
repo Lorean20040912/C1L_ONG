@@ -47,6 +47,7 @@ class DonorReportRow(Base):
     amount_mdl: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
     rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     tranche_no: Mapped[int | None] = mapped_column(Integer)
+    rate_mode: Mapped[str | None] = mapped_column(String)  # None = din tranșe (automat); "tranche" = tranșa aleasă; "rate" = curs scris
     kind: Mapped[str | None] = mapped_column(String)  # salary / income_tax / cnam / cnas / invoice / payment / manual
     source_key: Mapped[str | None] = mapped_column(String)
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))

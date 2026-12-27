@@ -99,6 +99,8 @@ export interface TrancheRow {
   status: "planned" | "recognized" | "received" | "cancelled";
   received_document_id: string | null;
   received_date: string | null;
+  exchange_rate?: string | null;
+  amount_mdl?: string | null;
 }
 
 export interface GrantPurchase {

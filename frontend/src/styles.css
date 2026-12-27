@@ -1964,3 +1964,21 @@ button.chip { cursor: pointer; }
 .adv-grid td, .adv-grid th { overflow: hidden; text-overflow: ellipsis; }
 .pane-tabs > button:not(.danger-link) { padding: 6px 10px; }
 .pane-tabs > .danger-link { margin-left: auto; }
+
+/* tranșele și cursul */
+.tr-grid input.short { width: 96px; }
+.tr-grid .rate-cell { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.tr-grid .bnm-hint { font-size: 12px; color: #57606a; text-align: right; margin-top: 2px; }
+.tranche-rates .msg.ok { background: #dafbe1; color: #116329; padding: 6px 10px; border-radius: 6px; }
+.tr-confirm { border: 1px solid #d4a72c; background: #fff8c5; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+.tr-confirm ul { margin: 6px 0 10px 18px; padding: 0; }
+.tr-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.tr-add input:not([type=checkbox]) { width: 120px; }
+.tr-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.tr-chips .chip { cursor: pointer; border: 1px solid #d0d7de; background: #f6f8fa; }
+.tr-chips .chip.muted { opacity: .6; }
+.rate-row { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+.rate-row .tr-pick { font-size: 12px; padding: 1px 2px; border: 1px solid transparent; background: transparent; color: #57606a; max-width: 74px; }
+.rate-row .tr-pick:hover, .rate-row .tr-pick:focus { border-color: #d0d7de; background: #fff; }
+.rate-row .tr-pick.on { color: #0969da; font-weight: 600; }
+.rate-row .hand { cursor: pointer; color: #9a6700; }

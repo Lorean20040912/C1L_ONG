@@ -1,6 +1,7 @@
 import { AccountOptions, SubaccountHint } from "../lib/accountOptions";
 import { accountByCode } from "../lib/invoiceNumber";
 import { useCallback, useEffect, useState } from "react";
+import { TrancheRates } from "./donor/TrancheRates";
 import { api, openFile } from "../api/client";
 import type {
   Counterparty,
@@ -740,6 +741,16 @@ export function PaymentForm({
               </select>
             </>
           )}
+        {operation === "tranche" && grantId && (
+          <details className="tr-in-form" style={{ gridColumn: "1 / -1" }}>
+            <summary>
+              Cursul tranșelor acestui grant (după ce încasarea se leagă de
+              tranșă la „Finanțare primită”, cursul se calculează din suma în
+              lei)
+            </summary>
+            <TrancheRates orgId={orgId} grantId={grantId} compact />
+          </details>
+        )}
 
         <label htmlFor={`${tabId}-purpose`}>Destinația plății</label>
         <input
