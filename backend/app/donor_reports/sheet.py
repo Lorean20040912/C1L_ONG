@@ -53,7 +53,7 @@ def parse(text):
 def _key(ws, r: int) -> str:
     for c in range(1, 10):
         v = ws.cell(r, c).value
-        if isinstance(v, str) and v.strip():
+        if isinstance(v, str) and v.strip() and not v.startswith("="):  # formulele au numere de rând: nu sunt etichete
             return re.sub(r"\s+", " ", v.strip())[:80]
     return ""
 
@@ -74,9 +74,41 @@ def anchors(ws) -> dict[int, tuple[str, int, int]]:
     return out
 
 
-def anchor_of(ws, r: int) -> dict:
-    k, occ, off = anchors(ws).get(r, ("", 0, r))
+def anchor_at(ws, r: int, cellmap: dict | None = None, table: dict | None = None) -> dict:
+    """Unde se ține corectura de pe rândul r: rândul unei plăți / al unui avans → după plată; altfel după eticheta de deasupra."""
+    src = (cellmap or {}).get((ws.title, r))
+    if src:
+        return {"row": src["row"]} if "row" in src else {"adv": src["adv"]}
+    table = table if table is not None else anchors(ws)
+    if r in table:
+        k, occ, off = table[r]
+    else:  # sub ultimul rând al foii
+        k, occ, off = table.get(ws.max_row, ("", 0, ws.max_row))
+        off += r - ws.max_row
     return {"k": k, "occ": occ, "off": off}
+
+
+def same_anchor(a: dict, b: dict) -> bool:
+    keys = ("row",) if "row" in a else ("adv",) if "adv" in a else ("k", "occ", "off")
+    return all(a.get(k) == b.get(k) for k in keys) and ("row" in a) == ("row" in b) and ("adv" in a) == ("adv" in b)
+
+
+def locate(ws, o: dict, cellmap: dict | None = None, labels: dict | None = None) -> int | None:
+    """Rândul de acum al corecturii `o` (după plată sau după etichetă + distanță)."""
+    if "row" in o or "adv" in o:
+        want = ("row", o["row"]) if "row" in o else ("adv", o["adv"])
+        for (sh, r), src in (cellmap or {}).items():
+            if sh == ws.title and src.get(want[0]) == want[1]:
+                return r
+        return None
+    if labels is None:
+        labels = {}
+        for r, (k, occ, off) in anchors(ws).items():
+            if off == 0:
+                labels[(k, occ)] = r
+    k, occ = o.get("k", ""), int(o.get("occ", 0))
+    base = labels.get((k, occ), 0 if k == "" else None)
+    return None if base is None else base + int(o.get("off", 0))
 
 
 def _top_left(ws, r: int, c: int) -> tuple[int, int]:
@@ -86,7 +118,7 @@ def _top_left(ws, r: int, c: int) -> tuple[int, int]:
     return r, c
 
 
-def apply_overrides(data: bytes, cells: list[dict]) -> tuple[bytes, set[tuple[str, int, int]]]:
+def apply_overrides(data: bytes, cells: list[dict], cellmap: dict | None = None) -> tuple[bytes, set[tuple[str, int, int]]]:
     """Corecturile de mână peste fișierul completat. Întoarce și celulele atinse (pentru semnul din previzualizare)."""
     if not cells:
         return data, set()
@@ -99,9 +131,9 @@ def apply_overrides(data: bytes, cells: list[dict]) -> tuple[bytes, set[tuple[st
         if o.get("sheet") not in wb.sheetnames:
             continue
         ws = wb[o["sheet"]]
-        if ws.title not in index:
-            index[ws.title] = {v: r for r, v in anchors(ws).items()}
-        r = index[ws.title].get((o.get("k", ""), int(o.get("occ", 0)), int(o.get("off", 0))))
+        if ws.title not in index:  # etichetele din fișierul completat, înainte de corecturi
+            index[ws.title] = {(k, occ): r for r, (k, occ, off) in anchors(ws).items() if off == 0}
+        r = locate(ws, o, cellmap, index[ws.title])
         if r is None:
             continue
         r, c = _top_left(ws, r, int(o["c"]))
@@ -154,7 +186,7 @@ def _norm(v) -> str:
     if isinstance(v, bool):
         return str(v)
     if isinstance(v, (int, float, Decimal)):
-        return f"{float(v):.2f}"
+        return f"{float(v):.6f}"
     if isinstance(v, str) and v.startswith("="):
         return re.sub(r"\s|\$", "", v).upper()
     return as_text(v).strip()
@@ -175,20 +207,38 @@ def snapshot(data: bytes, sheets: list[str], max_rows: int = 600, max_cols: int 
     return out
 
 
-def diff(base: dict, theirs: bytes, max_rows: int = 600, max_cols: int = 60) -> list[dict]:
-    """Ce s-a schimbat în foaia Google față de ce i s-a trimis, celulă cu celulă, pe foile raportului."""
+def _label(get, r: int) -> str:
+    for c in range(1, 4):
+        t = get(r, c)
+        if t and not t.startswith("=") and not re.match(r"^-?[\d.,]+$", t) and len(t) > 2:
+            return t
+    return ""
+
+
+def diff(base: dict, theirs: bytes, max_rows: int = 600, max_cols: int = 60) -> tuple[list[dict], list[str]]:
+    """Ce s-a schimbat în foaia Google față de ce i s-a trimis, celulă cu celulă, pe foile raportului. Foile în care s-au
+    inserat sau șters rânduri în Google (etichetele s-au mutat) nu se compară: acolo totul ar părea schimbat."""
     import openpyxl
 
     b = openpyxl.load_workbook(io.BytesIO(theirs))
-    out = []
+    out: list[dict] = []
+    shifted: list[str] = []
     for name, cells in base.items():
         if name not in b.sheetnames:
             continue
         ws = b[name]
         rows = max(ws.max_row, *(int(k.split(":")[0]) for k in cells)) if cells else ws.max_row
-        for r in range(1, min(rows, max_rows) + 1):
+        rows = min(rows, max_rows)
+        mine = {r: _label(lambda r_, c_: cells.get(f"{r_}:{c_}", ""), r) for r in range(1, rows + 1)}
+        their = {r: _label(lambda r_, c_: _norm(ws.cell(r_, c_).value), r) for r in range(1, rows + 1)}
+        moved = sum(1 for r, t in mine.items() if t and their.get(r) != t
+                    and any(their.get(r + d) == t for d in (-5, -4, -3, -2, -1, 1, 2, 3, 4, 5)))  # fmt: skip
+        if moved >= 2:
+            shifted.append(name)
+            continue
+        for r in range(1, rows + 1):
             for c in range(1, min(ws.max_column, max_cols) + 1):
                 y = ws.cell(r, c).value
                 if _norm(y) != cells.get(f"{r}:{c}", ""):
                     out.append({"sheet": name, "r": r, "c": c, "before": cells.get(f"{r}:{c}", ""), "after": as_text(y)})
-    return out
+    return out, shifted

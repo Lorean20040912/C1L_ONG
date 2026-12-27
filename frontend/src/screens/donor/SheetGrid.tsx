@@ -32,8 +32,11 @@ interface Edit {
   r: number;
   c: number;
   v?: string | null;
+  s?: string | null;
+  anchor?: unknown;
   revert?: boolean;
 }
+type Restore = Record<string, unknown>[];
 interface Change {
   sheet: string;
   r: number;
@@ -42,6 +45,8 @@ interface Change {
   before: string;
   after: string;
   kind: "plata" | "avans" | "corectura";
+  s?: string | null;
+  anchor?: unknown;
 }
 interface GSheet {
   id: string;
@@ -105,6 +110,7 @@ export function SheetGrid({
     r: number;
     c: number;
     text: string;
+    bar?: boolean;
   } | null>(null);
   const editRef = useRef<typeof edit>(null);
   const setE = (v: typeof edit) => {
@@ -123,9 +129,10 @@ export function SheetGrid({
       return {};
     }
   });
-  const undo = useRef<Edit[][]>([]);
-  const redo = useRef<Edit[][]>([]);
-  const [, bump] = useState(0);
+  const undo = useRef<Restore[]>([]);
+  const redo = useRef<Restore[]>([]);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const [pending, setPending] = useState(0);
   const drag = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const [gs, setGs] = useState<GSheet | null>(null);
@@ -187,57 +194,55 @@ export function SheetGrid({
     return { sum, n, cnt };
   }, [sh, r1, r2, c1, c2]);
 
-  const send = async (edits: Edit[], record = true) => {
-    if (!sh || !edits.length) return;
+  // salvările merg pe rând (una după alta), ca scrisul repede să nu se amestece; selecția nu le așteaptă
+  const put = (
+    body: { edits?: Edit[]; restore?: Restore },
+    record: "new" | "undo" | "redo",
+  ) => {
     if (ro) {
       setMsg(
         "Raportul e trimis sau preluat din formularul depus — apăsați „Deblochează” ca să-l corectați.",
       );
       return;
     }
-    // ce era înainte, pentru „Anulează”
-    const back: Edit[] = edits.map((e) => {
-      const old = d?.sheets.find((s) => s.name === e.sheet)?.rows[e.r - 1]?.[
-        e.c - 1
-      ];
-      return old?.o || old?.s
-        ? { sheet: e.sheet, r: e.r, c: e.c, v: textOf(old) }
-        : { sheet: e.sheet, r: e.r, c: e.c, revert: true };
-    });
-    setBusy(true);
+    setPending((n) => n + 1);
     setMsg(null);
-    try {
-      const p = await api<Preview>(`${base}/cells`, {
-        method: "PUT",
-        body: { edits, unlock },
-      });
-      setD(p);
-      if (record) {
-        undo.current.push(back);
-        redo.current = [];
-      }
-      bump((x) => x + 1);
-      if (edits.some((e) => cell(e.r, e.c)?.s)) onChanged?.();
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    queue.current = queue.current
+      .then(async () => {
+        const p = await api<Preview & { undo: Restore }>(`${base}/cells`, {
+          method: "PUT",
+          body: { ...body, unlock },
+        });
+        setD(p);
+        if (record === "new") {
+          undo.current.push(p.undo);
+          redo.current = [];
+        } else if (record === "undo") redo.current.push(p.undo);
+        else undo.current.push(p.undo);
+        if (record !== "new" || body.edits?.some((e) => e.s)) onChanged?.();
+      })
+      .catch((e: Error) => setMsg(e.message))
+      .finally(() => setPending((n) => n - 1));
   };
-
-  const doUndo = async (from: typeof undo, to: typeof redo) => {
+  const send = (edits: Edit[]) => {
+    if (!sh || !edits.length) return;
+    // celula plății: se trimite și plata (după id), nu doar rândul
+    put(
+      {
+        edits: edits.map((e) => ({
+          ...e,
+          s: e.s ?? cell(e.r, e.c)?.s ?? null,
+        })),
+      },
+      "new",
+    );
+  };
+  const doUndo = (from: typeof undo, kind: "undo" | "redo") => {
     const last = from.current.pop();
-    if (!last || !d) return;
-    const fwd: Edit[] = last.map((e) => {
-      const now = d.sheets.find((s) => s.name === e.sheet)?.rows[e.r - 1]?.[
-        e.c - 1
-      ];
-      return { sheet: e.sheet, r: e.r, c: e.c, v: textOf(now) };
-    });
-    await send(last, false);
-    to.current.push(fwd);
-    bump((x) => x + 1);
+    if (!last) return;
+    put({ restore: last }, kind);
   };
+  useEffect(() => setBusy(pending > 0), [pending]);
 
   const move = (dr: number, dc: number, extend = false) => {
     const base0 = extend ? ext : sel;
@@ -265,23 +270,22 @@ export function SheetGrid({
     );
   };
 
-  const commit = async (dr = 0, dc = 0) => {
+  const commit = (dr = 0, dc = 0) => {
     const e = editRef.current; // Enter și apoi blur: se salvează o singură dată
     if (!e || !sh) return;
     const old = textOf(cell(e.r, e.c));
     setE(null);
     box.current?.focus();
-    if (e.text !== old)
-      await send([{ sheet: sh.name, r: e.r, c: e.c, v: e.text }]);
-    if (dr || dc) move(dr, dc);
+    if (dr || dc) move(dr, dc); // întâi mută selecția, apoi salvează (în coadă)
+    if (e.text !== old) send([{ sheet: sh.name, r: e.r, c: e.c, v: e.text }]);
   };
 
-  const startEdit = (text?: string) => {
+  const startEdit = (text?: string, bar = false) => {
     if (ro) {
       setMsg("Raportul e doar de citit — „Deblochează” ca să-l corectați.");
       return;
     }
-    setE({ r: sel.r, c: sel.c, text: text ?? textOf(cell(sel.r, sel.c)) });
+    setE({ r: sel.r, c: sel.c, text: text ?? textOf(cell(sel.r, sel.c)), bar });
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -319,13 +323,14 @@ export function SheetGrid({
         for (let c = c1; c <= c2; c++)
           if (!covered.has(`${r}:${c}`) && textOf(cell(r, c)) !== "")
             edits.push({ sheet: sh.name, r, c, v: "" });
-      void send(edits);
+      send(edits);
     } else if (mod && e.key.toLowerCase() === "z") {
       e.preventDefault();
-      void (e.shiftKey ? doUndo(redo, undo) : doUndo(undo, redo));
+      if (e.shiftKey) doUndo(redo, "redo");
+      else doUndo(undo, "undo");
     } else if (mod && e.key.toLowerCase() === "y") {
       e.preventDefault();
-      void doUndo(redo, undo);
+      doUndo(redo, "redo");
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       setSel({ r: 1, c: 1 });
@@ -344,13 +349,16 @@ export function SheetGrid({
       const line: string[] = [];
       for (let c = c1; c <= c2; c++) {
         const x = cell(r, c);
-        line.push(
-          x?.v === null || x?.v === undefined
-            ? ""
-            : typeof x.v === "number"
-              ? String(x.v).replace(".", ",")
-              : String(x.v).replace(/[\t\n]/g, " "),
-        );
+        // valoarea exactă (cursul cu toate zecimalele), nu cea rotunjită de pe ecran; la formule — rezultatul
+        const raw =
+          x && !x.f && x.x !== undefined
+            ? x.x
+            : x?.v === null || x?.v === undefined
+              ? ""
+              : typeof x.v === "number"
+                ? String(x.v).replace(".", ",")
+                : String(x.v);
+        line.push(raw.replace(/[\t\n]/g, " "));
       }
       lines.push(line.join("\t"));
     }
@@ -383,7 +391,7 @@ export function SheetGrid({
       r: sel.r + rows.length - 1,
       c: sel.c + Math.max(...rows.map((l) => l.length)) - 1,
     });
-    void send(edits);
+    send(edits);
   };
 
   const revert = () => {
@@ -392,7 +400,7 @@ export function SheetGrid({
     for (let r = r1; r <= r2; r++)
       for (let c = c1; c <= c2; c++)
         if (cell(r, c)?.o) edits.push({ sheet: sh.name, r, c, revert: true });
-    void send(edits);
+    send(edits);
   };
 
   const resize = (c: number, ev: React.PointerEvent) => {
@@ -444,12 +452,22 @@ export function SheetGrid({
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api<{ changes: Change[]; more: number }>(
-        `${base}/gsheet/changes`,
-      );
+      const r = await api<{
+        changes: Change[];
+        more: number;
+        shifted: string[];
+      }>(`${base}/gsheet/changes`);
+      const moved = r.shifted.length
+        ? `În Google s-au inserat sau șters rânduri pe foile: ${r.shifted.join(", ")} — acolo nu se poate prelua celulă cu celulă. Adăugați plățile în program (sau scrieți doar în celule) și apoi „⟳ Trimite din nou”. `
+        : "";
       if (!r.changes.length)
-        setMsg("În foaia Google nu s-a schimbat nimic față de program.");
-      else setChanges(r.changes.map((x) => ({ ...x, on: true })));
+        setMsg(
+          moved || "În foaia Google nu s-a schimbat nimic față de program.",
+        );
+      else {
+        if (moved) setMsg(moved);
+        setChanges(r.changes.map((x) => ({ ...x, on: true })));
+      }
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
@@ -460,14 +478,21 @@ export function SheetGrid({
     if (!changes) return;
     const edits = changes
       .filter((x) => x.on)
-      .map((x) => ({ sheet: x.sheet, r: x.r, c: x.c, v: x.after }));
+      .map((x) => ({
+        sheet: x.sheet,
+        r: x.r,
+        c: x.c,
+        v: x.after,
+        s: x.s,
+        anchor: x.anchor,
+      }));
     setBusy(true);
     try {
       const p = await api<Preview & { gsheet: GSheet }>(
         `${base}/gsheet/apply`,
         {
           method: "POST",
-          body: { edits, unlock: true },
+          body: { edits, unlock },
         },
       );
       setD(p);
@@ -514,7 +539,7 @@ export function SheetGrid({
           className="b"
           title="Anulează (Ctrl+Z)"
           disabled={!undo.current.length || busy}
-          onClick={() => void doUndo(undo, redo)}
+          onClick={() => doUndo(undo, "undo")}
         >
           ↶
         </button>
@@ -522,7 +547,7 @@ export function SheetGrid({
           className="b"
           title="Refă (Ctrl+Y)"
           disabled={!redo.current.length || busy}
-          onClick={() => void doUndo(redo, undo)}
+          onClick={() => doUndo(redo, "redo")}
         >
           ↷
         </button>
@@ -599,7 +624,11 @@ export function SheetGrid({
             <button
               className="b"
               disabled={busy}
-              onClick={() => void openGoogle(true)}
+              onClick={() =>
+                window.confirm(
+                  "Foaia Google primește din nou raportul din program. Ce s-a scris în Google și nu s-a preluat se pierde. Continuați?",
+                ) && void openGoogle(true)
+              }
               title="Foaia Google primește din nou raportul din program"
             >
               ⟳ Trimite din nou
@@ -627,14 +656,14 @@ export function SheetGrid({
               value={edit ? edit.text : textOf(cur)}
               readOnly={ro}
               title={hint}
-              onFocus={() => !edit && !ro && startEdit()}
+              onFocus={() => !edit && !ro && startEdit(undefined, true)}
               onChange={(e) =>
                 setE({ r: sel.r, c: sel.c, text: e.target.value })
               }
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  void commit(1, 0);
+                  commit(1, 0);
                 } else if (e.key === "Escape") {
                   setE(null);
                   box.current?.focus();
@@ -724,7 +753,8 @@ export function SheetGrid({
                         const x = cell(r, c);
                         const sp = span.get(`${r}:${c}`);
                         const active = sel.r === r && sel.c === c;
-                        const editing = edit && edit.r === r && edit.c === c;
+                        const editing =
+                          edit && !edit.bar && edit.r === r && edit.c === c;
                         const cls = [
                           x?.f ? "fx" : "",
                           typeof x?.v === "number" ? "num" : "",
@@ -759,7 +789,7 @@ export function SheetGrid({
                               if (editing) return;
                               e.preventDefault();
                               box.current?.focus();
-                              if (edit) void commit();
+                              if (edit) commit();
                               drag.current = true;
                               if (onRow && x?.s?.startsWith("row:"))
                                 onRow(x.s.split(":")[1]);
@@ -782,14 +812,14 @@ export function SheetGrid({
                                 onChange={(e) =>
                                   setE({ ...edit, text: e.target.value })
                                 }
-                                onBlur={() => void commit()}
+                                onBlur={() => commit()}
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter") {
                                     e.preventDefault();
-                                    void commit(e.shiftKey ? -1 : 1, 0);
+                                    commit(e.shiftKey ? -1 : 1, 0);
                                   } else if (e.key === "Tab") {
                                     e.preventDefault();
-                                    void commit(0, e.shiftKey ? -1 : 1);
+                                    commit(0, e.shiftKey ? -1 : 1);
                                   } else if (e.key === "Escape") {
                                     e.preventDefault();
                                     setE(null);
@@ -848,7 +878,9 @@ export function SheetGrid({
             <h2>Modificări în foaia Google</h2>
             <p className="muted">
               Bifați ce preluați în program. Plățile și avansurile se schimbă în
-              raport; restul rămân corecturi în foaie.
+              raport; restul rămân corecturi în foaie. După „Preia”, foaia
+              Google primește raportul refăcut — ce nu e bifat se pierde de
+              acolo.
             </p>
             <div className="table-scroll" style={{ maxHeight: "55vh" }}>
               <table className="grid">

@@ -347,13 +347,14 @@ def report_create(grant_id: uuid.UUID, body: ReportIn, ctx: OrgContext = Depends
     prev = db.scalar(select(DonorReport).where(DonorReport.grant_id == g.id, DonorReport.template_name.is_not(None)).order_by(DonorReport.number.desc()).limit(1))
     if prev is not None:  # formularul finanțatorului: fișierul raportului anterior, cu foile lui completate (cumulativ)
         rep.template, rep.template_name = prev.template, prev.template_name
+        prev_map: dict = {}
         if not (prev.settings or {}).get("imported"):  # raportul depus (preluat din fișier) rămâne exact cum a fost trimis
             try:
-                rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev))
+                rep.template, _ = export.fill_template(prev.template, service.report_view(db, prev), prev_map)
             except Exception:  # noqa: BLE001 — formular care nu se poate completa: rămâne cel încărcat
                 pass
         if (prev.settings or {}).get("cells"):  # corecturile de mână din raportul anterior rămân în fișier
-            rep.template, _ = sheet.apply_overrides(rep.template, prev.settings["cells"])
+            rep.template, _ = sheet.apply_overrides(rep.template, prev.settings["cells"], prev_map)
     db.add(rep)
     db.flush()
     service.regenerate(db, rep)
@@ -693,14 +694,15 @@ def _filled(db: Session, rep: DonorReport, cellmap: dict | None = None) -> tuple
 
 def _xlsx(db: Session, rep: DonorReport, cellmap: dict | None = None, touched: set | None = None) -> tuple[bytes, list[str], str]:
     """Fișierul raportului cum pleacă: completat + corecturile de mână. Același pentru previzualizare, descărcare, mape, arhivă."""
+    cellmap = {} if cellmap is None else cellmap
     data, notes, name, _ = _filled(db, rep, cellmap)
     cells = (rep.settings or {}).get("cells") or []
     if cells:
-        data, done = sheet.apply_overrides(data, cells)
+        data, done = sheet.apply_overrides(data, cells, cellmap)
         if touched is not None:
             touched |= done
         if len(done) < len(cells):
-            notes.append(f"{len(cells) - len(done)} corecturi de mână nu și-au mai găsit locul în foaie (s-a schimbat formularul).")
+            notes.append(f"{len(cells) - len(done)} corecturi de mână nu și-au mai găsit locul în foaie (s-a schimbat formularul sau plata).")
     return data, notes, name
 
 
@@ -735,85 +737,176 @@ def report_preview(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_conte
 
 class CellEdit(BaseModel):
     sheet: str
-    r: int = Field(ge=1)
+    r: int = Field(ge=1, le=5000)
     c: int = Field(ge=1, le=200)
     v: str | None = None
+    s: str | None = None  # „row:<id>:<câmp>” / „adv:<id>:<câmp>”: celula plății, oriunde s-ar afla acum rândul ei
+    anchor: dict | None = None  # locul corecturii din foaia Google (din momentul trimiterii), nu rândul de acum
     revert: bool = False  # celula corectată de mână → înapoi cum o completează programul (formula)
 
 
 class CellsIn(BaseModel):
-    edits: list[CellEdit] = Field(min_length=1, max_length=2000)
+    edits: list[CellEdit] = Field(default_factory=list, max_length=2000)
+    restore: list[dict] = Field(default_factory=list, max_length=2000)  # „Anulează”: ce a întors salvarea precedentă
     unlock: bool = False  # raport trimis / preluat: se schimbă doar dacă omul o cere anume
+
+
+_ROW_STATE = ("pay_date", "pay_doc", "docs_text", "payee", "description", "amount_mdl", "rate", "rate_mode", "tranche_no", "edited", "flags")
+
+
+def _row_state(row: DonorReportRow) -> dict:
+    out = {}
+    for k in _ROW_STATE:
+        v = getattr(row, k)
+        out[k] = v.isoformat() if isinstance(v, date) else str(v) if isinstance(v, Decimal) else v
+    return out
+
+
+def _set_row_state(row: DonorReportRow, st: dict) -> None:
+    for k in _ROW_STATE:
+        if k not in st:
+            continue
+        v = st[k]
+        if k == "pay_date":
+            v = date.fromisoformat(v) if v else None
+        elif k in ("amount_mdl", "rate"):
+            v = Decimal(v) if v not in (None, "") else (Decimal(0) if k == "amount_mdl" else None)
+        setattr(row, k, v)
+
+
+def _apply_cells(db: Session, rep: DonorReport, body: CellsIn) -> list[dict]:
+    """Scrie celulele; întoarce ce trebuie trimis înapoi la „Anulează” (starea dinainte a plăților, avansurilor, corecturilor)."""
+    import openpyxl
+
+    cellmap: dict = {}
+    wb = None
+    need = any(not (e.s and e.s.count(":") == 2) or e.revert for e in body.edits)
+    if need:  # doar corecturile au nevoie de fișierul completat (locul lor); celula plății se știe după id
+        data, _, _, _ = _filled(db, rep, cellmap)
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+    st = rep.settings or {}
+    cells = list(st.get("cells") or [])
+    adv = [dict(a) for a in st.get("advances") or []]
+    undo: list[dict] = []
+    seen_rows: set = set()
+    seen_adv: set = set()
+    rate_changed = False
+    tables: dict = {}
+
+    def keep_row(row: DonorReportRow) -> None:
+        if row.id not in seen_rows:
+            seen_rows.add(row.id)
+            undo.append({"kind": "row", "id": str(row.id), "state": _row_state(row)})
+
+    def keep_adv(a: dict) -> None:
+        if a["id"] not in seen_adv:
+            seen_adv.add(a["id"])
+            undo.append({"kind": "adv", "id": a["id"], "entry": dict(a)})
+
+    for x in body.restore:  # „Anulează”: starea întoarsă de salvarea precedentă, după id
+        if x.get("kind") == "row":
+            row = db.get(DonorReportRow, uuid.UUID(x["id"]))
+            if row is None or row.report_id != rep.id:
+                continue
+            keep_row(row)
+            rate_changed = rate_changed or row.rate != (Decimal(x["state"]["rate"]) if x["state"].get("rate") else None) \
+                or row.amount_mdl != Decimal(x["state"].get("amount_mdl") or 0) or row.tranche_no != x["state"].get("tranche_no")
+            _set_row_state(row, x["state"])
+        elif x.get("kind") == "adv":
+            hit = next((a for a in adv if str(a.get("id")) == x["id"]), None)
+            if hit is not None:
+                keep_adv(hit)
+                hit.clear()
+                hit.update(x["entry"])
+        elif x.get("kind") == "cell":
+            key = x["key"]
+            old = [o for o in cells if o.get("sheet") == key["sheet"] and o.get("c") == key["c"] and sheet.same_anchor(o, key)]
+            undo.append({"kind": "cell", "key": key, "entry": old[0] if old else None})
+            cells = [o for o in cells if o not in old]
+            if x.get("entry"):
+                cells.append(x["entry"])
+
+    for e in body.edits:
+        if wb is not None and e.sheet not in wb.sheetnames:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Foaia „{e.sheet}” nu e în raport")
+        src = cellmap.get((e.sheet, e.r))
+        field = src["cols"].get(e.c) if src else None
+        target = ("row" if "row" in src else "adv", src.get("row") or src.get("adv")) if field else None
+        if e.s and e.s.count(":") == 2:  # celula plății trimisă după id: rândul ei de acum, nu numărul vechi de rând
+            kind, ident, fld = e.s.split(":")
+            if kind in ("row", "adv") and fld in (sheet.ROW_FIELDS if kind == "row" else sheet.ADV_FIELDS):
+                target, field = (kind, ident), fld
+        if field and target and not e.revert:
+            try:
+                val = sheet.field_value(field, e.v)
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{e.sheet}!{_a1(e.r, e.c)}: {exc}") from None
+            if target[0] == "row":
+                try:
+                    row = db.get(DonorReportRow, uuid.UUID(target[1]))
+                except ValueError:
+                    row = None
+                if row is None or row.report_id != rep.id:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "Plata nu mai e în raport — reîncărcați foaia")
+                keep_row(row)
+                if field == "rate":
+                    row.rate = val
+                    row.rate_mode = "rate" if val else None
+                    rate_changed = True
+                else:
+                    setattr(row, field, val if field != "amount_mdl" else (val or Decimal(0)))
+                    rate_changed = rate_changed or field == "amount_mdl"
+                row.edited = True
+                row.flags = [f for f in (row.flags or []) if f.get("field") != field]
+                continue
+            hit = next((a for a in adv if str(a.get("id")) == target[1]), None)
+            if hit is not None:
+                keep_adv(hit)
+                hit[field] = val.isoformat() if hasattr(val, "isoformat") else (str(val) if isinstance(val, Decimal) else val)
+                continue
+        if wb is None:  # câmp necunoscut în „s”: se tratează ca o corectură
+            data, _, _, _ = _filled(db, rep, cellmap)
+            wb = openpyxl.load_workbook(io.BytesIO(data))
+            if e.sheet not in wb.sheetnames:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Foaia „{e.sheet}” nu e în raport")
+        ws = wb[e.sheet]
+        if e.sheet not in tables:
+            tables[e.sheet] = sheet.anchors(ws)
+        r, c = e.r, e.c
+        if r <= ws.max_row:
+            r, c = sheet._top_left(ws, r, c)
+        if e.anchor and ({"k", "occ", "off"} <= set(e.anchor) or "row" in e.anchor or "adv" in e.anchor):
+            key = {"sheet": e.sheet, "c": c, **{k: e.anchor[k] for k in ("k", "occ", "off", "row", "adv") if k in e.anchor}}
+        else:
+            key = {"sheet": e.sheet, "c": c, **sheet.anchor_at(ws, r, cellmap, tables[e.sheet])}
+        old = [o for o in cells if o.get("sheet") == e.sheet and o.get("c") == c and sheet.same_anchor(o, key)]
+        undo.append({"kind": "cell", "key": key, "entry": old[0] if old else None})
+        cells = [o for o in cells if o not in old]
+        if not e.revert:
+            cells.append({**key, "v": e.v, "was": sheet.as_text(ws.cell(r, c).value) if r <= ws.max_row else ""})
+    rep.settings = {**st, "cells": cells, **({"advances": adv} if seen_adv else {})}
+    if rate_changed and not service.locked(rep):  # raportul trimis: se schimbă doar plata atinsă, nu se recalculează tot
+        db.flush()
+        service.rerate(db, rep)
+    return undo
 
 
 @router.put("/reports/{report_id}/cells")
 def report_cells(report_id: uuid.UUID, body: CellsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Celulele schimbate în foaia raportului. Celula unei plăți sau a unui rând de avans schimbă plata / rândul (totalurile
-    se refac peste tot); orice altă celulă rămâne corectură de mână în raport, pusă peste fișier la fiecare completare."""
+    se refac peste tot); orice altă celulă rămâne corectură de mână în raport, pusă peste fișier la fiecare completare.
+    Răspunsul are și `undo`: trimis înapoi ca `restore`, întoarce totul cum era (după id, nu după rând)."""
     ctx.require(POSTING_ROLES)
     rep = _report(db, ctx, report_id)
     if service.locked(rep) and not body.unlock:
         raise HTTPException(status.HTTP_409_CONFLICT, "Raportul e trimis sau preluat din formularul depus — deblocați-l ca să-l schimbați")
-    cellmap: dict = {}
-    data, _, _, _ = _filled(db, rep, cellmap)
-    import openpyxl
-
-    wb = openpyxl.load_workbook(io.BytesIO(data))
-    cells = list((rep.settings or {}).get("cells") or [])
-    adv = list((rep.settings or {}).get("advances") or [])
-    adv_changed = rerate = False
-    changed_rows: set = set()
-    anchors: dict = {}
-    for e in body.edits:
-        if e.sheet not in wb.sheetnames:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Foaia „{e.sheet}” nu e în raport")
-        src = cellmap.get((e.sheet, e.r))
-        field = src["cols"].get(e.c) if src else None
-        if field and not e.revert:
-            try:
-                val = sheet.field_value(field, e.v)
-            except ValueError as exc:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{e.sheet}!{_a1(e.r, e.c)}: {exc}") from None
-            if "row" in src:
-                row = db.get(DonorReportRow, uuid.UUID(src["row"]))
-                if row is None or row.report_id != rep.id:
-                    continue
-                if field == "rate":
-                    row.rate = val
-                    row.rate_mode = "rate" if val else None
-                    rerate = True
-                else:
-                    setattr(row, field, val if field != "amount_mdl" else (val or Decimal(0)))
-                    rerate = rerate or field == "amount_mdl"
-                row.edited = True
-                row.flags = [f for f in (row.flags or []) if f.get("field") != field]
-                changed_rows.add(row.id)
-                continue
-            hit = next((a for a in adv if str(a.get("id")) == src["adv"]), None)
-            if hit is not None:
-                hit[field] = val.isoformat() if hasattr(val, "isoformat") else (str(val) if isinstance(val, Decimal) else val)
-                adv_changed = True
-                continue
-        ws = wb[e.sheet]
-        if e.sheet not in anchors:
-            anchors[e.sheet] = sheet.anchors(ws)
-        k, occ, off = anchors[e.sheet].get(e.r, ("", 0, e.r))
-        c = e.c
-        for mr in ws.merged_cells.ranges:
-            if mr.min_row <= e.r <= mr.max_row and mr.min_col <= c <= mr.max_col:
-                c = mr.min_col
-        cells = [o for o in cells if not (o.get("sheet") == e.sheet and o.get("k") == k and o.get("occ") == occ
-                                           and o.get("off") == off and o.get("c") == c)]  # fmt: skip
-        if not e.revert:
-            cells.append({"sheet": e.sheet, "k": k, "occ": occ, "off": off, "c": c, "v": e.v, "was": sheet.as_text(ws.cell(e.r, c).value)})
-    rep.settings = {**(rep.settings or {}), "cells": cells, **({"advances": adv} if adv_changed else {})}
-    if rerate:
-        db.flush()
-        service.rerate(db, rep)
+    if not body.edits and not body.restore:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Nicio celulă de schimbat")
+    undo = _apply_cells(db, rep, body)
     write_audit(db, action="update", entity="donor_report_cells", entity_id=rep.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
-                new_values={"edits": [e.model_dump() for e in body.edits][:50], "unlock": body.unlock})  # fmt: skip
+                new_values={"edits": [e.model_dump() for e in body.edits][:50], "restore": len(body.restore), "unlock": body.unlock})  # fmt: skip
     db.commit()
-    return report_preview(report_id, ctx, db)
+    return {**report_preview(report_id, ctx, db), "undo": undo}
 
 
 def _drive(db: Session, ctx: OrgContext):
@@ -848,17 +941,43 @@ def _push_gsheet(db: Session, ctx: OrgContext, rep: DonorReport) -> dict:
     from app.storage.base import StorageError
 
     gs = (rep.settings or {}).get("gsheet") or {}
-    data, _, name = _xlsx(db, rep)
-    be = _drive(db, ctx)
+    cellmap: dict = {}
+    data, _, name = _xlsx(db, rep, cellmap)
     g = db.get(Grant, rep.grant_id)
     try:
-        res = be.replace_sheet(gs["id"], data) if gs.get("id") else be.to_sheet(["Rapoarte finanțator", folders.safe(g.code, 40)], name[:-5], data)
+        be = _drive(db, ctx)
+        res = None
+        if gs.get("id"):
+            try:
+                res = be.replace_sheet(gs["id"], data)
+            except StorageError:  # foaia a fost ștearsă din Drive: se face alta
+                res = None
+        if res is None:
+            res = be.to_sheet(["Rapoarte finanțator", folders.safe(g.code, 40)], name[:-5], data)
+        try:  # ce e acum în Google (Google poate rescrie formulele): de aici se văd apoi modificările
+            sent = be.export_xlsx(res["id"])
+        except StorageError:
+            sent = data
     except StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
     gs = {"id": res["id"], "url": res.get("webViewLink") or f"https://docs.google.com/spreadsheets/d/{res['id']}/edit",
           "at": date.today().isoformat()}  # fmt: skip
-    names = [s["name"] for s in export.preview(data, service.report_view(db, rep), max_rows=1, max_cols=1)]
-    rep.settings = {**(rep.settings or {}), "gsheet": {**gs, "base": sheet.snapshot(data, names)}}
+    names = [s_["name"] for s_ in export.preview(data, service.report_view(db, rep), max_rows=1, max_cols=1)]
+    smap: dict = {}
+    for (sh, r), src in cellmap.items():  # de unde venea fiecare celulă când s-a trimis
+        kind, ident = ("row", src["row"]) if "row" in src else ("adv", src["adv"])
+        for c, fld in src["cols"].items():
+            smap.setdefault(sh, {})[f"{r}:{c}"] = f"{kind}:{ident}:{fld}"
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    anch: dict = {}
+    for nm in names:
+        if nm in wb.sheetnames:
+            ws = wb[nm]
+            t = sheet.anchors(ws)
+            anch[nm] = {str(r): sheet.anchor_at(ws, r, cellmap, t) for r in range(1, min(ws.max_row, 600) + 1)}
+    rep.settings = {**(rep.settings or {}), "gsheet": {**gs, "base": sheet.snapshot(sent, names), "map": smap, "anch": anch}}
     write_audit(db, action="export", entity="donor_reports", entity_id=rep.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 new_values={"gsheet": gs["id"]})  # fmt: skip
     db.commit()
@@ -867,34 +986,35 @@ def _push_gsheet(db: Session, ctx: OrgContext, rep: DonorReport) -> dict:
 
 @router.get("/reports/{report_id}/gsheet/changes")
 def report_gsheet_changes(report_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
-    """Ce s-a schimbat în foaia Google față de raportul din program; se preiau cu PUT /cells (după ce omul le vede)."""
+    """Ce s-a schimbat în foaia Google față de ce i s-a trimis; se preiau cu /gsheet/apply (după ce omul le vede)."""
     from app.storage.base import StorageError
 
     rep = _report(db, ctx, report_id)
     gs = (rep.settings or {}).get("gsheet") or {}
     if not gs.get("id"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Raportul nu are încă foaie Google")
-    cellmap: dict = {}
-    _filled(db, rep, cellmap)
     try:
         theirs = _drive(db, ctx).export_xlsx(gs["id"])
     except StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
-    out = sheet.diff(gs.get("base") or {}, theirs)
+    out, shifted = sheet.diff(gs.get("base") or {}, theirs)
+    smap = gs.get("map") or {}
     for x in out:
-        src = cellmap.get((x["sheet"], x["r"]))
-        x["kind"] = ("plata" if "row" in src else "avans") if src and x["c"] in src["cols"] else "corectura"
+        src = smap.get(x["sheet"], {}).get(f"{x['r']}:{x['c']}")
+        x["s"] = src
+        x["anchor"] = (gs.get("anch") or {}).get(x["sheet"], {}).get(str(x["r"]))
+        x["kind"] = ("plata" if src.startswith("row:") else "avans") if src else "corectura"
         x["a1"] = _a1(x["r"], x["c"])
-    return {"changes": out[:2000], "more": max(len(out) - 2000, 0)}
+    return {"changes": out[:2000], "more": max(len(out) - 2000, 0), "shifted": shifted}
 
 
 @router.post("/reports/{report_id}/gsheet/apply")
 def report_gsheet_apply(report_id: uuid.UUID, body: CellsIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Preia în program modificările alese din foaia Google, apoi foaia Google primește raportul refăcut (totaluri, plăți)."""
-    report_cells(report_id, body, ctx, db)
+    res = report_cells(report_id, body, ctx, db)
     rep = _report(db, ctx, report_id)
     gs = _push_gsheet(db, ctx, rep)
-    return {"gsheet": gs, **report_preview(report_id, ctx, db)}
+    return {**res, "gsheet": gs}
 
 
 def _a1(r: int, c: int) -> str:

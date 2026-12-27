@@ -112,3 +112,132 @@ def test_foaia_google(api, db, monkeypatch):  # noqa: F811
     assert client.get(f"{url}/reports/{rid}/gsheet/changes", headers=h).json()["changes"] == []
     row = next(x for x in client.get(f"{url}/reports/{rid}", headers=h).json()["rows"] if x["description"] == "Hârtie")
     assert row["amount_mdl"] == "1700.00"
+
+
+def _form_report(client, h, url):
+    """Formularul finanțatorului (inventat): raportul 1 preluat din fișier, raportul 2 în lucru cu două plăți."""
+    import base64
+
+    from tests.test_rapoarte_depuse import form_xlsx
+
+    gid = _budget(client, h, url)
+    file = {"file_name": "formular.xlsx", "content_base64": base64.b64encode(form_xlsx()).decode()}
+    rep = client.post(f"{url}/grants/{gid}/reports/import/parse", json=file, headers=h).json()["reports"][0]
+    body = {"file": file, "reports": [{**{k: rep[k] for k in ("number", "period_start", "period_end", "report_date", "advances")},
+                                       "rows": [{k: x[k] for k in ("budget_line_id", "pay_date", "pay_doc", "docs_text", "payee", "description",
+                                                                   "amount_mdl", "rate", "tranche_no")} for x in rep["rows"]]}]}  # fmt: skip
+    assert client.post(f"{url}/grants/{gid}/reports/import/apply", json=body, headers=h).status_code == 200
+    v = client.post(f"{url}/grants/{gid}/reports", json={"period_start": "2026-05-01", "period_end": "2026-08-31", "report_date": "2026-09-07"},
+                    headers=h).json()  # fmt: skip
+    rid = v["report"]["id"]
+    by = {s["code"]: s["id"] for s in v["summary"]}
+    for desc, day, amount in (("Chirie A", "2026-06-10", "300"), ("Chirie B", "2026-06-20", "200")):
+        client.post(f"{url}/reports/{rid}/rows", json={"budget_line_id": by["7.1.1"], "pay_date": day, "pay_doc": "T", "payee": "Furnizor",
+                                                        "description": desc, "amount_mdl": amount}, headers=h)  # fmt: skip
+    client.post(f"{url}/reports/{rid}/regenerate", headers=h)
+    return gid, rid, by
+
+
+def _rows_by_desc(client, h, url, rid):
+    return {x["description"]: x for x in client.get(f"{url}/reports/{rid}", headers=h).json()["rows"] if not x["excluded"]}
+
+
+def _cell_of(p, sid):
+    return _find(p["sheets"], lambda x: x.get("s") == sid)
+
+
+def test_foaia_in_formularul_finantatorului(api, db):  # noqa: F811
+    client, h, org, *_ = api
+    url = f"{base(org)}/donor"
+    gid, rid, by = _form_report(client, h, url)
+    rows = _rows_by_desc(client, h, url, rid)
+    a, b = rows["Chirie A"], rows["Chirie B"]
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    # data plății A mutată după B (rândul ei se mută în foaie), apoi „Anulează”: se întoarce plata A, nu ce e acum pe rândul acela
+    name, r, c, _ = _cell_of(p, f"row:{a['id']}:pay_date")
+    res = client.put(f"{url}/reports/{rid}/cells", json={"edits": [{"sheet": name, "r": r, "c": c, "v": "25.06.2026",
+                                                                     "s": f"row:{a['id']}:pay_date"}]}, headers=h).json()  # fmt: skip
+    assert _cell_of(res, f"row:{a['id']}:pay_date")[1] != r  # rândul plății s-a mutat
+    client.put(f"{url}/reports/{rid}/cells", json={"restore": res["undo"]}, headers=h)
+    rows = _rows_by_desc(client, h, url, rid)
+    assert rows["Chirie A"]["pay_date"] == "2026-06-10" and rows["Chirie B"]["pay_date"] == "2026-06-20"
+
+    # cursul scris în foaie, „Anulează”: plata urmează din nou tranșa (și când i se schimbă cursul)
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    name, r, c, _ = _cell_of(p, f"row:{a['id']}:rate")
+    res = client.put(f"{url}/reports/{rid}/cells", json={"edits": [{"sheet": name, "r": r, "c": c, "v": "19,5", "s": f"row:{a['id']}:rate"}]},
+                     headers=h).json()  # fmt: skip
+    assert _rows_by_desc(client, h, url, rid)["Chirie A"]["rate"] == "19.5000"
+    client.put(f"{url}/reports/{rid}/cells", json={"restore": res["undo"]}, headers=h)
+    ra = _rows_by_desc(client, h, url, rid)["Chirie A"]
+    assert ra["rate_mode"] is None and ra["rate"] == "20.0000"
+    t1 = client.get(f"{url}/grants/{gid}/tranches", headers=h).json()["tranches"][0]["id"]
+    client.put(f"{url}/tranches/{t1}", json={"exchange_rate": "21"}, headers=h)
+    assert _rows_by_desc(client, h, url, rid)["Chirie A"]["rate"] == "21.0000"
+
+    # corectura pe celula EUR a plății B rămâne pe plata B când se adaugă o plată mai devreme
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    name, r, c, _ = _cell_of(p, f"row:{b['id']}:amount_mdl")
+    eur_c = c + 1
+    client.put(f"{url}/reports/{rid}/cells", json={"edits": [{"sheet": name, "r": r, "c": eur_c, "v": "9,99"}]}, headers=h)
+    client.post(f"{url}/reports/{rid}/rows", json={"budget_line_id": by["7.1.1"], "pay_date": "2026-05-05", "pay_doc": "T0", "payee": "Furnizor",
+                                                    "description": "Chirie 0", "amount_mdl": "100"}, headers=h)  # fmt: skip
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    name2, r2, c2, _ = _cell_of(p, f"row:{b['id']}:amount_mdl")
+    assert r2 == r + 1
+    sh = p["sheets"][[s["name"] for s in p["sheets"]].index(name2)]
+    assert sh["rows"][r2 - 1][eur_c - 1]["v"] == 9.99 and sh["rows"][r2 - 1][eur_c - 1]["o"]
+    assert not (sh["rows"][r - 1][eur_c - 1] or {}).get("o")
+
+    # raportul trimis: o corectură deblocată nu recalculează celelalte plăți
+    client.patch(f"{url}/reports/{rid}", json={"status": "sent"}, headers=h)
+    before = {k: v["rate"] for k, v in _rows_by_desc(client, h, url, rid).items()}
+    name, r, c, _ = _cell_of(p, f"row:{a['id']}:amount_mdl")
+    client.put(f"{url}/reports/{rid}/cells", json={"edits": [{"sheet": name, "r": r, "c": c, "v": "350", "s": f"row:{a['id']}:amount_mdl"}],
+                                                   "unlock": True}, headers=h)  # fmt: skip
+    after = _rows_by_desc(client, h, url, rid)
+    assert after["Chirie A"]["amount_mdl"] == "350.00" and {k: v["rate"] for k, v in after.items()} == before
+
+
+def test_google_dupa_plata_noua(api, db, monkeypatch):  # noqa: F811
+    from app.storage import service as st
+    from app.storage.fake import InMemoryStorage
+    from app.storage.models import StorageConnection
+
+    client, h, org, *_ = api
+    url = f"{base(org)}/donor"
+    gid, rid, by = _form_report(client, h, url)
+    mem = InMemoryStorage()
+    monkeypatch.setattr(st, "_factory_override", lambda conn: mem)
+    db.add(StorageConnection(organization_id=org.id, provider="google_drive", name="Drive", auth_mode="oauth", is_active=True))
+    db.flush()
+    gs = client.post(f"{url}/reports/{rid}/gsheet", json={}, headers=h).json()
+    b = _rows_by_desc(client, h, url, rid)["Chirie B"]
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    name, r, c, _ = _cell_of(p, f"row:{b['id']}:amount_mdl")
+    # în Google: suma plății B și o notă sub ea; între timp în program se adaugă o plată mai devreme
+    wb = openpyxl.load_workbook(io.BytesIO(mem.files[gs["id"]][1]))
+    wb[name].cell(r, c).value = 222
+    wb[name].cell(r, c + 4).value = "notă"
+    out = io.BytesIO()
+    wb.save(out)
+    mem.files[gs["id"]] = (mem.files[gs["id"]][0], out.getvalue())
+    client.post(f"{url}/reports/{rid}/rows", json={"budget_line_id": by["7.1.1"], "pay_date": "2026-05-05", "pay_doc": "T0", "payee": "Furnizor",
+                                                    "description": "Chirie 0", "amount_mdl": "100"}, headers=h)  # fmt: skip
+    ch = client.get(f"{url}/reports/{rid}/gsheet/changes", headers=h).json()
+    assert not ch["shifted"] and {x["kind"] for x in ch["changes"]} == {"plata", "corectura"}
+    edits = [{k: x[k] for k in ("sheet", "r", "c", "s", "anchor")} | {"v": x["after"]} for x in ch["changes"]]
+    client.post(f"{url}/reports/{rid}/gsheet/apply", json={"edits": edits}, headers=h)
+    rows = _rows_by_desc(client, h, url, rid)
+    assert rows["Chirie B"]["amount_mdl"] == "222.00" and rows["Chirie 0"]["amount_mdl"] == "100.00" and rows["Chirie A"]["amount_mdl"] == "300.00"
+    p = client.get(f"{url}/reports/{rid}/preview", headers=h).json()
+    name2, r2, c2, _ = _cell_of(p, f"row:{b['id']}:amount_mdl")
+    assert p["sheets"][[s["name"] for s in p["sheets"]].index(name2)]["rows"][r2 - 1][c2 + 3]["v"] == "notă"
+    assert client.get(f"{url}/reports/{rid}/gsheet/changes", headers=h).json()["changes"] == []
+    # în Google s-a inserat un rând: foaia nu se compară (totul ar părea schimbat)
+    wb = openpyxl.load_workbook(io.BytesIO(mem.files[gs["id"]][1]))
+    wb[name2].insert_rows(3, 1)
+    out = io.BytesIO()
+    wb.save(out)
+    mem.files[gs["id"]] = (mem.files[gs["id"]][0], out.getvalue())
+    assert name2 in client.get(f"{url}/reports/{rid}/gsheet/changes", headers=h).json()["shifted"]
