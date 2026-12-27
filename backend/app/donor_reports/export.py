@@ -714,6 +714,10 @@ def fill_template(template: bytes, view: dict, cellmap: dict | None = None) -> t
             for j, key in enumerate(("mdl", "eur")):
                 formula = "=" + "+".join(f"'{t}'!{openpyxl.utils.get_column_letter(cols[key])}{st}" for t, st, cols in group)
                 _set(sws, srow, col + j, formula)
+    from app.donor_reports.sheet import form_checks
+
+    report_sheets = [x for x in [_summary_ws(wb), *usable.values()] if x is not None]
+    notes.extend(f"Formular: {m}" for m in form_checks(wb, report_sheets))
     for ws in wb.worksheets:
         bad = sum(1 for row in ws.iter_rows() for c in row if isinstance(c.value, str) and "#REF!" in c.value)
         if bad:

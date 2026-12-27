@@ -241,3 +241,38 @@ def test_google_dupa_plata_noua(api, db, monkeypatch):  # noqa: F811
     wb.save(out)
     mem.files[gs["id"]] = (mem.files[gs["id"]][0], out.getvalue())
     assert name2 in client.get(f"{url}/reports/{rid}/gsheet/changes", headers=h).json()["shifted"]
+
+
+def test_greseli_de_formula_in_formular():
+    from app.donor_reports.sheet import form_checks
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "#1Raport"
+    for r in range(5, 10):
+        ws.cell(r, 7).value, ws.cell(r, 8).value = 10, 1
+    ws["G10"], ws["H10"] = "=SUM(G5:G8)", "=SUM(H5:H9)"  # H adună un rând în plus
+    ws["F12"], ws["G12"] = "=SUM(F5:F9)", "=SUM(G5:G9)"  # la fel: în regulă
+    for r in (20, 21, 22):
+        ws.cell(r, 9).value = f"=F{r}+G{r}-H{r}"
+    ws["I21"] = 55  # sold scris de mână între formule
+    ws["A30"], ws["B30"] = "='#2'!G5", "='#2'!H5"
+    notes = form_checks(wb)
+    assert any("G10 și H10" in n and "5,8" in n for n in notes) and any("I21" in n for n in notes)
+    assert len(notes) == 2
+
+
+def test_acelasi_document_la_doua_plati(api, db):  # noqa: F811
+    client, h, org, *_ = api
+    url = f"{base(org)}/donor"
+    gid = _budget(client, h, url)
+    rep = client.post(f"{url}/grants/{gid}/reports", json={"period_start": "2026-02-01", "period_end": "2026-04-30"}, headers=h).json()
+    rid = rep["report"]["id"]
+    by = {s["code"]: s["id"] for s in rep["summary"]}
+    for day, doc in (("2026-02-10", "Factura ABC 1234567 din 01.02.2026"), ("2026-03-10", "Factura nr. ABC1234567"), ("2026-03-11", "Contract 5")):
+        client.post(f"{url}/reports/{rid}/rows", json={"budget_line_id": by["7.1.4"], "pay_date": day, "docs_text": doc, "description": doc,
+                                                        "amount_mdl": "10"}, headers=h)  # fmt: skip
+    rows = {x["docs_text"]: x for x in client.get(f"{url}/reports/{rid}", headers=h).json()["rows"]}
+    assert any(f["field"] == "dup" and "10.03.2026" in f["msg"] for f in rows["Factura ABC 1234567 din 01.02.2026"]["flags"])
+    assert any(f["field"] == "dup" for f in rows["Factura nr. ABC1234567"]["flags"])
+    assert not any(f["field"] == "dup" for f in rows["Contract 5"]["flags"])

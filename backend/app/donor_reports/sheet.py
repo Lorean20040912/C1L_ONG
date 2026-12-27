@@ -242,3 +242,55 @@ def diff(base: dict, theirs: bytes, max_rows: int = 600, max_cols: int = 60) -> 
                 if _norm(y) != cells.get(f"{r}:{c}", ""):
                     out.append({"sheet": name, "r": r, "c": c, "before": cells.get(f"{r}:{c}", ""), "after": as_text(y)})
     return out, shifted
+
+
+_REF = re.compile(r"(?<![A-Za-z_'!\d])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])")
+
+
+def _shape(f: str, r: int, c: int) -> tuple[str, bool]:
+    """Formula cu referințele scrise față de celula ei (ca R1C1). Al doilea: toate referințele sunt în coloana ei."""
+    from openpyxl.utils import column_index_from_string
+
+    own = True
+
+    def sub(m):
+        nonlocal own
+        dc = column_index_from_string(m.group(2)) - c
+        own = own and dc == 0
+        return f"R[{int(m.group(4)) - r}]C[{dc}]"
+
+    return _REF.sub(sub, f.replace(" ", "").upper()), own
+
+
+def _rows_of(f: str) -> str:
+    return ",".join(m.group(4) for m in _REF.finditer(f.upper()))
+
+
+def form_checks(wb, sheets: list | None = None, limit: int = 10) -> list[str]:
+    """Greșeli de formulă din formular (nu le corectează programul, le spune): două coloane alăturate de totaluri care nu adună
+    aceleași rânduri și o sumă scrisă de mână între formule la fel (de ex. soldul final)."""
+    from openpyxl.utils import get_column_letter as L
+
+    out: list[str] = []
+    for ws in sheets or wb.worksheets:
+        nr, nc = min(ws.max_row, 600), min(ws.max_column, 40)
+        val = {(r, c): ws.cell(r, c).value for r in range(1, nr + 1) for c in range(1, nc + 1)}
+        isf = lambda v: isinstance(v, str) and v.startswith("=")  # noqa: E731
+        for (r, c), v in val.items():
+            if not isf(v):
+                continue
+            right = val.get((r, c + 1))
+            if isf(right) and "SUM" in v.upper() and "SUM" in right.upper() and "!" not in v + right and _REF.search(v):
+                a, own_a = _shape(v, r, c)
+                b, own_b = _shape(right, r, c + 1)
+                if own_a and own_b and a != b:
+                    out.append(f"„{ws.title}” {L(c)}{r} și {L(c + 1)}{r} nu adună aceleași rânduri ({_rows_of(v)} față de {_rows_of(right)})")
+        for (r, c), v in val.items():
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            up, down = val.get((r - 1, c)), val.get((r + 1, c))
+            if isf(up) and isf(down) and _shape(up, r - 1, c)[0] == _shape(down, r + 1, c)[0] and any(ch in up for ch in "+-*/"):
+                out.append(f"„{ws.title}” {L(c)}{r}: sumă scrisă de mână între formule la fel ({up} deasupra) — poate trebuia formula")
+    if len(out) > limit:
+        out = out[:limit] + [f"… și încă {len(out) - limit} locuri de verificat în formular"]
+    return out

@@ -12,6 +12,7 @@ Cursul: tranșele primite se consumă în ordine (FIFO); plata de la granița a 
 Regenerarea păstrează ce a schimbat contabilul (`edited`, `excluded`, rândurile adăugate de mână).
 """
 
+import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -40,6 +41,8 @@ MONTHS = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie",
 TAX_KEY = {"income_tax": "income_tax", "cnas": "cnas", "cnam": "cnam"}
 TAX_TEXT = {"income_tax": "Impozit pe venit", "cnas": "Contribuții de asigurări sociale de stat (CNAS)",
             "cnam": "Prima de asigurare obligatorie de asistență medicală (CNAM)"}  # fmt: skip
+# seria și numărul unei facturi (ex. „ABC 1234567”): după ele se văd documentele puse la două plăți
+INVOICE_NO = re.compile(r"\b[A-Z]{2,4} ?\d{5,}\b")
 EDITABLE = ("budget_line_id", "pay_date", "pay_doc", "docs_text", "payee", "description", "amount_mdl", "rate")
 
 
@@ -472,6 +475,7 @@ def report_view(db: Session, report: DonorReport) -> dict:
     rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id == report.id).order_by(DonorReportRow.position)))
     prev_ids = select(DonorReport.id).where(DonorReport.grant_id == grant.id, DonorReport.period_end < report.period_start)
     prev_rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_(prev_ids), DonorReportRow.excluded.is_(False))))
+    prev_numbers = dict(db.execute(select(DonorReport.id, DonorReport.number).where(DonorReport.id.in_(prev_ids))).all())
     files = list(db.execute(select(DonorReportFile.id, DonorReportFile.row_id, DonorReportFile.budget_line_id, DonorReportFile.file_name)
                             .where(DonorReportFile.report_id == report.id)).all())  # fmt: skip
     cur = (grant.currency or "MDL").upper()
@@ -527,10 +531,42 @@ def report_view(db: Session, report: DonorReport) -> dict:
         })  # fmt: skip
     over_ids = {s["id"] for s in summary if s["over"] and not s["is_group"]}
 
+    # același document confirmativ la mai multe plăți (în raport sau în rapoartele anterioare ale proiectului)
+    nums_of: dict = {}
+    for r in [*rows, *prev_rows]:
+        if r.excluded:
+            continue
+        keys = {f"doc:{d}" for d in (r.doc_ids or [])} | {f"nr:{m.replace(' ', '')}" for m in INVOICE_NO.findall((r.docs_text or "").upper())}
+        nums_of[r.id] = keys
+    seen: dict = defaultdict(list)
+    for r in [*rows, *prev_rows]:
+        for k in nums_of.get(r.id, ()):
+            seen[k].append(r)
+    rep_no = {r.id: report.number for r in rows} | {r.id: prev_numbers.get(r.report_id) for r in prev_rows}
+
+    def _root(r):  # plata tăiată pe două tranșe („:rest”) e aceeași plată
+        return (r.source_key or str(r.id)).split(":rest")[0]
+
+    def dup_msg(r) -> str | None:
+        if r.excluded:
+            return None
+        others = []
+        for k in nums_of.get(r.id, ()):
+            for o in seen[k]:
+                if o.id != r.id and _root(o) != _root(r) and o not in others:
+                    others.append(o)
+        if not others:
+            return None
+        where = ", ".join(f"plata {o.pay_doc or '—'} din {o.pay_date:%d.%m.%Y}" + (f" (raportul {rep_no.get(o.id)})" if rep_no.get(o.id) != report.number else "")
+                          if o.pay_date else f"plata {o.pay_doc or '—'}" for o in others[:3])  # fmt: skip
+        return f"Același document apare și la {where} — verificați să nu fie raportat de două ori (avansul și restul aceleiași facturi sunt în regulă)"
+
     def flags_of(r):
-        f = [x for x in (r.flags or []) if x.get("field") != "over"]
+        f = [x for x in (r.flags or []) if x.get("field") not in ("over", "dup")]
         if str(r.budget_line_id) in over_ids and not r.excluded:
             f.append({"field": "over", "msg": "Linia depășește bugetul"})
+        if m := dup_msg(r):
+            f.append({"field": "dup", "msg": m})
         return f
 
     tr = tranches(db, grant)
