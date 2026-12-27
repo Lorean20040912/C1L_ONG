@@ -9,6 +9,7 @@ import { Checkbox } from "../../components/Checkbox";
 import { DrivePickModal } from "../../components/FilePick";
 import { SAVE_PREF } from "../../components/SaveChooser";
 import { useAction } from "../../lib/useAction";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { ADMIN_ROLES, POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "./Messages";
 
@@ -24,6 +25,7 @@ interface Form {
 /** Administrare → Setări → Stocare externă: unde se păstrează originalele documentelor (Google Drive sau folder) și starea încărcărilor. */
 export function StorageScreen() {
   const { orgId, role } = useShell();
+  const isNgo = useIsNgo(orgId);
   const base = `/organizations/${orgId}/storage`;
   const [conn, setConn] = useState<StorageConnection | null>(null);
   const [files, setFiles] = useState<StoredFile[]>([]);
@@ -139,21 +141,22 @@ export function StorageScreen() {
         originalele atașate la documente și, la plata salariului, borderoul de
         calcul al lunii. Mapele se fac așa:
         <ul style={{ margin: "6px 0 0" }}>
-          <li>
-            <b>organizația / proiectul / linia de buget / an-lună</b> —
-            documentele unui proiect (ONG);
-          </li>
+          {isNgo && (
+            <li>
+              <b>organizația / proiectul / linia de buget / an-lună</b> —
+              documentele unui proiect;
+            </li>
+          )}
           <li>
             <b>
               organizația / Salarii · Bancă · Casă · Facturi primite · Facturi
               emise · Contracte / an-lună
             </b>{" "}
-            — celelalte.
+            {isNgo ? "— celelalte." : ""}
           </li>
         </ul>
-        Dacă documentul trece pe alt proiect sau linie, fișierul se mută singur.
-        Mapele cu documente pentru raportul la finanțator se pun din „Raportare
-        la finanțator”.
+        {isNgo &&
+          "Dacă documentul trece pe alt proiect sau linie, fișierul se mută singur. Mapele cu documente pentru raportul la finanțator se pun din „Raportare la finanțator”."}
       </div>
       <div className="hint">
         Când salvați un raport, un borderou sau un tabel din program:{" "}
