@@ -242,7 +242,10 @@ export function PolicyScreen() {
           <details className="add">
             <summary>Conturile folosite automat (avansat)</summary>
             <div className="form">
-              {FFX_ACCOUNTS.map(([key, label, def]) => (
+              {FFX_ACCOUNTS.filter(
+                ([key]) =>
+                  isNgo || !["acc_source", "acc_fa_fund"].includes(key),
+              ).map(([key, label, def]) => (
                 <Fragment key={key}>
                   <label htmlFor={`p-${key}`}>{label}</label>
                   <input

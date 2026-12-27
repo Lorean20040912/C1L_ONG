@@ -1,3 +1,4 @@
+import { useIsNgo } from "../../lib/useIsNgo";
 import { useEffect, useState } from "react";
 import { api, openFile } from "../../api/client";
 import { day, money, today } from "../../lib/format";
@@ -411,6 +412,7 @@ export function MfDocuments({
   initialAsset,
 }: { initialForm?: string; initialAsset?: string } = {}) {
   const { orgId, role, openTab } = useShell();
+  const ngo = useIsNgo(orgId);
   const editable = can(role, POSTING_ROLES);
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<Form>(
@@ -640,7 +642,7 @@ export function MfDocuments({
                 />
               </>
             )}
-            {form === "acceptance" && (
+            {form === "acceptance" && ngo && (
               <>
                 <label htmlFor="m-funder">
                   Finanțator (fond de imobilizări Dt 537 — Kt 341)
@@ -768,7 +770,9 @@ export function MfDocuments({
                 <input
                   id="m-loss"
                   value={v.loss ?? ""}
-                  placeholder="721.2 (ONG: 716 / 717 / 718)"
+                  placeholder={
+                    ngo ? "716 / 717 / 718" : "721.2 (lipsuri: 714.4)"
+                  }
                   onChange={set("loss")}
                 />
                 <label htmlFor="m-com">Comisia</label>
@@ -808,8 +812,9 @@ export function MfDocuments({
           </div>
           {form === "writeoff" && (
             <div className="hint">
-              Casare: amortizarea Dt 124 — Kt 123.5; valoarea rămasă — din
-              fondul de imobilizări (Dt 341 — Kt 123.5) sau pe cheltuieli.
+              {ngo
+                ? "Casare: amortizarea Dt 124 — Kt 123.5; valoarea rămasă — din fondul de imobilizări (Dt 341 — Kt 123.5) sau pe cheltuieli (716 / 717 / 718)."
+                : "Casare: amortizarea Dt 124 — Kt 123.5; valoarea rămasă — Dt 721.2 (lipsuri: 714.4) — Kt 123.5."}
             </div>
           )}
           <div className="bar">
