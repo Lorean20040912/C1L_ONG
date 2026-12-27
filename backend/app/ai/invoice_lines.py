@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from app.ai.classify import GOODS, LABELS, MATERIAL, SERVICE, Decision, classify, unit_net_price
+from app.ai.classify import GOODS, KINDS, LABELS, MATERIAL, SERVICE, Decision, classify, unit_net_price
 
 CENT = Decimal("0.01")
 RATES = (Decimal(0), Decimal(6), Decimal(8), Decimal(12), Decimal(20))
@@ -26,6 +26,7 @@ class PlannedLine:
     kind: str
     reason: str
     confidence: str
+    src: int | None = None  # indicele rândului citit de AI (pentru alegerea felului la pasul 1)
 
 
 @dataclass
@@ -135,12 +136,12 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         warnings.append(f"Data facturii {when} are un an neobișnuit — verificați anul.")
     raw = [r for r in (fields.get("lines") or []) if isinstance(r, dict)]
     rows = []
-    for r in raw:
+    for src, r in enumerate(raw):
         rate = snap_rate(r.get("vat_rate"))
         net, gross = _net_gross(r, rate)
         if net is None and gross is None:
             continue
-        rows.append({"r": r, "rate": rate, "net": net, "gross": gross})
+        rows.append({"r": r, "rate": rate, "net": net, "gross": gross, "src": src})
     # rândurile cu o singură sumă (fără să se știe dacă e cu sau fără TVA): varianta care dă totalul facturii
     ambiguous = [x for x in rows if x["gross"] is None]
     if ambiguous:
@@ -162,10 +163,13 @@ def build_plan(fields: dict, total: Decimal, *, payer: bool, threshold: Decimal,
         desc = str(r.get("description") or "Rând").strip()[:300] or "Rând"
         base = x["net"] if payer else x["gross"]  # neplătitorul de TVA: TVA intră în costul bunului
         unit_value = unit_net_price(base, q, None if not payer else p)
-        d: Decision = classify(desc, unit_value, threshold=threshold, trade=trade, known_kind=known.get(norm(desc)),
-                               ai_kind=r.get("kind"), has_quantity=bool(q), quantity=q)  # fmt: skip
+        if r.get("kind_set") in KINDS:  # felul ales de contabil la verificarea datelor
+            d = Decision(r["kind_set"], f"Ales de contabil: {LABELS[r['kind_set']]}.", "high")
+        else:
+            d = classify(desc, unit_value, threshold=threshold, trade=trade, known_kind=known.get(norm(desc)),
+                         ai_kind=r.get("kind"), has_quantity=bool(q), quantity=q)  # fmt: skip
         planned.append(PlannedLine(desc, q, (str(r["unit"])[:20] if r.get("unit") else None), p, x["rate"], x["gross"],
-                                   d.kind, d.reason, d.confidence))  # fmt: skip
+                                   d.kind, d.reason, d.confidence, x["src"]))  # fmt: skip
 
     if not planned:
         planned = _from_breakdown(fields, trade)

@@ -32,6 +32,8 @@ ACCOUNT_KIND = {"123": FIXED_ASSET, "213": LOW_VALUE, "211": MATERIAL, "217": GO
 KIND_ACCOUNT = {v: k for k, v in ACCOUNT_KIND.items()}
 
 DEFAULT_THRESHOLD = Decimal("12000")
+# o singură bucată scumpă (≥ 1/6 din pragul MF, 2 000 lei la pragul de 12 000) fără alt indiciu: bun de uz propriu
+LOW_VALUE_SHARE = Decimal(6)
 
 
 def norm(text: str | None) -> str:
@@ -77,7 +79,13 @@ DURABLE_WORDS = _words(
     "motocoasa", "set de chei", "trusa", "scara", "extinctor", "vesela", "tacamuri", "lenjerie",
     "prosoape", "salopet", "uniform", "imbracaminte special", "incaltaminte special", "halat", "cizme", "mouse",
     "tastatur", "casti", "boxe", "difuzor", "stick usb", "flash=", "hard disk", "ssd", "baterie de rezerva",
-    "lampa de birou", "veioza", "perdele", "jaluzele", "covor", "seif", "panou solar", "invertor", "компьютер",
+    "lampa de birou", "veioza", "perdele", "jaluzele", "covor", "seif", "panou solar", "invertor", "grill", "gratar",
+    "friteuz", "blender", "mixer", "robot de bucatarie", "storcator", "prajitor", "toaster", "sandwich", "waffle",
+    "vitrin", "bonet", "lada frigorific", "dulap frigorific", "masina de gheata", "generator de gheata", "feliator",
+    "tocator", "masina de tocat", "malaxor", "cuptor", "plita", "salamandra", "bain marie", "termos", "dozator",
+    "dispenser", "masina de spalat vase", "masina de vase", "aparat de cafea", "rasnita", "expozitor", "rafturi",
+    "cantar", "boxa", "laminator", "distrugator", "videoproiector", "ecran de proiectie", "mobila", "pat=", "saltea",
+    "компьютер",
     "ноутбук", "принтер", "мебел", "стол", "стул", "шкаф", "холодильник", "кондиционер", "инструмент", "оборудован",
 )  # fmt: skip
 
@@ -184,9 +192,9 @@ def classify(
     if group == "service":
         return Decision(SERVICE, f"Serviciu / lucrare („{w}”): se trece la cheltuieli.", "high")
     if group == "durable":
-        if trade and (ai_kind == GOODS or bulk):
-            why = "citit ca marfă" if ai_kind == GOODS else f"{quantity.normalize():f} bucăți"
-            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț ({why}): marfă pentru revânzare — verificați.", "medium")
+        if bulk:
+            return Decision(GOODS, f"Bun durabil („{w}”) la o firmă de comerț ({quantity.normalize():f} bucăți): marfă pentru "
+                                   "revânzare — verificați.", "medium")  # fmt: skip
         conf = "medium" if trade else "high"  # firma de comerț poate cumpăra același bun pentru revânzare
         hint = " (firma are comerț: dacă e pentru revânzare, alegeți mărfuri)" if trade else ""
         if over:
@@ -205,6 +213,15 @@ def classify(
             return Decision(MATERIAL, f"Consumabil / material („{w}”) pentru activitate — la o firmă de comerț verificați "
                                       "dacă nu e marfă de revânzare.", "medium")  # fmt: skip
         return Decision(MATERIAL, f"Consumabil / material („{w}”): se consumă în activitate.", "high")
+    single = quantity is None or quantity <= 2
+    if single and price is not None and ai_kind in (None, GOODS, MATERIAL):
+        if over:
+            return Decision(FIXED_ASSET, f"O singură bucată cu valoarea unitară {price} lei > pragul {threshold} lei: mijloc "
+                                         "fix (dacă e pentru revânzare, alegeți mărfuri).", "medium")  # fmt: skip
+        if price >= threshold / LOW_VALUE_SHARE:
+            return Decision(LOW_VALUE, f"O singură bucată de {price} lei (≥ {(threshold / LOW_VALUE_SHARE).quantize(Decimal('1'))} "
+                                       "lei, 1/6 din pragul MF): obiect de mică valoare (OMVSD) — dacă e pentru revânzare "
+                                       "sau consum, alegeți mărfuri / materiale.", "medium")  # fmt: skip
     if ai_kind == FIXED_ASSET and not over and price is not None:
         return Decision(LOW_VALUE, f"Bun durabil după AI, dar valoarea nu depășește pragul de {threshold} lei: OMVSD.", "medium")
     if ai_kind == LOW_VALUE and over:

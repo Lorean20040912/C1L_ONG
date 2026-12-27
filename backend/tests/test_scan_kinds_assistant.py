@@ -350,3 +350,27 @@ def uuid_(s):
     import uuid
 
     return uuid.UUID(s)
+
+
+HORECA = [
+    {"description": "Grill contact Empero EMP.101", "quantity": 1, "unit_price": 7166.67, "vat_rate": 20, "net_amount": 7166.67, "gross_amount": 8600, "kind": "goods"},
+    {"description": "Blender FIMAR BL-020", "quantity": 1, "unit_price": 4174.17, "vat_rate": 20, "net_amount": 4174.17, "gross_amount": 5009, "kind": "goods"},
+    {"description": "Boneta congelator Ugur IZMIR UMD1850", "quantity": 1, "unit_price": 26625, "vat_rate": 20, "net_amount": 26625, "gross_amount": 31950, "kind": "goods"},
+]  # fmt: skip
+
+
+def test_felul_la_verificare_se_propune_si_se_alege(client, db, ctx):
+    """Echipamentul cumpărat câte o bucată: OMVSD sub prag, mijloc fix peste prag (nu mărfuri, cum citise AI-ul);
+    contabilul schimbă felul înainte de „Creează factura” și alegerea intră în factură."""
+    user, org, acc, h, base = ctx
+    url, sid, doc = _scan(client, db, base, h, org, HORECA, "45559.00", vat=7593.17)
+    kinds = client.get(f"{url}/{sid}/line-kinds", headers=h).json()
+    assert [k["kind"] for k in kinds] == ["low_value_item", "low_value_item", "fixed_asset"]
+    assert all(k["reason"] for k in kinds) and not any(k["chosen"] for k in kinds)
+    kinds = client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 1, "kind": "goods"}).json()
+    assert kinds[1]["kind"] == "goods" and kinds[1]["chosen"]
+    assert client.post(f"{url}/{sid}/line-kind", headers=h, json={"index": 1, "kind": "x"}).status_code == 422
+    r = client.post(f"{url}/{sid}/to-invoice", headers=h, json={})
+    assert r.status_code in (200, 201), r.text
+    inv = db.scalar(select(Invoice).where(Invoice.document_id == doc.id))
+    assert [ln.line_kind for ln in inv.lines] == [LineKind.low_value_item, LineKind.goods, LineKind.fixed_asset]

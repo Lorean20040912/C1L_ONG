@@ -1767,3 +1767,5 @@ tr.tb-sub td:first-child { padding-left: 1.4em; }
 .paid-sel:hover, .paid-sel:focus { border-color: #ccc; background: #fff; }
 .paid-sel.on { color: inherit; font-weight: 600; }
 .paid-bulk { display: inline-flex; gap: 6px; align-items: center; }
+.kind-sel { font-size: 12.5px; padding: 1px 4px; border: 1px solid #ddd; background: #fff; }
+.kind-sel.on { border-color: var(--accent, #e0b400); font-weight: 600; }

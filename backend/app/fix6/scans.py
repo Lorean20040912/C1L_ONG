@@ -455,6 +455,57 @@ def patch_scan(doc_id: uuid.UUID, body: ScanPatch, ctx: OrgContext = Depends(get
     return _out(db, doc)
 
 
+class LineKindIn(BaseModel):
+    index: int = Field(ge=0, le=999)
+    kind: str | None = None  # None: înapoi la propunerea programului
+
+
+@router.get("/{doc_id}/line-kinds")
+def line_kinds(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Felul propus pentru fiecare rând citit (mijloc fix / OMVSD / materiale / mărfuri / servicii), cu motivul:
+    după prag (politica contabilă), activitatea firmei, nomenclator și alegerea contabilului."""
+    from app.ai.classify import LABELS
+    from app.ai.invoice_lines import build_plan
+
+    doc = _doc(db, ctx, doc_id)
+    sf = db.get(ScannedFile, doc.id)
+    fields = (sf.ai_fields if sf else None) or {}
+    if not fields.get("lines"):
+        return []
+    payer, threshold, trade = _org_context(db, ctx.organization_id, doc.doc_date or date.today())
+    known, _ = _known_items(db, ctx.organization_id)
+    plan = build_plan(fields, Decimal(doc.total_amount or 0), payer=payer, threshold=threshold, trade=trade, known=known)
+    raw = [r for r in fields["lines"] if isinstance(r, dict)]
+    return [{"index": pl.src, "kind": pl.kind, "label": LABELS[pl.kind], "reason": pl.reason, "confidence": pl.confidence,
+             "chosen": bool(raw[pl.src].get("kind_set"))} for pl in plan.lines if pl.src is not None]  # fmt: skip
+
+
+@router.post("/{doc_id}/line-kind")
+def set_line_kind(doc_id: uuid.UUID, body: LineKindIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Contabilul alege felul unui rând înainte de „Creează factura”; alegerea rămâne la recitire doar dacă rândul e același."""
+    from app.ai.classify import KINDS
+
+    ctx.require(POSTING_ROLES)
+    if body.kind is not None and body.kind not in KINDS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Fel necunoscut")
+    doc = _doc(db, ctx, doc_id, lock=True)
+    if doc.status in (DocumentStatus.validated, DocumentStatus.rejected):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Documentul validat sau respins nu se mai modifică")
+    sf = db.get(ScannedFile, doc.id)
+    fields = dict((sf.ai_fields if sf else None) or {})
+    lines = [dict(r) if isinstance(r, dict) else r for r in (fields.get("lines") or [])]
+    if body.index >= len(lines) or not isinstance(lines[body.index], dict):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu există")
+    if body.kind:
+        lines[body.index]["kind_set"] = body.kind
+    else:
+        lines[body.index].pop("kind_set", None)
+    fields["lines"] = lines
+    sf.ai_fields = fields
+    db.commit()
+    return line_kinds(doc_id, ctx, db)
+
+
 def _refuse_duplicate(db: Session, doc: Document) -> None:
     """Factura din scan cu același număr, furnizor și an ca una existentă se refuză (ca la introducerea manuală)."""
     if doc.type not in PURCHASE_TYPES:

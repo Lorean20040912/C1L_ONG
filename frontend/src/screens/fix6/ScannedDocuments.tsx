@@ -277,6 +277,28 @@ export function ScannedDocuments({
       if (url) URL.revokeObjectURL(url);
     };
   }, [base, selId]);
+  // felul propus pentru fiecare rând citit (MF / OMVSD / materiale / mărfuri / servicii): se poate alege înainte de factură
+  const [lineKinds, setLineKinds] = useState<
+    Record<number, { kind: string; reason: string; chosen: boolean }>
+  >({});
+  const aiStamp = sel?.ai_at;
+  useEffect(() => {
+    setLineKinds({});
+    if (!selId || !aiStamp) return;
+    api<{ index: number; kind: string; reason: string; chosen: boolean }[]>(
+      `${base}/${selId}/line-kinds`,
+    )
+      .then((r) => setLineKinds(Object.fromEntries(r.map((x) => [x.index, x]))))
+      .catch(() => {});
+  }, [base, selId, aiStamp]);
+  const chooseKind = (index: number, kind: string) =>
+    selId &&
+    api<{ index: number; kind: string; reason: string; chosen: boolean }[]>(
+      `${base}/${selId}/line-kind`,
+      { method: "POST", body: { index, kind: kind || null } },
+    )
+      .then((r) => setLineKinds(Object.fromEntries(r.map((x) => [x.index, x]))))
+      .catch((e: Error) => setError(e.message));
   useEffect(() => {
     api<DocSource[]>(`/organizations/${orgId}/document-sources`)
       .then((s) => setSources(s.filter((x) => x.is_active)))
@@ -904,7 +926,9 @@ export function ScannedDocuments({
                           <th>Preț</th>
                           <th>TVA %</th>
                           <th>Suma cu TVA</th>
-                          <th>Felul (AI)</th>
+                          <th title="Mijloc fix: valoarea unitară peste pragul din politica contabilă (12 000 lei implicit). OMVSD: bun de folosință sub prag. Mărfuri: pentru revânzare. Alegerea dumneavoastră se folosește la „Creează factura”.">
+                            Felul
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
@@ -918,8 +942,29 @@ export function ScannedDocuments({
                             <td className="num">
                               {l.gross_amount ?? l.amount ?? ""}
                             </td>
-                            <td>
-                              {l.kind ? (KIND_LABELS[l.kind] ?? l.kind) : ""}
+                            <td title={lineKinds[i]?.reason ?? ""}>
+                              {lineKinds[i] && editable && !locked ? (
+                                <select
+                                  className={`kind-sel${lineKinds[i].chosen ? " on" : ""}`}
+                                  aria-label={`Felul rândului ${i + 1}`}
+                                  value={lineKinds[i].kind}
+                                  onChange={(e) =>
+                                    void chooseKind(i, e.target.value)
+                                  }
+                                >
+                                  {Object.entries(KIND_LABELS).map(([k, v]) => (
+                                    <option key={k} value={k}>
+                                      {v}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : lineKinds[i] ? (
+                                KIND_LABELS[lineKinds[i].kind]
+                              ) : l.kind ? (
+                                (KIND_LABELS[l.kind] ?? l.kind)
+                              ) : (
+                                ""
+                              )}
                             </td>
                           </tr>
                         ))}
