@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * Filele rămân toate montate (ca acum) — se schimbă doar care se văd și unde; un formular început nu se pierde.
  */
 export const MAX_PANES = 4;
-const GAP = 6; // lățimea despărțitorului, px
+const GAP = 8; // lățimea despărțitorului, px
 const MIN_PX = 260;
 
 export interface View {

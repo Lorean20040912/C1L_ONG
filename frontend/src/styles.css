@@ -3997,7 +3997,8 @@ button.chip {
 }
 .splitter {
   cursor: col-resize;
-  background: #e9ecef;
+  background: #d0d7de;
+  min-width: 8px;
   position: relative;
   touch-action: none;
 }
@@ -4007,11 +4008,11 @@ button.chip {
   top: 50%;
   left: 1px;
   right: 1px;
-  height: 36px;
-  margin-top: -18px;
-  border-left: 2px dotted #8c959f;
-  border-right: 2px dotted #8c959f;
-  opacity: 0.6;
+  height: 56px;
+  margin-top: -28px;
+  border-left: 2px dotted #57606a;
+  border-right: 2px dotted #57606a;
+  opacity: 0.9;
 }
 .splitter:hover,
 .splitter:focus {
@@ -4027,13 +4028,84 @@ body.resizing embed,
 body.resizing object {
   pointer-events: none;
 }
+.tabbar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: #f3f3f3;
+}
+.tabbar > .tabs {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+}
 .split-tools {
-  margin-left: auto;
   display: flex;
   gap: 4px;
-  align-self: center;
-  padding-left: 8px;
+  align-items: center;
+  padding: 2px 8px;
   white-space: nowrap;
+  border-left: 1px solid var(--border);
+  background: #f3f3f3;
+}
+.split-tools .b {
+  padding: 3px 10px;
+  border: 1px solid #c9d1d9;
+  border-radius: 6px;
+  background: #fff;
+  font-weight: 600;
+}
+.split-tools .b.on,
+.split-tools .b:hover {
+  background: #ddf4ff;
+  border-color: #54aeff;
+}
+.split-pick {
+  position: relative;
+}
+.split-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 50;
+  min-width: 260px;
+  max-height: 60vh;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.split-menu > button {
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: normal;
+}
+.split-menu > button:hover {
+  background: #ddf4ff;
+}
+.split-menu .split-help {
+  border-top: 1px solid #eaeef2;
+  margin-top: 4px;
+  padding-top: 6px;
+  white-space: normal;
+}
+.tab .x.side {
+  color: #57606a;
+  opacity: 0.55;
+  font-size: 0.85em;
+}
+.tab:hover .x.side {
+  opacity: 1;
+  color: #0969da;
 }
 .main.dragging {
   position: relative;
@@ -4123,11 +4195,6 @@ body.resizing object {
 .main.split > .pane > .pane-head button:hover {
   color: #0969da;
   background: #eaeef2;
-}
-.split-tools button {
-  border: 0;
-  background: none;
-  padding: 2px 6px;
 }
 
 /* raportare: ecran dublu cu documentele confirmative */

@@ -230,6 +230,15 @@ export function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
   const [fr, setFr] = useState<number[] | null>(null); // în timpul tragerii despărțitorului
   const [dragTab, setDragTab] = useState<string | null>(null);
+  const [pickOpen, setPickOpen] = useState(false);
+  useEffect(() => {
+    if (!pickOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest(".split-pick")) setPickOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [pickOpen]);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
@@ -392,7 +401,6 @@ export function AppShell() {
       : split.fr.length === vis.length
         ? split.fr
         : vis.map(() => 1);
-  const sideCandidate = [...tabs].reverse().find((t) => !vis.includes(t.id));
 
   const shell: ShellApi = useMemo(
     () => ({ orgId, role: org?.role, openTab, closeTab, updateTab }),
@@ -468,84 +476,128 @@ export function AppShell() {
             })}
           </nav>
 
-          <div className="tabs" role="tablist">
-            {tabs.map((t) => (
-              <div
-                key={t.key ?? t.id}
-                role="tab"
-                tabIndex={0}
-                aria-selected={t.id === active}
-                className={`tab${t.id === active ? " active" : ""}${splitOn && vis.includes(t.id) ? " shown" : ""}`}
-                title={
-                  splitOn && vis.includes(t.id)
-                    ? `${t.title} — pe ecran (panoul ${vis.indexOf(t.id) + 1})`
-                    : "Clic dreapta sau trageți fila pe ecran: deschide alături"
-                }
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("text/plain", t.title);
-                  e.dataTransfer.effectAllowed = "move";
-                  setDragTab(t.id);
-                }}
-                onDragEnd={() => setDragTab(null)}
-                onClick={() => setActive(t.id)}
-                onAuxClick={(e) => {
-                  if (e.button === 1 && !t.fixed) closeTab(t.id);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setMenu({ id: t.id, x: e.clientX, y: e.clientY });
-                }}
-                onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
-              >
-                {splitOn && vis.includes(t.id) && (
-                  <span className="pane-no">{vis.indexOf(t.id) + 1}</span>
-                )}
-                {t.title}
-                {t.dirty ? " *" : ""}
-                {!t.fixed && (
-                  <button
-                    className="x"
-                    aria-label={`Închide ${t.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTab(t.id);
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
+          <div className="tabbar">
+            <div className="tabs" role="tablist">
+              {tabs.map((t) => (
+                <div
+                  key={t.key ?? t.id}
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={t.id === active}
+                  className={`tab${t.id === active ? " active" : ""}${splitOn && vis.includes(t.id) ? " shown" : ""}`}
+                  title={
+                    splitOn && vis.includes(t.id)
+                      ? `${t.title} — pe ecran (panoul ${vis.indexOf(t.id) + 1})`
+                      : "Clic dreapta sau trageți fila pe ecran: deschide alături"
+                  }
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", t.title);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDragTab(t.id);
+                  }}
+                  onDragEnd={() => setDragTab(null)}
+                  onClick={() => setActive(t.id)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && !t.fixed) closeTab(t.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMenu({ id: t.id, x: e.clientX, y: e.clientY });
+                  }}
+                  onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
+                >
+                  {splitOn && vis.includes(t.id) && (
+                    <span className="pane-no">{vis.indexOf(t.id) + 1}</span>
+                  )}
+                  {t.title}
+                  {t.dirty ? " *" : ""}
+                  {!narrow && !vis.includes(t.id) && vis.length < MAX_PANES && (
+                    <button
+                      className="x side"
+                      aria-label={`Deschide ${t.title} alături`}
+                      title="Deschide alături (ecran dublu)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        split.openSide(t.id);
+                      }}
+                    >
+                      ⧉
+                    </button>
+                  )}
+                  {!t.fixed && (
+                    <button
+                      className="x"
+                      aria-label={`Închide ${t.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeTab(t.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
             {!narrow && (
-              <span className="split-tools">
-                {splitOn ? (
+              <div className="split-tools">
+                {splitOn && (
                   <button
-                    className="b link"
+                    className="b"
                     title="Înapoi la o singură filă pe ecran"
                     onClick={() => split.single()}
                   >
                     ▭ Un ecran
                   </button>
-                ) : null}
-                {vis.length < MAX_PANES && (
-                  <button
-                    className="b link"
-                    disabled={!sideCandidate}
-                    title={
-                      sideCandidate
-                        ? `Deschide „${sideCandidate.title}” alături (sau trageți orice filă pe ecran)`
-                        : "Deschideți încă o filă, apoi împărțiți ecranul"
-                    }
-                    onClick={() =>
-                      sideCandidate && split.openSide(sideCandidate.id)
-                    }
-                  >
-                    ⧉ Alături
-                  </button>
                 )}
-              </span>
+                {vis.length < MAX_PANES && (
+                  <span className="split-pick">
+                    <button
+                      className={`b${pickOpen ? " on" : ""}`}
+                      aria-haspopup="menu"
+                      aria-expanded={pickOpen}
+                      title="Pune încă o filă alături, pe același ecran"
+                      onClick={() => setPickOpen((v) => !v)}
+                    >
+                      ⧉ {splitOn ? "Încă o filă alături" : "Ecran dublu"} ▾
+                    </button>
+                    {pickOpen && (
+                      <div className="split-menu" role="menu">
+                        <div className="muted small">
+                          Alegeți fila care se deschide alături:
+                        </div>
+                        {tabs.filter((t) => !vis.includes(t.id)).length ===
+                          0 && (
+                          <div className="muted small">
+                            Deschideți întâi încă o filă din meniu.
+                          </div>
+                        )}
+                        {tabs
+                          .filter((t) => !vis.includes(t.id))
+                          .map((t) => (
+                            <button
+                              key={t.key ?? t.id}
+                              role="menuitem"
+                              onClick={() => {
+                                split.openSide(t.id);
+                                setPickOpen(false);
+                              }}
+                            >
+                              ⧉ {t.title}
+                            </button>
+                          ))}
+                        <div className="muted small split-help">
+                          Sau: ⧉ pe orice filă, clic dreapta pe filă sau trageți
+                          fila pe ecran. Lățimile se schimbă trăgând bara dintre
+                          panouri.
+                        </div>
+                      </div>
+                    )}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
