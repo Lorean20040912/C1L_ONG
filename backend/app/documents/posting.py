@@ -118,6 +118,11 @@ def invoice_operations(
             if line.stock_item_id and line.line_kind in (LineKind.goods, LineKind.material) else []
         )
         stock_acc = None
+        if line.line_kind == LineKind.fixed_asset and not line.account_id and not line.put_into_use:
+            # MF cumpărat: Dt 121.3 (investiții), actul de dare în exploatare îl mută în 123.5; bifat „în exploatare” → contul regulii (123)
+            from app.ffx.service import configured_account
+
+            stock_acc = configured_account(db, organization_id, doc.doc_date, "ffx_fa_invest").id
         if item and not line.account_id:
             from app.stocks.models import StockItem
 
@@ -230,8 +235,8 @@ def _create_fixed_assets(
         db.add(asset)
         db.flush()
         line.fixed_asset_id = asset.id
-        if db.scalar(select(Account.code).where(Account.id == generated_line.debit_account_id)).startswith("121"):
-            # intrarea în 121.3: analitica pe obiect (actul de dare în exploatare o mută în 123.5)
+        if entry is not None:
+            # analitica pe obiect (fișa MF) pe 121.3 sau 123.5; actul de dare în exploatare o mută din 121.3 în 123.5
             db.add(
                 EntryLineAnalytics(
                     entry_line_id=entry.id, entry_date=entry.entry_date, side="D",

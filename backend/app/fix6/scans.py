@@ -868,7 +868,7 @@ def plan_invoice_lines(db: Session, org_id: uuid.UUID, cp_id: uuid.UUID | None, 
         # OMVSD se primesc pe 213; darea în exploatare (cheltuiala) se bifează pe rând când se folosesc efectiv
         lines.append(InvoiceLine(position=i, description=pl.description, quantity=pl.quantity, unit=pl.unit, unit_price=pl.unit_price,
                                  vat_rate=pl.vat_rate, amount=pl.amount, line_kind=LineKind(pl.kind), stock_item_id=item_id,
-                                 account_id=account_id, put_into_use=pl.kind != "low_value_item"))  # fmt: skip
+                                 account_id=account_id, put_into_use=pl.kind not in ("low_value_item", "fixed_asset")))  # fmt: skip
     return lines, matched, rules
 
 
@@ -920,6 +920,7 @@ def invoice_lines(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
     rows = [{"line": ln.position, "description": ln.description, "kind": ln.line_kind.value, "amount": str(ln.amount),
              "vat_rate": f"{Decimal(ln.vat_rate).normalize():f}" if ln.vat_rate is not None else None, "confidence": "high",
              "reason": LABELS.get(ln.line_kind.value, ""), "factor": _factor(_original(db, ctx, doc, ln)[0], ln.quantity),
+             "in_use": bool(ln.put_into_use),
              **_item_view(items, ln.stock_item_id, ln.description, None)}
             for ln in sorted(invoice.lines, key=lambda x: x.position)]  # fmt: skip
     return {"rows": rows, "warnings": [], "posted": doc.is_posted}
@@ -928,6 +929,7 @@ def invoice_lines(doc_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context),
 class InvoiceKindIn(BaseModel):
     line: int = Field(ge=0, le=999)
     kind: str
+    in_use: bool | None = None  # MF / OMVSD: dat în exploatare chiar la cumpărare (MF → 123.5 în loc de 121.3)
 
 
 @router.post("/{doc_id}/invoice-line-kind")
@@ -955,7 +957,9 @@ def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = 
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rândul nu există")
     old_kind, old_item = line.line_kind.value, line.stock_item_id
     line.line_kind = LineKind(body.kind)
-    line.put_into_use = body.kind != "low_value_item"
+    line.put_into_use = body.kind not in ("low_value_item", "fixed_asset")  # MF: întâi 121.3, apoi actul de exploatare
+    if body.in_use is not None and body.kind in ("low_value_item", "fixed_asset"):
+        line.put_into_use = body.in_use
     line.account_id = None
     _, items = _known_items(db, ctx.organization_id)
     if body.kind in ("goods", "material"):
@@ -989,6 +993,7 @@ def invoice_line_kind(doc_id: uuid.UUID, body: InvoiceKindIn, ctx: OrgContext = 
     db.commit()
     _, items = _known_items(db, ctx.organization_id)
     return {"line": body.line, "kind": body.kind, "reason": f"Ales de contabil: {LABELS[body.kind]}.", "confidence": "high",
+            "in_use": bool(line.put_into_use),
             **_item_view(items, line.stock_item_id, line.description, "nou" if line.stock_item_id and line.stock_item_id != old_item else None)}  # fmt: skip
 
 

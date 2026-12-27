@@ -88,6 +88,7 @@ interface KindRow {
   matched_by?: "regula" | "nomenclator" | "nou" | null;
   candidates?: ItemRef[];
   factor?: string; // câte unități de evidență are o unitate de pe factură (aplicat acum)
+  in_use?: boolean; // MF / OMVSD dat în exploatare chiar la cumpărare
 }
 const MATCHED: Record<string, string> = {
   regula: "potrivire ținută minte",
@@ -469,12 +470,12 @@ export function ScannedDocuments({
   // „Schimbă articolul…” deschis pe rând; contorul reîncarcă înregistrările după schimbarea felului
   const [relink, setRelink] = useState<Record<number, boolean>>({});
   const [postKey, setPostKey] = useState(0);
-  const setInvoiceKind = (k: KindRow, kind: string) =>
+  const setInvoiceKind = (k: KindRow, kind: string, inUse?: boolean) =>
     run(async () => {
       if (!kinds) return;
       const r = await api<Partial<KindRow>>(
         `${base}/${kinds.scanId}/invoice-line-kind`,
-        { method: "POST", body: { line: k.line, kind } },
+        { method: "POST", body: { line: k.line, kind, in_use: inUse ?? null } },
       );
       setKinds(
         (cur) =>
@@ -490,6 +491,7 @@ export function ScannedDocuments({
                     item: r.item,
                     matched_by: r.matched_by ?? x.matched_by,
                     candidates: r.candidates ?? [],
+                    in_use: r.in_use,
                   }
                 : x,
             ),
@@ -1074,6 +1076,37 @@ export function ScannedDocuments({
                                 )}
                                 {k.confidence !== "high" && (
                                   <div className="late small">verificați</div>
+                                )}
+                                {(k.kind === "fixed_asset" ||
+                                  k.kind === "low_value_item") && (
+                                  <label
+                                    className="small in-use"
+                                    title={
+                                      k.kind === "fixed_asset"
+                                        ? "Nebifat: intră pe 121.3 (investiții) și se dă în exploatare cu actul de la Mijloace fixe → Acceptare (Dt 123.5 — Kt 121.3). Bifat: direct pe 123.5."
+                                        : "Nebifat: rămâne pe 213 până se dă în folosință. Bifat: trece direct la cheltuieli."
+                                    }
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={!!k.in_use}
+                                      disabled={
+                                        busy || !editable || sel.is_posted
+                                      }
+                                      onChange={(e) =>
+                                        setInvoiceKind(
+                                          k,
+                                          k.kind,
+                                          e.target.checked,
+                                        )
+                                      }
+                                    />{" "}
+                                    {k.in_use
+                                      ? "dat în exploatare acum"
+                                      : k.kind === "fixed_asset"
+                                        ? "pe 121.3, exploatare cu act"
+                                        : "pe 213, în folosință mai târziu"}
+                                  </label>
                                 )}
                               </td>
                               <td className="num">{k.vat_rate ?? ""}</td>

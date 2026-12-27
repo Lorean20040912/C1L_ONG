@@ -2109,3 +2109,4 @@ tr.row-sel > td { background: #ddf4ff !important; }
 .sheet-grid thead th { z-index: 3; }
 .sheet-grid th.corner { z-index: 4; }
 .sheet-grid td.act, .sheet-grid td:has(.sheet-in) { z-index: 1; }
+.in-use { display: block; margin-top: 3px; white-space: nowrap; color: #57606a; }

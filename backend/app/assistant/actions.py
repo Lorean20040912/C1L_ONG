@@ -252,7 +252,7 @@ def _new_invoice_body(db: Session, ctx: OrgContext, a: dict):
                 # bunul din nomenclator are contul felului vechi (211 / 217): rândul se înregistrează pe contul felului nou
                 upd["stock_item_id"] = None
                 upd["account_id"] = None
-                upd["put_into_use"] = upd["line_kind"].value != "low_value_item"
+                upd["put_into_use"] = upd["line_kind"].value not in ("low_value_item", "fixed_asset")
         before = {k: getattr(ln, k) for k in upd}
         for k, v in upd.items():
             setattr(ln, k, v)

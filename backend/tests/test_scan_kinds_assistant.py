@@ -234,7 +234,16 @@ def test_scan_se_inregistreaza_pe_conturile_felului(client, db, ctx):
     r = client.post(f"{base}/invoices/{doc.id}/preview", headers=h)
     assert r.status_code == 200, r.text
     debits = {e["debit_account"] for e in r.json()}
-    assert {"123", "213", "211", "713"} <= {d.split(".")[0] for d in debits}  # MF, OMVSD, materiale, serviciu
+    # MF cumpărat intră în investiții (121.3), se dă în exploatare cu actul; OMVSD, materiale, serviciu
+    assert {"121", "213", "211", "713"} <= {d.split(".")[0] for d in debits} and "123" not in {d.split(".")[0] for d in debits}
+    lines = client.get(f"{url}/{sid}/invoice-lines", headers=h).json()["rows"]
+    fa = next(x for x in lines if x["kind"] == "fixed_asset")
+    assert fa["in_use"] is False
+    # bifat „dat în exploatare acum”: direct pe 123
+    r = client.post(f"{url}/{sid}/invoice-line-kind", json={"line": fa["line"], "kind": "fixed_asset", "in_use": True}, headers=h)
+    assert r.status_code == 200 and r.json()["in_use"] is True
+    debits = {e["debit_account"].split(".")[0] for e in client.post(f"{base}/invoices/{doc.id}/preview", headers=h).json()}
+    assert "123" in debits and "121" not in debits
 
 
 def test_noutati_fara_cautare_google_citeste_fluxul_oficial(db, monkeypatch):

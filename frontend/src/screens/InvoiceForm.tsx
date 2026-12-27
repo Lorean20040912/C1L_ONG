@@ -642,7 +642,13 @@ export function InvoiceForm({
                       aria-label={`Tip rând ${i + 1}`}
                       value={r.line_kind}
                       onChange={(e) =>
-                        setRow(r.key, { line_kind: e.target.value as LineKind })
+                        setRow(r.key, {
+                          line_kind: e.target.value as LineKind,
+                          // MF cumpărat intră în investiții (121.3); darea în exploatare se face cu actul
+                          ...(e.target.value === "fixed_asset"
+                            ? { put_into_use: false }
+                            : {}),
+                        })
                       }
                     >
                       {Object.entries(LINE_KIND_LABELS).map(([v, l]) => (

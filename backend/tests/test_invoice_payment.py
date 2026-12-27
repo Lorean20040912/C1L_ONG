@@ -226,8 +226,9 @@ def test_contul_ales_pe_rand_si_mf_nepredestinat(db, ong):
         ],
     )
     post_invoice(db, org.id, doc.id, user.id)
-    # OMVSD care nu se dă în exploatare intră în stoc pe contul ales; MF din cotizații nu formează fond 341.2
-    assert entries(db, doc) == [("213", "521", Decimal(900)), ("123", "521", Decimal(4000))]
+    # OMVSD care nu se dă în exploatare intră în stoc pe contul ales; MF nedat în exploatare intră în investiții (121.3),
+    # din cotizații nu formează fond 341.2
+    assert entries(db, doc) == [("213", "521", Decimal(900)), ("121.3", "521", Decimal(4000))]
     asset = db.scalar(select(FixedAsset).where(FixedAsset.document_id == doc.id))
     assert asset.status == "suspended" and asset.depreciation_start is None
 
