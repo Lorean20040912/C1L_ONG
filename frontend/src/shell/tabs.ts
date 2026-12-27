@@ -256,7 +256,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Bancă: încasări și plăți": "payment-list",
   "Execuția bugetului": "budget",
   "Închiderea lunii": "month-close",
-  "Fișa mijloacelor fixe": "fixed-assets",
+  "Fișa mijloacelor fixe": "mf-register",
   "Proiecte / granturi": "grants",
   "Linii de buget": "grants",
   "Politica contabilă": "policy",

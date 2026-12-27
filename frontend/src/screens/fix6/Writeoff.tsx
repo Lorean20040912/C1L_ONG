@@ -7,14 +7,40 @@ import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
+import { openMfDoc } from "../mf/MfDocTab";
 import { PostingView } from "../PostingView";
 
-/** Casarea mijloacelor fixe: Dt amortizarea acumulată — Kt mijlocul fix; valoarea rămasă — Dt contul de cheltuieli. */
+type MfDoc = {
+  id: string;
+  kind: string;
+  kind_label: string;
+  number: string;
+  doc_date: string;
+  status: string;
+  inventory_no: string | null;
+  asset_name: string | null;
+  amount: string | null;
+  document_id: string | null;
+  payload: Record<string, unknown> | null;
+};
+const REASONS: [string, string][] = [
+  ["wear", "Uzură fizică / morală"],
+  ["damage", "Deteriorare, avarie"],
+  ["deficit", "Lipsă / furt (inventariere)"],
+  ["disposal", "Ieșire (vânzare, transmitere)"],
+  ["other", "Alt motiv"],
+];
+
+/** Casarea mijloacelor fixe (actul MF-3): Dt amortizarea acumulată — Kt mijlocul fix; valoarea rămasă — Dt contul de
+ *  cheltuieli (sau din fondul 341 la ONG). Actul e un document MF: se deschide ca filă, se tipărește MF-3. */
 export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
-  const { orgId, role } = useShell();
+  const { orgId, role, openTab } = useShell();
   const { catalogs } = useCatalogs(orgId);
   const [assets, setAssets] = useState<FixedAsset[]>([]);
   const [events, setEvents] = useState<AssetEvent[]>([]);
+  const [docs, setDocs] = useState<MfDoc[]>([]);
+  const [reasonCode, setReasonCode] = useState("wear");
+  const [commission, setCommission] = useState("");
   const [assetId, setAssetId] = useState(initialAsset ?? "");
   useEffect(() => {
     if (initialAsset) setAssetId(initialAsset);
@@ -31,10 +57,17 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
     Promise.all([
       api<FixedAsset[]>(`${base}/fixed-assets`),
       api<AssetEvent[]>(`${base}/fixed-asset-events?kind=writeoff`),
+      api<MfDoc[]>(`${base}/mf/documents`),
     ])
-      .then(([a, e]) => {
+      .then(([a, e, d]) => {
         setAssets(a.filter((x) => x.status !== "written_off"));
-        setEvents(e);
+        const w = d.filter(
+          (x) => x.kind === "writeoff" || x.kind === "anm_writeoff",
+        );
+        setDocs(w);
+        // casările vechi (făcute înainte de actul MF-3) rămân vizibile
+        const known = new Set(w.map((x) => x.document_id));
+        setEvents(e.filter((x) => !known.has(x.document_id)));
       })
       .catch((e: Error) => setError(e.message));
   }, [base, setError]);
@@ -56,7 +89,7 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
       ? /^71[678]/.test(c)
       : c.startsWith("721") || c.startsWith("7144");
   });
-  const shortage = /furt|lips|sustra|pierd|inventar/i.test(reason);
+  const shortage = reasonCode === "deficit";
   const suggested = lossAccounts.find((a) =>
     a.code
       .replace(/\./g, "")
@@ -71,28 +104,37 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
   useEffect(() => {
     if (suggested) setLossAccount(suggested.id);
   }, [shortage]); // eslint-disable-line react-hooks/exhaustive-deps
-  const needsLoss = selected !== undefined && Number(selected.book_value) > 0;
+  const needsLoss =
+    selected !== undefined &&
+    Number(selected.book_value) > 0 &&
+    !selected.fund_managed;
 
   const post = () =>
     run(async () => {
       if (!assetId) throw new Error("Alegeți mijlocul fix");
-      if (reason.trim().length < 3) throw new Error("Indicați motivul casării");
+      if (reasonCode === "other" && reason.trim().length < 3)
+        throw new Error("Descrieți motivul casării");
       if (needsLoss && !lossAccount)
         throw new Error(
           "Alegeți contul de cheltuieli pentru valoarea de bilanț rămasă",
         );
-      await api(`${base}/fixed-assets/${assetId}/writeoff`, {
+      const code = catalogs.accounts.find((a) => a.id === lossAccount)?.code;
+      const doc = await api<MfDoc>(`${base}/mf/writeoffs`, {
         method: "POST",
         body: {
-          writeoff_date: date,
-          reason: reason.trim(),
-          loss_account_id: lossAccount || null,
+          asset_id: assetId,
+          doc_date: date,
+          reason: reasonCode,
+          reason_text: reason.trim() || null,
+          loss_account: needsLoss ? code : null,
+          commission: commission.trim() || null,
         },
       });
       setAssetId("");
       setReason("");
       load();
-      return "Mijlocul fix a fost casat și înregistrat contabil.";
+      openMfDoc(openTab, doc);
+      return `Actul de casare nr. ${doc.number} a fost înregistrat; se tipărește ca MF-3.`;
     });
 
   const cancel = (e: AssetEvent) =>
@@ -137,13 +179,41 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
               max={today()}
               onChange={(e) => setDate(e.target.value)}
             />
-            <label htmlFor="w-reason">Motivul</label>
+            <label htmlFor="w-rc">Motivul</label>
+            <select
+              id="w-rc"
+              value={reasonCode}
+              onChange={(e) => setReasonCode(e.target.value)}
+            >
+              {REASONS.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="w-reason">Descrierea (starea tehnică)</label>
             <input
               id="w-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="uzură, pierdere, deteriorare…"
+              placeholder="de ex.: carcasa spartă, nu se poate repara"
             />
+            <label htmlFor="w-com">Comisia</label>
+            <input
+              id="w-com"
+              value={commission}
+              onChange={(e) => setCommission(e.target.value)}
+              placeholder="președintele și membrii"
+            />
+            {selected?.fund_managed && (
+              <>
+                <span />
+                <span className="muted small">
+                  Obiect cu fond de imobilizări: valoarea rămasă se acoperă din
+                  fond (Dt 341 — Kt 123), nu în cheltuieli.
+                </span>
+              </>
+            )}
             {selected && (
               <>
                 <span>Valoarea de bilanț</span>
@@ -189,68 +259,42 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
           </div>
         </details>
       )}
-      <h2>Acte de casare</h2>
+      <h2>Acte de casare (MF-3)</h2>
       <table className="grid">
         <thead>
           <tr>
             <th>Data</th>
+            <th>Nr.</th>
             <th>Nr. inventar</th>
             <th>Denumirea</th>
             <th>Motivul</th>
-            <th className="num">Valoare rămasă</th>
+            <th className="num">Valoarea de intrare</th>
             <th>Starea</th>
-            <th />
           </tr>
         </thead>
         <tbody>
-          {events.map((e) => (
-            <Fragment key={e.id}>
-              <tr
-                className={open === e.id ? "row-sel" : undefined}
-                onDoubleClick={() => setOpen(open === e.id ? null : e.id)}
-              >
-                <td>{day(e.event_date)}</td>
-                <td>{e.inventory_no}</td>
-                <td>{e.asset_name}</td>
-                <td>{e.reason}</td>
-                <td className="num">{money(e.amount)}</td>
-                <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
-                <td>
-                  {e.document_id && (
-                    <button
-                      className="b"
-                      title="Formulele contabile ale actului (se pot corecta de mână)"
-                      onClick={() => setOpen(open === e.id ? null : e.id)}
-                    >
-                      {open === e.id ? "Închide" : "Dt/Kt"}
-                    </button>
-                  )}{" "}
-                  {editable && e.status === "posted" && (
-                    <button
-                      className="b"
-                      onClick={() => cancel(e)}
-                      disabled={busy}
-                    >
-                      Anulează
-                    </button>
-                  )}
-                </td>
-              </tr>
-              {open === e.id && e.document_id && (
-                <tr>
-                  <td colSpan={7}>
-                    <PostingView
-                      route="documents"
-                      documentId={e.document_id}
-                      title={`Casare ${e.inventory_no}`}
-                      compact
-                    />
-                  </td>
-                </tr>
-              )}
-            </Fragment>
+          {docs.map((d) => (
+            <tr
+              key={d.id}
+              className="click"
+              title="Deschide actul: Dt/Kt, tipărire MF-3, anulare"
+              onClick={() => openMfDoc(openTab, d)}
+            >
+              <td>{day(d.doc_date)}</td>
+              <td>{d.number}</td>
+              <td>{d.inventory_no}</td>
+              <td>{d.asset_name}</td>
+              <td>
+                {REASONS.find(([k]) => k === d.payload?.reason)?.[1] ?? ""}
+                {d.payload?.reason_text
+                  ? ` — ${String(d.payload.reason_text)}`
+                  : ""}
+              </td>
+              <td className="num">{money(d.amount)}</td>
+              <td>{d.status === "posted" ? "înregistrat" : "anulat"}</td>
+            </tr>
           ))}
-          {events.length === 0 && (
+          {docs.length === 0 && (
             <tr>
               <td colSpan={7} className="muted">
                 Nu sunt acte de casare.
@@ -259,6 +303,71 @@ export function Writeoff({ initialAsset }: { initialAsset?: string } = {}) {
           )}
         </tbody>
       </table>
+      {events.length > 0 && <h2>Casări mai vechi</h2>}
+      {events.length > 0 && (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Nr. inventar</th>
+              <th>Denumirea</th>
+              <th>Motivul</th>
+              <th className="num">Valoare rămasă</th>
+              <th>Starea</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {events.map((e) => (
+              <Fragment key={e.id}>
+                <tr
+                  className={open === e.id ? "row-sel" : undefined}
+                  onDoubleClick={() => setOpen(open === e.id ? null : e.id)}
+                >
+                  <td>{day(e.event_date)}</td>
+                  <td>{e.inventory_no}</td>
+                  <td>{e.asset_name}</td>
+                  <td>{e.reason}</td>
+                  <td className="num">{money(e.amount)}</td>
+                  <td>{e.status === "posted" ? "înregistrat" : "anulat"}</td>
+                  <td>
+                    {e.document_id && (
+                      <button
+                        className="b"
+                        title="Formulele contabile ale actului (se pot corecta de mână)"
+                        onClick={() => setOpen(open === e.id ? null : e.id)}
+                      >
+                        {open === e.id ? "Închide" : "Dt/Kt"}
+                      </button>
+                    )}{" "}
+                    {editable && e.status === "posted" && (
+                      <button
+                        className="b"
+                        onClick={() => cancel(e)}
+                        disabled={busy}
+                      >
+                        Anulează
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                {open === e.id && e.document_id && (
+                  <tr>
+                    <td colSpan={7}>
+                      <PostingView
+                        route="documents"
+                        documentId={e.document_id}
+                        title={`Casare ${e.inventory_no}`}
+                        compact
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
     </>
   );
 }

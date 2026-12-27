@@ -280,64 +280,68 @@ export function MfDocTab({ id }: { id: string }) {
         )}
       </dl>
 
-      {editable && posted && doc.fixed_asset_id && asset && (
-        <div className="bar create-based">
-          <span className="muted">Creează pe baza:</span>
-          {asset.status === "suspended" && (
-            <button
-              className="b"
-              onClick={() => openTab(tabForLink("Mijloace fixe"))}
-            >
-              Act de dare în exploatare
-            </button>
-          )}
-          {inUse && (
-            <button
-              className="b"
-              onClick={() =>
-                openTab({
-                  id: `mf-docs:modernization:${asset.id}`,
-                  title: `Modernizare ${doc.inventory_no ?? ""}`,
-                  kind: "mf-docs",
-                  params: { form: "modernization", asset: asset.id },
-                })
-              }
-            >
-              Modernizare
-            </button>
-          )}
-          {inUse && (
-            <button
-              className="b"
-              onClick={() =>
-                openTab({
-                  id: `mf-docs:movement:${asset.id}`,
-                  title: `Mutare ${doc.inventory_no ?? ""}`,
-                  kind: "mf-docs",
-                  params: { form: "movement", asset: asset.id },
-                })
-              }
-            >
-              Mutare
-            </button>
-          )}
-          {(inUse || asset.status === "suspended") && (
-            <button
-              className="b"
-              onClick={() =>
-                openTab({
-                  id: "writeoff",
-                  title: "Casare",
-                  kind: "writeoff",
-                  params: { assetId: asset.id },
-                })
-              }
-            >
-              Casare
-            </button>
-          )}
-        </div>
-      )}
+      {editable &&
+        posted &&
+        doc.fixed_asset_id &&
+        asset &&
+        (asset.status === "suspended" || asset.status === "in_use") && (
+          <div className="bar create-based">
+            <span className="muted">Creează pe baza:</span>
+            {asset.status === "suspended" && (
+              <button
+                className="b"
+                onClick={() => openTab(tabForLink("Mijloace fixe"))}
+              >
+                Act de dare în exploatare
+              </button>
+            )}
+            {inUse && (
+              <button
+                className="b"
+                onClick={() =>
+                  openTab({
+                    id: `mf-docs:modernization:${asset.id}`,
+                    title: `Modernizare ${doc.inventory_no ?? ""}`,
+                    kind: "mf-docs",
+                    params: { form: "modernization", asset: asset.id },
+                  })
+                }
+              >
+                Modernizare
+              </button>
+            )}
+            {inUse && (
+              <button
+                className="b"
+                onClick={() =>
+                  openTab({
+                    id: `mf-docs:movement:${asset.id}`,
+                    title: `Mutare ${doc.inventory_no ?? ""}`,
+                    kind: "mf-docs",
+                    params: { form: "movement", asset: asset.id },
+                  })
+                }
+              >
+                Mutare
+              </button>
+            )}
+            {(inUse || asset.status === "suspended") && (
+              <button
+                className="b"
+                onClick={() =>
+                  openTab({
+                    id: "writeoff",
+                    title: "Casare",
+                    kind: "writeoff",
+                    params: { assetId: asset.id },
+                  })
+                }
+              >
+                Casare
+              </button>
+            )}
+          </div>
+        )}
 
       <FormFields doc={doc} base={base} editable={editable} onSaved={load} />
 

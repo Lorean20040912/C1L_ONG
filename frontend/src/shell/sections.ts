@@ -280,7 +280,6 @@ export const SECTIONS: Section[] = [
       ],
       Servicii: ["Închiderea lunii"],
       Rapoarte: [
-        "Fișa mijloacelor fixe",
         "Amortizarea pe granturi",
         "Cifre de control",
       ],
