@@ -301,8 +301,9 @@ def import_hr(
             _remember(db, org_id, run, "Catalog.Сотрудники", g, "contracts", c.id)
             created += 1
         else:
-            for k, v in values.items():
-                setattr(c, k, v)
+            for k, v in values.items():  # doar câmpurile goale: ce a corectat contabilul rămâne
+                if getattr(c, k) is None and v is not None:
+                    setattr(c, k, v)
             updated += 1
         contracts[g] = c
     db.flush()

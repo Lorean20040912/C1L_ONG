@@ -62,6 +62,11 @@ class _Ctx:
     def counterparty(self, g: str | None) -> uuid.UUID | None:
         return self.refs.get(("counterparty", g or ""))
 
+    def existing(self, kind: str, d: dict, model) -> bool:
+        """Documentul a fost deja completat (de importul anterior): rămâne cum l-a lăsat contabilul."""
+        link = _link(self.db, self.org_id, f"Document.{kind}", d["_guid"])
+        return bool(link and self.db.scalar(select(model.id).where(model.document_id == link.local_id)))
+
     def document(self, kind: str, d: dict, doc_type: DocumentType, number: str | None = None, when=None,
                  counterparty: str | None = None, amount=None) -> Document:  # fmt: skip
         """Documentul ContaHub al documentului 1C: cel adus deja cu înregistrările, altfel unul nou necontabilizat."""
@@ -90,14 +95,26 @@ def import_documents(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Inf
     stats["invoices"] = _invoices(ctx)
     stats["payments"] = _payments(ctx)
     db.flush()
+    from app.treasury.settlements import settle_fifo
+
+    # 1C n-a legat plățile de facturi: plățile către furnizor sting facturile partenerului, cele mai vechi întâi
+    _p, n_inv, amount = settle_fifo(db, org_id, user_id)
+    stats["settled"] = {"invoices": n_inv, "amount": str(amount)}
     return stats
 
 
 def _bank_accounts(ctx: _Ctx) -> dict:
     org_guid = ctx.ib.organizations[0]["guid"] if ctx.ib.organizations else None
-    own = {crypto.decrypt(b.iban_enc) for b in ctx.db.scalars(select(BankAccount).where(BankAccount.organization_id == ctx.org_id))}
-    ctx.own_accounts = {}
     made = cp_made = 0
+    paid_to: dict[str, int] = {}  # contul partenerului 1C → câte plăți au plecat pe el
+    used: dict[str, dict[str, int]] = {}  # contul bancar 1C → contul contabil folosit pe plăți (când lipsește din fișă)
+    for kind in ("СписаниеСРасчетногоСчета", "ПоступлениеНаРасчетныйСчет"):
+        for d in ctx.ib.objects.get(f"Document.{kind}", []):
+            if d.get("СчетКонтрагента") and d["_posted"]:
+                paid_to[d["СчетКонтрагента"]] = paid_to.get(d["СчетКонтрагента"], 0) + 1
+            if d.get("СчетОрганизации") and d.get("СчетБанк"):
+                n = used.setdefault(d["СчетОрганизации"], {})
+                n[d["СчетБанк"]] = n.get(d["СчетБанк"], 0) + 1
     for b in ctx.bank_refs.values():
         iban = normalize_iban(b.get("НомерСчета") or "")
         if not iban:
@@ -110,13 +127,14 @@ def _bank_accounts(ctx: _Ctx) -> dict:
             if acc is None:
                 acc = next((x for x in ctx.db.scalars(select(BankAccount).where(BankAccount.organization_id == ctx.org_id))
                             if crypto.decrypt(x.iban_enc) == iban), None)  # fmt: skip
+            ledger = ctx.account(b.get("СчетУчета") or max(used.get(b["_guid"], {"": 0}).items(), key=lambda x: x[1])[0])
             if acc is None:
-                acc = BankAccount(organization_id=ctx.org_id, bank_name=bank, currency=currency, account_id=ctx.account(b.get("СчетУчета")))
+                acc = BankAccount(organization_id=ctx.org_id, bank_name=bank, currency=currency, account_id=ledger)
                 acc.iban = iban
                 ctx.db.add(acc)
                 ctx.db.flush()
                 made += 1
-                own.add(iban)
+            acc.account_id = acc.account_id or ledger
             if link is None:
                 _remember(ctx.db, ctx.org_id, ctx.run, "Catalog.БанковскиеСчета", b["_guid"], "bank_accounts", acc.id)
             ctx.own_accounts[b["_guid"]] = acc.id
@@ -126,6 +144,19 @@ def _bank_accounts(ctx: _Ctx) -> dict:
                 CounterpartyBankAccount.counterparty_id == cp, CounterpartyBankAccount.iban == iban)):  # fmt: skip
             ctx.db.add(CounterpartyBankAccount(organization_id=ctx.org_id, counterparty_id=cp, iban=iban, bank_name=bank, currency=currency))
             cp_made += 1
+    ctx.db.flush()
+    # contul pe care 1C a plătit cel mai des devine principal (Trezoreria: același cont pentru impozite și contribuții)
+    best: dict[uuid.UUID, tuple[int, str]] = {}
+    for g, n in paid_to.items():
+        b = ctx.bank_refs.get(g)
+        cp = ctx.counterparty(b["_owner"]) if b else None
+        if cp and n > best.get(cp, (0, ""))[0]:
+            best[cp] = (n, normalize_iban(b.get("НомерСчета") or ""))
+    for cp, (_n, iban) in best.items():
+        accounts = list(ctx.db.scalars(select(CounterpartyBankAccount).where(CounterpartyBankAccount.counterparty_id == cp)))
+        if not any(a.is_main for a in accounts):
+            for a in accounts:
+                a.is_main = a.iban == iban
     ctx.db.flush()
     return {"created": made, "counterparty_accounts": cp_made}
 
@@ -149,6 +180,8 @@ def _invoices(ctx: _Ctx) -> dict:
     made = 0
     ctx.invoice_of = {}  # GUID-ul intrării 1C → factura ContaHub (pentru plăți)
     for d in ctx.ib.objects.get("Document.ПоступлениеТоваровУслуг", []):
+        if ctx.existing("ПоступлениеТоваровУслуг", d, Invoice):
+            continue
         doc = ctx.document("ПоступлениеТоваровУслуг", d, DocumentType.invoice, number=d.get("НомерВходящегоДокумента"),
                            counterparty=d.get("Контрагент"),
                            amount=d.get("СуммаДокумента"))  # fmt: skip
@@ -182,7 +215,7 @@ def _invoices(ctx: _Ctx) -> dict:
                     account_id=ctx.account(acc_g), budget_line_id=line, position=pos))  # fmt: skip
         ctx.db.flush()
         ctx.invoice_of[d["_guid"]] = inv.id
-    return {"created": made, "total": len(ctx.invoice_of)}
+    return {"created": made, "total": len(ctx.ib.objects.get("Document.ПоступлениеТоваровУслуг", []))}
 
 
 def _payments(ctx: _Ctx) -> dict:
@@ -191,6 +224,9 @@ def _payments(ctx: _Ctx) -> dict:
     for kind, direction, ops in (("СписаниеСРасчетногоСчета", PaymentDirection.outgoing, OUT_OPS),
                                  ("ПоступлениеНаРасчетныйСчет", PaymentDirection.incoming, IN_OPS)):  # fmt: skip
         for d in ctx.ib.objects.get(f"Document.{kind}", []):
+            total += 1
+            if ctx.existing(kind, d, PaymentOrder):
+                continue
             who = d.get("Контрагент")
             person = ctx.refs.get(("person", who or ""))
             doc = ctx.document(kind, d, DocumentType.payment_order, counterparty=who if not person else None,
@@ -201,6 +237,8 @@ def _payments(ctx: _Ctx) -> dict:
                 ctx.db.add(order)
                 made += 1
             order.direction = direction
+            if doc.currency != "MDL" and d.get("КурсНБМ"):
+                order.exchange_rate = Decimal(d["КурсНБМ"])
             order.purpose = (d.get("НазначениеПлатежа") or d.get("Комментарий") or "")[:1000] or None
             order.bank_account_id = ctx.own_accounts.get(d.get("СчетОрганизации") or "") or order.bank_account_id
             other = ctx.bank_refs.get(d.get("СчетКонтрагента") or "")
@@ -226,5 +264,4 @@ def _payments(ctx: _Ctx) -> dict:
                 from app.treasury.settlements import sync_order_settlement
 
                 sync_order_settlement(ctx.db, ctx.org_id, doc, order, ctx.user_id)
-            total += 1
     return {"created": made, "total": total}

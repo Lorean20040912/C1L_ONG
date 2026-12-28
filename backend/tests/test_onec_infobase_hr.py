@@ -115,8 +115,7 @@ def test_banca_si_facturile_din_1c(db):
             {"Содержание": "Servicii demo", "Количество": D(1), "Цена": D(300), "Сумма": D(300), "Субконто1": BL}]})]  # fmt: skip
     ib.objects["Document.СписаниеСРасчетногоСчета"] = [_doc(pay_g, posted=False, Контрагент=cp, СуммаДокумента=D(300),
         ВидОперации="ОплатаПоставщику", СчетОрганизации=acc, НазначениеПлатежа="Plata FD-1")]  # fmt: skip
-    for _ in range(2):  # repetat: nimic nou
-        run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
     from app.bank.models import BankAccount
     from app.documents.models import Document, Invoice, PaymentOrder
 
@@ -129,3 +128,15 @@ def test_banca_si_facturile_din_1c(db):
     assert [(ln.description, ln.amount, ln.line_kind.value) for ln in inv.lines] == [("Servicii demo", D(300), "service")]
     order = db.scalar(select(PaymentOrder).join(Document).where(Document.organization_id == org.id))
     assert (order.operation, order.bank_status, order.bank_account_id, order.purpose) == ("supplier", "draft", bank[0].id, "Plata FD-1")
+    # contabilul lucrează în ContaHub, apoi reimportă aceeași bază: ce a schimbat rămâne
+    contract = db.scalar(select(Contract).join(Person).where(Person.organization_id == org.id))
+    contract.end_date = date(2026, 11, 30)
+    order.bank_status = "exported"
+    inv.lines[0].description = "Corectat"
+    db.flush()
+    run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    db.expire_all()
+    assert db.get(Contract, contract.id).end_date == date(2026, 11, 30)
+    assert db.get(PaymentOrder, order.id).bank_status == "exported"
+    assert [ln.description for ln in db.get(Invoice, inv.id).lines] == ["Corectat"]
+    assert db.scalar(select(func.count()).select_from(PaymentOrder).join(Document).where(Document.organization_id == org.id)) == 1

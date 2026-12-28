@@ -302,16 +302,26 @@ def auto_settle(body: AutoIn, ctx: OrgContext = Depends(get_org_context), db: Se
     """Stinge automat (cele mai vechi facturi întâi) plățile înregistrate către furnizori care nu sunt încă legate."""
     ctx.require(POSTING_ROLES)
     org = ctx.organization_id
+    n_pay, n_inv, total = settle_fifo(db, org, ctx.user.id, body.counterparty_id)
+    write_audit(db, action="settle_auto", entity="documents", organization_id=org, user_id=ctx.user.id,
+                new_values={"payments": n_pay, "invoices": n_inv, "amount": str(total)})  # fmt: skip
+    db.commit()
+    return AutoOut(payments=n_pay, invoices=n_inv, amount=total)
+
+
+def settle_fifo(db: Session, org: uuid.UUID, user_id: uuid.UUID | None,
+                counterparty_id: uuid.UUID | None = None) -> tuple[int, int, Decimal]:
+    """Plățile înregistrate către furnizori, încă nelegate, sting facturile partenerului (cele mai vechi întâi)."""
     pays_q = (select(Document).where(Document.organization_id == org, Document.is_posted.is_(True), Document.deletion_mark.is_not(True),
                                      Document.counterparty_id.is_not(None))
               .order_by(Document.doc_date, Document.doc_number))  # fmt: skip
-    if body.counterparty_id:
-        pays_q = pays_q.where(Document.counterparty_id == body.counterparty_id)
+    if counterparty_id:
+        pays_q = pays_q.where(Document.counterparty_id == counterparty_id)
     by_cp: dict[uuid.UUID, list[Document]] = defaultdict(list)
     for d in db.scalars(pays_q):
         if _is_supplier_payment(db, d):
             by_cp[d.counterparty_id].append(d)
-    n_pay = n_inv = 0
+    n_pay = 0
     total = ZERO
     touched: set[uuid.UUID] = set()
     for cp_id, pays in by_cp.items():
@@ -332,7 +342,7 @@ def auto_settle(body: AutoIn, ctx: OrgContext = Depends(get_org_context), db: Se
                     existing.amount += take
                 else:
                     db.add(InvoiceSettlement(organization_id=org, invoice_document_id=inv.document_id,
-                                             payment_document_id=pay.id, amount=take, created_by=ctx.user.id))
+                                             payment_document_id=pay.id, amount=take, created_by=user_id))
                 db.flush()
                 free -= take
                 room[inv.document_id] -= take
@@ -340,11 +350,7 @@ def auto_settle(body: AutoIn, ctx: OrgContext = Depends(get_org_context), db: Se
                 touched.add(inv.document_id)
                 used = True
             n_pay += used
-    n_inv = len(touched)
-    write_audit(db, action="settle_auto", entity="documents", organization_id=org, user_id=ctx.user.id,
-                new_values={"payments": n_pay, "invoices": n_inv, "amount": str(total)})  # fmt: skip
-    db.commit()
-    return AutoOut(payments=n_pay, invoices=n_inv, amount=total)
+    return n_pay, len(touched), total
 
 
 def sync_order_settlement(db: Session, org: uuid.UUID, doc: Document, order: PaymentOrder, user_id: uuid.UUID | None) -> None:
