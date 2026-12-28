@@ -57,6 +57,33 @@ def _foreign_entries(db: Session, org_id: uuid.UUID) -> int:
                      .where(EntryLine.organization_id == org_id, func.coalesce(Document.file_name, "") != SOURCE)) or 0  # fmt: skip
 
 
+def _enable_features(db: Session, org_id: uuid.UUID, ib: Infobase) -> list[str]:
+    """Ce s-a adus din 1C trebuie să se vadă: se pornesc „Salarii”, „Granturi”, „Mijloace fixe” de la prima lor dată."""
+    from app.features.models import OrganizationFeature
+    from app.payroll.models import Contract, Person
+
+    first = min((e.period for e in ib.entries), default=None)
+    starts = {
+        "payroll": db.scalar(select(func.min(Contract.start_date)).join(Person, Person.id == Contract.person_id)
+                             .where(Person.organization_id == org_id)),
+        "ngo_grants": first if ib.objects.get("Reference.НКО_Проекты") else None,
+        "fixed_assets": first if ib.catalogs.get("fixed_asset") else None,
+    }  # fmt: skip
+    out = []
+    for code, start in starts.items():
+        rows = db.scalars(select(OrganizationFeature).where(OrganizationFeature.organization_id == org_id,
+                                                            OrganizationFeature.feature_code == code)).all()  # fmt: skip
+        if start is None or any(r.enabled_to is None for r in rows):
+            continue
+        last_end = max((r.enabled_to for r in rows), default=None)
+        if last_end and last_end >= start:
+            continue  # oprită de utilizator după o perioadă: nu se repornește singură
+        db.add(OrganizationFeature(organization_id=org_id, feature_code=code, enabled_from=start.replace(day=1)))
+        out.append(code)
+    db.flush()
+    return out
+
+
 def _imported_before(db: Session, org_id: uuid.UUID) -> bool:
     """Istoria din 1C e deja adusă: repetarea importului o completează (nu dublează), chiar dacă între timp s-a lucrat."""
     return bool(db.scalar(select(OnecIdMap.id).where(OnecIdMap.organization_id == org_id,
@@ -206,6 +233,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     stats["persons_without_idnp"] = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
     # personalul și salariile ca obiecte ContaHub (contracte, scutiri, lunile de salarii cu cifrele din 1C)
     stats["hr"] = import_hr(db, org_id, run, ib, refs)
+    stats["features"] = _enable_features(db, org_id, ib)
     # documentele: conturi bancare, facturi de cumpărare cu rânduri, plăți și încasări (ordine de plată)
     stats["docs"] = import_documents(db, org_id, run, ib, refs, user_id)
     run.stats = stats

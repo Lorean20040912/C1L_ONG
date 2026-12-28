@@ -5,6 +5,7 @@ import { day, money } from "../../lib/format";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { OnecMonthly } from "./OnecMonthly";
+import { useProfile } from "../../shell/profile";
 
 interface Difference {
   account_code: string;
@@ -149,6 +150,7 @@ const STATUS: Record<string, string> = {
 
 /** Migrarea din 1C: încărcarea exportului XML, istoricul rulărilor, soldurile inițiale și reconcilierea balanței. */
 export function OnecImportScreen() {
+  const profile = useProfile();
   const { orgId, role } = useShell();
   const [runs, setRuns] = useState<Run[]>([]);
   const [balances, setBalances] = useState<OpeningBalance[]>([]);
@@ -255,6 +257,8 @@ export function OnecImportScreen() {
             created: number;
             updated: number;
             not_paid_last_month?: string[];
+            civil?: string[];
+            closed_at_last_pay?: string[];
           };
           payroll?: {
             months: number;
@@ -267,6 +271,7 @@ export function OnecImportScreen() {
         grants?: { created: number; existing: number };
         budget_lines?: { created: number };
         persons_without_idnp?: string[];
+        features?: string[];
         docs?: {
           bank_accounts?: { created: number; counterparty_accounts: number };
           invoices?: { total: number };
@@ -276,7 +281,7 @@ export function OnecImportScreen() {
       const hr = any.hr ?? {};
       const parts = [
         hr.contracts
-          ? `${hr.contracts.created + hr.contracts.updated} contracte de muncă`
+          ? `${hr.contracts.created + hr.contracts.updated} contracte (de muncă și civile)`
           : "",
         hr.payroll?.months
           ? `salariile pe ${hr.payroll.months} luni (de la ${hr.payroll.first_month?.slice(5, 7)}.${hr.payroll.first_month?.slice(0, 4)}), închise, cu cifrele din 1C`
@@ -300,6 +305,25 @@ export function OnecImportScreen() {
           ? `finanțarea pe ${hr.funding.contracts} contracte`
           : "",
       ].filter(Boolean);
+      const FEATURES: Record<string, string> = {
+        payroll: "Salarii",
+        ngo_grants: "Granturi",
+        fixed_assets: "Mijloace fixe",
+      };
+      if (any.features?.length) {
+        parts.push(
+          `pornite secțiunile: ${any.features.map((f) => FEATURES[f] ?? f).join(", ")}`,
+        );
+        profile.refresh();
+      }
+      if (hr.contracts?.civil?.length)
+        notes.push(
+          `contracte civile (în 1C erau CIM cu cumul, plătite ca „servicii expert”): ${hr.contracts.civil.join(", ")}`,
+        );
+      if (hr.contracts?.closed_at_last_pay?.length)
+        notes.push(
+          `rămase deschise în 1C fără plăți, încheiate la sfârșitul ultimei luni plătite: ${hr.contracts.closed_at_last_pay.join(", ")}`,
+        );
       if (any.persons_without_idnp?.length)
         notes.push(
           `fără IDNP (completați în fișa persoanei): ${any.persons_without_idnp.join(", ")}`,

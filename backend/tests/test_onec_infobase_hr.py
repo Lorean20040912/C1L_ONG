@@ -76,6 +76,7 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     org = make_org(db, user, "AO Import Complet")
     run = run_import(db, organization_id=org.id, user_id=user.id, ib=_ib())
     hr = run.stats["hr"]
+    assert set(run.stats["features"]) == {"payroll", "ngo_grants"}  # fila „Salarii” și „Granturi” apar
     assert hr["contracts"]["created"] == 1 and hr["payroll"] == {"months": 2, "entries": 2, "first_month": "2026-08-01"}
     grant = db.scalar(select(Grant).where(Grant.organization_id == org.id))
     assert grant.code == "001_26" and grant.total_amount == D(100000)
@@ -96,6 +97,7 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     lines = db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)).all()
     assert {ln.grant_id for ln in lines} == {grant.id} and {ln.budget_line_id for ln in lines} == {line.id, cnas.id}
     again = run_import(db, organization_id=org.id, user_id=user.id, ib=_ib())  # repetat: nimic nou, aceleași sume
+    assert again.stats["features"] == []
     assert again.stats["hr"]["contracts"]["created"] == 0 and again.stats["hr"]["payroll"]["entries"] == 0
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 4
     assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 1

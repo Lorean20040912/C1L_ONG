@@ -134,6 +134,15 @@ def _funding(db: Session, ib: Infobase, refs: dict, contracts: dict[str, Contrac
     return {"contracts": made}
 
 
+CIVIL_KINDS = {"Transferarea pentru servicii expert"}
+
+
+def _calculated_here(db: Session, c: Contract) -> bool:
+    """Contractul are salarii calculate în ContaHub (nu doar cele aduse din 1C): nu se mai schimbă la import."""
+    return any((e.calc_details or {}).get("source") != "1C"
+               for e in db.scalars(select(PayrollEntry).where(PayrollEntry.contract_id == c.id)))  # fmt: skip
+
+
 def _job_on(jobs: list[Contract], when: date) -> Contract | None:
     """Locul de muncă de bază activ în luna dată (altfel cel mai apropiat contract al persoanei)."""
     active = [
@@ -144,6 +153,7 @@ def _job_on(jobs: list[Contract], when: date) -> Contract | None:
     ]
     for group in (
         [c for c in active if c.is_main_job],
+        [c for c in active if c.type == ContractType.cim],
         active,
         sorted(jobs, key=lambda c: c.start_date),
     ):
@@ -209,6 +219,7 @@ def import_hr(
         Decimal
     )  # (angajarea, luna) → brut
     by_month: dict[date, dict] = {}
+    paid_as: dict[str, set[str]] = defaultdict(set)  # angajarea → felurile de calcul cu care a fost plătită
     for d in o.get("Document.НаправлениеНаВыплату", []):
         if not _valid(d) or not d.get("МесяцНачисления"):
             continue
@@ -216,6 +227,7 @@ def import_hr(
         for r in d["_parts"].get("Начисления", []):
             if r.get("Сотрудник"):
                 accrued[(r["Сотрудник"], month)] += _money(r.get("Результат"))
+                paid_as[r["Сотрудник"]].add(names.get(r.get("Начисление") or "", ""))
         by_month.setdefault(month, {})
 
     employees = {
@@ -226,6 +238,7 @@ def import_hr(
         return e.get("ФизическоеЛицо") or ""
 
     contracts: dict[str, Contract] = {}
+    civil_names: list[str] = []
     created = updated = 0
     no_person = []
     for g, emp in employees.items():
@@ -289,7 +302,12 @@ def import_hr(
             ]  # salariu în acord: brutul ultimei luni calculate
         kind = kind or emp.get("УдалитьВидЗанятости")
         cumul = CUMUL.get(kind or "", "baza")
-        values = dict(person_id=person_id, type=ContractType.cim, is_main_job=cumul == "baza", cumul_kind=cumul,
+        # 1C nu are contract civil: prestările (plătite doar ca „servicii expert”) erau trecute drept cumul la CIM
+        civil = bool(paid_as[g]) and paid_as[g] <= CIVIL_KINDS
+        if civil:
+            civil_names.append(f"{emp['_description']} ({number or emp['_code'] or ''})")
+        values = dict(person_id=person_id, type=ContractType.civil if civil else ContractType.cim,
+                      is_main_job=cumul == "baza" and not civil, cumul_kind=None if civil else cumul,
                       department_id=dep, number=(number or emp["_code"] or "")[:60] or None, start_date=start,
                       end_date=end, gross_amount=amount, position=position)  # fmt: skip
         link = _link(db, org_id, "Catalog.Сотрудники", g)
@@ -304,6 +322,8 @@ def import_hr(
             for k, v in values.items():  # doar câmpurile goale: ce a corectat contabilul rămâne
                 if getattr(c, k) is None and v is not None:
                     setattr(c, k, v)
+            if civil and c.type == ContractType.cim and not _calculated_here(db, c):
+                c.type, c.is_main_job, c.cumul_kind = ContractType.civil, False, None
             updated += 1
         contracts[g] = c
     db.flush()
@@ -315,11 +335,24 @@ def import_hr(
     stats["funding"] = _funding(db, ib, refs, contracts, employees)
     # contracte în vigoare (fără eliberare în 1C) care n-au avut salariu în ultima lună calculată în 1C
     last_month = max((m for (_e, m) in accrued), default=None)
-    stats["contracts"]["not_paid_last_month"] = sorted(
-        f"{employees[g]['_description']} ({c.number or ''})"
-        for g, c in contracts.items()
-        if last_month and (c.end_date is None or c.end_date > last_month) and accrued.get((g, last_month), Decimal(0)) == 0
-    )
+    stats["contracts"]["civil"] = sorted(civil_names)
+    # rămase deschise în 1C (fără eliberare și fără dată de încetare), dar neplătite în ultima lună: se închid la
+    # sfârșitul ultimei luni plătite, ca să nu intre în calculul lunilor următoare
+    closed, open_unpaid = [], []
+    dismissed = {d.get("Сотрудник") for d in o.get("Document.Увольнение", []) if _valid(d)}
+    for g, c in contracts.items():
+        paid = sorted(m for (e, m) in accrued if e == g and accrued[(e, m)])
+        if not last_month or accrued.get((g, last_month), Decimal(0)) or (c.end_date and c.end_date <= last_month):
+            continue
+        label = f"{employees[g]['_description']} ({c.number or ''})"
+        if c.end_date is None and g not in dismissed and paid and not _calculated_here(db, c):
+            c.end_date = month_bounds(paid[-1].year, paid[-1].month)[1]
+            closed.append(f"{label} — încheiat la {c.end_date:%d.%m.%Y}")
+        else:
+            open_unpaid.append(label)
+    db.flush()
+    stats["contracts"]["closed_at_last_pay"] = sorted(closed)
+    stats["contracts"]["not_paid_last_month"] = sorted(open_unpaid)
 
     # cererile de scutire (în 1C sunt pe persoană) → scutiri pe locul de muncă de bază al persoanei din luna cererii
     created = 0
