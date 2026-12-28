@@ -23,6 +23,7 @@ import {
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
+import { EconomicActivityScreen } from "../screens/admin/EconomicActivityScreen";
 import { StorageScreen } from "../screens/admin/StorageScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
 import { ChartScreen } from "../screens/l8/ChartScreen";
@@ -900,6 +901,8 @@ function Screen({
       return <SyncSettingsScreen />;
     case "activity-kinds":
       return <ActivityKindsScreen />;
+    case "economic-activity":
+      return <EconomicActivityScreen />;
     case "storage":
       return <StorageScreen />;
     case "assistant":

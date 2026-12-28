@@ -1162,9 +1162,6 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40, ce
     """Foile raportului din fișierul completat (sinteza + foile acestui raport), ca tabele de afișat și de editat:
     valoarea calculată, formula, de unde vine celula (plată / avans / corectură), aspectul din fișier (unite, lățimi, aldin, fundal)."""
     import openpyxl
-    from openpyxl.utils import get_column_letter
-
-    from app.donor_reports.sheet import as_text
 
     wb = openpyxl.load_workbook(io.BytesIO(data))
     rep = view["report"]
@@ -1177,67 +1174,85 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40, ce
         if extra in wb.sheetnames and wb[extra] not in sheets:
             sheets.append(wb[extra])
     calc = _evaluator(wb)
+    return [render_sheet(ws, calc, max_rows, max_cols, cellmap or {}, touched or set()) for ws in sheets]
+
+
+def original_sheet(data: bytes, name: str | None, max_rows: int = 600, max_cols: int = 30) -> dict | None:
+    """Foaia bugetului așa cum e în fișier (valorile calculate), ca să se compare cu liniile citite."""
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+    except Exception:  # noqa: BLE001 — .xls vechi sau fișier pe care openpyxl nu-l deschide: fără original
+        return None
+    ws = wb[name] if name in wb.sheetnames else wb.worksheets[0]
+    return render_sheet(ws, _evaluator(wb), max_rows, max_cols)
+
+
+def render_sheet(ws, calc, max_rows: int = 400, max_cols: int = 40, cellmap: dict | None = None, touched: set | None = None) -> dict:
+    """O foaie ca tabel de afișat: valoarea calculată, formula, aspectul (unite, lățimi, aldin, fundal)."""
+    from openpyxl.utils import get_column_letter
+
+    from app.donor_reports.sheet import as_text
+
     cellmap = cellmap or {}
     touched = touched or set()
-    out = []
-    for ws in sheets:
-        nr, nc = min(ws.max_row, max_rows), min(ws.max_column, max_cols)
-        covered: set[tuple[int, int]] = set()
-        merges = []
-        for mr in ws.merged_cells.ranges:
-            if mr.min_row > nr or mr.min_col > nc:
-                continue
-            merges.append([mr.min_row, mr.min_col, min(mr.max_row, nr), min(mr.max_col, nc)])
-            for r in range(mr.min_row, min(mr.max_row, nr) + 1):
-                for c in range(mr.min_col, min(mr.max_col, nc) + 1):
-                    if (r, c) != (mr.min_row, mr.min_col):
-                        covered.add((r, c))
-        rows = []
-        last = 0
-        for r in range(1, nr + 1):
-            src = cellmap.get((ws.title, r))
-            line = []
-            for c in range(1, nc + 1):
-                if (r, c) in covered:
-                    line.append(None)
-                    continue
-                cell = ws.cell(r, c)
-                raw = cell.value
-                v = calc(ws, raw)
-                if v is NA:
-                    v = "(formulă)"
-                if isinstance(v, (date,)):
-                    v = v.strftime("%d.%m.%Y")
-                elif isinstance(v, float):
-                    v = round(v, 2)
-                x: dict = {"v": v, "f": isinstance(raw, str) and raw.startswith("=")}
-                if x["f"] or raw is not None:
-                    x["x"] = as_text(raw)
-                if src and c in src["cols"]:
-                    x["s"] = ("row:" if "row" in src else "adv:") + f"{src.get('row') or src.get('adv')}:{src['cols'][c]}"
-                if (ws.title, r, c) in touched:
-                    x["o"] = True
-                font, fill = cell.font, cell.fill
-                if font is not None and font.b:
-                    x["b"] = 1
-                if fill is not None and fill.fill_type == "solid" and (bg := _rgb(fill.fgColor)):
-                    x["bg"] = bg
-                if cell.alignment is not None and cell.alignment.wrap_text:
-                    x["w"] = 1
-                if isinstance(cell.number_format, str) and "%" in cell.number_format and isinstance(v, (int, float)):
-                    x["p"] = 1
-                if v is None and raw is None and len(x) <= 3 and "s" not in x and "o" not in x:
-                    line.append({k: x[k] for k in ("b", "bg") if k in x} or None)
-                    continue
-                line.append(x)
-            if any(x and x.get("v") not in (None, "") for x in line):
-                last = len(rows) + 1
-            rows.append(line)
-        widths = {}
+    nr, nc = min(ws.max_row, max_rows), min(ws.max_column, max_cols)
+    covered: set[tuple[int, int]] = set()
+    merges = []
+    for mr in ws.merged_cells.ranges:
+        if mr.min_row > nr or mr.min_col > nc:
+            continue
+        merges.append([mr.min_row, mr.min_col, min(mr.max_row, nr), min(mr.max_col, nc)])
+        for r in range(mr.min_row, min(mr.max_row, nr) + 1):
+            for c in range(mr.min_col, min(mr.max_col, nc) + 1):
+                if (r, c) != (mr.min_row, mr.min_col):
+                    covered.add((r, c))
+    rows = []
+    last = 0
+    for r in range(1, nr + 1):
+        src = cellmap.get((ws.title, r))
+        line = []
         for c in range(1, nc + 1):
-            w = ws.column_dimensions[get_column_letter(c)].width
-            if w:
-                widths[c] = round(w * 7 + 5)
-        out.append({"name": ws.title, "rows": rows[:last], "cut": ws.max_row > max_rows,
-                    "merges": [m for m in merges if m[0] <= last], "widths": widths})
-    return out
+            if (r, c) in covered:
+                line.append(None)
+                continue
+            cell = ws.cell(r, c)
+            raw = cell.value
+            v = calc(ws, raw)
+            if v is NA:
+                v = "(formulă)"
+            if isinstance(v, (date,)):
+                v = v.strftime("%d.%m.%Y")
+            elif isinstance(v, float):
+                v = round(v, 2)
+            x: dict = {"v": v, "f": isinstance(raw, str) and raw.startswith("=")}
+            if x["f"] or raw is not None:
+                x["x"] = as_text(raw)
+            if src and c in src["cols"]:
+                x["s"] = ("row:" if "row" in src else "adv:") + f"{src.get('row') or src.get('adv')}:{src['cols'][c]}"
+            if (ws.title, r, c) in touched:
+                x["o"] = True
+            font, fill = cell.font, cell.fill
+            if font is not None and font.b:
+                x["b"] = 1
+            if fill is not None and fill.fill_type == "solid" and (bg := _rgb(fill.fgColor)):
+                x["bg"] = bg
+            if cell.alignment is not None and cell.alignment.wrap_text:
+                x["w"] = 1
+            if isinstance(cell.number_format, str) and "%" in cell.number_format and isinstance(v, (int, float)):
+                x["p"] = 1
+            if v is None and raw is None and len(x) <= 3 and "s" not in x and "o" not in x:
+                line.append({k: x[k] for k in ("b", "bg") if k in x} or None)
+                continue
+            line.append(x)
+        if any(x and x.get("v") not in (None, "") for x in line):
+            last = len(rows) + 1
+        rows.append(line)
+    widths = {}
+    for c in range(1, nc + 1):
+        w = ws.column_dimensions[get_column_letter(c)].width
+        if w:
+            widths[c] = round(w * 7 + 5)
+    return {"name": ws.title, "rows": rows[:last], "cut": ws.max_row > max_rows,
+            "merges": [m for m in merges if m[0] <= last], "widths": widths}

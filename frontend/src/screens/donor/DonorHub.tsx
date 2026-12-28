@@ -12,7 +12,8 @@ import { day, money } from "../../lib/format";
 import { useShell } from "../../shell/tabs";
 import { TrancheChips, TrancheRates, type TrancheRow } from "./TrancheRates";
 import { DocsPane } from "./DocsPane";
-import { SheetGrid } from "./SheetGrid";
+import { OriginalSheet } from "./OriginalSheet";
+import { SheetGrid, type PSheet } from "./SheetGrid";
 import { Splitters, columns } from "../../shell/split";
 
 /* ───────────── tipuri ───────────── */
@@ -82,6 +83,7 @@ interface Parsed {
   unsure: number;
   file_name: string;
   match_grant_id: string | null;
+  original?: PSheet | null;
 }
 interface Row {
   id: string;
@@ -151,9 +153,11 @@ interface View {
   imported?: boolean;
 }
 
-/** „15 000,50” / „15000.50” → număr (contabilii scriu cu virgulă). */
-const dec = (v: string | null | undefined): string =>
-  (v ?? "").replace(/[\s\u00a0]/g, "").replace(",", ".");
+/** „15 000,50” / „15.000,50” / „15000.50” → număr (contabilii scriu cu virgulă; punctul e de mii când e și virgulă). */
+const dec = (v: string | null | undefined): string => {
+  const t = (v ?? "").replace(/[\s\u00a0]/g, "");
+  return t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
+};
 const n = (v: string | number | null | undefined) =>
   Number(typeof v === "number" ? v : dec(v ?? "0")) || 0;
 const KIND_TXT: Record<string, string> = {
@@ -487,6 +491,8 @@ function BudgetImport({
   const base = `/organizations/${orgId}/donor`;
   const [busy, setBusy] = useState(false);
   const [scope, setScope] = useState<"donor" | "all">("donor");
+  const [side, setSide] = useState(true); // originalul alături
+  const [pick, setPick] = useState<number | null>(null); // rândul din foaia originală
   const [err, setErr] = useState<string | null>(null);
   const [p, setP] = useState<Parsed | null>(null);
   const [lines, setLines] = useState<PLine[]>([]);
@@ -659,197 +665,237 @@ function BudgetImport({
               />{" "}
               doar cele de verificat
             </label>
+            {p.original && (
+              <label className="chip">
+                <input
+                  type="checkbox"
+                  checked={side}
+                  onChange={(e) => setSide(e.target.checked)}
+                />{" "}
+                originalul alături
+              </label>
+            )}
             <button className="b" onClick={() => setP(null)}>
               Alt fișier
             </button>
           </div>
-          <div className="table-scroll">
-            <table className="grid edit budget-edit">
-              <thead>
-                <tr>
-                  <th>Cod</th>
-                  <th>Denumirea liniei</th>
-                  <th>U/M</th>
-                  <th className="num">Cant.</th>
-                  <th className="num">Cost unitar</th>
-                  <th className="num">Finanțator</th>
-                  <th className="num">Proprie</th>
-                  <th className="num">Alți donatori</th>
-                  <th className="num">Total</th>
-                  {p.periods.map((x) => (
-                    <th key={x.no} className="num" title={x.label}>
-                      Perioada {x.no}
-                      <br />
-                      <span className="muted small">{x.label}</span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((l, i) =>
-                  onlyBad && !flags[i].length ? null : l.kind !== "line" ? (
-                    <tr key={i} className="grp">
-                      <td>
-                        <input
-                          value={l.code}
-                          onChange={(e) =>
-                            set(i, { code: e.target.value }, "code")
-                          }
-                        />
-                      </td>
-                      <td colSpan={4}>
-                        <input
-                          value={l.name}
-                          onChange={(e) =>
-                            set(i, { name: e.target.value }, "name")
-                          }
-                        />
-                      </td>
-                      <td className="num">
-                        {money(
-                          lines
-                            .filter(
-                              (x) =>
-                                x.kind === "line" &&
-                                x.code.startsWith(l.code + "."),
-                            )
-                            .reduce((a, x) => a + n(x.donor), 0),
-                        )}
-                      </td>
-                      <td colSpan={3 + p.periods.length} />
-                    </tr>
-                  ) : (
-                    <tr key={i} className={flags[i].length ? "row-bad" : ""}>
-                      <td className={cls(i, "code")} title={tip(i, "code")}>
-                        <input
-                          value={l.code}
-                          onChange={(e) =>
-                            set(i, { code: e.target.value }, "code")
-                          }
-                        />
-                      </td>
-                      <td
-                        className={cls(i, "name")}
-                        title={tip(i, "name") ?? l.spec ?? undefined}
+          <div className={side && p.original ? "budget-split" : ""}>
+            <div className="table-scroll">
+              <table className="grid edit budget-edit">
+                <thead>
+                  <tr>
+                    <th>Cod</th>
+                    <th>Denumirea liniei</th>
+                    <th>U/M</th>
+                    <th className="num">Cant.</th>
+                    <th className="num">Cost unitar</th>
+                    <th className="num">Finanțator</th>
+                    <th className="num">Proprie</th>
+                    <th className="num">Alți donatori</th>
+                    <th className="num">Total</th>
+                    {p.periods.map((x) => (
+                      <th key={x.no} className="num" title={x.label}>
+                        Perioada {x.no}
+                        <br />
+                        <span className="muted small">{x.label}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l, i) =>
+                    onlyBad && !flags[i].length ? null : l.kind !== "line" ? (
+                      <tr
+                        key={i}
+                        id={`bl-${i}`}
+                        className={`grp${l.row && l.row === pick ? " pick" : ""}`}
+                        onFocusCapture={() => setPick(l.row ?? null)}
+                        onClick={() => setPick(l.row ?? null)}
                       >
-                        <input
-                          value={l.name}
-                          onChange={(e) =>
-                            set(i, { name: e.target.value }, "name")
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          className="short"
-                          value={l.unit ?? ""}
-                          onChange={(e) =>
-                            set(i, { unit: e.target.value }, "unit")
-                          }
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          className="short"
-                          value={l.qty ?? ""}
-                          onChange={(e) =>
-                            set(i, { qty: e.target.value }, "qty")
-                          }
-                        />
-                      </td>
-                      <td
-                        className={`num ${cls(i, "unit_cost")}`}
-                        title={tip(i, "unit_cost")}
+                        <td>
+                          <input
+                            value={l.code}
+                            onChange={(e) =>
+                              set(i, { code: e.target.value }, "code")
+                            }
+                          />
+                        </td>
+                        <td colSpan={4}>
+                          <input
+                            value={l.name}
+                            onChange={(e) =>
+                              set(i, { name: e.target.value }, "name")
+                            }
+                          />
+                        </td>
+                        <td className="num">
+                          {money(
+                            lines
+                              .filter(
+                                (x) =>
+                                  x.kind === "line" &&
+                                  x.code.startsWith(l.code + "."),
+                              )
+                              .reduce((a, x) => a + n(x.donor), 0),
+                          )}
+                        </td>
+                        <td colSpan={3 + p.periods.length} />
+                      </tr>
+                    ) : (
+                      <tr
+                        key={i}
+                        id={`bl-${i}`}
+                        className={`${flags[i].length ? "row-bad" : ""}${l.row && l.row === pick ? " pick" : ""}`}
+                        onFocusCapture={() => setPick(l.row ?? null)}
+                        onClick={() => setPick(l.row ?? null)}
                       >
-                        <input
-                          className="short"
-                          value={l.unit_cost ?? ""}
-                          onChange={(e) =>
-                            set(i, { unit_cost: e.target.value }, "unit_cost")
-                          }
-                        />
-                      </td>
-                      <td
-                        className={`num ${cls(i, "donor")}`}
-                        title={tip(i, "donor")}
-                      >
-                        <input
-                          className="short"
-                          value={l.donor ?? ""}
-                          onChange={(e) =>
-                            set(i, { donor: e.target.value }, "donor")
-                          }
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          className="short"
-                          value={l.own ?? ""}
-                          onChange={(e) =>
-                            set(i, { own: e.target.value }, "own")
-                          }
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          className="short"
-                          value={l.other ?? ""}
-                          onChange={(e) =>
-                            set(i, { other: e.target.value }, "other")
-                          }
-                        />
-                      </td>
-                      <td
-                        className={`num ${cls(i, "total")}`}
-                        title={tip(i, "total")}
-                      >
-                        <input
-                          className="short"
-                          value={l.total ?? ""}
-                          onChange={(e) =>
-                            set(i, { total: e.target.value }, "total")
-                          }
-                        />
-                      </td>
-                      {p.periods.map((x, k) => (
+                        <td className={cls(i, "code")} title={tip(i, "code")}>
+                          <input
+                            value={l.code}
+                            onChange={(e) =>
+                              set(i, { code: e.target.value }, "code")
+                            }
+                          />
+                        </td>
                         <td
-                          key={x.no}
-                          className={`num ${cls(i, "periods")}`}
-                          title={tip(i, "periods")}
+                          className={cls(i, "name")}
+                          title={tip(i, "name") ?? l.spec ?? undefined}
+                        >
+                          <input
+                            value={l.name}
+                            onChange={(e) =>
+                              set(i, { name: e.target.value }, "name")
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="short"
+                            value={l.unit ?? ""}
+                            onChange={(e) =>
+                              set(i, { unit: e.target.value }, "unit")
+                            }
+                          />
+                        </td>
+                        <td className="num">
+                          <input
+                            className="short"
+                            value={l.qty ?? ""}
+                            onChange={(e) =>
+                              set(i, { qty: e.target.value }, "qty")
+                            }
+                          />
+                        </td>
+                        <td
+                          className={`num ${cls(i, "unit_cost")}`}
+                          title={tip(i, "unit_cost")}
                         >
                           <input
                             className="short"
-                            value={l.periods?.[k] ?? ""}
-                            onChange={(e) => setPer(i, k, e.target.value)}
+                            value={l.unit_cost ?? ""}
+                            onChange={(e) =>
+                              set(i, { unit_cost: e.target.value }, "unit_cost")
+                            }
                           />
                         </td>
-                      ))}
-                    </tr>
-                  ),
-                )}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={5}>Total</td>
-                  <td className="num">
-                    <b>{money(totals.donor)}</b>
-                  </td>
-                  <td colSpan={2} />
-                  <td className="num">
-                    <b>{money(totals.total)}</b>
-                  </td>
-                  {p.periods.map((x, k) => (
-                    <td key={x.no} className="num">
-                      {money(
-                        lines
-                          .filter((l) => l.kind === "line")
-                          .reduce((a, l) => a + n(l.periods?.[k]), 0),
-                      )}
+                        <td
+                          className={`num ${cls(i, "donor")}`}
+                          title={tip(i, "donor")}
+                        >
+                          <input
+                            className="short"
+                            value={l.donor ?? ""}
+                            onChange={(e) =>
+                              set(i, { donor: e.target.value }, "donor")
+                            }
+                          />
+                        </td>
+                        <td className="num">
+                          <input
+                            className="short"
+                            value={l.own ?? ""}
+                            onChange={(e) =>
+                              set(i, { own: e.target.value }, "own")
+                            }
+                          />
+                        </td>
+                        <td className="num">
+                          <input
+                            className="short"
+                            value={l.other ?? ""}
+                            onChange={(e) =>
+                              set(i, { other: e.target.value }, "other")
+                            }
+                          />
+                        </td>
+                        <td
+                          className={`num ${cls(i, "total")}`}
+                          title={tip(i, "total")}
+                        >
+                          <input
+                            className="short"
+                            value={l.total ?? ""}
+                            onChange={(e) =>
+                              set(i, { total: e.target.value }, "total")
+                            }
+                          />
+                        </td>
+                        {p.periods.map((x, k) => (
+                          <td
+                            key={x.no}
+                            className={`num ${cls(i, "periods")}`}
+                            title={tip(i, "periods")}
+                          >
+                            <input
+                              className="short"
+                              value={l.periods?.[k] ?? ""}
+                              onChange={(e) => setPer(i, k, e.target.value)}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={5}>Total</td>
+                    <td className="num">
+                      <b>{money(totals.donor)}</b>
                     </td>
-                  ))}
-                </tr>
-              </tfoot>
-            </table>
+                    <td colSpan={2} />
+                    <td className="num">
+                      <b>{money(totals.total)}</b>
+                    </td>
+                    {p.periods.map((x, k) => (
+                      <td key={x.no} className="num">
+                        {money(
+                          lines
+                            .filter((l) => l.kind === "line")
+                            .reduce((a, l) => a + n(l.periods?.[k]), 0),
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            {side && p.original && (
+              <OriginalSheet
+                sheet={p.original}
+                row={pick}
+                onRow={(r) => {
+                  setPick(r);
+                  const i = lines.findIndex((l) => l.row === r);
+                  if (i >= 0) {
+                    const tr = document.getElementById(`bl-${i}`);
+                    const box = tr?.closest<HTMLElement>(".table-scroll");
+                    if (tr && box)
+                      box.scrollTop = tr.offsetTop - box.clientHeight / 2;
+                  }
+                }}
+              />
+            )}
           </div>
           {bad > 0 && (
             <ul className="bad-list">

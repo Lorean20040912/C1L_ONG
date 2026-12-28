@@ -252,6 +252,7 @@ export function OnecImportScreen() {
           : "",
       ].filter(Boolean);
       const any = res.stats as unknown as {
+        economic?: string[];
         hr?: {
           contracts?: {
             created: number;
@@ -316,6 +317,10 @@ export function OnecImportScreen() {
         );
         profile.refresh();
       }
+      if (any.economic?.length)
+        parts.push(
+          `subdiviziuni ale activității economice (Granturi și ONG → Activitate economică): ${any.economic.join(", ")}`,
+        );
       if (hr.contracts?.civil?.length)
         notes.push(
           `contracte civile (în 1C erau CIM cu cumul, plătite ca „servicii expert”): ${hr.contracts.civil.join(", ")}`,

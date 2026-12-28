@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
@@ -804,33 +804,15 @@ def receive_tranche(
         select(exists().where(GrantTranche.received_document_id == doc.id, GrantTranche.id != tranche.id))
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, "Încasarea e deja legată de altă tranșă")
-    from app.ffx.models import FfxDocument
+    from app.grants.tranche_link import funding_receipt_twin, link_receipt
 
-    dup = db.execute(
-        select(Document.doc_number, Document.doc_date)
-        .join(FfxDocument, FfxDocument.document_id == Document.id)
-        .join(EntryLine, EntryLine.document_id == Document.id)
-        .where(FfxDocument.organization_id == ctx.organization_id, FfxDocument.kind == "funding_receipt",
-               FfxDocument.status == "posted", FfxDocument.grant_id == tranche.grant_id,
-               or_(EntryLine.currency_amount == tranche.amount, EntryLine.amount == tranche.amount))
-        .limit(1)
-    ).first()  # fmt: skip
+    dup = funding_receipt_twin(db, ctx.organization_id, tranche)
     if dup is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Pentru această tranșă există deja „Intrare de finanțare” {dup[0] or ''} "
                             f"din {dup[1]:%d.%m.%Y} (Kt 537): cu extrasul legat, fondul s-ar înregistra de două ori. "
                             "Anulați unul dintre documente.")  # fmt: skip
     old = tranche.status
-    tranche.received_document_id = doc.id
-    tranche.status = "received"
-    if doc.total_amount and (doc.currency or "MDL").upper() == "MDL" and (tranche.currency or "MDL").upper() != "MDL" and tranche.amount:
-        # suma în lei din extras = cursul la care a convertit banca; rapoartele în lucru se recalculează cu el
-        tranche.amount_mdl = doc.total_amount
-        tranche.exchange_rate = (Decimal(doc.total_amount) / Decimal(tranche.amount)).quantize(Decimal("0.0001"))
-    db.flush()
-    from app.donor_reports.service import rerate_grant
-
-    grant = db.get(Grant, tranche.grant_id)
-    rerate_grant(db, grant, {tranche.number})
+    link_receipt(db, tranche, doc)
     write_audit(
         db, action="update", entity="grant_tranches", entity_id=tranche.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
         old_values={"status": old}, new_values={"status": "received", "document_id": str(doc.id)},

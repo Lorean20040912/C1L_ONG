@@ -114,6 +114,7 @@ def budget_parse(body: FileIn, ctx: OrgContext = Depends(get_org_context), db: S
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     out["file_name"] = name
+    out["original"] = export.original_sheet(data, out["meta"].get("sheet"))
     title = norm(out["meta"].get("title"))
     out["match_grant_id"] = None
     if title:
@@ -471,10 +472,13 @@ def import_apply(grant_id: uuid.UUID, body: ImportIn, ctx: OrgContext = Depends(
 
     rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_([r.id for r in made]))))
     staff = link_staff(db, ctx.organization_id, g, rows)
+    from app.grants.tranche_link import rates_from_report
+
+    rated = rates_from_report(db, g, rows)
     write_audit(db, action="import", entity="donor_reports", entity_id=g.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 new_values={"reports": [r.number for r in made], "file": name})  # fmt: skip
     db.commit()
-    return {"reports": [{"id": str(r.id), "number": r.number} for r in made], "staff": staff}
+    return {"reports": [{"id": str(r.id), "number": r.number} for r in made], "staff": staff, "tranche_rates": rated}
 
 
 # ───────────── avansuri acordate și angajamente ─────────────

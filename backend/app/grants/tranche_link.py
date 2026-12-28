@@ -1,0 +1,97 @@
+"""Tranșele primite fără a le lega de mână.
+
+- Încasarea din extrasul bancar, înregistrată pe un grant, se leagă singură de prima tranșă încă neprimită a lui:
+  suma în lei din extras dă cursul tranșei, iar rapoartele în lucru se recalculează.
+- Rapoartele deja depuse, preluate din formular, aduc cursul fiecărui transfer: tranșa care nu are încă un curs
+  îl primește de acolo (până vine extrasul, care îl înlocuiește cu cursul băncii)."""
+
+import uuid
+from collections import Counter
+from decimal import Decimal
+
+from sqlalchemy import exists, or_, select
+from sqlalchemy.orm import Session
+
+from app.core.enums import PaymentDirection
+from app.documents.models import Document, PaymentOrder
+from app.grants.models import Grant, GrantTranche
+from app.posting.models import EntryLine
+
+OPEN = ("planned", "recognized")
+
+
+def funding_receipt_twin(db: Session, organization_id: uuid.UUID, tranche: GrantTranche):
+    """„Intrare de finanțare” (Kt 537) deja înregistrată pentru aceeași sumă: legată și de extras, fondul s-ar dubla."""
+    from app.ffx.models import FfxDocument
+
+    return db.execute(
+        select(Document.doc_number, Document.doc_date)
+        .join(FfxDocument, FfxDocument.document_id == Document.id)
+        .join(EntryLine, EntryLine.document_id == Document.id)
+        .where(FfxDocument.organization_id == organization_id, FfxDocument.kind == "funding_receipt",
+               FfxDocument.status == "posted", FfxDocument.grant_id == tranche.grant_id,
+               or_(EntryLine.currency_amount == tranche.amount, EntryLine.amount == tranche.amount))
+        .limit(1)
+    ).first()  # fmt: skip
+
+
+def link_receipt(db: Session, tranche: GrantTranche, doc: Document) -> None:
+    tranche.received_document_id = doc.id
+    tranche.status = "received"
+    if doc.total_amount and (doc.currency or "MDL").upper() == "MDL" and (tranche.currency or "MDL").upper() != "MDL" and tranche.amount:
+        # suma în lei din extras = cursul la care a convertit banca; rapoartele în lucru se recalculează cu el
+        tranche.amount_mdl = doc.total_amount
+        tranche.exchange_rate = (Decimal(doc.total_amount) / Decimal(tranche.amount)).quantize(Decimal("0.0001"))
+    db.flush()
+    from app.donor_reports.service import rerate_grant
+
+    rerate_grant(db, db.get(Grant, tranche.grant_id), {tranche.number})
+
+
+def auto_receive(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID, user_id: uuid.UUID | None = None) -> dict | None:
+    """Încasarea înregistrată pe un singur grant → prima lui tranșă neprimită. Nimic dacă e deja legată, dacă grantul
+    nu are tranșe deschise sau dacă tranșa are deja „Intrare de finanțare”."""
+    doc = db.get(Document, document_id)
+    order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == document_id))
+    if doc is None or order is None or order.direction != PaymentDirection.incoming or not doc.is_posted:
+        return None
+    if db.scalar(select(exists().where(GrantTranche.received_document_id == doc.id))):
+        return None
+    grants = set(db.scalars(select(EntryLine.grant_id).where(EntryLine.document_id == doc.id, EntryLine.grant_id.is_not(None))))
+    if len(grants) != 1:
+        return None
+    tranche = db.scalar(
+        select(GrantTranche)
+        .where(GrantTranche.grant_id == grants.pop(), GrantTranche.status.in_(OPEN), GrantTranche.received_document_id.is_(None))
+        .order_by(GrantTranche.number)
+        .limit(1)
+        .with_for_update()
+    )
+    if tranche is None or funding_receipt_twin(db, organization_id, tranche) is not None:
+        return None
+    link_receipt(db, tranche, doc)
+    from app.audit.service import write_audit
+
+    write_audit(db, action="update", entity="grant_tranches", entity_id=tranche.id, organization_id=organization_id,
+                user_id=user_id,
+                new_values={"status": "received", "document_id": str(doc.id), "auto": True})  # fmt: skip
+    return {"tranche": tranche.number, "grant_id": str(tranche.grant_id), "rate": str(tranche.exchange_rate or "")}
+
+
+def rates_from_report(db: Session, grant: Grant, rows: list) -> list[int]:
+    """Cursul fiecărui transfer din rapoartele depuse (cel mai des întâlnit pe rândurile lui) → tranșa fără curs."""
+    if (grant.currency or "MDL").upper() == "MDL":
+        return []
+    seen: dict[int, Counter] = {}
+    for r in rows:
+        if r.tranche_no and r.rate:
+            seen.setdefault(r.tranche_no, Counter())[Decimal(r.rate)] += 1
+    done = []
+    for t in db.scalars(select(GrantTranche).where(GrantTranche.grant_id == grant.id).order_by(GrantTranche.number)):
+        if t.exchange_rate or t.number not in seen:
+            continue
+        t.exchange_rate = seen[t.number].most_common(1)[0][0]
+        t.amount_mdl = (Decimal(t.amount) * t.exchange_rate).quantize(Decimal("0.01"))
+        done.append(t.number)
+    db.flush()
+    return done

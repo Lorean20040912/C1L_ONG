@@ -89,13 +89,45 @@ def find_counterparty(
     return None
 
 
-def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, counterparty_id: uuid.UUID | None):
-    """Contul dedicat grantului, altfel grantul ultimei plăți către / de la aceeași contrapartidă."""
+def _grant_by_tranche(db: Session, organization_id: uuid.UUID, row: StatementRow, cp_name: str | None):
+    """Încasarea de la finanțator, încă fără istoric: grantul deschis cu tranșe neprimite al cărui cod e scris în
+    destinația plății, altfel cel al cărui finanțator are numele plătitorului. Doar dacă e unul singur."""
+    import re
+
+    from app.grants.models import Donor, Grant, GrantDonor, GrantTranche
+
+    if row.direction != PaymentDirection.incoming:
+        return None
+    rows = db.execute(
+        select(Grant.id, Grant.code, Donor.name)
+        .outerjoin(GrantDonor, GrantDonor.grant_id == Grant.id)
+        .outerjoin(Donor, Donor.id == GrantDonor.donor_id)
+        .where(Grant.organization_id == organization_id, Grant.is_closed.is_not(True),
+               select(GrantTranche.id).where(GrantTranche.grant_id == Grant.id, GrantTranche.received_document_id.is_(None),
+                                             GrantTranche.status.in_(("planned", "recognized"))).exists())
+    ).all()  # fmt: skip
+
+    def words(t: str | None) -> set[str]:
+        return {w for w in re.split(r"[^a-z0-9]+", (t or "").lower()) if len(w) > 2}
+
+    purpose = (row.purpose or "").upper()
+    by_code = {g for g, code, _ in rows if code and len(code) >= 4 and re.search(rf"(?<![A-Z0-9]){re.escape(code.upper())}(?![A-Z0-9])", purpose)}
+    if len(by_code) == 1:
+        return by_code.pop()
+    payer = words(cp_name or row.counterparty_name)
+    by_donor = {g for g, _, donor in rows if donor and (dw := words(donor) - {"fundatia", "fundația", "moldova", "the"}) and dw <= payer}
+    return by_donor.pop() if len(by_donor) == 1 else None
+
+
+def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, counterparty_id: uuid.UUID | None,
+                  row: StatementRow | None = None, cp_name: str | None = None):
+    """Contul dedicat grantului, altfel grantul ultimei plăți către / de la aceeași contrapartidă, altfel (încasare)
+    grantul cu tranșe neprimite după cod în destinație sau după numele finanțatorului."""
     if bank.grant_id:
         return bank.grant_id
     if counterparty_id is None:
-        return None
-    return db.scalar(
+        return _grant_by_tranche(db, organization_id, row, cp_name) if row is not None else None
+    last = db.scalar(
         select(PaymentOrderLine.grant_id)
         .join(PaymentOrder, PaymentOrder.id == PaymentOrderLine.payment_order_id)
         .join(Document, Document.id == PaymentOrder.document_id)
@@ -107,6 +139,9 @@ def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, co
         .order_by(Document.is_posted.desc(), Document.doc_date.desc(), Document.created_at.desc())
         .limit(1)
     )
+    if last is None and row is not None:
+        return _grant_by_tranche(db, organization_id, row, cp_name)
+    return last
 
 
 def _exported_order(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: StatementRow):
@@ -249,7 +284,7 @@ def import_statement(
             order.bank_status = "executed"
             tx.document_id, tx.match = doc.id, "exported_order"
         else:
-            grant_id = suggest_grant(db, organization_id, bank, cp.id if cp else None)
+            grant_id = suggest_grant(db, organization_id, bank, cp.id if cp else None, row, cp.name if cp else None)
             tx.document_id = _draft(db, organization_id, bank, row, user_id, cp, grant_id).id
             tx.match = "new_draft"
         db.add(tx)
@@ -340,6 +375,9 @@ def post_transactions(
                         raise BankError(str(exc)) from None
             db.flush()
             post_payment(db, organization_id, doc.id, user_id)
+            from app.grants.tranche_link import auto_receive
+
+            auto_receive(db, organization_id, doc.id, user_id)  # încasarea de la finanțator = tranșa primită
             savepoint.commit()
             results[tx.id] = None
         except (PostingError, BankError) as exc:

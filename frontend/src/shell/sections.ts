@@ -383,6 +383,7 @@ export const SECTIONS: Section[] = [
         "Proiecte / granturi",
         "Încarcă bugetul din Excel",
         "Finanțatori",
+        "Activitate economică",
       ],
       "2. Bani primiți și cheltuiți": [
         "Finanțare primită",

@@ -7,6 +7,7 @@ from decimal import Decimal as D
 
 from sqlalchemy import func, select
 
+from app.activity_kinds.models import ActivityKind
 from app.grants.models import BudgetLine, Grant
 from app.onec_import.infobase import Entry, Infobase
 from app.onec_import.infobase_import import run_import
@@ -81,8 +82,11 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     assert set(run.stats["features"]) == {"payroll", "ngo_grants"}  # fila „Salarii” și „Granturi” apar
     assert hr["contracts"]["created"] == 1 and hr["payroll"] == {"months": 2, "entries": 2, "first_month": "2026-08-01"}
     grant = db.scalar(select(Grant).where(Grant.organization_id == org.id, Grant.code == "001_26"))
-    own = db.scalar(select(Grant).where(Grant.organization_id == org.id, Grant.code == "003_99"))
-    assert own.funding_type == "economic"  # „finanțare de la fondator” fără linii și fără cheltuieli = activitate economică
+    # „finanțare de la fondator” fără linii și fără cheltuieli = subdiviziune a activității economice, nu grant
+    assert db.scalar(select(Grant).where(Grant.organization_id == org.id, Grant.code == "003_99")) is None
+    own = db.scalar(select(ActivityKind).where(ActivityKind.organization_id == org.id, ActivityKind.name == "Activitate proprie demo"))
+    assert own.report_activity_type == "economic" and own.code == "ACTIVITATE_PROPRIE_DEMO"
+    assert run.stats["economic"] == ["Activitate proprie demo"]
     assert grant.code == "001_26" and grant.total_amount == D(100000)
     person = db.scalar(select(Person).where(Person.organization_id == org.id))
     contract = db.scalar(select(Contract).where(Contract.person_id == person.id))
@@ -104,7 +108,7 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     assert again.stats["features"] == []
     assert again.stats["hr"]["contracts"]["created"] == 0 and again.stats["hr"]["payroll"]["entries"] == 0
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 4
-    assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 2
+    assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 1
 
 
 def test_banca_si_facturile_din_1c(db):

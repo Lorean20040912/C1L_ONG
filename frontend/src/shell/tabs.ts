@@ -55,6 +55,7 @@ export type TabKind =
   | "reporting-data"
   | "features"
   | "activity-kinds"
+  | "economic-activity"
   | "storage"
   | "simple-journal"
   | "gt-household"
@@ -302,6 +303,7 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Date pentru rapoarte": "reporting-data",
   Funcționalitate: "features",
   "Genuri de activitate": "activity-kinds",
+  "Activitate economică": "economic-activity",
   "Stocare externă": "storage",
   "Arhiva documentelor": "storage",
   "Registru-jurnal (partidă simplă)": "simple-journal",

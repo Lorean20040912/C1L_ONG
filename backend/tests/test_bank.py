@@ -521,3 +521,42 @@ def test_idno_completat_ulterior_in_fisa(client, db, ong):
     assert client.post(f"/organizations/{org.id}/payment-batches", headers=h, json=body).status_code == 201
     db.expire_all()
     assert db.scalar(select(PaymentOrder.beneficiary_idno).where(PaymentOrder.document_id == d.id)) == "1003600000001"
+
+
+def test_incasarea_de_la_finantator_devine_transa_primita(client, db, ong):
+    """Contul nu e al proiectului și plătitorul n-are istoric: grantul se recunoaște după codul din destinație;
+    înregistrată, încasarea se leagă singură de prima tranșă neprimită. Cursul din raport trece pe tranșa fără curs."""
+    from app.grants.models import GrantTranche
+    from app.grants.tranche_link import rates_from_report
+
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    t1 = GrantTranche(grant_id=grant.id, number=1, amount=Decimal(5000), currency="MDL", status="planned")
+    t2 = GrantTranche(grant_id=grant.id, number=2, amount=Decimal(3000), currency="MDL", status="planned")
+    db.add_all([t1, t2])
+    db.flush()
+    h = auth_headers(user)
+    row = f"04.11.2026^7^C^{OUR}^{DONOR_IBAN}^^Fundatia Donator^MDL^5000.00^Transa 1 grant SOR-01^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(row)).json()
+    tx = body["transactions"][0]
+    assert tx["grant_id"] == str(grant.id)
+    res = client.post(f"/organizations/{org.id}/bank-imports/{body['id']}/post", headers=h, json={"items": [{"transaction_id": tx["id"]}]})
+    assert all(r["ok"] for r in res.json()), res.json()
+    db.refresh(t1)
+    db.refresh(t2)
+    assert (t1.status, str(t1.received_document_id)) == ("received", tx["document_id"]) and t2.status == "planned"
+
+    eur = Grant(organization_id=org.id, code="EU-02", title="Proiect EUR", funding_type="grant", currency="EUR",
+                total_amount=Decimal(2000), start_date=date(2026, 1, 1), end_date=date(2027, 12, 31))  # fmt: skip
+    db.add(eur)
+    db.flush()
+    te = GrantTranche(grant_id=eur.id, number=1, amount=Decimal(1000), currency="EUR", status="planned")
+    db.add(te)
+    db.flush()
+
+    class R:
+        def __init__(self, t, rate):
+            self.tranche_no, self.rate = t, rate
+
+    assert rates_from_report(db, eur, [R(1, "19.85"), R(1, "19.85"), R(1, "20.10"), R(2, "19.5")]) == [1]
+    assert (te.exchange_rate, te.amount_mdl, te.status) == (Decimal("19.85"), Decimal("19850.00"), "planned")

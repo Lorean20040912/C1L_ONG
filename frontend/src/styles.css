@@ -5330,3 +5330,13 @@ tr.clickable:hover td {
 .act-form .grid4 { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
 .act-form label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
 .group-row td { background: #f6f8fa; }
+
+/* importul bugetului: liniile citite alături de foaia originală */
+.budget-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; align-items: start; }
+.budget-split > .table-scroll, .orig-sheet { max-height: 72vh; overflow: auto; }
+.orig-sheet table.sheet.ro { border-collapse: collapse; font-size: 12px; }
+.orig-sheet table.sheet.ro td, .orig-sheet table.sheet.ro th { border: 1px solid var(--line, #ddd); padding: 2px 4px; vertical-align: top; }
+.orig-sheet table.sheet.ro th { background: var(--bg-soft, #f4f4f4); position: sticky; top: 0; font-weight: 500; }
+.orig-sheet table.sheet.ro tbody th { position: sticky; left: 0; }
+.orig-sheet tr { cursor: pointer; }
+.orig-sheet tr.pick td, .budget-edit tr.pick td { box-shadow: inset 0 0 0 9999px rgba(255, 196, 0, 0.22); }

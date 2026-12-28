@@ -30,8 +30,11 @@ interface Pending {
   preview: TrancheRow[];
 }
 
-const dec = (v: string | null | undefined): string =>
-  (v ?? "").replace(/[\s\u00a0]/g, "").replace(",", ".");
+/** „20.489,50” / „20 489,50” / „20489.5” → „20489.50”: punctul e de mii când e și virgulă. */
+const dec = (v: string | null | undefined): string => {
+  const t = (v ?? "").replace(/[\s\u00a0]/g, "");
+  return t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
+};
 const shown = (v: string | null | undefined, digits = 4) =>
   v == null || v === ""
     ? ""
@@ -259,8 +262,28 @@ export function TrancheRates({
           {list.map((t) => {
             const got = t.status === "received" || t.status === "recognized";
             const src = t.source ? SOURCE[t.source] : null;
-            const left = t.left_mdl != null ? Number(t.left_mdl) : null;
             const hint = bnm[t.id];
+            // ce se scrie acum: cealaltă valoare se vede calculată pe loc, înainte de salvare
+            const amt = Number(dec(val(t, "amount"))) || 0;
+            const dRate = draft[t.id]?.rate;
+            const dMdl = draft[t.id]?.amount_mdl;
+            const liveMdl =
+              dRate !== undefined && Number(dec(dRate)) > 0
+                ? Math.round(amt * Number(dec(dRate)) * 100) / 100
+                : null;
+            const liveRate =
+              dMdl !== undefined && Number(dec(dMdl)) > 0 && amt
+                ? Math.round((Number(dec(dMdl)) / amt) * 10000) / 10000
+                : null;
+            const mdlNow =
+              liveMdl ??
+              (dMdl !== undefined ? Number(dec(dMdl)) || null : null);
+            const left =
+              mdlNow != null
+                ? mdlNow - Number(t.used_mdl ?? 0)
+                : t.left_mdl != null
+                  ? Number(t.left_mdl)
+                  : null;
             return (
               <tr key={t.id} className={got ? "" : "muted-row"}>
                 <td>
@@ -287,7 +310,11 @@ export function TrancheRates({
                     <div className="rate-cell">
                       <input
                         className="short"
-                        value={val(t, "rate")}
+                        value={
+                          liveRate != null
+                            ? shown(String(liveRate), 4)
+                            : val(t, "rate")
+                        }
                         placeholder="ex. 19,85"
                         title="Cursul la care a convertit banca tranșa"
                         onChange={(e) => set(t, "rate", e.target.value)}
@@ -348,7 +375,11 @@ export function TrancheRates({
                   <td className="num">
                     <input
                       className="short"
-                      value={val(t, "amount_mdl")}
+                      value={
+                        liveMdl != null
+                          ? shown(String(liveMdl), 2)
+                          : val(t, "amount_mdl")
+                      }
                       title="Suma în lei din extras (după conversie)"
                       onChange={(e) => set(t, "amount_mdl", e.target.value)}
                       {...keys(t, "amount_mdl")}
