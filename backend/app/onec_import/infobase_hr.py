@@ -1,0 +1,488 @@
+"""Importul personalului și al salariilor din baza 1C citită direct (vezi `infobase.py`).
+
+Din documentele 1C se fac obiectele ContaHub, nu doar înregistrări contabile:
+- angajările 1C („Сотрудники”, cu „ПриемНаРаботу”, „КадровыйПеревод” și „Увольнение”) devin contracte CIM;
+- cererile de scutire devin scutiri pe contract;
+- fiecare lună calculată în 1C devine o lună de salarii închisă, cu cifrele din 1C: brutul, CNAS, impozitul, CNAM,
+  scutirile și suma de plată.
+
+Luna importată se închide: calculul ContaHub n-o refac. Înregistrările ei contabile sunt cele aduse din 1C, deci
+balanța nu se schimbă. Lunile următoare se calculează în ContaHub, cu istoria anului (scutiri, impozit reținut)
+luată din lunile importate. Repetarea importului nu dublează nimic: legătura cu 1C stă în `onec_id_map`."""
+
+import uuid
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.catalogs.models import Department
+from app.core.enums import ContractType
+from app.grants.models import BudgetLine
+from app.month_close.depreciation import month_bounds
+from app.onec_import.infobase import Infobase
+from app.onec_import.models import OnecIdMap, OnecImportRun
+from app.payroll.calc import rate_in_force
+from app.payroll.models import (
+    Contract,
+    ContractFunding,
+    ExemptionClaim,
+    PayrollEntry,
+    PayrollPeriod,
+)
+
+CENT = Decimal("0.01")
+CUMUL = {
+    "ОсновноеМестоРаботы": "baza",
+    "ВнутреннееСовместительство": "intern",
+    "Совместительство": "extern",
+}
+SALARY_KINDS = (
+    "Оплата по окладу",
+)  # felul de calcul al salariului lunar fix (tariful contractului)
+
+
+def _link(db: Session, org_id: uuid.UUID, onec_type: str, g: str) -> OnecIdMap | None:
+    return db.scalar(select(OnecIdMap).where(OnecIdMap.organization_id == org_id, OnecIdMap.onec_type == onec_type,
+                                             OnecIdMap.onec_guid == uuid.UUID(g)))  # fmt: skip
+
+
+def _remember(
+    db: Session,
+    org_id: uuid.UUID,
+    run: OnecImportRun,
+    onec_type: str,
+    g: str,
+    table: str,
+    local_id,
+) -> None:
+    db.add(OnecIdMap(organization_id=org_id, onec_type=onec_type, onec_guid=uuid.UUID(g), local_table=table,
+                     local_id=local_id, import_run_id=run.id))  # fmt: skip
+
+
+def _valid(doc: dict) -> bool:
+    """Documentul contează doar dacă e contabilizat în 1C și nu e marcat pentru ștergere."""
+    return doc["_posted"] and not doc["_marked"]
+
+
+def _money(v) -> Decimal:
+    return Decimal(v or 0).quantize(CENT)
+
+
+def _split(
+    total: Decimal,
+    weights: dict,
+) -> dict:
+    """Împarte suma pe chei proporțional cu ponderile; restul de rotunjire merge la cea mai mare pondere."""
+    s = sum(weights.values(), Decimal(0))
+    if not weights:
+        return {}
+    if s == 0:
+        first = next(iter(weights))
+        return {k: (total if k == first else Decimal(0)) for k in weights}
+    out = {k: (total * w / s).quantize(CENT) for k, w in weights.items()}
+    big = max(weights, key=lambda k: weights[k])
+    out[big] += total - sum(out.values(), Decimal(0))
+    return out
+
+
+def _funding(db: Session, ib: Infobase, refs: dict, contracts: dict[str, Contract], employees: dict) -> dict:
+    """Finanțarea contractului (grant și linie de buget) = cea a ultimului salariu calculat în 1C: rândurile
+    Dt cheltuieli / Kt 531 ale persoanei, cu linia de buget pe debit; CNAS (Kt 533) dă linia contribuțiilor."""
+    by_doc: dict[str, list] = defaultdict(list)
+    for e in ib.entries:
+        by_doc[e.recorder].append(e)
+    last: dict[str, tuple[date, str]] = {}
+    for d in ib.objects.get("Document.НачислениеЗарплаты", []):
+        if not _valid(d):
+            continue
+        month = (d.get("МесяцНачисления") or d["_date"]).replace(day=1)
+        for r in d["_parts"].get("Начисления", []):
+            g = r.get("Сотрудник")
+            if g in contracts and (g not in last or last[g][0] <= month):
+                last[g] = (month, d["_guid"])
+    made = 0
+    for g, (_month, doc) in last.items():
+        c = contracts[g]
+        person = employees[g].get("ФизическоеЛицо")
+        shares: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+        cnas_line = None
+        for e in by_doc.get(doc, []):
+            line = next((refs.get(("budget_line", ref)) for kind, ref in e.sub_dt if kind == "budget_line"), None)
+            if line is None:
+                continue
+            if (e.credit or "").startswith("531") and ("person", person) in e.sub_ct:
+                shares[line] += e.amount
+            elif (e.credit or "").startswith("533") and cnas_line is None:
+                cnas_line = line
+        total = sum(shares.values(), Decimal(0))
+        if not total or c.funding:
+            continue  # fără linie de buget în 1C sau finanțare deja completată în ContaHub
+        grant_of = dict(db.execute(select(BudgetLine.id, BudgetLine.grant_id).where(BudgetLine.id.in_([*shares, cnas_line]))).all())
+        parts = {k: (v * 100 / total).quantize(CENT) for k, v in shares.items()}
+        big = max(parts, key=lambda k: parts[k])
+        parts[big] += Decimal(100) - sum(parts.values(), Decimal(0))
+        for line, pct in parts.items():
+            if pct > 0:
+                cnas = cnas_line if cnas_line and grant_of.get(cnas_line) == grant_of[line] else None
+                c.funding.append(ContractFunding(grant_id=grant_of[line], budget_line_id=line, cnas_budget_line_id=cnas,
+                                                 share_percent=pct, valid_from=c.start_date))  # fmt: skip
+        made += 1
+    db.flush()
+    return {"contracts": made}
+
+
+def _job_on(jobs: list[Contract], when: date) -> Contract | None:
+    """Locul de muncă de bază activ în luna dată (altfel cel mai apropiat contract al persoanei)."""
+    active = [
+        c
+        for c in jobs
+        if c.start_date <= when.replace(day=28)
+        and (c.end_date is None or c.end_date >= when)
+    ]
+    for group in (
+        [c for c in active if c.is_main_job],
+        active,
+        sorted(jobs, key=lambda c: c.start_date),
+    ):
+        if group:
+            return group[0]
+    return None
+
+
+def import_hr(
+    db: Session,
+    org_id: uuid.UUID,
+    run: OnecImportRun,
+    ib: Infobase,
+    refs: dict,
+) -> dict:
+    """`refs`: (felul, GUID 1C) → id-ul ContaHub, din importul cataloagelor și al proiectelor."""
+    persons = {g: i for (k, g), i in refs.items() if k == "person"}
+    o = ib.objects
+    names = ib.names
+    stats: dict = {}
+
+    # subdiviziunile (în ONG de obicei proiectele)
+    deps: dict[str, uuid.UUID] = {}
+    created = 0
+    for d in o.get("Reference.ПодразделенияОрганизаций", []):
+        if d["_folder"]:
+            continue
+        link = _link(db, org_id, "Catalog.ПодразделенияОрганизаций", d["_guid"])
+        if link:
+            deps[d["_guid"]] = link.local_id
+            continue
+        dep = Department(
+            organization_id=org_id, name=d["_description"] or d["_code"] or "?"
+        )
+        db.add(dep)
+        db.flush()
+        _remember(
+            db,
+            org_id,
+            run,
+            "Catalog.ПодразделенияОрганизаций",
+            d["_guid"],
+            "departments",
+            dep.id,
+        )
+        deps[d["_guid"]] = dep.id
+        created += 1
+    stats["departments"] = {"created": created}
+
+    # istoria fiecărei angajări: angajarea, transferurile, eliberarea (în ordinea datelor)
+    events: dict[str, list[tuple[date, str, dict]]] = defaultdict(list)
+    for kind, key in (
+        ("ПриемНаРаботу", "ДатаПриема"),
+        ("КадровыйПеревод", "ДатаНачала"),
+        ("Увольнение", "ДатаУвольнения"),
+    ):
+        for d in o.get(f"Document.{kind}", []):
+            if _valid(d) and d.get("Сотрудник"):
+                events[d["Сотрудник"]].append((d.get(key) or d["_date"], kind, d))
+
+    # brutul lunar din salarii (pentru contractele în acord, fără tarif fix)
+    accrued: dict[tuple[str, date], Decimal] = defaultdict(
+        Decimal
+    )  # (angajarea, luna) → brut
+    by_month: dict[date, dict] = {}
+    for d in o.get("Document.НаправлениеНаВыплату", []):
+        if not _valid(d) or not d.get("МесяцНачисления"):
+            continue
+        month = d["МесяцНачисления"].replace(day=1)
+        for r in d["_parts"].get("Начисления", []):
+            if r.get("Сотрудник"):
+                accrued[(r["Сотрудник"], month)] += _money(r.get("Результат"))
+        by_month.setdefault(month, {})
+
+    employees = {
+        e["_guid"]: e for e in o.get("Reference.Сотрудники", []) if not e["_folder"]
+    }
+
+    def person_of_emp(e: dict) -> str:
+        return e.get("ФизическоеЛицо") or ""
+
+    contracts: dict[str, Contract] = {}
+    created = updated = 0
+    no_person = []
+    for g, emp in employees.items():
+        evs = sorted(events.get(g, []), key=lambda x: x[0])
+        months = sorted(m for (e, m) in accrued if e == g)
+        if not evs and not months:
+            continue  # angajare fără documente și fără salarii (de obicei marcată pentru ștergere)
+        person_ref = emp.get("ФизическоеЛицо") or next(
+            (d.get("ФизическоеЛицо") for _, _, d in evs if d.get("ФизическоеЛицо")),
+            None,
+        )
+        person_id = persons.get(person_ref or "")
+        if person_id is None:
+            no_person.append(emp["_description"])
+            continue
+        start = end = number = position = dep = kind = None
+        amount = Decimal(0)
+        for when, what, d in evs:
+            if what == "Увольнение":
+                end = when
+                continue
+            if what == "ПриемНаРаботу":
+                start = when
+                number = d.get("ТрудовойДоговорНомер") or d["_number"]
+                end = (
+                    d.get("ДатаЗавершенияТрудовогоДоговора")
+                    if d.get("СрочныйДоговор")
+                    else None
+                )
+            elif d.get("ДатаЗавершенияТрудовогоДоговора") and d.get(
+                "ИзменитьСведенияОДоговореКонтракте"
+            ):
+                end = d["ДатаЗавершенияТрудовогоДоговора"]
+            if d.get("Должность"):
+                position = names.get(d["Должность"], position)
+            if d.get("Подразделение"):
+                dep = deps.get(d["Подразделение"], dep)
+            kind = d.get("ВидЗанятости") or kind
+            for r in d["_parts"].get("Начисления", []):
+                if (
+                    names.get(r.get("Начисление")) in SALARY_KINDS
+                    and r.get("Действие") != "Отменить"
+                    and r.get("Размер")
+                ):
+                    amount = _money(r["Размер"])
+                    # 1C calculează din indicatorul „Оклад” al rândului (ex. 4032,00), nu din „Размер” (4032,26)
+                    for x in d["_parts"].get("Показатели", []):
+                        if (
+                            names.get(x.get("Показатель")) == "Оклад"
+                            and x.get("ИдентификаторСтрокиВидаРасчета") == r.get("ИдентификаторСтрокиВидаРасчета")
+                            and x.get("Значение")
+                        ):
+                            amount = _money(x["Значение"])
+            if d.get("СовокупнаяТарифнаяСтавка") and not amount:
+                amount = _money(d["СовокупнаяТарифнаяСтавка"])
+        if start is None:
+            start = months[0] if months else date.today()
+        if not amount and months:
+            amount = accrued[
+                (g, months[-1])
+            ]  # salariu în acord: brutul ultimei luni calculate
+        kind = kind or emp.get("УдалитьВидЗанятости")
+        cumul = CUMUL.get(kind or "", "baza")
+        values = dict(person_id=person_id, type=ContractType.cim, is_main_job=cumul == "baza", cumul_kind=cumul,
+                      department_id=dep, number=(number or emp["_code"] or "")[:60] or None, start_date=start,
+                      end_date=end, gross_amount=amount, position=position)  # fmt: skip
+        link = _link(db, org_id, "Catalog.Сотрудники", g)
+        c = db.get(Contract, link.local_id) if link else None
+        if c is None:
+            c = Contract(**values)
+            db.add(c)
+            db.flush()
+            _remember(db, org_id, run, "Catalog.Сотрудники", g, "contracts", c.id)
+            created += 1
+        else:
+            for k, v in values.items():
+                setattr(c, k, v)
+            updated += 1
+        contracts[g] = c
+    db.flush()
+    stats["contracts"] = {
+        "created": created,
+        "updated": updated,
+        "without_person": no_person,
+    }
+    stats["funding"] = _funding(db, ib, refs, contracts, employees)
+    # contracte în vigoare (fără eliberare în 1C) care n-au avut salariu în ultima lună calculată în 1C
+    last_month = max((m for (_e, m) in accrued), default=None)
+    stats["contracts"]["not_paid_last_month"] = sorted(
+        f"{employees[g]['_description']} ({c.number or ''})"
+        for g, c in contracts.items()
+        if last_month and (c.end_date is None or c.end_date > last_month) and accrued.get((g, last_month), Decimal(0)) == 0
+    )
+
+    # cererile de scutire (în 1C sunt pe persoană) → scutiri pe locul de muncă de bază al persoanei din luna cererii
+    created = 0
+    by_person: dict[str, list[Contract]] = defaultdict(list)
+    for g, c in contracts.items():
+        by_person[person_of_emp(employees[g])].append(c)
+    dependents_of: dict[
+        str, int
+    ] = {}  # persoana → numărul de persoane întreținute (din ultima cerere)
+    claims = sorted((d for d in o.get("Document.ЗаявлениеНаПредоставлениеСтандартныхВычетовПоНДФЛ", []) if _valid(d)),
+                    key=lambda d: d.get("Месяц") or d["_date"])  # fmt: skip
+    for d in claims:
+        since = (d.get("Месяц") or d["_date"]).replace(day=1)
+        who = d.get("ФизическоеЛицо") or d.get("Сотрудник") or ""
+        if who not in by_person and who in employees:
+            who = person_of_emp(employees[who])
+        dependents_of[who] = len(d["_parts"].get("ВычетыНаДетей", []))
+        c = _job_on(by_person.get(who, []), since)
+        if c is None or _link(
+            db,
+            org_id,
+            "Document.ЗаявлениеНаПредоставлениеСтандартныхВычетовПоНДФЛ",
+            d["_guid"],
+        ):
+            continue
+        first = None
+        if d.get("КодВычетаЛичный"):
+            first = ExemptionClaim(
+                person_id=c.person_id,
+                contract_id=c.id,
+                kind="personal",
+                valid_from=since,
+            )
+            db.add(first)
+        kids = d["_parts"].get("ВычетыНаДетей", [])
+        if kids:
+            dep_claim = ExemptionClaim(person_id=c.person_id, contract_id=c.id, kind="dependents",
+                                       dependents_count=len(kids), valid_from=since)  # fmt: skip
+            db.add(dep_claim)
+            first = first or dep_claim
+        db.flush()
+        if first is not None:
+            _remember(db, org_id, run, "Document.ЗаявлениеНаПредоставлениеСтандартныхВычетовПоНДФЛ", d["_guid"],
+                      "exemption_claims", first.id)  # fmt: skip
+            created += 1
+    stats["exemptions"] = {"created": created}
+
+    # salariile pe luni, cu cifrele din 1C
+    gross: dict[date, dict[str, Decimal]] = defaultdict(
+        lambda: defaultdict(Decimal)
+    )  # luna → angajare → brut
+    person_of: dict[str, str] = {g: person_of_emp(e) for g, e in employees.items()}
+    cum_exemption: dict[
+        tuple[str, date], Decimal
+    ] = {}  # (persoana, luna) → scutirea acordată de la începutul anului
+    taxes: dict[date, dict[str, dict[str, Decimal]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(Decimal))
+    )
+    for d in o.get("Document.НаправлениеНаВыплату", []):
+        if not _valid(d) or not d.get("МесяцНачисления"):
+            continue
+        month = d["МесяцНачисления"].replace(day=1)
+        for r in d["_parts"].get("Начисления", []):
+            if r.get("Сотрудник") in contracts:
+                gross[month][r["Сотрудник"]] += _money(r.get("Результат"))
+        for r in d["_parts"].get("Налоги", []):
+            if r.get("ФизическоеЛицо"):
+                taxes[month][r["ФизическоеЛицо"]][r.get("ВидНалога") or ""] += _money(
+                    r.get("Результат")
+                )
+        # „ВычетыПН” = scutirea cumulată de la începutul anului, pe rândul impozitului fiecărei persoane
+        line_person = {r.get("ИдентификаторСтрокиВидаРасчета"): r.get("ФизическоеЛицо") for r in d["_parts"].get("Налоги", [])
+                       if r.get("ВидНалога") == "ПодоходныйНалог"}  # fmt: skip
+        for r in d["_parts"].get("Показатели", []):
+            who = line_person.get(r.get("ИдентификаторСтрокиВидаРасчета"))
+            if (
+                who
+                and names.get(r.get("Показатель"), r.get("Показатель")) == "ВычетыПН"
+            ):
+                key = (who, month)
+                cum_exemption[key] = max(
+                    cum_exemption.get(key, Decimal(0)), _money(r.get("Значение"))
+                )
+    for kind in (
+        "НачислениеЗарплаты",
+        "Отпуск",
+    ):  # CNAS angajator se calculează în aceste documente
+        for d in o.get(f"Document.{kind}", []):
+            if not _valid(d):
+                continue
+            month = (d.get("МесяцНачисления") or d["_date"]).replace(day=1)
+            for r in d["_parts"].get("Налоги", []):
+                if r.get("ФизическоеЛицо") and r.get("ВидНалога") == "СоциальныйФонд":
+                    taxes[month][r["ФизическоеЛицо"]]["CNAS"] += _money(
+                        r.get("Результат")
+                    )
+
+    periods = entries = 0
+    for month in sorted(gross):
+        period = db.scalar(select(PayrollPeriod).where(PayrollPeriod.organization_id == org_id,
+                                                       PayrollPeriod.year == month.year, PayrollPeriod.month == month.month))  # fmt: skip
+        if period is not None and db.scalar(
+            select(PayrollEntry.id).where(PayrollEntry.period_id == period.id).limit(1)
+        ):
+            continue  # luna are deja salarii (importate sau calculate în ContaHub): nu se suprascrie
+        if period is None:
+            period = PayrollPeriod(
+                organization_id=org_id, year=month.year, month=month.month
+            )
+            db.add(period)
+            db.flush()
+        period.is_closed = True
+        start, end = month_bounds(month.year, month.month)
+        per_person: dict[str, dict[str, Decimal]] = defaultdict(dict)
+        for g, amount in gross[month].items():
+            per_person[person_of[g]][g] = amount
+        for person, jobs in per_person.items():
+            t = taxes[month][person]
+            mains = [g for g in jobs if contracts[g].is_main_job] or list(jobs)
+            split = {k: _split(t.get(src, Decimal(0)), jobs) for k, src in
+                     (("income_tax", "ПодоходныйНалог"), ("cnam", "МедицинскоеСтрахованиеССотрудника"), ("cnas", "CNAS"))}  # fmt: skip
+            prev = [
+                m
+                for (p, m) in cum_exemption
+                if p == person and m.year == month.year and m < month
+            ]
+            before = cum_exemption[(person, max(prev))] if prev else Decimal(0)
+            exemption = max(
+                cum_exemption.get((person, month), before) - before, Decimal(0)
+            )
+            # partea pentru persoanele întreținute, după cotele anuale în vigoare (scutirea personală + n × întreținut)
+            n_dep = dependents_of.get(person, 0)
+            dep_part = Decimal(0)
+            if exemption and n_dep:
+                pers = rate_in_force(
+                    db, "PERSONAL_EXEMPTION_YEAR", ContractType.cim, end
+                ).value
+                dep = (
+                    rate_in_force(
+                        db, "DEPENDENT_EXEMPTION_YEAR", ContractType.cim, end
+                    ).value
+                    * n_dep
+                )
+                dep_part = (exemption * dep / (pers + dep)).quantize(CENT)
+            carrier = max(mains, key=lambda g: jobs[g])
+            for g, amount in jobs.items():
+                ex = exemption if g == carrier else Decimal(0)
+                dep_ex = dep_part if g == carrier else Decimal(0)
+                tax, cnam, cnas = (
+                    split["income_tax"][g],
+                    split["cnam"][g],
+                    split["cnas"][g],
+                )
+                db.add(PayrollEntry(period_id=period.id, contract_id=contracts[g].id, income_code="SAL",
+                                    period_start=max(start, contracts[g].start_date), period_end=end,
+                                    insured_category="angajat", cnas_base=amount, gross=amount,
+                                    cnas_tariff=(cnas * 100 / amount).quantize(CENT) if amount else None,
+                                    personal_exemption=ex - dep_ex, dependents_exemption=dep_ex,
+                                    taxable_income=max(amount - ex - cnam, Decimal(0)), income_tax=tax,
+                                    cnam_employee=cnam, cnas_employer=cnas, net=amount - tax - cnam,
+                                    calc_details={"source": "1C", "note": "cifrele din 1C (НаправлениеНаВыплату)"}))  # fmt: skip
+                entries += 1
+        periods += 1
+    db.flush()
+    stats["payroll"] = {"months": periods, "entries": entries,
+                        "first_month": min(gross).isoformat() if gross else None}  # fmt: skip
+    return stats

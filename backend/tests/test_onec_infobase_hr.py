@@ -1,0 +1,101 @@
+"""Importul complet din baza 1C: proiecte → granturi, angajări → contracte, salariile lunii cu cifrele din 1C
+(scutirea cumulată devine lunară), finanțarea contractului din liniile de buget; fără dubluri (date inventate)."""
+
+import uuid
+from datetime import date
+from decimal import Decimal as D
+
+from sqlalchemy import func, select
+
+from app.grants.models import BudgetLine, Grant
+from app.onec_import.infobase import Entry, Infobase
+from app.onec_import.infobase_import import run_import
+from app.payroll.models import Contract, ExemptionClaim, PayrollEntry, PayrollPeriod, Person
+from app.posting.models import EntryLine
+from tests.conftest import make_org, make_user
+
+P, E, PR, BL, BL2, NZ8, NZ9, NV8, NV9, HIRE, CLAIM = (str(uuid.uuid4()) for _ in range(11))
+SAL, OKLAD = str(uuid.uuid4()), str(uuid.uuid4())
+
+
+def _doc(guid, posted=True, **kw):
+    return {"_guid": guid, "_posted": posted, "_marked": False, "_number": "1", "_code": "", "_description": "",
+            "_folder": False, "_date": kw.pop("_date", date(2026, 8, 31)), "_parts": kw.pop("_parts", {}),
+            "_owner": kw.pop("_owner", None), "_parent": None, **kw}  # fmt: skip
+
+
+def _nv(guid, month, gross, tax, cnam, cum_ex):
+    return _doc(guid, МесяцНачисления=month, СуммаКВыплате=gross - tax - cnam, _parts={
+        "Начисления": [{"Сотрудник": E, "Начисление": SAL, "Результат": gross}],
+        "ФизическиеЛица": [{"ФизическоеЛицо": P}],
+        "Налоги": [{"ФизическоеЛицо": P, "ВидНалога": "ПодоходныйНалог", "Результат": tax, "ИдентификаторСтрокиВидаРасчета": D(3000001)},
+                   {"ФизическоеЛицо": P, "ВидНалога": "МедицинскоеСтрахованиеССотрудника", "Результат": cnam}],
+        "Показатели": [{"Показатель": "ВычетыПН", "Значение": cum_ex, "ИдентификаторСтрокиВидаРасчета": D(3000001)}]})  # fmt: skip
+
+
+def _ib() -> Infobase:
+    ib = Infobase(organizations=[{"guid": str(uuid.uuid4()), "name": "AO Demo", "idno": "1099000000001"}])
+    ib.accounts = [{"code": c, "name": c, "kind": "active_passive", "off_balance": False, "currency": False, "quantity": False}
+                   for c in ("712", "531.1", "533.1")]  # fmt: skip
+    ib.catalogs = {"counterparty": [], "item": [], "fixed_asset": [],
+                   "person": [{"guid": P, "code": "1", "name": "Ionescu Ana", "idno": "2099000000013"}]}  # fmt: skip
+    ib.names = {SAL: "Оплата по окладу", OKLAD: "Оклад", "ВычетыПН": "ВычетыПН"}
+    ib.objects = {
+        "Reference.НКО_Проекты": [_doc(PR, _code="001_26", _description="Proiect demo", СуммаПроекта=D(100000),
+                                       ВидФинансирования="Гранты")],
+        "Reference.НКО_БюджетныеЛинии": [_doc(BL, _code="000000001", _description="1. Resurse umane", _owner=PR),
+                                          _doc(BL2, _code="000000002", _description="1.2 Contribuții", _owner=PR)],
+        "Reference.Сотрудники": [_doc(E, _code="0001", _description="Ionescu Ana", ФизическоеЛицо=P)],
+        "Document.ПриемНаРаботу": [_doc(HIRE, Сотрудник=E, ФизическоеЛицо=P, ДатаПриема=date(2026, 8, 1),
+                                        ВидЗанятости="ОсновноеМестоРаботы", ТрудовойДоговорНомер="7", _parts={
+            "Начисления": [{"Начисление": SAL, "Размер": D("10000.26"), "ИдентификаторСтрокиВидаРасчета": D(1)}],
+            "Показатели": [{"Показатель": OKLAD, "Значение": D("10000.0"), "ИдентификаторСтрокиВидаРасчета": D(1)}]})],
+        "Document.ЗаявлениеНаПредоставлениеСтандартныхВычетовПоНДФЛ": [_doc(CLAIM, Сотрудник=P, Месяц=date(2026, 8, 1),
+                                                                             КодВычетаЛичный="Личное освобождение")],
+        "Document.НачислениеЗарплаты": [
+            _doc(NZ8, МесяцНачисления=date(2026, 8, 1), _parts={"Начисления": [{"Сотрудник": E, "Результат": D(10000)}],
+                 "Налоги": [{"ФизическоеЛицо": P, "ВидНалога": "СоциальныйФонд", "Результат": D(2400)}]}),
+            _doc(NZ9, МесяцНачисления=date(2026, 9, 1), _parts={"Начисления": [{"Сотрудник": E, "Результат": D(10000)}],
+                 "Налоги": [{"ФизическоеЛицо": P, "ВидНалога": "СоциальныйФонд", "Результат": D(2400)}]})],
+        "Document.НаправлениеНаВыплату": [_nv(NV8, date(2026, 8, 1), D(10000), D("610.20"), D(900), D(4950)),
+                                          _nv(NV9, date(2026, 9, 1), D(10000), D("907.20"), D(900), D(7425))],
+    }  # fmt: skip
+    ib.documents = {NZ8: {"type": "НачислениеЗарплаты", "number": "1", "date": date(2026, 8, 31)},
+                    NZ9: {"type": "НачислениеЗарплаты", "number": "2", "date": date(2026, 9, 30)}}
+    ib.entries = [
+        Entry(NZ8, "НачислениеЗарплаты", date(2026, 8, 31), 1, "712", "531.1", D(10000), sub_dt=[("budget_line", BL)], sub_ct=[("person", P)]),
+        Entry(NZ8, "НачислениеЗарплаты", date(2026, 8, 31), 2, "712", "533.1", D(2400), sub_dt=[("budget_line", BL2)]),
+        Entry(NZ9, "НачислениеЗарплаты", date(2026, 9, 30), 1, "712", "531.1", D(10000), sub_dt=[("budget_line", BL)], sub_ct=[("person", P)]),
+        Entry(NZ9, "НачислениеЗарплаты", date(2026, 9, 30), 2, "712", "533.1", D(2400), sub_dt=[("budget_line", BL2)]),
+    ]  # fmt: skip
+    return ib
+
+
+def test_personalul_salariile_si_proiectele_din_1c(db):
+    user = make_user(db, "ibhr@exemplu.md")
+    org = make_org(db, user, "AO Import Complet")
+    run = run_import(db, organization_id=org.id, user_id=user.id, ib=_ib())
+    hr = run.stats["hr"]
+    assert hr["contracts"]["created"] == 1 and hr["payroll"] == {"months": 2, "entries": 2, "first_month": "2026-08-01"}
+    grant = db.scalar(select(Grant).where(Grant.organization_id == org.id))
+    assert grant.code == "001_26" and grant.total_amount == D(100000)
+    person = db.scalar(select(Person).where(Person.organization_id == org.id))
+    contract = db.scalar(select(Contract).where(Contract.person_id == person.id))
+    assert contract.gross_amount == D("10000.00") and contract.is_main_job and contract.number == "7"  # din „Оклад”
+    line = db.scalar(select(BudgetLine).where(BudgetLine.grant_id == grant.id, BudgetLine.name == "1. Resurse umane"))
+    cnas = db.scalar(select(BudgetLine).where(BudgetLine.grant_id == grant.id, BudgetLine.name == "1.2 Contribuții"))
+    assert [(f.grant_id, f.budget_line_id, f.cnas_budget_line_id, f.share_percent) for f in contract.funding] == [
+        (grant.id, line.id, cnas.id, D(100))]
+    claims = db.scalars(select(ExemptionClaim).where(ExemptionClaim.contract_id == contract.id)).all()
+    assert [(c.kind, c.valid_from) for c in claims] == [("personal", date(2026, 8, 1))]
+    rows = db.execute(select(PayrollPeriod.month, PayrollPeriod.is_closed, PayrollEntry.gross, PayrollEntry.personal_exemption,
+                             PayrollEntry.income_tax, PayrollEntry.cnam_employee, PayrollEntry.cnas_employer, PayrollEntry.net)
+                      .join(PayrollEntry).where(PayrollPeriod.organization_id == org.id).order_by(PayrollPeriod.month)).all()  # fmt: skip
+    assert rows == [(8, True, D(10000), D(4950), D("610.20"), D(900), D(2400), D("8489.80")),
+                    (9, True, D(10000), D(2475), D("907.20"), D(900), D(2400), D("8192.80"))]  # scutirea cumulată → lunară
+    lines = db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)).all()
+    assert {ln.grant_id for ln in lines} == {grant.id} and {ln.budget_line_id for ln in lines} == {line.id, cnas.id}
+    again = run_import(db, organization_id=org.id, user_id=user.id, ib=_ib())  # repetat: nimic nou, aceleași sume
+    assert again.stats["hr"]["contracts"]["created"] == 0 and again.stats["hr"]["payroll"]["entries"] == 0
+    assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 4
+    assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 1

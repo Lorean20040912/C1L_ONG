@@ -8,7 +8,7 @@ import re
 import zipfile
 import zlib
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,9 +17,9 @@ from app.onec_import.onec1cd.reader import DatabaseReader
 UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 EMPTY = "0" * 32
 CENT = Decimal("0.01")
-OBJECT_KINDS = ("Reference", "Document", "Acc", "AccRg")
+OBJECT_KINDS = ("Reference", "Document", "Acc", "AccRg", "CKinds", "Chrc")
 SUBCONTO_CATALOGS = {"Контрагенты": "counterparty", "Номенклатура": "item", "ОсновныеСредства": "fixed_asset",
-                     "ФизическиеЛица": "person"}  # fmt: skip
+                     "ФизическиеЛица": "person", "НКО_Проекты": "grant", "НКО_БюджетныеЛинии": "budget_line"}  # fmt: skip
 ACCOUNT_KINDS = {0: "active", 1: "passive", 2: "active_passive"}
 MAX_UNPACKED = 8 * 1024**3
 
@@ -67,6 +67,9 @@ class Infobase:
     catalogs: dict[str, list[dict]] = field(default_factory=dict)  # felul subconto → [{guid, code, name, …}]
     documents: dict[str, dict] = field(default_factory=dict)  # GUID → {type, number, date}
     entries: list[Entry] = field(default_factory=list)
+    # documentele și cataloagele citite întregi (antet + părți tabelare), după numele 1C: „Document.ПриемНаРаботу” → [...]
+    objects: dict[str, list[dict]] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)  # GUID → denumirea (cataloage, feluri de calcul)
 
 
 class _Meta:
@@ -86,15 +89,23 @@ class _Meta:
         for u, kind, num in re.findall(r"\{(" + UUID_RE + r"),\"(\w+)\",(\d+)\}", files["DBNames"]):
             objects[u].append((kind, int(num)))
         wanted = {u for u, lst in objects.items() if any(k in OBJECT_KINDS for k, _ in lst)}
+        enum_files = {u: num for u, lst in objects.items() for k, num in lst if k == "Enum"}
+        self.enum_values: dict[int, list[str]] = {}  # numărul tabelei _EnumN → numele valorilor, în ordinea lor
         names: dict[str, str] = {}
         pat = re.compile(r"\{\d+,\d+,(" + UUID_RE + r")\},\"([^\"]+)\"")
         for r in db.tables["CONFIG"]:
             d = r.as_dict()
-            if d.get("FILENAME") not in wanted:
+            fname = d.get("FILENAME")
+            if fname not in wanted and fname not in enum_files:
                 continue
             try:
                 text = zlib.decompress(bytes(d["BINARYDATA"].value), -15).decode("utf-8-sig", "replace")
             except zlib.error:
+                continue
+            if fname in enum_files:
+                found = [n for _, n in pat.findall(text)]
+                self.enum_values[enum_files[fname]] = found
+                self.tables[f"_ENUM{enum_files[fname]}"] = found[0] if found else ""
                 continue
             for u, n in pat.findall(text):
                 names.setdefault(u, n)
@@ -121,15 +132,21 @@ class _Meta:
         return None
 
 
-def _rows(db: DatabaseReader, table: str):
+def _rows(db: DatabaseReader, table: str) -> list[dict]:
+    """Rândurile tabelei (o tabelă din 1Cv8.1CD se parcurge o singură dată: rezultatul se păstrează pe cititor)."""
+    cache = db.__dict__.setdefault("_contahub_rows", {})
+    if table in cache:
+        return cache[table]
     real = next((t for t in db.tables if t.upper() == table), None)
-    if real is None:
-        return
-    for r in db.tables[real]:
-        d = r.as_dict()
-        if all(v is None for v in d.values()):
-            continue
-        yield {k.upper(): (v.value if hasattr(v, "value") else v) for k, v in d.items()}
+    out = []
+    if real is not None:
+        for r in db.tables[real]:
+            d = r.as_dict()
+            if all(v is None for v in d.values()):
+                continue
+            out.append({k.upper(): (v.value if hasattr(v, "value") else v) for k, v in d.items()})
+    cache[table] = out
+    return out
 
 
 def open_infobase(path: Path, workdir: Path) -> Path:
@@ -168,6 +185,7 @@ def read_infobase(path: Path) -> Infobase:
         if not acc_t or not rg_t:
             raise InfobaseError("Baza nu are planul de conturi „Хозрасчетный” (nu e o configurație de contabilitate)")
         out = Infobase()
+        read_objects(db, meta, out)
 
         org_t = meta.table("Reference", "Организации")
         for r in _rows(db, org_t or ""):
@@ -295,3 +313,113 @@ def turnovers(ib: Infobase) -> dict[str, tuple[Decimal, Decimal]]:
         if e.credit:
             out[e.credit][1] += e.amount
     return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+# documentele și cataloagele citite întregi pentru importul complet (nu doar înregistrările contabile)
+FULL_DOCUMENTS = ("ПриемНаРаботу", "КадровыйПеревод", "Увольнение", "НачислениеЗарплаты", "НаправлениеНаВыплату",
+                  "ВедомостьНаВыплатуЗарплатыВБанк", "ВедомостьНаВыплатуЗарплатыВКассу", "Отпуск", "БольничныйЛист",
+                  "ЗаявлениеНаПредоставлениеСтандартныхВычетовПоНДФЛ", "ТабельУчетаРабочегоВремени",
+                  "ПоступлениеТоваровУслуг", "РеализацияТоваровУслуг", "СписаниеСРасчетногоСчета",
+                  "ПоступлениеНаРасчетныйСчет", "ПриходныйКассовыйОрдер", "РасходныйКассовыйОрдер", "АвансовыйОтчет",
+                  "СчетФактураПолученный", "СчетФактураВыданный", "РегламентированныйОтчет", "ПринятиеКУчетуОС",
+                  "ПередачаМатериаловВЭксплуатацию", "ТребованиеНакладная", "ПоступлениеНМА", "ПринятиеКУчетуНМА",
+                  "НКО_НачислениеЦелевыхСредств", "ИсполнительныйЛист", "АктСверкиВзаиморасчетов", "ОперацияБух",
+                  "РегламентнаяОперация", "СписаниеОС", "АмортизацияОС")  # fmt: skip
+FULL_REFERENCES = ("Сотрудники", "ФизическиеЛица", "Должности", "ПодразделенияОрганизаций", "БанковскиеСчета",
+                   "ДоговорыКонтрагентов", "ОсновныеСредства", "Номенклатура", "Контрагенты", "НКО_Проекты",
+                   "НКО_БюджетныеЛинии", "НКО_Доноры", "СтатьиЗатрат")  # fmt: skip
+_COL = re.compile(r"(_FLD\d+)(RREF|_RRREF|_RTREF|_TYPE|_S|_N|_L|_B|_T|_D)?")
+
+
+def _conv(v):
+    if isinstance(v, datetime):
+        return v.date() if v.year > 1 else None
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, int | float | Decimal):
+        return Decimal(str(v))
+    if isinstance(v, str):
+        return v.strip()
+    return None  # date binare (valori stocate, imagini): nu se folosesc
+
+
+def decode(meta: "_Meta", row: dict, enums: dict[str, str]) -> dict:
+    """Rândul tabelei 1C → {numele câmpului: valoarea}; referințele devin GUID-uri, enumerările numele valorii."""
+    out: dict = {}
+    for col, v in row.items():
+        m = _COL.fullmatch(col)
+        if not m:
+            continue
+        name = meta.fields.get(m.group(1))
+        if not name:
+            continue
+        suf = m.group(2) or ""
+        if suf in ("RREF", "_RRREF"):
+            h = _hx(v)
+            if h and h != EMPTY:
+                out[name] = enums.get(h) or guid(h)
+            else:
+                out.setdefault(name, None)
+        elif suf in ("_RTREF", "_TYPE"):
+            continue
+        elif suf:
+            c = _conv(v)
+            if c not in (None, "", Decimal(0), False) or name not in out:
+                if out.get(name) is None:
+                    out[name] = c
+        else:
+            out[name] = _conv(v)
+    return out
+
+
+def read_objects(db: DatabaseReader, meta: "_Meta", out: Infobase) -> None:
+    """Citește documentele și cataloagele din FULL_* cu părțile lor tabelare, plus denumirile tuturor cataloagelor."""
+    enums: dict[str, str] = {}
+    for t in db.tables:
+        m = re.fullmatch(r"_ENUM(\d+)", t.upper())
+        if not m:
+            continue
+        values = meta.enum_values.get(int(m.group(1)), [])
+        for r in _rows(db, t.upper()):
+            order = r.get("_ENUMORDER")
+            if order is not None and order + 1 < len(values):
+                enums[_hx(r["_IDRREF"])] = values[order + 1]
+    wanted = {f"Document.{n}" for n in FULL_DOCUMENTS} | {f"Reference.{n}" for n in FULL_REFERENCES}
+    for t in list(db.tables):
+        u = t.upper()
+        m = re.fullmatch(r"_(DOCUMENT|REFERENCE|CKINDS|CHRC)(\d+)", u)
+        if not m:
+            continue
+        kind = {"DOCUMENT": "Document", "REFERENCE": "Reference", "CKINDS": "CKinds", "CHRC": "Chrc"}[m.group(1)]
+        name = meta.tables.get(u, "")
+        full = f"{kind}.{name}" in wanted or kind == "CKinds"  # felurile de calcul (salariu, onorariu…): puține, se citesc întregi
+        if not full and "_DESCRIPTION" not in [f.upper() for f in db.tables[t].fields]:
+            continue
+        recs = {}
+        for r in _rows(db, u):
+            g = guid(_hx(r["_IDRREF"]))
+            if r.get("_DESCRIPTION"):
+                out.names[g] = r["_DESCRIPTION"].strip()
+            if not full:
+                continue
+            rec = decode(meta, r, enums)
+            rec.update({"_guid": g, "_marked": bool(r.get("_MARKED")), "_posted": bool(r.get("_POSTED")),
+                        "_number": (r.get("_NUMBER") or "").strip() if isinstance(r.get("_NUMBER"), str) else r.get("_NUMBER"),
+                        "_code": (r.get("_CODE") or "").strip() if isinstance(r.get("_CODE"), str) else r.get("_CODE"),
+                        "_description": (r.get("_DESCRIPTION") or "").strip(), "_folder": r.get("_FOLDER") is False,
+                        "_date": r["_DATE_TIME"].date() if r.get("_DATE_TIME") else None, "_parts": {},
+                        "_owner": guid(_hx(r["_OWNERIDRREF"])) if _hx(r.get("_OWNERIDRREF")) not in ("", EMPTY) else None,
+                        "_parent": guid(_hx(r["_PARENTIDRREF"])) if _hx(r.get("_PARENTIDRREF")) not in ("", EMPTY) else None})  # fmt: skip
+            recs[_hx(r["_IDRREF"])] = rec
+        if not full:
+            continue
+        for vt in db.tables:
+            mv = re.fullmatch(re.escape(u) + r"_VT(\d+)", vt.upper())
+            if not mv:
+                continue
+            part = meta.tables.get(f"_VT{mv.group(1)}", vt)
+            for r in _rows(db, vt.upper()):
+                parent = recs.get(_hx(r.get(f"{u}_IDRREF")))
+                if parent is not None:
+                    parent["_parts"].setdefault(part, []).append(decode(meta, r, enums))
+        out.objects[f"{kind}.{name}"] = list(recs.values())

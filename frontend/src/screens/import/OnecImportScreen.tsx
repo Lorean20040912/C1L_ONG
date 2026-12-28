@@ -43,6 +43,9 @@ interface InfobasePreview {
   fixed_assets: number;
   persons: number;
   persons_without_idnp: number;
+  employees?: number;
+  payroll_months?: number;
+  projects?: number;
   documents: number;
   entries: number;
   period: [string, string] | null;
@@ -56,14 +59,38 @@ interface InfobasePreview {
 
 interface Preview {
   source: string;
-  accounts: { total: number; new: number; rows: { code: string; name: string; exists: boolean }[] };
+  accounts: {
+    total: number;
+    new: number;
+    rows: { code: string; name: string; exists: boolean }[];
+  };
   counterparties: { total: number; new: number };
-  balances: { total: number; date: string | null; unknown_accounts: string[]; debit: string; credit: string };
+  balances: {
+    total: number;
+    date: string | null;
+    unknown_accounts: string[];
+    debit: string;
+    credit: string;
+  };
   articles: { total: number; new: number };
-  documents: { total: number; amount: string; rows: { number: string; date: string; counterparty: string; amount: string }[] };
+  documents: {
+    total: number;
+    amount: string;
+    rows: {
+      number: string;
+      date: string;
+      counterparty: string;
+      amount: string;
+    }[];
+  };
   items?: { total: number; new: number; amount: string };
   persons?: { total: number; new: number };
-  assets?: { total: number; new: number; initial_cost: string; accumulated: string };
+  assets?: {
+    total: number;
+    new: number;
+    initial_cost: string;
+    accumulated: string;
+  };
   register_unknown_accounts?: string[];
   errors: string[];
   ok: boolean;
@@ -94,7 +121,9 @@ nr inventar;denumire;valoare initiala;amortizare acumulata;data punerii in funct
 MF-001;Autoturism;60000;15000;2024-03-15;60;123
 `;
 const downloadTemplate = () => {
-  const url = URL.createObjectURL(new Blob(["\ufeff" + TEMPLATE], { type: "text/csv;charset=utf-8" }));
+  const url = URL.createObjectURL(
+    new Blob(["\ufeff" + TEMPLATE], { type: "text/csv;charset=utf-8" }),
+  );
   const a = document.createElement("a");
   a.href = url;
   a.download = "sablon-import-contahub.csv";
@@ -106,11 +135,17 @@ const downloadTemplate = () => {
 async function toBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
-const STATUS: Record<string, string> = { pending: "în așteptare", running: "în lucru", done: "terminat", failed: "eșuat" };
+const STATUS: Record<string, string> = {
+  pending: "în așteptare",
+  running: "în lucru",
+  done: "terminat",
+  failed: "eșuat",
+};
 
 /** Migrarea din 1C: încărcarea exportului XML, istoricul rulărilor, soldurile inițiale și reconcilierea balanței. */
 export function OnecImportScreen() {
@@ -128,15 +163,22 @@ export function OnecImportScreen() {
 
   const load = useCallback(async () => {
     setRuns(await api<Run[]>(`${base}/runs`).catch(() => []));
-    setBalances(await api<OpeningBalance[]>(`${base}/opening-balances`).catch(() => []));
+    setBalances(
+      await api<OpeningBalance[]>(`${base}/opening-balances`).catch(() => []),
+    );
   }, [base]);
   useEffect(() => {
     load();
   }, [load]);
 
   async function payload() {
-    if (!file) throw new Error("Alegeți fișierul exportat din 1C (.xml, .csv sau .xlsx)");
-    const map = Object.fromEntries(Object.entries(accountMap).filter(([, v]) => v.trim()));
+    if (!file)
+      throw new Error(
+        "Alegeți fișierul exportat din 1C (.xml, .csv sau .xlsx)",
+      );
+    const map = Object.fromEntries(
+      Object.entries(accountMap).filter(([, v]) => v.trim()),
+    );
     return {
       filename: file.name,
       content_base64: await toBase64(file),
@@ -148,13 +190,21 @@ export function OnecImportScreen() {
 
   const doPreview = () =>
     run(async () => {
-      setPreview(await api<Preview>(`${base}/preview`, { method: "POST", body: await payload() }));
+      setPreview(
+        await api<Preview>(`${base}/preview`, {
+          method: "POST",
+          body: await payload(),
+        }),
+      );
       return "Previzualizare gata: nu s-a scris nimic în baza de date.";
     });
 
   const upload = () =>
     run(async () => {
-      const res = await api<Run>(`${base}/runs/file`, { method: "POST", body: await payload() }).finally(load);
+      const res = await api<Run>(`${base}/runs/file`, {
+        method: "POST",
+        body: await payload(),
+      }).finally(load);
       setPreview(null);
       const rec = res.reconciliation;
       return rec
@@ -174,45 +224,125 @@ export function OnecImportScreen() {
       if (!ibFile) return;
       const fd = new FormData();
       fd.append("file", ibFile);
-      setIb(await api<InfobasePreview>(`${base}/infobase`, { method: "POST", body: fd }));
+      setIb(
+        await api<InfobasePreview>(`${base}/infobase`, {
+          method: "POST",
+          body: fd,
+        }),
+      );
       return "Baza a fost citită: verificați cifrele, apoi „Importă toată istoria”. Nu s-a scris nimic încă.";
     });
   const importInfobase = () =>
     run(async () => {
       if (!ib) return;
-      const res = await api<Run>(`${base}/infobase/${ib.upload_id}/run`, { method: "POST" }).finally(load);
+      const res = await api<Run>(`${base}/infobase/${ib.upload_id}/run`, {
+        method: "POST",
+      }).finally(load);
       setIb(null);
       const d = (res.stats?.documents ?? {}) as Record<string, number>;
       const st = (res.stats ?? {}) as unknown as Record<string, number>;
       const notes = [
-        st.subconto_not_linked ? `${st.subconto_not_linked} subconto fără obiect (ex. persoane fără IDNP)` : "",
-        st.currency_lines ? `${st.currency_lines} rânduri în valută aduse doar în lei` : "",
+        st.subconto_not_linked
+          ? `${st.subconto_not_linked} subconto fără obiect (ex. persoane fără IDNP)`
+          : "",
+        st.currency_lines
+          ? `${st.currency_lines} rânduri în valută aduse doar în lei`
+          : "",
       ].filter(Boolean);
-      return `Import terminat: ${d.created ?? 0} documente cu ${d.lines ?? 0} înregistrări${d.skipped ? `, ${d.skipped} erau deja importate` : ""}.${notes.length ? ` Atenție: ${notes.join("; ")}.` : ""} Copia bazei a fost ștearsă de pe server.`;
+      const any = res.stats as unknown as {
+        hr?: {
+          contracts?: {
+            created: number;
+            updated: number;
+            not_paid_last_month?: string[];
+          };
+          payroll?: {
+            months: number;
+            entries: number;
+            first_month: string | null;
+          };
+          exemptions?: { created: number };
+          funding?: { contracts: number };
+        };
+        grants?: { created: number; existing: number };
+        budget_lines?: { created: number };
+        persons_without_idnp?: string[];
+      };
+      const hr = any.hr ?? {};
+      const parts = [
+        hr.contracts
+          ? `${hr.contracts.created + hr.contracts.updated} contracte de muncă`
+          : "",
+        hr.payroll?.months
+          ? `salariile pe ${hr.payroll.months} luni (de la ${hr.payroll.first_month?.slice(5, 7)}.${hr.payroll.first_month?.slice(0, 4)}), închise, cu cifrele din 1C`
+          : "",
+        hr.exemptions?.created
+          ? `${hr.exemptions.created} cereri de scutire`
+          : "",
+        any.grants
+          ? `${any.grants.created + any.grants.existing} proiecte (granturi) cu ${any.budget_lines?.created ?? 0} linii de buget noi`
+          : "",
+        hr.funding?.contracts
+          ? `finanțarea pe ${hr.funding.contracts} contracte`
+          : "",
+      ].filter(Boolean);
+      if (any.persons_without_idnp?.length)
+        notes.push(
+          `fără IDNP (completați în fișa persoanei): ${any.persons_without_idnp.join(", ")}`,
+        );
+      if (hr.contracts?.not_paid_last_month?.length)
+        notes.push(
+          `contracte în vigoare fără salariu în ultima lună din 1C (verificați data încetării înainte de calcul): ${hr.contracts.not_paid_last_month.join(", ")}`,
+        );
+      return `Import terminat: ${d.created ?? 0} documente noi cu ${d.lines ?? 0} înregistrări${d.skipped ? `, ${d.skipped} completate (proiect, linie de buget)` : ""}${parts.length ? `; ${parts.join("; ")}` : ""}.${notes.length ? ` Atenție: ${notes.join("; ")}.` : ""} Copia bazei a fost ștearsă de pe server.`;
     });
 
   return (
     <>
       <h1>Import din 1C</h1>
       <Messages error={error} info={info} />
-      <ReadOnlyNote show={!allowed} what="importul este permis administratorului și contabilului-șef" />
+      <ReadOnlyNote
+        show={!allowed}
+        what="importul este permis administratorului și contabilului-șef"
+      />
       {allowed && (
         <>
           <h2>Toată baza 1C dintr-un fișier</h2>
           <div className="hint">
-            În 1C: <b>Администрирование → Обслуживание → Создание резервной копии</b> → se obține o arhivă <code>.zip</code> (baza în mod
-            fișier, cu <code>1Cv8.1CD</code>). Se aduc planul de conturi, partenerii, nomenclatorul, persoanele, mijloacele fixe și toate
-            înregistrările contabile, exact ca în 1C (balanța iese la fel). Importați într-o organizație nouă, fără înregistrări. Copia
-            <code>.dt</code> din Configurator nu se poate citi. Fișierul se șterge de pe server după import.
+            În 1C:{" "}
+            <b>Администрирование → Обслуживание → Создание резервной копии</b> →
+            se obține o arhivă <code>.zip</code> (baza în mod fișier, cu{" "}
+            <code>1Cv8.1CD</code>). Se aduc planul de conturi, partenerii,
+            nomenclatorul, persoanele, mijloacele fixe și toate înregistrările
+            contabile, exact ca în 1C (balanța iese la fel). Importați într-o
+            organizație nouă, fără înregistrări. Copia
+            <code>.dt</code> din Configurator nu se poate citi. Fișierul se
+            șterge de pe server după import.
           </div>
           <div className="form">
             <label htmlFor="o-ib">Copia bazei (.zip sau 1Cv8.1CD)</label>
-            <input id="o-ib" type="file" accept=".zip,.1cd" onChange={(e) => (setIbFile(e.target.files?.[0] ?? null), setIb(null))} />
+            <input
+              id="o-ib"
+              type="file"
+              accept=".zip,.1cd"
+              onChange={(e) => (
+                setIbFile(e.target.files?.[0] ?? null),
+                setIb(null)
+              )}
+            />
             <div className="bar">
-              <button className="b" disabled={busy || !ibFile} onClick={readInfobase}>
+              <button
+                className="b"
+                disabled={busy || !ibFile}
+                onClick={readInfobase}
+              >
                 Citește baza
               </button>
-              <button className="b primary" disabled={busy || !ib?.ok} onClick={importInfobase}>
+              <button
+                className="b primary"
+                disabled={busy || !ib?.ok}
+                onClick={importInfobase}
+              >
                 Importă toată istoria
               </button>
             </div>
@@ -220,17 +350,74 @@ export function OnecImportScreen() {
           {ib && (
             <table className="grid">
               <tbody>
-                <tr><td>Organizația din 1C</td><td>{ib.organizations.join(", ") || "—"}</td></tr>
-                <tr><td>Perioada</td><td>{ib.period ? `${day(ib.period[0])} – ${day(ib.period[1])}` : "—"}</td></tr>
-                <tr><td>Documente / înregistrări</td><td>{ib.documents} / {ib.entries} · Dt {money(ib.debit)} / Kt {money(ib.credit)}{ib.off_balance && Number(ib.off_balance) ? ` · extrabilanțier (o singură parte) ${money(ib.off_balance)}` : ""}</td></tr>
-                <tr><td>Conturi</td><td>{ib.accounts.total} ({ib.accounts.new} noi)</td></tr>
-                <tr><td>Parteneri · bunuri · mijloace fixe · persoane</td><td>{ib.counterparties} · {ib.items} · {ib.fixed_assets} · {ib.persons}{ib.persons_without_idnp ? ` (${ib.persons_without_idnp} fără IDNP — nu se aduc)` : ""}</td></tr>
-                <tr><td>Documentele 1C</td><td>{ib.by_type.map(([t, n]) => `${t}: ${n}`).join(" · ")}</td></tr>
+                <tr>
+                  <td>Organizația din 1C</td>
+                  <td>{ib.organizations.join(", ") || "—"}</td>
+                </tr>
+                <tr>
+                  <td>Perioada</td>
+                  <td>
+                    {ib.period
+                      ? `${day(ib.period[0])} – ${day(ib.period[1])}`
+                      : "—"}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Documente / înregistrări</td>
+                  <td>
+                    {ib.documents} / {ib.entries} · Dt {money(ib.debit)} / Kt{" "}
+                    {money(ib.credit)}
+                    {ib.off_balance && Number(ib.off_balance)
+                      ? ` · extrabilanțier (o singură parte) ${money(ib.off_balance)}`
+                      : ""}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Conturi</td>
+                  <td>
+                    {ib.accounts.total} ({ib.accounts.new} noi)
+                  </td>
+                </tr>
+                <tr>
+                  <td>Parteneri · bunuri · mijloace fixe · persoane</td>
+                  <td>
+                    {ib.counterparties} · {ib.items} · {ib.fixed_assets} ·{" "}
+                    {ib.persons}
+                    {ib.persons_without_idnp
+                      ? ` (${ib.persons_without_idnp} fără IDNP — se aduc, IDNP-ul se completează)`
+                      : ""}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Angajări · luni de salarii · proiecte</td>
+                  <td>
+                    {ib.employees ?? 0} · {ib.payroll_months ?? 0} ·{" "}
+                    {ib.projects ?? 0} (devin contracte, state de plată închise
+                    cu cifrele din 1C, granturi cu liniile de buget)
+                  </td>
+                </tr>
+                <tr>
+                  <td>Documentele 1C</td>
+                  <td>
+                    {ib.by_type.map(([t, n]) => `${t}: ${n}`).join(" · ")}
+                  </td>
+                </tr>
                 {ib.foreign_entries > 0 && (
-                  <tr><td className="error" colSpan={2}>Organizația are deja {ib.foreign_entries} înregistrări proprii: istoria 1C se importă într-o organizație nouă (altfel soldurile s-ar dubla).</td></tr>
+                  <tr>
+                    <td className="error" colSpan={2}>
+                      Organizația are deja {ib.foreign_entries} înregistrări
+                      proprii: istoria 1C se importă într-o organizație nouă
+                      (altfel soldurile s-ar dubla).
+                    </td>
+                  </tr>
                 )}
                 {ib.organizations.length > 1 && (
-                  <tr><td className="error" colSpan={2}>Baza are mai multe organizații: importul pe organizații separate nu e încă disponibil.</td></tr>
+                  <tr>
+                    <td className="error" colSpan={2}>
+                      Baza are mai multe organizații: importul pe organizații
+                      separate nu e încă disponibil.
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -245,15 +432,34 @@ export function OnecImportScreen() {
             id="o-file"
             type="file"
             accept=".xml,.csv,.txt,.xlsx,.dt,.1cd"
-            onChange={(e) => (setFile(e.target.files?.[0] ?? null), setPreview(null))}
+            onChange={(e) => (
+              setFile(e.target.files?.[0] ?? null),
+              setPreview(null)
+            )}
           />
-          <label htmlFor="o-date">Data soldurilor (dacă lipsește din fișier)</label>
-          <input id="o-date" type="date" value={balanceDate} onChange={(e) => (setBalanceDate(e.target.value), setPreview(null))} />
+          <label htmlFor="o-date">
+            Data soldurilor (dacă lipsește din fișier)
+          </label>
+          <input
+            id="o-date"
+            type="date"
+            value={balanceDate}
+            onChange={(e) => (setBalanceDate(e.target.value), setPreview(null))}
+          />
           <div className="bar">
             <button className="b" disabled={busy || !file} onClick={doPreview}>
               Previzualizează
             </button>
-            <button className="b primary" disabled={busy || !file || !preview || (preview.errors.length > 0 && !skipErrors)} onClick={upload}>
+            <button
+              className="b primary"
+              disabled={
+                busy ||
+                !file ||
+                !preview ||
+                (preview.errors.length > 0 && !skipErrors)
+              }
+              onClick={upload}
+            >
               Importă
             </button>
             <button className="b" onClick={downloadTemplate}>
@@ -261,13 +467,20 @@ export function OnecImportScreen() {
             </button>
           </div>
           <div className="hint">
-            Formate: XML ContaHub (<code>&lt;Export&gt;</code>), XML de obiecte 1C, CSV (cu secțiuni <code>[conturi]</code>, <code>[contrapartide]</code>,{" "}
-            <code>[solduri]</code>, <code>[stocuri]</code>, <code>[angajati]</code>, <code>[mijloace fixe]</code>, <code>[articole]</code>,{" "}
-            <code>[documente]</code>) și Excel (o foaie pe secțiune, cu numele secțiunii). Copiile binare .dt / .1CD nu se pot citi: în 1C
-            folosiți exportul XML al datelor (toate cataloagele) sau salvați în Excel balanța la data de start (cu subconto), stocurile
-            (cantitate și sumă), lista angajaților și a mijloacelor fixe, apoi completați șablonul. Stocurile și mijloacele fixe trebuie să
-            dea aceleași sume ca soldurile conturilor lor (211, 217, 123, 124); amortizarea lunară continuă de la data soldurilor.
-            Repetarea importului nu creează dubluri.
+            Formate: XML ContaHub (<code>&lt;Export&gt;</code>), XML de obiecte
+            1C, CSV (cu secțiuni <code>[conturi]</code>,{" "}
+            <code>[contrapartide]</code>, <code>[solduri]</code>,{" "}
+            <code>[stocuri]</code>, <code>[angajati]</code>,{" "}
+            <code>[mijloace fixe]</code>, <code>[articole]</code>,{" "}
+            <code>[documente]</code>) și Excel (o foaie pe secțiune, cu numele
+            secțiunii). Copiile binare .dt / .1CD nu se pot citi: în 1C folosiți
+            exportul XML al datelor (toate cataloagele) sau salvați în Excel
+            balanța la data de start (cu subconto), stocurile (cantitate și
+            sumă), lista angajaților și a mijloacelor fixe, apoi completați
+            șablonul. Stocurile și mijloacele fixe trebuie să dea aceleași sume
+            ca soldurile conturilor lor (211, 217, 123, 124); amortizarea lunară
+            continuă de la data soldurilor. Repetarea importului nu creează
+            dubluri.
           </div>
         </div>
       )}
@@ -277,39 +490,102 @@ export function OnecImportScreen() {
           <h2>Previzualizare ({preview.source})</h2>
           <table className="grid">
             <tbody>
-              <tr><td>Conturi</td><td>{preview.accounts.total} ({preview.accounts.new} noi)</td></tr>
-              <tr><td>Contrapartide</td><td>{preview.counterparties.total} ({preview.counterparties.new} noi)</td></tr>
-              <tr><td>Solduri inițiale</td><td>{preview.balances.total}{preview.balances.date ? ` la ${day(preview.balances.date)}` : ""} · Dt {money(preview.balances.debit)} / Kt {money(preview.balances.credit)}</td></tr>
-              <tr><td>Articole de cheltuieli</td><td>{preview.articles.total} ({preview.articles.new} noi)</td></tr>
-              <tr><td>Facturi primite (ciorne)</td><td>{preview.documents.total} · {money(preview.documents.amount)} lei</td></tr>
+              <tr>
+                <td>Conturi</td>
+                <td>
+                  {preview.accounts.total} ({preview.accounts.new} noi)
+                </td>
+              </tr>
+              <tr>
+                <td>Contrapartide</td>
+                <td>
+                  {preview.counterparties.total} ({preview.counterparties.new}{" "}
+                  noi)
+                </td>
+              </tr>
+              <tr>
+                <td>Solduri inițiale</td>
+                <td>
+                  {preview.balances.total}
+                  {preview.balances.date
+                    ? ` la ${day(preview.balances.date)}`
+                    : ""}{" "}
+                  · Dt {money(preview.balances.debit)} / Kt{" "}
+                  {money(preview.balances.credit)}
+                </td>
+              </tr>
+              <tr>
+                <td>Articole de cheltuieli</td>
+                <td>
+                  {preview.articles.total} ({preview.articles.new} noi)
+                </td>
+              </tr>
+              <tr>
+                <td>Facturi primite (ciorne)</td>
+                <td>
+                  {preview.documents.total} · {money(preview.documents.amount)}{" "}
+                  lei
+                </td>
+              </tr>
               {!!preview.items?.total && (
-                <tr><td>Nomenclator / stocuri</td><td>{preview.items.total} ({preview.items.new} noi) · stoc {money(preview.items.amount)} lei</td></tr>
+                <tr>
+                  <td>Nomenclator / stocuri</td>
+                  <td>
+                    {preview.items.total} ({preview.items.new} noi) · stoc{" "}
+                    {money(preview.items.amount)} lei
+                  </td>
+                </tr>
               )}
               {!!preview.persons?.total && (
-                <tr><td>Angajați</td><td>{preview.persons.total} ({preview.persons.new} noi) — contractele se trec la Salarii</td></tr>
+                <tr>
+                  <td>Angajați</td>
+                  <td>
+                    {preview.persons.total} ({preview.persons.new} noi) —
+                    contractele se trec la Salarii
+                  </td>
+                </tr>
               )}
               {!!preview.assets?.total && (
-                <tr><td>Mijloace fixe</td><td>{preview.assets.total} ({preview.assets.new} noi) · valoare {money(preview.assets.initial_cost)} lei, amortizare {money(preview.assets.accumulated)} lei</td></tr>
+                <tr>
+                  <td>Mijloace fixe</td>
+                  <td>
+                    {preview.assets.total} ({preview.assets.new} noi) · valoare{" "}
+                    {money(preview.assets.initial_cost)} lei, amortizare{" "}
+                    {money(preview.assets.accumulated)} lei
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
           {!!preview.register_unknown_accounts?.length && (
             <p className="error">
-              Conturi care lipsesc din planul de conturi (stocuri / mijloace fixe): {preview.register_unknown_accounts.join(", ")} — adăugați-le la
-              Planul de conturi sau corectați coloana „cont”.
+              Conturi care lipsesc din planul de conturi (stocuri / mijloace
+              fixe): {preview.register_unknown_accounts.join(", ")} —
+              adăugați-le la Planul de conturi sau corectați coloana „cont”.
             </p>
           )}
           {preview.balances.unknown_accounts.length > 0 && (
             <>
               <h3>Mapare conturi necunoscute</h3>
-              <div className="hint">Conturile din solduri care nu există în ContaHub: indicați contul corespunzător, apoi previzualizați din nou.</div>
+              <div className="hint">
+                Conturile din solduri care nu există în ContaHub: indicați
+                contul corespunzător, apoi previzualizați din nou.
+              </div>
               {preview.balances.unknown_accounts.map((c) => (
                 <div key={c} className="pair">
                   <span>{c} →</span>
-                  <input aria-label={`Contul ContaHub pentru ${c}`} value={accountMap[c] ?? ""} onChange={(e) => setAccountMap({ ...accountMap, [c]: e.target.value })} />
+                  <input
+                    aria-label={`Contul ContaHub pentru ${c}`}
+                    value={accountMap[c] ?? ""}
+                    onChange={(e) =>
+                      setAccountMap({ ...accountMap, [c]: e.target.value })
+                    }
+                  />
                 </div>
               ))}
-              <button className="b" disabled={busy} onClick={doPreview}>Aplică maparea</button>
+              <button className="b" disabled={busy} onClick={doPreview}>
+                Aplică maparea
+              </button>
             </>
           )}
           {preview.errors.length > 0 && (
@@ -321,7 +597,12 @@ export function OnecImportScreen() {
                 ))}
               </ul>
               <label>
-                <input type="checkbox" checked={skipErrors} onChange={(e) => setSkipErrors(e.target.checked)} /> Importă doar rândurile valide
+                <input
+                  type="checkbox"
+                  checked={skipErrors}
+                  onChange={(e) => setSkipErrors(e.target.checked)}
+                />{" "}
+                Importă doar rândurile valide
               </label>
             </>
           )}
@@ -351,7 +632,8 @@ export function OnecImportScreen() {
             {last.differences.length === 0 && (
               <tr>
                 <td colSpan={4}>
-                  Balanța coincide pe toate cele {last.accounts} conturi la {day(last.date)}.
+                  Balanța coincide pe toate cele {last.accounts} conturi la{" "}
+                  {day(last.date)}.
                 </td>
               </tr>
             )}
@@ -411,7 +693,8 @@ export function OnecImportScreen() {
                   ? String(r.stats.error)
                   : r.stats
                     ? `conturi noi: ${r.stats.accounts?.created ?? 0}, contrapartide: ${
-                        Number(r.stats.counterparties?.created ?? 0) + Number(r.stats.counterparties?.updated ?? 0)
+                        Number(r.stats.counterparties?.created ?? 0) +
+                        Number(r.stats.counterparties?.updated ?? 0)
                       }, solduri: ${r.stats.opening_balances?.rows ?? 0}`
                     : ""}
               </td>

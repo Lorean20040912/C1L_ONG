@@ -17,7 +17,10 @@ from app.core import crypto
 from app.core.enums import AccountKind, DocumentType, ImportStatus, SubcontoType
 from app.documents.models import Document
 from app.fixed_assets.models import FixedAsset
+from app.grants.models import BudgetLine
 from app.onec_import.infobase import Infobase, InfobaseError, turnovers
+from app.onec_import.infobase_hr import import_hr
+from app.onec_import.infobase_projects import import_projects
 from app.onec_import.models import OnecIdMap, OnecImportRun
 from app.onec_import.service import (
     CATALOG_COUNTERPARTY,
@@ -35,7 +38,7 @@ SOURCE = "onec-infobase"  # marca documentelor create de acest import (în `file
 TYPES = {"item": ("Catalog.Номенклатура", "stock_items"), "fixed_asset": ("Catalog.ОсновныеСредства", "fixed_assets"),
          "person": ("Catalog.ФизическиеЛица", "persons")}  # fmt: skip
 SUBCONTO = {"counterparty": SubcontoType.counterparty, "item": SubcontoType.item, "fixed_asset": SubcontoType.fixed_asset,
-            "person": SubcontoType.person}  # fmt: skip
+            "person": SubcontoType.person, "grant": SubcontoType.grant, "budget_line": SubcontoType.budget_line}  # fmt: skip
 RO_TYPES = {"ПоступлениеТоваровУслуг": "intrări mărfuri și servicii", "СписаниеСРасчетногоСчета": "plăți din cont",
             "ПоступлениеНаРасчетныйСчет": "încasări în cont", "РасходныйКассовыйОрдер": "dispoziții de plată (casă)",
             "ПриходныйКассовыйОрдер": "dispoziții de încasare (casă)", "НачислениеЗарплаты": "calculul salariului",
@@ -53,12 +56,18 @@ def _foreign_entries(db: Session, org_id: uuid.UUID) -> int:
                      .where(EntryLine.organization_id == org_id, func.coalesce(Document.file_name, "") != SOURCE)) or 0  # fmt: skip
 
 
+def _imported_before(db: Session, org_id: uuid.UUID) -> bool:
+    """Istoria din 1C e deja adusă: repetarea importului o completează (nu dublează), chiar dacă între timp s-a lucrat."""
+    return bool(db.scalar(select(OnecIdMap.id).where(OnecIdMap.organization_id == org_id,
+                                                     OnecIdMap.onec_type.like("Document.%")).limit(1)))  # fmt: skip
+
+
 def preview(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
     existing = {a.code for a in db.scalars(select(Account).where(Account.organization_id == org_id))}
     periods = [e.period for e in ib.entries]
     t = turnovers(ib)
     no_idnp = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
-    foreign = _foreign_entries(db, org_id)
+    foreign = 0 if _imported_before(db, org_id) else _foreign_entries(db, org_id)
     one_dt = sum((e.amount for e in ib.entries if e.debit and not e.credit), Decimal(0))
     one_kt = sum((e.amount for e in ib.entries if e.credit and not e.debit), Decimal(0))
     return {
@@ -74,6 +83,10 @@ def preview(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
         "off_balance": str(one_dt + one_kt),
         "by_type": sorted(((RO_TYPES.get(k, k), v) for k, v in _count(d["type"] for d in ib.documents.values()).items()), key=lambda x: -x[1])[:20],
         "foreign_entries": foreign,
+        "employees": len([e for e in ib.objects.get("Reference.Сотрудники", []) if not e["_folder"]]),
+        "payroll_months": len({d["МесяцНачисления"] for d in ib.objects.get("Document.НаправлениеНаВыплату", [])
+                               if d["_posted"] and not d["_marked"] and d.get("МесяцНачисления")}),
+        "projects": len(ib.objects.get("Reference.НКО_Проекты", [])),
         "ok": foreign == 0 and len(ib.organizations) <= 1 and bool(ib.entries),
     }  # fmt: skip
 
@@ -99,7 +112,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     org_id = organization_id
     if len(ib.organizations) > 1:
         raise InfobaseError("Baza 1C are mai multe organizații: importul pe organizații separate nu e încă disponibil")
-    if _foreign_entries(db, org_id):
+    if not _imported_before(db, org_id) and _foreign_entries(db, org_id):  # repetarea importului completează, nu dublează
         raise InfobaseError("Organizația are deja înregistrări făcute în ContaHub: istoria din 1C se importă într-o "
                             "organizație nouă, fără înregistrări (altfel soldurile s-ar dubla)")  # fmt: skip
     run = OnecImportRun(organization_id=org_id, source="1cd", status=ImportStatus.running, started_by=user_id,
@@ -131,6 +144,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
         if link:
             refs[("counterparty", str(c.guid))] = link.local_id
     stats.update(_catalogs(db, org_id, run, ib, refs, accounts))
+    stats.update(import_projects(db, org_id, run, ib, refs))  # proiectele ONG → granturi și linii de buget
 
     # istoria: câte un document pe fiecare document 1C, cu rândurile lui exact
     by_doc: dict[str, list] = defaultdict(list)
@@ -140,9 +154,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     for g, entries in by_doc.items():
         info = ib.documents.get(g, {"type": entries[0].recorder_type, "number": "", "date": entries[0].period})
         onec_type = f"Document.{info['type']}"
-        if _link(db, org_id, onec_type, g):
-            skipped += 1
-            continue
+        existing = _link(db, org_id, onec_type, g)
         lines = []
         for e in sorted(entries, key=lambda x: x.line):
             dt_acc = accounts.get(e.debit) if e.debit else offset
@@ -159,10 +171,22 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
             text_ = e.content or info.get("purpose") or info.get("comment") or RO_TYPES.get(info["type"], info["type"])
             if info.get("incoming_number") and info["incoming_number"] not in text_:
                 text_ = f"{text_} (doc. {info['incoming_number']})"
+            proj = [a for a in analytics if a.subconto_type in (SubcontoType.grant, SubcontoType.budget_line)]
+            line_ref = next((a.ref_id for a in proj if a.subconto_type == SubcontoType.budget_line), None)
+            grant_ref = next((a.ref_id for a in proj if a.subconto_type == SubcontoType.grant), None)
+            if line_ref and not grant_ref:
+                grant_ref = db.scalar(select(BudgetLine.grant_id).where(BudgetLine.id == line_ref))
             lines.append(LineInput(debit_account_id=dt_acc.id, credit_account_id=ct_acc.id, amount=e.amount, entry_date=e.period,
-                                   quantity=e.quantity_dt or e.quantity_ct, description=text_[:500],
-                                   analytics=analytics))  # fmt: skip
+                                   quantity=e.quantity_dt or e.quantity_ct, description=text_[:500], grant_id=grant_ref,
+                                   budget_line_id=line_ref, analytics=analytics))  # fmt: skip
         if not lines:
+            continue
+        if existing:  # importat deja: se reînregistrează cu analitica completă (proiect, linie de buget), aceleași sume
+            doc = db.get(Document, existing.local_id)
+            if doc is not None and not doc.deletion_mark:
+                post_document(db, organization_id=org_id, document_id=doc.id, lines=lines, user_id=user_id,
+                              rule_refs=[f"import 1C: {info['type']}"], allow_storno=True)  # fmt: skip
+            skipped += 1
             continue
         doc = Document(organization_id=org_id, type=DocumentType.other, doc_number=(info["number"] or "1C")[:60],
                        doc_date=info["date"] or entries[0].period, file_name=SOURCE, uploaded_by=user_id,
@@ -178,12 +202,14 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     stats["documents"] = {"created": done, "skipped": skipped, "lines": lines_total, "zero_amount_lines": zero_lines}
     stats["subconto_not_linked"] = lost_subconto  # obiecte negăsite în cataloage (ex. persoana fără IDNP)
     stats["currency_lines"] = currency_lines  # suma în valută din 1C nu se păstrează, doar suma în lei
-    stats["persons_skipped"] = [p["name"] for p in ib.catalogs.get("person", []) if ("person", p["guid"]) not in refs]
+    stats["persons_without_idnp"] = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
+    # personalul și salariile ca obiecte ContaHub (contracte, scutiri, lunile de salarii cu cifrele din 1C)
+    stats["hr"] = import_hr(db, org_id, run, ib, refs)
     run.stats = stats
     run.status = ImportStatus.done
     run.finished_at = datetime.now()
     write_audit(db, action="import_1c_infobase", entity="onec_import_runs", entity_id=run.id, organization_id=org_id,
-                user_id=user_id, new_values={k: v for k, v in stats.items() if k != "persons_skipped"})  # fmt: skip
+                user_id=user_id, new_values={k: v for k, v in stats.items() if k not in ("persons_without_idnp", "hr")})  # fmt: skip
     db.flush()
     return run
 
@@ -214,9 +240,8 @@ def _catalogs(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, 
                                  account_id=accounts["123"].id if "123" in accounts else None,
                                  depreciation_account_id=accounts["124"].id if "124" in accounts else None)  # fmt: skip
             else:
-                if len(c.get("idno", "")) != 13:
-                    continue  # fără IDNP valabil: nu se creează (lista apare în raport)
-                obj = Person(organization_id=org_id, full_name=name, idnp_enc=crypto.encrypt(c["idno"]), birth_date=c.get("birth_date"))
+                idnp = c.get("idno", "") if len(c.get("idno", "")) == 13 else ""  # fără IDNP valabil: se completează în fișa persoanei
+                obj = Person(organization_id=org_id, full_name=name, idnp_enc=crypto.encrypt(idnp), birth_date=c.get("birth_date"))
             db.add(obj)
             db.flush()
             _remember(db, org_id, run, onec_type, c["guid"], table, obj.id)
