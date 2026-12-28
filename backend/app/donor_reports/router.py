@@ -151,6 +151,8 @@ class BudgetApplyIn(BaseModel):
     periods: list[dict] = []
     lines: list[BudgetLineIn] = Field(min_length=1)
     make_tranches: bool = True
+    # „donor” = doar liniile și sumele finanțatorului; „all” = tot bugetul, cu contribuția proprie și alte surse
+    scope: str = Field(default="donor", pattern="^(donor|all)$")
 
 
 def _parent_code(code: str, codes: set[str]) -> str | None:
@@ -186,6 +188,14 @@ def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context)
     dup = {c for c in codes if codes.count(c) > 1}
     if dup:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Coduri repetate: {', '.join(sorted(dup))}")
+    if body.scope == "donor":  # liniile plătite numai din alte surse nu intră; grupele lor goale, la fel
+        leaf_all = {c for c in codes if not any(o.startswith(c + ".") for o in codes)}
+        paid = {c for ln, c in zip(body.lines, codes, strict=True) if c in leaf_all and ln.donor}
+        keep = [i for i, c in enumerate(codes) if c in paid or (c not in leaf_all and any(p.startswith(c + ".") for p in paid))]
+        if not keep:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Nicio linie nu are sumă de la finanțator")
+        body.lines, codes = [body.lines[i] for i in keep], [codes[i] for i in keep]
+    full = body.scope == "all"
     version = current_version_id(db, grant.id)
     existing = {ln.code.strip("."): ln for ln in db.scalars(select(BudgetLine).where(BudgetLine.grant_id == grant.id,
                                                                                     BudgetLine.budget_version_id.is_not_distinct_from(version)))}  # fmt: skip
@@ -209,14 +219,14 @@ def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context)
         pc = _parent_code(code, code_set)
         row.name = (ln.name or row.name or code)[:500]
         row.parent_id = by_code[pc].id if pc in by_code else None
-        row.planned_amount, row.donor_amount, row.cofinancing_amount = donor, donor, cof
+        row.planned_amount, row.donor_amount, row.cofinancing_amount = (donor + cof) if full else donor, donor, cof
         row.unit, row.quantity, row.unit_cost = (ln.unit, ln.qty, ln.unit_cost) if is_leaf else (None, None, None)
         row.period_plan = [str(x) for x in ln.periods] if is_leaf and ln.periods else None
         row.note = ln.spec
         db.flush()
         by_code[code] = row
     kept = [c for c in existing if c not in code_set]
-    total = sum((ln.donor for ln, c in zip(body.lines, codes, strict=True) if c in leaves), Decimal(0))
+    total = sum((ln.donor + ((ln.own + ln.other) if full else 0) for ln, c in zip(body.lines, codes, strict=True) if c in leaves), Decimal(0))
     grant.total_amount = total
     if body.periods:
         grant.periods = [{"no": int(p.get("no") or i + 1), "start": p.get("start"), "end": p.get("end"), "label": p.get("label")}
@@ -229,7 +239,7 @@ def budget_apply(body: BudgetApplyIn, ctx: OrgContext = Depends(get_org_context)
                                         planned_date=date.fromisoformat(p["start"]) if p.get("start") else None, status="planned"))  # fmt: skip
     write_audit(db, action="import", entity="budget_lines", entity_id=grant.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 old_values={"lines": snapshot} if snapshot else None,
-                new_values={"created": created, "updated": updated, "lines": len(body.lines)})  # fmt: skip
+                new_values={"created": created, "updated": updated, "lines": len(body.lines), "scope": body.scope})  # fmt: skip
     db.commit()
     return {"grant_id": str(grant.id), "created": created, "updated": updated, "kept_old": kept, "total": str(total)}
 
@@ -457,10 +467,14 @@ def import_apply(grant_id: uuid.UUID, body: ImportIn, ctx: OrgContext = Depends(
                                   tranche_no=r.tranche_no, kind="imported", edited=True, excluded=False, flags=[]))  # fmt: skip
         made.append(rep)
     db.flush()
+    from app.donor_reports.staff_link import link_staff
+
+    rows = list(db.scalars(select(DonorReportRow).where(DonorReportRow.report_id.in_([r.id for r in made]))))
+    staff = link_staff(db, ctx.organization_id, g, rows)
     write_audit(db, action="import", entity="donor_reports", entity_id=g.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 new_values={"reports": [r.number for r in made], "file": name})  # fmt: skip
     db.commit()
-    return {"reports": [{"id": str(r.id), "number": r.number} for r in made]}
+    return {"reports": [{"id": str(r.id), "number": r.number} for r in made], "staff": staff}
 
 
 # ───────────── avansuri acordate și angajamente ─────────────

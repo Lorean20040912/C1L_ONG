@@ -486,6 +486,7 @@ function BudgetImport({
 }) {
   const base = `/organizations/${orgId}/donor`;
   const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<"donor" | "all">("donor");
   const [err, setErr] = useState<string | null>(null);
   const [p, setP] = useState<Parsed | null>(null);
   const [lines, setLines] = useState<PLine[]>([]);
@@ -563,6 +564,7 @@ function BudgetImport({
         grant_id: target || null,
         new_grant: target ? null : { ...ng },
         periods: p?.periods ?? [],
+        scope,
         lines: lines.map((l) => ({
           code: l.code,
           name: l.name,
@@ -912,6 +914,18 @@ function BudgetImport({
                 />
               </div>
             )}
+            <select
+              value={scope}
+              onChange={(e) => setScope(e.target.value as "donor" | "all")}
+              title="Ce intră în planul proiectului, în execuția pe linii și în rapoarte"
+            >
+              <option value="donor">
+                Doar partea finanțatorului ({totals.donor.toFixed(2)})
+              </option>
+              <option value="all">
+                Tot bugetul, cu celelalte surse ({totals.total.toFixed(2)})
+              </option>
+            </select>
             <button
               className="b primary"
               disabled={
@@ -2633,34 +2647,44 @@ function ImportPrior({
     setErr(null);
     setBusy(true);
     try {
-      const d = await api<{ reports: { id: string; number: number }[] }>(
-        `${base}/grants/${grant.id}/reports/import/apply`,
-        {
-          method: "POST",
-          body: {
-            file,
-            reports: reps.map((r) => ({
-              number: r.number,
-              period_start: r.period_start,
-              period_end: r.period_end,
-              report_date: r.report_date,
-              replace: !!r.replace,
-              advances: r.advances,
-              rows: r.rows.map((x) => ({
-                budget_line_id: x.budget_line_id,
-                pay_date: x.pay_date,
-                pay_doc: x.pay_doc,
-                docs_text: x.docs_text,
-                payee: x.payee,
-                description: x.description,
-                amount_mdl: dec(x.amount_mdl),
-                rate: x.rate,
-                tranche_no: x.tranche_no,
-              })),
+      const d = await api<{
+        reports: { id: string; number: number }[];
+        staff?: { person: string; line: string; from: string }[];
+      }>(`${base}/grants/${grant.id}/reports/import/apply`, {
+        method: "POST",
+        body: {
+          file,
+          reports: reps.map((r) => ({
+            number: r.number,
+            period_start: r.period_start,
+            period_end: r.period_end,
+            report_date: r.report_date,
+            replace: !!r.replace,
+            advances: r.advances,
+            rows: r.rows.map((x) => ({
+              budget_line_id: x.budget_line_id,
+              pay_date: x.pay_date,
+              pay_doc: x.pay_doc,
+              docs_text: x.docs_text,
+              payee: x.payee,
+              description: x.description,
+              amount_mdl: dec(x.amount_mdl),
+              rate: x.rate,
+              tranche_no: x.tranche_no,
             })),
-          },
+          })),
         },
-      );
+      });
+      if (d.staff?.length)
+        window.alert(
+          "Contractele trecute pe liniile proiectului, după raport:\n" +
+            d.staff
+              .map(
+                (x) =>
+                  `${x.person} — linia ${x.line} din ${x.from.split("-").reverse().join(".")}`,
+              )
+              .join("\n"),
+        );
       onDone(d.reports[d.reports.length - 1].id);
     } catch (e) {
       setErr((e as Error).message);

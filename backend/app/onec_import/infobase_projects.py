@@ -40,9 +40,14 @@ def import_projects(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Info
                 used.setdefault(p, []).append(e.period)
     year_end = date(date.today().year, 12, 31)
     created = reused = 0
+    owners = {x["_owner"] for x in lines}
     for p in projects:
         if p["_folder"]:
             continue
+        kind = FUNDING.get(p.get("ВидФинансирования") or "", "grant")
+        if kind == "donație" and p["_guid"] not in owners and p["_guid"] not in used:
+            # 1C n-are loc pentru activitatea economică: se ținea ca „proiect” finanțat de fondator, fără linii de buget
+            kind = "economic"
         link = _link(db, org_id, "Catalog.НКО_Проекты", p["_guid"])
         grant = db.get(Grant, link.local_id) if link else None
         if grant is None:
@@ -55,7 +60,7 @@ def import_projects(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Info
             else:
                 days = used.get(p["_guid"]) or [run.started_at.date() if run.started_at else date.today()]
                 grant = Grant(organization_id=org_id, code=code, title=title,
-                              funding_type=FUNDING.get(p.get("ВидФинансирования") or "", "grant"),
+                              funding_type=kind,
                               currency=(ib.names.get(p.get("Валюта") or "", "MDL") or "MDL")[:3],
                               total_amount=Decimal(p.get("СуммаПроекта") or 0).quantize(Decimal("0.01")),
                               accrue_funding_debt=bool(p.get("НачислятьЗадолженностьПоФинансированию")),
@@ -65,6 +70,8 @@ def import_projects(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Info
                 db.flush()
                 created += 1
             _remember(db, org_id, run, "Catalog.НКО_Проекты", p["_guid"], "grants", grant.id)
+        elif kind == "economic" and grant.funding_type == "donație":
+            grant.funding_type = kind  # adus la un import anterior ca donație
         refs[("grant", p["_guid"])] = grant.id
     db.flush()
     made = 0

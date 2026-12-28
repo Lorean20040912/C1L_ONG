@@ -84,6 +84,17 @@ def test_buget_in_proiect_si_raport_din_plati(api, db):  # noqa: F811
     assert ov["lines"] == len(parsed["lines"]) and len(ov["tranches"]) == 2 and Decimal(ov["tranches"][0]["amount"]) == Decimal("4900")
     again = client.post(f"{url}/budget/apply", json={**body, "new_grant": None, "grant_id": gid}, headers=h).json()
     assert again["created"] == 0 and again["updated"] == len(parsed["lines"])
+    # linia plătită doar din contribuția proprie: implicit nu intră; cu „tot bugetul” intră, cu suma ei
+    own_only = {"code": "9", "name": "Contribuție proprie", "kind": "category", "donor": "0", "own": "0", "other": "0", "periods": []}
+    own_line = {"code": "9.1.1", "name": "Voluntari", "kind": "line", "donor": "0", "own": "250", "other": "0", "periods": []}
+    extra = {**body, "lines": [*body["lines"], own_only, own_line]}
+    donor_only = client.post(f"{url}/budget/apply", json={**extra, "new_grant": {**body["new_grant"], "code": "DEMO-2"}}, headers=h).json()
+    assert donor_only["created"] == len(parsed["lines"]) and donor_only["total"] == "11900.00"
+    everything = client.post(f"{url}/budget/apply", json={**extra, "scope": "all", "new_grant": {**body["new_grant"], "code": "DEMO-3"}},
+                             headers=h).json()  # fmt: skip
+    assert everything["created"] == len(parsed["lines"]) + 2
+    own_total = sum(Decimal(x.get("own") or 0) + Decimal(x.get("other") or 0) for x in parsed["lines"] if x["kind"] == "line")
+    assert Decimal(everything["total"]) == Decimal("11900.00") + own_total + 250
 
     # raport din salariul plătit pe proiectul existent (linia din finanțarea contractului)
     mf(client, h, org)

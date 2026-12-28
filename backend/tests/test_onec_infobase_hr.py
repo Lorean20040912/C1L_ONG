@@ -42,7 +42,9 @@ def _ib() -> Infobase:
     ib.names = {SAL: "Оплата по окладу", OKLAD: "Оклад", "ВычетыПН": "ВычетыПН"}
     ib.objects = {
         "Reference.НКО_Проекты": [_doc(PR, _code="001_26", _description="Proiect demo", СуммаПроекта=D(100000),
-                                       ВидФинансирования="Гранты")],
+                                       ВидФинансирования="Гранты"),
+                                  _doc(str(uuid.uuid4()), _code="003_99", _description="Activitate proprie demo",
+                                       ВидФинансирования="ФинансированиеОтУчредителя")],
         "Reference.НКО_БюджетныеЛинии": [_doc(BL, _code="000000001", _description="1. Resurse umane", _owner=PR),
                                           _doc(BL2, _code="000000002", _description="1.2 Contribuții", _owner=PR)],
         "Reference.Сотрудники": [_doc(E, _code="0001", _description="Ionescu Ana", ФизическоеЛицо=P)],
@@ -78,7 +80,9 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     hr = run.stats["hr"]
     assert set(run.stats["features"]) == {"payroll", "ngo_grants"}  # fila „Salarii” și „Granturi” apar
     assert hr["contracts"]["created"] == 1 and hr["payroll"] == {"months": 2, "entries": 2, "first_month": "2026-08-01"}
-    grant = db.scalar(select(Grant).where(Grant.organization_id == org.id))
+    grant = db.scalar(select(Grant).where(Grant.organization_id == org.id, Grant.code == "001_26"))
+    own = db.scalar(select(Grant).where(Grant.organization_id == org.id, Grant.code == "003_99"))
+    assert own.funding_type == "economic"  # „finanțare de la fondator” fără linii și fără cheltuieli = activitate economică
     assert grant.code == "001_26" and grant.total_amount == D(100000)
     person = db.scalar(select(Person).where(Person.organization_id == org.id))
     contract = db.scalar(select(Contract).where(Contract.person_id == person.id))
@@ -100,7 +104,7 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     assert again.stats["features"] == []
     assert again.stats["hr"]["contracts"]["created"] == 0 and again.stats["hr"]["payroll"]["entries"] == 0
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 4
-    assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 1
+    assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 2
 
 
 def test_banca_si_facturile_din_1c(db):
