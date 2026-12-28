@@ -13,6 +13,7 @@ class OrganizationBrief(BaseModel):
     entity_type: EntityType
     accounting_method: AccountingMethod
     role: UserRole
+    hidden: bool = False
 
 
 class WorkspaceOut(BaseModel):

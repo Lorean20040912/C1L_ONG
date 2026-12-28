@@ -421,11 +421,13 @@ export function AppShell() {
               aria-label="Organizația curentă"
             >
               {!org && <option value={orgId}>…</option>}
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
+              {orgs
+                .filter((o) => !o.hidden || o.id === orgId)
+                .map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
             </select>
             <GlobalSearch />
             <span className="user" title={user?.email}>

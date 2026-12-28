@@ -1,7 +1,9 @@
+import uuid
 from collections import defaultdict
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,7 +25,7 @@ SINGLE_ENTRY_TYPES = {EntityType.ii, EntityType.gt}
 def my_workspaces(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[WorkspaceOut]:
     """„Bazele mele”: bazele în care utilizatorul are cel puțin o organizație."""
     rows = db.execute(
-        select(Workspace, Organization, OrganizationMember.role)
+        select(Workspace, Organization, OrganizationMember.role, OrganizationMember.hidden)
         .join(Organization, Organization.workspace_id == Workspace.id)
         .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
         .where(OrganizationMember.user_id == user.id)
@@ -31,7 +33,7 @@ def my_workspaces(user: User = Depends(get_current_user), db: Session = Depends(
     ).all()
     workspaces: dict = {}
     orgs: dict = defaultdict(list)
-    for ws, org, role in rows:
+    for ws, org, role, hidden in rows:
         workspaces[ws.id] = ws
         orgs[ws.id].append(
             OrganizationBrief(
@@ -41,6 +43,7 @@ def my_workspaces(user: User = Depends(get_current_user), db: Session = Depends(
                 entity_type=org.entity_type,
                 accounting_method=org.accounting_method,
                 role=role,
+                hidden=bool(hidden),
             )
         )
     return [
@@ -98,3 +101,19 @@ def create_workspace(
             )
         ],
     )
+
+
+class HiddenIn(BaseModel):
+    hidden: bool
+
+
+@router.put("/organizations/{organization_id}/hidden", status_code=status.HTTP_204_NO_CONTENT)
+def set_hidden(organization_id: uuid.UUID, body: HiddenIn, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)) -> None:  # fmt: skip
+    """Ascunde (sau arată din nou) organizația în lista utilizatorului; datele ei rămân neatinse."""
+    member = db.scalar(select(OrganizationMember).where(OrganizationMember.organization_id == organization_id,
+                                                        OrganizationMember.user_id == user.id))  # fmt: skip
+    if member is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organizația nu există sau nu aveți acces")
+    member.hidden = body.hidden
+    db.commit()

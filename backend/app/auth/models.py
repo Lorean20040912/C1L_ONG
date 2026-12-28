@@ -44,6 +44,8 @@ class OrganizationMember(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     role: Mapped[UserRole] = mapped_column(user_role)
+    # ascunsă din lista „Bazele mele” și din selectorul de organizații (doar pentru acest utilizator; reversibil)
+    hidden: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
 
     user: Mapped[User] = relationship(back_populates="memberships")
     organization: Mapped["Organization"] = relationship()  # noqa: F821

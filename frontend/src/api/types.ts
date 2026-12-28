@@ -29,6 +29,8 @@ export interface OrganizationBrief {
   entity_type: EntityType;
   accounting_method: "double_entry" | "single_entry";
   role: UserRole;
+  /** ascunsă de utilizator din listă și din selector (datele rămân) */
+  hidden?: boolean;
 }
 
 export interface Workspace {
