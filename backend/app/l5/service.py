@@ -63,12 +63,10 @@ def month_range(start: date, end: date):
 
 
 def working_days_between(start: date, end: date) -> int:
-    n, d = 0, start
-    while d <= end:
-        if d.weekday() < 5:
-            n += 1
-        d += timedelta(days=1)
-    return n
+    """Zilele lucrătoare fără sărbătorile legale — ca norma lunii la salarii (25.12 nu e zi lucrată și nici de concediu)."""
+    from app.core.holidays import working_days
+
+    return working_days(start, end)
 
 
 def paid_leave_days(start: date, end: date) -> int:
@@ -169,11 +167,26 @@ def _calendar_days_without_holidays(y: int, m: int) -> int:
     return calendar.monthrange(y, m)[1] - sum(1 for d in holidays(y) if d.month == m)
 
 
-def average_daily(db: Session, org: uuid.UUID, contract: Contract, before: date, *, calendar_basis: bool) -> dict:
+def average_daily(db: Session, org: uuid.UUID, contract: Contract, before: date, *, calendar_basis: bool,
+                  months: int = 12) -> dict:
     """Venitul mediu zilnic din ultimele 12 luni calculate. calendar_basis (concediu și boală, ca în 1C):
     (brut / zile lucrate × norma) / (zile calendaristice − sărbători); altfel brut / zile lucrate. Fără istoric:
     salariul contractului / zilele calendaristice fără sărbători (sau / zilele lucrătoare ale lunii)."""
-    keys, rows = _past_entries(db, org, contract.person_id, before)
+    def same_job(rs):
+        # concediul de odihnă se plătește din salariul locului de muncă respectiv: fără contracte civile și fără
+        # celălalt loc (cumul / de bază), ca să nu se adune venituri care nu țin de acest contract
+        if months >= 12:
+            return rs
+        return [r for r in rs if r[2].type == ContractType.cim and bool(r[2].is_main_job) == bool(contract.is_main_job)]
+
+    keys, rows = _past_entries(db, org, contract.person_id, before, months)
+    rows = same_job(rows)
+    if months < 12 and not rows:
+        # HG 426/2004: fără venit în ultimele luni — ultimele luni cu venit din cele 12 premergătoare
+        _, all_rows = _past_entries(db, org, contract.person_id, before, 12)
+        all_rows = same_job(all_rows)
+        keep = sorted({(p.year, p.month) for _, p, _ in all_rows})[-months:]
+        rows = [r for r in all_rows if (r[1].year, r[1].month) in keep]
     total = sum((Decimal(e.gross) for e, _, _ in rows), Decimal(0))
     if calendar_basis:
         # 1C (БольничныйЛист, de la 01.07.2019): (venit / zile lucrate × norma de zile) / (zile calendaristice − sărbători)
@@ -279,7 +292,8 @@ def create_absence(
     elif kind == "vacation":
         # 1C (Отпуск): СреднедневнойЗаработок = Окр((Σ venit / zile lucrate × norma) / Σ(zile calendaristice −
         # sărbători), 2); Результат = Средний × (zile calendaristice ale concediului − sărbători)
-        avg = average_daily(db, org, contract, start, calendar_basis=True)
+        # HG 426/2004 (Modul de calculare a salariului mediu): ultimele 3 luni calendaristice, zile fără sărbători
+        avg = average_daily(db, org, contract, start, calendar_basis=True, months=3)
         avg_daily = money(avg["avg_daily"])
         ab.base_total, ab.base_days, ab.avg_daily = avg["base_total"], avg["base_days"], avg_daily
         details["source"] = avg["source"]
@@ -449,7 +463,7 @@ def create_hr_order(
             _check_months_open(db, org, order_date, order_date)
             old.end_date = order_date
             if unused_leave_days and unused_leave_days > 0:
-                avg = average_daily(db, org, old, order_date, calendar_basis=True)  # ca la concediu (1C)
+                avg = average_daily(db, org, old, order_date, calendar_basis=True, months=3)  # ca la concediu (1C)
                 order.unused_leave_days = unused_leave_days
                 order.leave_compensation = money(money(avg["avg_daily"]) * unused_leave_days)
                 if order.leave_compensation > 0:

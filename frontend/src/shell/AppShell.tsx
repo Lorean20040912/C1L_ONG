@@ -216,6 +216,28 @@ export function AppShell() {
   const [orgs, setOrgs] = useState<OrganizationBrief[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([HOME]);
+  // meniul din stânga restrâns la pictograme: mai mult loc pentru tabelele mari (ținut minte în browser)
+  const [mini, setMini] = useState(
+    () => localStorage.getItem("contahub.nav.mini") === "1",
+  );
+  const toggleMini = useCallback(
+    () =>
+      setMini((m) => {
+        localStorage.setItem("contahub.nav.mini", m ? "0" : "1");
+        return !m;
+      }),
+    [],
+  );
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
+        e.preventDefault();
+        toggleMini();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [toggleMini]);
   const split = useSplitView(HOME.id);
   const { view, setActive } = split;
   const active = view.active;
@@ -403,7 +425,7 @@ export function AppShell() {
   return (
     <ShellContext.Provider value={shell}>
       <ProfileContext.Provider value={profile}>
-        <div className="shell">
+        <div className={`shell${mini ? " nav-mini" : ""}`}>
           <header className="shell-top">
             <button
               className="link"
@@ -441,6 +463,19 @@ export function AppShell() {
           </header>
 
           <nav className="sections" aria-label="Secțiuni">
+            <button
+              className="nav-toggle"
+              onClick={toggleMini}
+              title={
+                mini
+                  ? "Arată meniul (Ctrl+\\)"
+                  : "Ascunde meniul, ca să încapă mai mult pe ecran (Ctrl+\\)"
+              }
+              aria-label={mini ? "Arată meniul" : "Ascunde meniul"}
+            >
+              <span className="ico">{mini ? "»" : "«"}</span>
+              <span className="t">Ascunde meniul</span>
+            </button>
             {SECTIONS.filter((s) => profile.sectionVisible(s.id)).map((s) => {
               // „Pentru conducător” deschide direct panoul, fără listă de legături
               const boss =
@@ -450,6 +485,7 @@ export function AppShell() {
               return (
                 <button
                   key={s.id}
+                  title={mini ? s.title : undefined}
                   className={active === id ? "active" : ""}
                   onClick={() =>
                     s.id === "home"

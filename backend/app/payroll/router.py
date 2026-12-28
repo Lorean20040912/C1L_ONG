@@ -496,6 +496,43 @@ def list_contracts(ctx: OrgContext = Depends(get_org_context), db: Session = Dep
     return [_contract_out(c) for c in db.scalars(_contracts_query(ctx).order_by(Person.full_name, Contract.start_date))]
 
 
+@router.get("/contracts/choices")
+def contract_choices(on: date | None = None, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[dict]:
+    """Contractele de muncă (CIM) de ales în concedii, boală, ordine: cu subdiviziunea și proiectul (linia) din ziua
+    aleasă, ca „Ionescu Ana — Grădinița” să se deosebească de „Ionescu Ana — proiect X”. Civilele nu intră."""
+    from app.grants.models import BudgetLine, Grant
+
+    day = on or date.today()
+    depts = dict(db.execute(select(Department.id, Department.name).where(Department.organization_id == ctx.organization_id)).all())
+    grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.organization_id == ctx.organization_id))}
+    lines = dict(db.execute(select(BudgetLine.id, BudgetLine.code).join(Grant, Grant.id == BudgetLine.grant_id)
+                            .where(Grant.organization_id == ctx.organization_id)).all())  # fmt: skip
+    out = []
+    for c in db.scalars(_contracts_query(ctx).where(Contract.type == ContractType.cim).order_by(Person.full_name, Contract.start_date)):
+        live = [f for f in c.funding if f.valid_from <= day and (f.valid_to is None or f.valid_to >= day)]
+        if not live and c.funding:
+            live = [max(c.funding, key=lambda f: f.valid_from)]  # în afara perioadei: ultima finanțare
+        projects = []
+        for f in live:
+            g = grants.get(f.grant_id)
+            if g is None:
+                continue
+            label = (g.title if g.funding_type == "economic" else g.code) or g.code
+            if f.budget_line_id and lines.get(f.budget_line_id):
+                label += f" · linia {lines[f.budget_line_id]}"
+            if f.share_percent and f.share_percent < 100:
+                label += f" ({f.share_percent.normalize():f}%)"
+            projects.append(label)
+        out.append({"id": str(c.id), "person_id": str(c.person_id), "person_name": c.person.full_name, "number": c.number,
+                    "start_date": c.start_date.isoformat(), "end_date": c.end_date.isoformat() if c.end_date else None,
+                    "active": c.start_date <= day and (c.end_date is None or c.end_date >= day),
+                    "kind": {"intern": "cumul intern", "extern": "cumul extern"}.get(c.cumul_kind or "",
+                                                                                   "de bază" if c.is_main_job or c.cumul_kind == "baza" else "cumul"),
+                    "position": c.position, "department": depts.get(c.department_id) if c.department_id else None,
+                    "projects": projects})  # fmt: skip
+    return out
+
+
 @router.get("/contracts/{contract_id}", response_model=ContractOut)
 def get_contract(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     return _contract_out(_get_contract(db, ctx, contract_id))

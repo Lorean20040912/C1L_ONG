@@ -398,7 +398,7 @@ def import_parse(grant_id: uuid.UUID, body: FileIn, ctx: OrgContext = Depends(ge
                 r["flags"].append({"field": "budget_line_id", "msg": f"Linia „{r['code'] or r['block']}” nu e în bugetul din program — alegeți-o"})
         for a in rep["advances"]:
             a["id"] = str(uuid.uuid4())
-    return {"file_name": name, "reports": reps}
+    return {"file_name": name, "reports": reps, "originals": export.original_sheets(data, {r["sheet"] for rep in reps for r in rep["rows"]})}
 
 
 class ImportRow(BaseModel):

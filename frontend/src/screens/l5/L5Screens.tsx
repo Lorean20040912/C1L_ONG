@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, apiDownload, downloadFile } from "../../api/client";
+import {
+  ContractPicker,
+  useContractChoices,
+  whereOf,
+} from "../../components/ContractPicker";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { Messages } from "../admin/Messages";
@@ -587,7 +592,6 @@ function NetToGross({
 export function Absences() {
   const { orgId, role } = useShell();
   const base = `/organizations/${orgId}`;
-  const { contracts } = usePeople(base);
   const [rows, setRows] = useState<
     {
       id: string;
@@ -614,6 +618,7 @@ export function Absences() {
     note: "",
   });
   const [preview, setPreview] = useState<string | null>(null);
+  const contracts = useContractChoices(orgId, f.start_date);
   const { busy, error, info, run } = useAction();
   const load = useCallback(
     async () => setRows(await api(`${base}/l5/absences`)),
@@ -642,8 +647,10 @@ export function Absences() {
     contribution_years: f.contribution_years || null,
     percent: f.kind === "idle" ? f.percent || null : null,
   });
-  const cn = (id: string) =>
-    contracts.find((c) => c.id === id)?.person_name ?? id.slice(0, 8);
+  const cn = (id: string) => {
+    const c = contracts.find((x) => x.id === id);
+    return c ? `${c.person_name} — ${whereOf(c)}` : id.slice(0, 8);
+  };
   const oneDay = f.kind === "material_aid" || f.kind === "bonus";
   const calc = () =>
     run(async () => {
@@ -695,18 +702,12 @@ export function Absences() {
             ))}
           </select>
           <label htmlFor="ab-c">Contract</label>
-          <select
+          <ContractPicker
             id="ab-c"
+            list={contracts}
             value={f.contract_id}
-            onChange={(e) => setF({ ...f, contract_id: e.target.value })}
-          >
-            <option value="">— alegeți —</option>
-            {contracts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.person_name} — {c.number}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setF({ ...f, contract_id: v })}
+          />
           <label htmlFor="ab-n">Nr. ordinului</label>
           <input
             id="ab-n"

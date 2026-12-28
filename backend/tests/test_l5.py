@@ -710,3 +710,46 @@ def test_numar_mediu_bns_timp_partial_si_suspendare():
     got = monthly_avg([half, full], susp, 2026, 4)
     assert got == D("0.5") + D(15) / 30
     assert monthly_avg([half], {}, 2026, 4, fte=False) == 1
+
+
+def test_concediul_media_din_ultimele_3_luni_si_sarbatoarea_nu_e_zi_de_concediu(db, ong):
+    """HG 426/2004: media zilnică pentru concediul de odihnă — ultimele 3 luni calendaristice (zile fără sărbători);
+    25.12 nu se plătește ca zi de concediu și nu se scade din zilele lucrate."""
+    from app.l5.models import AbsenceMonth
+    from app.payroll.models import PayrollPeriod
+
+    org, c, *_ = staff(db, ong)
+    for m, g in [(5, "30000"), (6, "30000"), (7, "30000"), (8, "9000"), (9, "9000"), (10, "9000")]:
+        p = PayrollPeriod(organization_id=org.id, year=2026, month=m, is_closed=True)
+        db.add(p)
+        db.flush()
+        db.add(PayrollEntry(period_id=p.id, contract_id=c.id, income_code="SAL", gross=D(g), net=D(g),
+                            calc_details={"working_days": {"worked": 21, "month": 21}}))  # fmt: skip
+    db.flush()
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    # aug. (31 − 27 și 31 august) + sept. 30 + oct. 31 = 90 zile; mai–iulie nu intră
+    assert ab.base_total == D("27000.00") and ab.base_days == 90 and ab.avg_daily == D("300.00") and ab.amount == D("1500.00")
+    dec = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 12, 17), end=date(2026, 12, 31))
+    wd = {(x.year, x.month): x.working_days for x in db.scalars(select(AbsenceMonth).where(AbsenceMonth.absence_id == dec.id))}
+    assert wd == {(2026, 12): 10} and dec.amount == (dec.avg_daily * 14).quantize(D("0.01"))
+
+
+def test_lunile_aduse_din_1c_raman_cum_sunt_impozitul_lunii_nu_le_repara(db, ong):
+    """Lunile importate din 1C (impozitul împărțit între contracte, greșeli vechi) se iau ca achitate: impozitul
+    lunii curente e cel al lunii, nu „returnează” sau „reține” diferențe din urmă."""
+    from tests.test_payroll import exempt as give_exemption
+    from app.payroll.models import PayrollPeriod
+
+    org, c, *_ = staff(db, ong, gross="8064")
+    give_exemption(db, c)
+    for m in range(1, 11):
+        p = PayrollPeriod(organization_id=org.id, year=2026, month=m, is_closed=True)
+        db.add(p)
+        db.flush()
+        # 1C a reținut mai mult în lunile 1–5 (o parte era a altui contract, împărțită proporțional la import)
+        db.add(PayrollEntry(period_id=p.id, contract_id=c.id, income_code="SAL", gross=D("8064"), cnam_employee=D("725.76"),
+                            personal_exemption=D("2475"), income_tax=D("675.47") if m <= 5 else D("583.59"),
+                            net=D("6662.77"), calc_details={"source": "1C"}))  # fmt: skip
+    db.flush()
+    r = calc_of(db, c)  # noiembrie
+    assert r.income_tax == D("583.59")  # (8064 − 725.76 − 2475) × 12%

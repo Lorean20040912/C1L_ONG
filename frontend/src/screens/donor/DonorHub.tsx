@@ -1392,12 +1392,14 @@ function ReportEditor({
               </div>
             )}
             {v.imported && (
-              <span className="chip">
-                📥 preluat din formularul depus — se corectează aici, nu se
-                reface din contabilitate
+              <span
+                className="tag"
+                title="Raportul a fost citit din formularul depus: se corectează aici, nu se reface din contabilitate"
+              >
+                📥 preluat din formular
               </span>
             )}
-            <span className="muted">
+            <span className="rep-meta">
               Data raportului{" "}
               <input
                 type="date"
@@ -1411,7 +1413,7 @@ function ReportEditor({
                   )
                 }
               />{" "}
-              · Starea{" "}
+              Starea{" "}
               <select
                 value={v.report.status}
                 onChange={(e) => {
@@ -1546,46 +1548,83 @@ function ReportEditor({
             {info}
           </div>
         )}
-        <div className="check-strip">
-          <span className="chip">
-            {v.rows.filter((r) => !r.excluded).length} plăți ·{" "}
-            {money(totalThis)} MDL
-            {fx ? ` · ${money(v.money.spent_eur)} ${cur}` : ""}
-          </span>
-          {c.no_line > 0 && (
-            <button
-              className={`chip red${filter === "noline" ? " on" : ""}`}
-              onClick={() => {
-                setPane("rows");
-                setFilter(filter === "noline" ? "all" : "noline");
-              }}
-            >
-              ⚠ {c.no_line} fără linie de buget
-            </button>
-          )}
-          {c.unsure > 0 && (
-            <button
-              className={`chip red${filter === "bad" ? " on" : ""}`}
-              onClick={() => {
-                setPane("rows");
-                setFilter(filter === "bad" ? "all" : "bad");
-              }}
-            >
-              ⚠ {c.unsure} de verificat
-            </button>
-          )}
-          {c.no_rate > 0 && (
-            <span className="chip red">
-              ⚠ {c.no_rate} fără curs — completați cursul tranșei (③)
-            </span>
-          )}
-          {c.over > 0 && (
-            <button className="chip red" onClick={() => setPane("lines")}>
-              ⚠ {c.over} linii peste buget
-            </button>
-          )}
-          {!c.no_line && !c.unsure && !c.no_rate && !c.over && (
-            <span className="chip green">✓ Totul pare în ordine</span>
+        <div className="rep-summary">
+          <div className="rep-total">
+            <b>{v.rows.filter((r) => !r.excluded).length}</b> plăți
+            <span className="sep" />
+            <b>{money(totalThis)}</b> MDL
+            {fx && (
+              <>
+                <span className="sep" />
+                <b>{money(v.money.spent_eur)}</b> {cur}
+              </>
+            )}
+          </div>
+          {!c.no_line && !c.unsure && !c.no_rate && !c.over ? (
+            <div className="verify ok">✓ Totul e în ordine</div>
+          ) : (
+            <div className="verify">
+              <div className="verify-title">De verificat</div>
+              {c.no_line > 0 && (
+                <div className="verify-row">
+                  <span className="n">{c.no_line}</span>
+                  <span>
+                    plăți nu au linie de buget — alegeți linia la fiecare
+                  </span>
+                  <button
+                    className={`b${filter === "noline" ? " on" : ""}`}
+                    onClick={() => {
+                      setPane("rows");
+                      setFilter(filter === "noline" ? "all" : "noline");
+                    }}
+                  >
+                    {filter === "noline" ? "Arată toate" : "Arată-le"}
+                  </button>
+                </div>
+              )}
+              {c.unsure > 0 && (
+                <div className="verify-row">
+                  <span className="n">{c.unsure}</span>
+                  <span>
+                    plăți cu roșu — linia e ghicită, suma e negativă sau data nu
+                    s-a citit; verificați-le cu documentul
+                  </span>
+                  <button
+                    className={`b${filter === "bad" ? " on" : ""}`}
+                    onClick={() => {
+                      setPane("rows");
+                      setFilter(filter === "bad" ? "all" : "bad");
+                    }}
+                  >
+                    {filter === "bad" ? "Arată toate" : "Arată-le"}
+                  </button>
+                </div>
+              )}
+              {c.no_rate > 0 && (
+                <div className="verify-row">
+                  <span className="n">{c.no_rate}</span>
+                  <span>
+                    plăți fără curs — tranșa lor nu are curs; scrieți cursul sau
+                    suma primită în lei
+                  </span>
+                  <button className="b" onClick={() => setRates(true)}>
+                    Tranșele
+                  </button>
+                </div>
+              )}
+              {c.over > 0 && (
+                <div className="verify-row">
+                  <span className="n">{c.over}</span>
+                  <span>
+                    {c.over === 1 ? "linie cheltuită" : "linii cheltuite"} peste
+                    suma din buget
+                  </span>
+                  <button className="b" onClick={() => setPane("lines")}>
+                    Vezi liniile
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
         <nav className="pane-tabs">
@@ -2407,24 +2446,35 @@ function TemplateBox({
       {err && <div className="msg error">{err}</div>}
       {open && info && (
         <div className="template-info">
-          {info.sheets.map((s) => (
-            <span key={s.sheet} className={`chip${s.for_this ? " green" : ""}`}>
-              {s.for_this ? "✓ " : ""}
-              {s.sheet}: {s.blocks} linii, {s.slots} rânduri de completat
-            </span>
-          ))}
+          <ul className="plain">
+            {info.sheets.map((s) => (
+              <li key={s.sheet}>
+                <span className={s.for_this ? "ok" : "muted"}>
+                  {s.for_this ? "✓" : "·"}
+                </span>{" "}
+                foaia „{s.sheet}”: {s.blocks} linii, {s.slots} rânduri libere
+                {s.for_this ? " — aici intră acest raport" : ""}
+              </li>
+            ))}
+          </ul>
           {!info.this_report_sheet && (
-            <span className="chip red">
-              Foaia pentru acest raport lipsește — o fac după foaia raportului
-              anterior
-            </span>
+            <div className="verify-row">
+              <span className="n">!</span>
+              <span>
+                Foaia pentru acest raport lipsește — o fac după foaia raportului
+                anterior
+              </span>
+            </div>
           )}
           {info.lines_without_block.length > 0 && (
-            <span className="chip red">
-              Liniile fără bloc în formular:{" "}
-              {info.lines_without_block.join(", ")} — plățile lor merg în foaia
-              „Neplasate”
-            </span>
+            <div className="verify-row">
+              <span className="n">{info.lines_without_block.length}</span>
+              <span>
+                linii nu au loc în formular (
+                {info.lines_without_block.join(", ")}) — dacă au plăți, ele merg
+                în foaia „Neplasate”
+              </span>
+            </div>
           )}
         </div>
       )}
@@ -2638,6 +2688,13 @@ function ImportPrior({
     { id: string; code: string; name: string }[]
   >([]);
   const [only, setOnly] = useState(true);
+  const [originals, setOriginals] = useState<Record<string, PSheet>>({});
+  const [side, setSide] = useState(true); // originalul alături
+  const [pick, setPick] = useState<{
+    rep: number;
+    sheet: string;
+    row: number | null;
+  } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -2651,12 +2708,16 @@ function ImportPrior({
     setErr(null);
     setBusy(true);
     try {
-      const d = await api<{ reports: PriorRep[] }>(
-        `${base}/grants/${grant.id}/reports/import/parse`,
-        { method: "POST", body: f },
-      );
+      const d = await api<{
+        reports: PriorRep[];
+        originals?: Record<string, PSheet>;
+      }>(`${base}/grants/${grant.id}/reports/import/parse`, {
+        method: "POST",
+        body: f,
+      });
       setFile(f);
       setReps(d.reports.map((r) => ({ ...r, replace: false })));
+      setOriginals(d.originals ?? {});
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -2773,6 +2834,16 @@ function ImportPrior({
             />{" "}
             arată doar rândurile de verificat (roșii)
           </label>
+          {Object.keys(originals).length > 0 && (
+            <label className="muted" style={{ marginLeft: 16 }}>
+              <input
+                type="checkbox"
+                checked={side}
+                onChange={(e) => setSide(e.target.checked)}
+              />{" "}
+              originalul alături (clic pe un rând arată unde e în formular)
+            </label>
+          )}
           {reps.map((r, i) => {
             const fileTotal = r.sheets.reduce(
               (a, s) => a + n(s.total_mdl ?? "0"),
@@ -2838,90 +2909,172 @@ function ImportPrior({
                     {x}
                   </div>
                 ))}
-                <div className="table-scroll">
-                  <table className="grid prior-rows">
-                    <thead>
-                      <tr>
-                        <th>Linia de buget</th>
-                        <th>Data</th>
-                        <th>Nr. plată</th>
-                        <th>Destinatar</th>
-                        <th>Descriere</th>
-                        <th className="num">MDL</th>
-                        {fx && <th className="num">Curs</th>}
-                        <th>Foaia / rândul</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {r.rows.map((x, j) =>
-                        only && !x.flags.length ? null : (
-                          <tr key={j} className={x.flags.length ? "warn" : ""}>
-                            <td
-                              className={
-                                x.flags.some(
-                                  (f) => f.field === "budget_line_id",
-                                )
-                                  ? "bad"
-                                  : ""
+                <div
+                  className={
+                    side && Object.keys(originals).length ? "budget-split" : ""
+                  }
+                >
+                  <div className="table-scroll">
+                    <table className="grid prior-rows">
+                      <thead>
+                        <tr>
+                          <th>Linia de buget</th>
+                          <th>Data</th>
+                          <th>Nr. plată</th>
+                          <th>Destinatar</th>
+                          <th>Descriere</th>
+                          <th className="num">MDL</th>
+                          {fx && <th className="num">Curs</th>}
+                          <th>Foaia / rândul</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {r.rows.map((x, j) =>
+                          only && !x.flags.length ? null : (
+                            <tr
+                              key={j}
+                              id={`pr-${i}-${j}`}
+                              className={`${x.flags.length ? "warn" : ""}${pick?.rep === i && pick.sheet === x.sheet && pick.row === x.excel_row ? " pick" : ""}`}
+                              onFocusCapture={() =>
+                                setPick({
+                                  rep: i,
+                                  sheet: x.sheet,
+                                  row: x.excel_row,
+                                })
                               }
-                              title={x.flags.map((f) => f.msg).join("\n")}
+                              onClick={() =>
+                                setPick({
+                                  rep: i,
+                                  sheet: x.sheet,
+                                  row: x.excel_row,
+                                })
+                              }
                             >
-                              <select
-                                value={x.budget_line_id ?? ""}
-                                onChange={(e) =>
-                                  setRow(i, j, {
-                                    budget_line_id: e.target.value || null,
-                                  })
+                              <td
+                                className={
+                                  x.flags.some(
+                                    (f) => f.field === "budget_line_id",
+                                  )
+                                    ? "bad"
+                                    : ""
+                                }
+                                title={x.flags.map((f) => f.msg).join("\n")}
+                              >
+                                <select
+                                  value={x.budget_line_id ?? ""}
+                                  onChange={(e) =>
+                                    setRow(i, j, {
+                                      budget_line_id: e.target.value || null,
+                                    })
+                                  }
+                                >
+                                  <option value="">— alegeți —</option>
+                                  {lines.map((l) => (
+                                    <option key={l.id} value={l.id}>
+                                      {l.code} {l.name.slice(0, 50)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td
+                                className={
+                                  x.flags.some((f) => f.field === "pay_date")
+                                    ? "bad"
+                                    : ""
                                 }
                               >
-                                <option value="">— alegeți —</option>
-                                {lines.map((l) => (
-                                  <option key={l.id} value={l.id}>
-                                    {l.code} {l.name.slice(0, 50)}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td
-                              className={
-                                x.flags.some((f) => f.field === "pay_date")
-                                  ? "bad"
-                                  : ""
+                                <input
+                                  type="date"
+                                  value={x.pay_date ?? ""}
+                                  onChange={(e) =>
+                                    setRow(i, j, { pay_date: e.target.value })
+                                  }
+                                />
+                              </td>
+                              <td>{x.pay_doc}</td>
+                              <td>{x.payee}</td>
+                              <td title={x.docs_text ?? undefined}>
+                                {x.description}
+                              </td>
+                              <td
+                                className={`num${x.flags.some((f) => f.field === "amount_mdl") ? " bad" : ""}`}
+                              >
+                                <input
+                                  className="inline-num"
+                                  value={x.amount_mdl}
+                                  onChange={(e) =>
+                                    setRow(i, j, { amount_mdl: e.target.value })
+                                  }
+                                />
+                              </td>
+                              {fx && <td className="num">{x.rate}</td>}
+                              <td className="muted">
+                                {x.sheet.trim()} / {x.excel_row}
+                              </td>
+                            </tr>
+                          ),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  {side &&
+                    (() => {
+                      const names = [
+                        ...new Set(r.rows.map((x) => x.sheet)),
+                      ].filter((nm) => originals[nm]);
+                      const cur =
+                        pick?.rep === i && originals[pick.sheet]
+                          ? pick.sheet
+                          : names[0];
+                      if (!cur) return null;
+                      return (
+                        <div>
+                          {names.length > 1 && (
+                            <div className="sheet-tabs">
+                              {names.map((nm) => (
+                                <button
+                                  key={nm}
+                                  className={`b${nm === cur ? " on" : ""}`}
+                                  onClick={() =>
+                                    setPick({ rep: i, sheet: nm, row: null })
+                                  }
+                                >
+                                  {nm.trim()}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <OriginalSheet
+                            sheet={originals[cur]}
+                            row={
+                              pick?.rep === i && pick.sheet === cur
+                                ? pick.row
+                                : null
+                            }
+                            onRow={(row) => {
+                              setPick({ rep: i, sheet: cur, row });
+                              const j = r.rows.findIndex(
+                                (x) => x.sheet === cur && x.excel_row === row,
+                              );
+                              if (j >= 0) {
+                                if (only && !r.rows[j].flags.length)
+                                  setOnly(false);
+                                setTimeout(() => {
+                                  const tr = document.getElementById(
+                                    `pr-${i}-${j}`,
+                                  );
+                                  const box =
+                                    tr?.closest<HTMLElement>(".table-scroll");
+                                  if (tr && box)
+                                    box.scrollTop =
+                                      tr.offsetTop - box.clientHeight / 2;
+                                }, 50);
                               }
-                            >
-                              <input
-                                type="date"
-                                value={x.pay_date ?? ""}
-                                onChange={(e) =>
-                                  setRow(i, j, { pay_date: e.target.value })
-                                }
-                              />
-                            </td>
-                            <td>{x.pay_doc}</td>
-                            <td>{x.payee}</td>
-                            <td title={x.docs_text ?? undefined}>
-                              {x.description}
-                            </td>
-                            <td
-                              className={`num${x.flags.some((f) => f.field === "amount_mdl") ? " bad" : ""}`}
-                            >
-                              <input
-                                className="inline-num"
-                                value={x.amount_mdl}
-                                onChange={(e) =>
-                                  setRow(i, j, { amount_mdl: e.target.value })
-                                }
-                              />
-                            </td>
-                            {fx && <td className="num">{x.rate}</td>}
-                            <td className="muted">
-                              {x.sheet.trim()} / {x.excel_row}
-                            </td>
-                          </tr>
-                        ),
-                      )}
-                    </tbody>
-                  </table>
+                            }}
+                          />
+                        </div>
+                      );
+                    })()}
                 </div>
               </div>
             );

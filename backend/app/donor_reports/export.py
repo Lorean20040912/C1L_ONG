@@ -1177,6 +1177,18 @@ def preview(data: bytes, view: dict, max_rows: int = 400, max_cols: int = 40, ce
     return [render_sheet(ws, calc, max_rows, max_cols, cellmap or {}, touched or set()) for ws in sheets]
 
 
+def original_sheets(data: bytes, names: set[str], max_rows: int = 600, max_cols: int = 14) -> dict[str, dict]:
+    """Foile raportului din formularul depus, ca să se compare rândurile citite cu originalul."""
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+    except Exception:  # noqa: BLE001
+        return {}
+    calc = _evaluator(wb)
+    return {ws.title: render_sheet(ws, calc, max_rows, max_cols) for ws in wb.worksheets if ws.title in names}
+
+
 def original_sheet(data: bytes, name: str | None, max_rows: int = 600, max_cols: int = 30) -> dict | None:
     """Foaia bugetului așa cum e în fișier (valorile calculate), ca să se compare cu liniile citite."""
     import openpyxl

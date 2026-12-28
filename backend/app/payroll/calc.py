@@ -305,9 +305,48 @@ def ytd_before(
             )
         )
     }
+    # lunile aduse din 1C: 1C a calculat impozitul pe persoană (scutirea la un singur loc), iar importul l-a împărțit
+    # între contracte proporțional cu brutul — uneori pe alt contract decât cel de bază. Pentru aceste luni starea
+    # cumulată se ia din cifrele 1C ale persoanei: venitul și CNAM-ul locului cu scutire și scutirea acordată de 1C.
+    onec: dict[int, list[Decimal]] = {}
+    main_ids = {c.id for c in mains}
+    for e, p in db.execute(
+        select(PayrollEntry, PayrollPeriod)
+        .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+        .join(Contract, Contract.id == PayrollEntry.contract_id)
+        .where(
+            PayrollPeriod.organization_id == db.scalar(select(Person.organization_id).where(Person.id == contract.person_id)),
+            PayrollPeriod.year == year,
+            PayrollPeriod.month < month,
+            Contract.person_id == contract.person_id,
+            PayrollEntry.income_code == "SAL",
+        )
+    ):
+        if (e.calc_details or {}).get("source") != "1C":
+            continue
+        g, cn, tax = e.gross, e.cnam_employee or Decimal(0), e.income_tax or Decimal(0)
+        ex, dep = e.personal_exemption or Decimal(0), e.dependents_exemption or Decimal(0)
+        row = onec.setdefault(p.month, [Decimal(0)] * 5)  # brut, CNAM, scutire personală, întreținuți, impozit
+        if e.contract_id in main_ids or ex or dep:
+            row[0] += g
+            row[1] += cn
+            row[2] += ex
+            row[3] += dep
+            row[4] += tax
+        else:
+            row[4] += tax - _percent(max(Decimal(0), g - cn), tax_rate)
     state = YtdState()
     for m in range(1, month):
         start, end = month_bounds(year, m)
+        if m in onec:
+            # luna adusă din 1C e încheiată: ce s-a reținut atunci rămâne (greșelile vechi nu se „repară” în
+            # lunile calculate aici), deci starea cumulată se socotește achitată întocmai
+            g, cn, ex, dep, _tax = onec[m]
+            step = ytd_step(state, gross=g, cnam=cn, personal=ex, spouse=Decimal(0), dependents=dep, tax_rate=tax_rate,
+                            ceiling=_ceiling(db, end))  # fmt: skip
+            state = step.state
+            state.withheld = step.cumulated_tax
+            continue
         gross = cnam = Decimal(0)
         personal = spouse = dependents = Decimal(0)
         withheld: Decimal | None = None
@@ -317,7 +356,8 @@ def ytd_before(
                 gross += entry.gross
                 cnam += entry.cnam_employee or Decimal(0)
                 withheld = (withheld or Decimal(0)) + (entry.income_tax or Decimal(0))
-            else:
+        for c in mains:
+            if stored.get((c.id, m)) is None:
                 g = _gross_cim(db, c, year, m)
                 if g is None:
                     continue

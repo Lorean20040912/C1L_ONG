@@ -311,8 +311,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
     else:
         credit_id = account
     if not any(a.side == (opdef.explicit or "D") for a in analytics) and doc.counterparty_id and "counterparty" in opdef.optional:
-        analytics = [AnalyticsInput(side=opdef.explicit or "D", subconto_type=SubcontoType.counterparty,
-                                    ref_id=doc.counterparty_id)]
+        analytics = [*analytics, AnalyticsInput(side=opdef.explicit or "D", subconto_type=SubcontoType.counterparty,
+                                                ref_id=doc.counterparty_id)]  # subconto-ul băncii rămâne
     line = LineInput(debit_account_id=debit_id, credit_account_id=credit_id, amount=amount, entry_date=doc.doc_date,
                      grant_id=grant_id, budget_line_id=td.budget_line_id, description=description, analytics=analytics, **fx)
     return [Row(line, "operațiune cu cont ales de contabil", "Cont ales de contabil")]

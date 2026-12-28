@@ -450,6 +450,36 @@ def import_hr(
                         r.get("Результат")
                     )
 
+    # în 1C scutirea e a persoanei: dacă și-a schimbat locul de bază (contract nou) și 1C a acordat în continuare
+    # scutirea, cererile trec și pe noul contract de bază, din prima lună a lui
+    carried = 0
+
+    def claims_of(c: Contract) -> list[ExemptionClaim]:
+        return list(db.scalars(select(ExemptionClaim).where(ExemptionClaim.contract_id == c.id)))
+
+    for who, jobs in by_person.items():
+        mains = sorted((c for c in jobs if c.is_main_job and c.type == ContractType.cim), key=lambda c: c.start_date)
+        for i, c in enumerate(mains[1:], 1):
+            if claims_of(c):
+                continue
+            months = sorted(m for (p_, m) in cum_exemption if p_ == who)
+
+            def grew(m: date) -> bool:  # scutirea cumulată pe an a crescut în luna m
+                prev = [x for x in months if x.year == m.year and x < m]
+                return cum_exemption[(who, m)] > (cum_exemption[(who, prev[-1])] if prev else Decimal(0))
+
+            if not any(grew(m) for m in months if m >= c.start_date.replace(day=1)):
+                continue
+            src = next((cl for x in reversed(mains[:i]) if (cl := claims_of(x))), [])
+            for e in src:
+                if e.valid_to is not None and e.valid_to < c.start_date:
+                    continue
+                db.add(ExemptionClaim(person_id=c.person_id, contract_id=c.id, kind=e.kind, dependents_count=e.dependents_count,
+                                      valid_from=max(e.valid_from, c.start_date)))  # fmt: skip
+                carried += 1
+    db.flush()
+    stats["exemptions"]["carried_to_new_main_job"] = carried
+
     periods = entries = 0
     for month in sorted(gross):
         period = db.scalar(select(PayrollPeriod).where(PayrollPeriod.organization_id == org_id,

@@ -361,3 +361,18 @@ def test_plata_persoana_fizica_srl_fara_granturi(client, db):
     codes = {a.id: a.code for a in db.scalars(select(Account).where(Account.organization_id == org.id))}
     got = sorted((codes[e.debit_account_id], codes[e.credit_account_id], str(e.amount)) for e in db.scalars(select(EntryLine).where(EntryLine.organization_id == org.id)))
     assert got == [("544", "534", "140.00"), ("713", "544", "2000.00")], got
+
+
+def test_alegerea_contractului_arata_unde_lucreaza_persoana(api):
+    """Concedii / boală: doar contractele de muncă, fiecare cu proiectul și linia din ziua aleasă; civilul nu apare."""
+    client, h, org, grants, lines, bank = api
+    p = new_person(client, h, org, name="Testescu Maria")
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines, end_date="2026-06-30"), headers=h).status_code == 201  # fmt: skip
+    civil = contract_body(p["id"], grants, lines, type="civil", is_main_job=False, number="CC-1", exemptions=[])
+    assert client.post(f"{base(org)}/contracts", json=civil, headers=h).status_code == 201
+    got = client.get(f"{base(org)}/contracts/choices", params={"on": "2026-03-10"}, headers=h).json()
+    mine = [c for c in got if c["person_id"] == p["id"]]
+    assert len(mine) == 1 and mine[0]["active"] and mine[0]["kind"] == "de bază"
+    assert mine[0]["projects"] == [f"{grants['sor'].code} · linia {lines['sal'].code}"]
+    later = client.get(f"{base(org)}/contracts/choices", params={"on": "2026-08-01"}, headers=h).json()
+    assert [c["active"] for c in later if c["person_id"] == p["id"]] == [False]  # încheiat la 30.06
