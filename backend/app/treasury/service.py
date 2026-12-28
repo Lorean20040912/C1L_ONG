@@ -132,6 +132,17 @@ OPS: dict[str, dict[str, OpDef]] = {
                             optional=("account",)),
     },
 }
+# operațiunile proprii organizațiilor necomerciale (granturi, cotizații, donații) — nu se oferă entităților comerciale
+NGO_OPS = {"tranche", "membership", "grant_refund", "donation"}
+
+
+def org_is_ngo(db: Session, organization_id: uuid.UUID) -> bool:
+    from app.workspaces.models import Organization
+
+    org = db.get(Organization, organization_id)
+    return org is not None and str(getattr(org.entity_type, "value", org.entity_type)).startswith("ngo")
+
+
 CASH_KINDS = {"cash_receipt", "cash_payment"}
 LINE_DOCS = {"advance_report", "service_act"}
 DOC_TYPE = {"advance_report": "receipt", "service_act": "act"}
@@ -234,6 +245,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
     opdef = OPS[td.kind].get(td.operation or "")
     if opdef is None:
         raise PostingError("Alegeți operațiunea documentului")
+    if td.operation in NGO_OPS and not org_is_ngo(c.db, c.org):
+        raise PostingError(f"Operațiunea „{opdef.label}” e doar pentru organizațiile necomerciale")
     if doc.total_amount is None or doc.total_amount <= 0:
         raise PostingError("Suma documentului trebuie să fie pozitivă")
     if doc.doc_date is None:

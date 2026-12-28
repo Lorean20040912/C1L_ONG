@@ -15,6 +15,7 @@ import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, parseAmount } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
 import { printHrOrder, type HrPrint } from "./hrPrints";
@@ -63,6 +64,7 @@ const EMPTY: Form = {
 /** Contractele (CIM / civil) cu repartizarea pe granturi și cererile de scutire (ToR F3.1–F3.3). */
 export function ContractsScreen() {
   const { orgId, role } = useShell();
+  const ngo = useIsNgo(orgId);
   const { catalogs } = useCatalogs(orgId);
   const [rows, setRows] = useState<Contract[] | null>(null);
   const [persons, setPersons] = useState<Person[]>([]);
@@ -383,7 +385,9 @@ export function ContractsScreen() {
                   : "onorariul brut"}
               </option>
               <option value="total">
-                suma totală (brut + CNAS 24%, ca în bugetul grantului)
+                {ngo
+                  ? "suma totală (brut + CNAS 24%, ca în bugetul grantului)"
+                  : "suma totală (brut + CNAS 24%)"}
               </option>
             </select>
             <p className="muted full">

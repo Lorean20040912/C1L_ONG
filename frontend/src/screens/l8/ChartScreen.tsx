@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import { refreshCatalogs } from "../../catalog/useCatalogs";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages } from "../admin/Messages";
 import { Tabs, useListFilter, useOrgApi } from "./ui";
 
@@ -28,6 +29,7 @@ const CLASSES: Record<string, string> = {
 /** 3.5 Planul de conturi: vizualizare, extindere (subconturi, analitică) fără a încălca Ordinul MF 119/2013. */
 export function ChartScreen() {
   const { orgId, role } = useShell();
+  const ngo = useIsNgo(orgId);
   const editable = can(role, ADMIN_ROLES);
   const { data, reload, error: loadError } = useOrgApi<Acc[]>("/chart/accounts");
   const [tab, setTab] = useState("plan");
@@ -115,7 +117,7 @@ export function ChartScreen() {
                   <div className="bar">
                     <select value={newSub} onChange={(e) => setNewSub(e.target.value)} aria-label="Subconto nou">
                       <option value="">Adaugă subconto…</option>
-                      {SUBCONTO.filter((s) => !cur.analytics.some((x) => x.subconto_type === s)).map((s) => <option key={s} value={s}>{SUBCONTO_RO[s]}</option>)}
+                      {SUBCONTO.filter((s) => (ngo || !["grant", "budget_line", "financing_source"].includes(s)) && !cur.analytics.some((x) => x.subconto_type === s)).map((s) => <option key={s} value={s}>{SUBCONTO_RO[s]}</option>)}
                     </select>
                     <button className="b" disabled={!newSub || busy} onClick={() => setAnalytics([...cur.analytics, { subconto_type: newSub, is_required: false }])}>Adaugă</button>
                   </div>

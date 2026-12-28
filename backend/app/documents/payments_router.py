@@ -24,7 +24,7 @@ from app.documents.posting import post_payment, preview_payment
 from app.grants.models import Grant
 from app.payroll.models import Person
 from app.treasury.models import TreasuryDoc
-from app.treasury.service import OPS
+from app.treasury.service import NGO_OPS, OPS, org_is_ngo
 from app.l2.banks import BeneficiaryError, choose
 from app.posting.engine import PostingError, unpost_document
 from app.posting.models import EntryLine, EntryLineAnalytics
@@ -179,6 +179,8 @@ def _apply(db: Session, ctx: OrgContext, doc: Document, order: PaymentOrder, bod
         kind = "bank_payment" if body.direction == PaymentDirection.outgoing else "bank_receipt"
         if body.operation not in OPS[kind]:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Tipul operațiunii nu se potrivește cu plata / încasarea")
+        if body.operation in NGO_OPS and not org_is_ngo(db, org):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Operațiunea e doar pentru organizațiile necomerciale")
     if body.account_id is not None:
         acc = db.get(Account, body.account_id)
         if acc is None or acc.organization_id != org:
@@ -232,12 +234,15 @@ class OperationOut(BaseModel):
 
 
 @router.get("/operations", response_model=dict[str, list[OperationOut]])
-def operations(ctx: OrgContext = Depends(get_org_context)) -> dict[str, list[OperationOut]]:
-    """Tipurile operațiunii, după direcție (outgoing = plată, incoming = încasare)."""
+def operations(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict[str, list[OperationOut]]:
+    """Tipurile operațiunii, după direcție (outgoing = plată, incoming = încasare); la entitățile comerciale fără
+    operațiunile ONG (granturi, cotizații) și fără câmpul de proiect."""
+    ngo = org_is_ngo(db, ctx.organization_id)
     return {
-        direction: [OperationOut(code=c, label=d.label, needs=list(d.needs), optional=list(d.optional),
+        direction: [OperationOut(code=c, label=d.label, needs=list(d.needs),
+                                 optional=[o for o in d.optional if ngo or o != "grant"],
                                  explicit=d.explicit, default_account=d.default_account)
-                    for c, d in OPS[kind].items()]
+                    for c, d in OPS[kind].items() if ngo or c not in NGO_OPS]
         for direction, kind in (("outgoing", "bank_payment"), ("incoming", "bank_receipt"))
     }
 

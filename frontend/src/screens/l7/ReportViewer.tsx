@@ -6,6 +6,7 @@ import { onDocumentsChanged } from "../../lib/events";
 import { day, money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import {
   REPORT_DEFS,
   defOf,
@@ -71,6 +72,9 @@ export function ReportViewer({
   preset?: Record<string, string>;
 }) {
   const shell = useShell();
+  const ngo = useIsNgo(shell.orgId);
+  // proiectele, liniile de buget și sursele de finanțare sunt doar la ONG
+  const ONG_ONLY = ["grant", "budget_line", "financing_source"];
   const { orgId } = shell;
   const def = defOf(code);
   const { catalogs } = useCatalogs(orgId);
@@ -301,7 +305,7 @@ export function ReportViewer({
           </select>
         );
       case "grant":
-        if (catalogs.grants.length === 0) return null;
+        if (!ngo || catalogs.grants.length === 0) return null;
         return (
           <select
             className="b"
@@ -341,11 +345,16 @@ export function ReportViewer({
             value={v}
             onChange={(e) => set(f.key, e.target.value)}
           >
-            {(f.options ?? []).map(([val, label]) => (
-              <option key={val} value={val}>
-                {label}
-              </option>
-            ))}
+            {(f.options ?? [])
+              .filter(
+                ([val]) =>
+                  ngo || f.key !== "subconto_type" || !ONG_ONLY.includes(val),
+              )
+              .map(([val, label]) => (
+                <option key={val} value={val}>
+                  {label}
+                </option>
+              ))}
           </select>
         );
       case "check":

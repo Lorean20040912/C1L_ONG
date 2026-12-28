@@ -25,7 +25,7 @@ export function DebtDynamics({ kind }: { kind: "customers" | "suppliers" }) {
         <select id="dd-s" value={f.step} onChange={(e) => setF({ ...f, step: e.target.value })}>
           <option value="month">Lună</option><option value="quarter">Trimestru</option><option value="half">Semestru</option><option value="year">An</option>
         </select>
-        <label htmlFor="dd-x">Conturi excluse (ex. 537, 225)</label><input id="dd-x" value={f.exclude} onChange={(e) => setF({ ...f, exclude: e.target.value })} />
+        <label htmlFor="dd-x">Conturi excluse (ex. 225, 521)</label><input id="dd-x" value={f.exclude} onChange={(e) => setF({ ...f, exclude: e.target.value })} />
         <button type="button" disabled={busy} onClick={load}>Generează</button>
       </div>
       {d && (

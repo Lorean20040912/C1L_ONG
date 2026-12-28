@@ -197,7 +197,10 @@ def _check_item(body: CashFlowItemIn) -> None:
 def list_items(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[CashFlowItemOut]:
     org = ctx.organization_id
     if not db.scalar(select(func.count()).select_from(CashFlowItem).where(CashFlowItem.organization_id == org)):
-        for code, name, direction, section, target in defaults.CASH_FLOW_ITEMS:
+        o = db.get(Organization, org)
+        ngo = o is None or str(getattr(o.entity_type, "value", o.entity_type)).startswith("ngo")
+        for code, name, direction, section, target in (defaults.CASH_FLOW_ITEMS if ngo
+                                                       else defaults.CASH_FLOW_ITEMS_COMMERCIAL):
             db.add(CashFlowItem(organization_id=org, code=code, name=name, direction=direction, section=section,
                                 is_target=target))
         db.commit()

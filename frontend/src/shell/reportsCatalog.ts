@@ -270,7 +270,7 @@ export const REPORTS: ReportEntry[] = [
 const L7: [string, string, string, ReportGroupId[], string[]][] = [
   [
     "Balanța pe conturi cu analitică",
-    "Pe fiecare cont, soldurile și rulajele pe contrapartidă, grant, linie de buget, persoană, mijloc fix.",
+    "Pe fiecare cont, soldurile și rulajele pe contrapartidă, contract, persoană, mijloc fix.",
     "Balanța pe conturi cu analitică",
     ["financiare"],
     ["analitica", "subconto", "balanta analitica"],

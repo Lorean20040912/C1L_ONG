@@ -149,13 +149,16 @@ class KindMeta(BaseModel):
 
 
 @router.get("/meta", response_model=list[KindMeta])
-def meta(ctx: OrgContext = Depends(get_org_context)) -> list[KindMeta]:
+def meta(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> list[KindMeta]:
+    ngo = service.org_is_ngo(db, ctx.organization_id)
     out = []
     for kind, label in service.KINDS.items():
         ops = [
-            OpMeta(code=code, label=d.label, needs=list(d.needs), optional=list(d.optional), explicit=d.explicit,
+            OpMeta(code=code, label=d.label, needs=list(d.needs),
+                   optional=[o for o in d.optional if ngo or o != "grant"], explicit=d.explicit,
                    bank=d.bank, cash=d.cash, default_account=d.default_account)
             for code, d in service.OPS.get(kind, {}).items()
+            if ngo or code not in service.NGO_OPS
         ]
         out.append(KindMeta(kind=kind, label=label, operations=ops))
     return out

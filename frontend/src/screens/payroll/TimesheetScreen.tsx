@@ -5,6 +5,7 @@ import type { OrganizationBrief } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages } from "../admin/Messages";
 import { DocActions } from "../../components/DocActions";
 import {
@@ -83,6 +84,7 @@ export function TimesheetScreen({
   initialPeriod?: string;
 }) {
   const { orgId, role, openTab } = useShell();
+  const ngo = useIsNgo(orgId);
   const { catalogs } = useCatalogs(orgId);
   const hasGrants = catalogs.grants.length > 0;
   const [period, setPeriod] = useState(initialPeriod ?? monthPeriod());
@@ -829,8 +831,8 @@ export function TimesheetScreen({
               </span>
             ))}
             Del golește ziua. Rândurile vin din graficul de lucru al angajatului
-            × partea de implicare în proiect. La „Validează” zilele cu ore (și
-            D, Dt) trec în calculul salariului.
+            {ngo ? " × partea de implicare în proiect" : ""}. La „Validează”
+            zilele cu ore (și D, Dt) trec în calculul salariului.
           </div>
         </>
       )}

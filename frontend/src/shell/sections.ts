@@ -139,15 +139,9 @@ export const SECTIONS: Section[] = [
         "Vânzări prin comision",
         "Comerț cu amănuntul",
         "Încasări pe cont",
-        "Încasări numerar",
         "Potrivirea încasărilor",
       ],
-      Rapoarte: [
-        "Sold clienți",
-        "Dinamica datoriilor cumpărătorilor",
-        "TVA",
-        "Cartea mare",
-      ],
+      Rapoarte: ["Sold clienți", "Dinamica datoriilor cumpărătorilor", "TVA"],
     },
   },
   {
@@ -261,9 +255,9 @@ export const SECTIONS: Section[] = [
         desc: "Scoaterea din uz a mijloacelor fixe și a activelor nemateriale",
       },
       {
-        link: "Închiderea lunii",
-        icon: "📉",
-        desc: "Amortizarea lunii se calculează la închiderea lunii",
+        link: "Inventariere MF și ANM",
+        icon: "🔎",
+        desc: "Inventarierea mijloacelor fixe și a activelor nemateriale",
       },
     ],
     groups: {
@@ -273,7 +267,6 @@ export const SECTIONS: Section[] = [
         "Documente MF și ANM",
         "Inventariere MF și ANM",
       ],
-      Servicii: ["Închiderea lunii"],
       Rapoarte: ["Amortizarea pe granturi", "Cifre de control"],
     },
   },
@@ -445,11 +438,6 @@ export const SECTIONS: Section[] = [
         desc: "O înregistrare Dt/Kt scrisă de mână",
       },
       {
-        link: "Verificarea contabilității",
-        icon: "✔",
-        desc: "Programul caută singur greșelile",
-      },
-      {
         link: "Asistent AI",
         icon: "💬",
         desc: "Întrebați în cuvinte simple ce aveți de făcut",
@@ -469,7 +457,6 @@ export const SECTIONS: Section[] = [
         "De verificat",
         "IT Park",
       ],
-      Rapoarte: ["Verificarea contabilității"],
     },
   },
   {
@@ -510,7 +497,6 @@ export const SECTIONS: Section[] = [
         "TVA",
         "Cartea de achiziții",
         "Cartea de vânzări",
-        "Decont TVA",
         "UNIF25",
         "ONG17",
         "5-CON",
@@ -537,7 +523,7 @@ export const SECTIONS: Section[] = [
       ],
       "Conducător și termene": ["Panou conducător", "Sarcinile contabilului"],
       Verificare: ["Verificarea contabilității"],
-      Setări: ["Date pentru rapoarte", "Setări verificări"],
+      Setări: ["Date pentru rapoarte"],
     },
   },
   {
@@ -607,7 +593,6 @@ export const SECTIONS: Section[] = [
         "Politica contabilă",
         "Reguli de înregistrare",
         "Perioade închise",
-        "Conturi bancare",
       ],
       Utilizatori: [
         "Utilizatori și drepturi",

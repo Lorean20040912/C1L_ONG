@@ -4,6 +4,7 @@ import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages } from "../admin/Messages";
 
 /** Ecranele lotului L1 „Mijloace financiare”: valute, articole de mișcare, registru de casă, registrul documentelor
@@ -238,6 +239,7 @@ const SEC: Record<string, string> = {
 
 export function CashFlowItemsScreen() {
   const { base, allowed } = useBase();
+  const ngo = useIsNgo(useShell().orgId);
   const [rows, setRows] = useState<Item[]>([]);
   const [f, setF] = useState({
     code: "",
@@ -286,7 +288,7 @@ export function CashFlowItemsScreen() {
             <th>Denumire</th>
             <th>Se folosește la</th>
             <th>Activitate</th>
-            <th>Sursă țintă</th>
+            {ngo && <th>Sursă țintă</th>}
             <th>Activ</th>
           </tr>
         </thead>
@@ -297,7 +299,7 @@ export function CashFlowItemsScreen() {
               <td>{i.name}</td>
               <td>{DIR[i.direction]}</td>
               <td>{SEC[i.section]}</td>
-              <td>{i.is_target ? "da" : ""}</td>
+              {ngo && <td>{i.is_target ? "da" : ""}</td>}
               <td>
                 {allowed ? (
                   <input
@@ -355,13 +357,17 @@ export function CashFlowItemsScreen() {
               </option>
             ))}
           </select>
-          <label htmlFor="ci-t">Sursă țintă (ONG)</label>
-          <input
-            id="ci-t"
-            type="checkbox"
-            checked={f.is_target}
-            onChange={(e) => setF({ ...f, is_target: e.target.checked })}
-          />
+          {ngo && (
+            <>
+              <label htmlFor="ci-t">Sursă țintă (ONG)</label>
+              <input
+                id="ci-t"
+                type="checkbox"
+                checked={f.is_target}
+                onChange={(e) => setF({ ...f, is_target: e.target.checked })}
+              />
+            </>
+          )}
           <div className="bar">
             <button
               className="b primary"

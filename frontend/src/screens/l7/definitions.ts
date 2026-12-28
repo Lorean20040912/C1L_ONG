@@ -49,7 +49,7 @@ export const REPORT_DEFS: ReportDef[] = [
     ],
   },
   {
-    code: "osv-analytics", title: "Balanța pe conturi cu analitică", description: "Pe fiecare cont, soldurile și rulajele pe subconto (contrapartidă, grant, linie de buget ...).",
+    code: "osv-analytics", title: "Balanța pe conturi cu analitică", description: "Pe fiecare cont, soldurile și rulajele pe subconto (contrapartidă, contract, mijloc fix, proiect ...).",
     fields: [...PERIOD, { key: "account_id", label: "Contul", type: "account" }, { key: "subconto_type", label: "Analitica", type: "select", default: "counterparty", options: SUBCONTO_OPTIONS },
       { key: "grant_id", label: "Proiect / grant", type: "grant" }, INDICATOR, CURRENCY],
   },

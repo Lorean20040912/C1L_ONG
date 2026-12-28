@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { normalize } from "../../shell/reportsCatalog";
 import { SCREEN_LINKS, tabForLink, useShell, type Tab } from "../../shell/tabs";
+import { useProfile } from "../../shell/profile";
 
 /** ecranele aplicației după nume (și cele scoase din meniu, ex. „Copie de rezervă”), fără diacritice */
-function screens(q: string): string[] {
+function screens(q: string, visible: (t: string) => boolean): string[] {
   const words = normalize(q).split(/\s+/).filter(Boolean);
   return Object.keys(SCREEN_LINKS)
     .filter(
       (t) =>
         SCREEN_LINKS[t] !== "manual" &&
+        visible(t) &&
         words.every((w) => normalize(t).includes(w)),
     )
     .slice(0, 8);
@@ -65,6 +67,7 @@ function tabFor(h: Hit): Tab {
 /** Căutare globală (Ctrl+K / Ctrl+F): contrapartide, conturi, documente, proiecte, persoane, materiale. */
 export function GlobalSearch() {
   const { orgId, openTab } = useShell();
+  const { screenVisible } = useProfile();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
   const [open, setOpen] = useState(false);
@@ -96,7 +99,7 @@ export function GlobalSearch() {
     return () => clearTimeout(t);
   }, [q, orgId]);
 
-  const found = q.trim().length >= 2 ? screens(q) : [];
+  const found = q.trim().length >= 2 ? screens(q, screenVisible) : [];
   const groups = hits.reduce<Record<string, Hit[]>>(
     (acc, h) => ((acc[h.group] ??= []).push(h), acc),
     {},

@@ -106,6 +106,20 @@ def test_casare_fara_fond_cu_cheltuiala_si_iesire(db, env):
     assert asset.status == "in_use"
 
 
+def test_srl_fara_fond_341_si_fara_conturi_ong_la_casare(db, env):
+    from app.workspaces.models import EntityType
+
+    env.org.entity_type = EntityType.srl
+    db.flush()
+    doc = receive(db, env)
+    with pytest.raises(PostingError, match="necomerciale"):  # SRL: fără finanțator / fond 341
+        mf.accept_for_accounting(db, env.org.id, env.user.id, asset_id=doc.fixed_asset_id, act_date=date(2026, 3, 5),
+                                 card={}, funder_id=env.funder.id)  # fmt: skip
+    asset, _ = commissioned(db, env, fund=False, name="Imprimantă")
+    with pytest.raises(PostingError, match="714.4$"):  # 717 e cont de ONG
+        mf.writeoff(db, env.org.id, env.user.id, asset_id=asset.id, doc_date=date(2026, 6, 1), loss_account="717")
+
+
 def test_casare_anm_cu_fond(db, env):
     doc = mf.create_receipt(db, env.org.id, env.user.id, kind="anm_receipt", doc_date=date(2026, 3, 1), name="Licență",
                             cost=D("15000"), card={"depreciation_rate": D("20")})  # fmt: skip

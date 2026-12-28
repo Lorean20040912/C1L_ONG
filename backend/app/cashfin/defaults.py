@@ -1,4 +1,4 @@
-"""Valutele și articolele de mișcare implicite (ONG). Se creează la prima deschidere a nomenclatorului."""
+"""Valutele și articolele de mișcare implicite (ONG și entități comerciale). Se creează la prima deschidere a nomenclatorului."""
 
 CURRENCIES = [
     # cod, cod numeric, denumire, simbol, nominal, principală
@@ -29,6 +29,27 @@ CASH_FLOW_ITEMS = [
     ("102", "Salarii și contribuții", "out", "operating", False),
     ("103", "Plăți către buget", "out", "operating", False),
     ("104", "Cheltuieli din surse țintă (proiecte)", "out", "operating", True),
+    ("105", "Achiziția mijloacelor fixe", "out", "investing", False),
+    ("106", "Rambursarea împrumuturilor", "out", "financing", False),
+    ("107", "Comisioane bancare", "out", "operating", False),
+    ("108", "Avansuri către persoane responsabile", "out", "operating", False),
+    ("109", "Alte plăți", "out", "operating", False),
+    ("201", "Transfer între conturi proprii / conversie valutară", "both", "operating", False),
+]
+
+# Entități comerciale (SRL, ÎI, GȚ…): fără granturi, cotizații și surse țintă
+CASH_FLOW_ITEMS_COMMERCIAL = [
+    ("001", "Încasări de la clienți (vânzări)", "in", "operating", False),
+    ("002", "Avansuri primite de la clienți", "in", "operating", False),
+    ("003", "Aporturi ale fondatorilor în capital", "in", "financing", False),
+    ("004", "Încasări din vânzarea activelor imobilizate", "in", "investing", False),
+    ("005", "Dobânzi încasate", "in", "investing", False),
+    ("006", "Împrumuturi primite", "in", "financing", False),
+    ("007", "Alte încasări", "in", "operating", False),
+    ("101", "Plăți către furnizori", "out", "operating", False),
+    ("102", "Salarii și contribuții", "out", "operating", False),
+    ("103", "Plăți către buget", "out", "operating", False),
+    ("104", "Dividende plătite", "out", "financing", False),
     ("105", "Achiziția mijloacelor fixe", "out", "investing", False),
     ("106", "Rambursarea împrumuturilor", "out", "financing", False),
     ("107", "Comisioane bancare", "out", "operating", False),

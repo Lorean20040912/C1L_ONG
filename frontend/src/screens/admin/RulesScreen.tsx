@@ -4,6 +4,17 @@ import type { PostingRule } from "../../api/types";
 import { day, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
+
+/** Regulile proprii ONG (granturi, finanțări 537/425, fondul 341, cotizații) nu se arată la entitățile comerciale. */
+const ngoOnly = (r: PostingRule) =>
+  /^(ffx\.|nko\.|grant_)/.test(r.document_type) ||
+  r.document_type === "membership_fee" ||
+  (r.conditions as Record<string, unknown> | null)?.funding ===
+    "special_purpose" ||
+  [r.debit_account, r.credit_account].some((a) =>
+    /^(537|425|341)|grant_receivable|nko_pool/.test(a),
+  );
 import { Messages, ReadOnlyNote } from "./Messages";
 
 const DOC_LABELS: Record<string, string> = {
@@ -72,6 +83,7 @@ interface Draft {
 /** Regulile de înregistrare: cele standard și corecțiile organizației (docs/11 §6 p.3). */
 export function RulesScreen() {
   const { orgId, role } = useShell();
+  const ngo = useIsNgo(orgId);
   const [rules, setRules] = useState<PostingRule[] | null>(null);
   const [onDate, setOnDate] = useState(today());
   const [filter, setFilter] = useState("");
@@ -124,10 +136,11 @@ export function RulesScreen() {
   const q = filter.trim().toLowerCase();
   const visible = (rules ?? []).filter(
     (r) =>
-      !q ||
-      `${r.document_type} ${DOC_LABELS[r.document_type] ?? ""} ${r.operation} ${r.debit_account} ${r.credit_account}`
-        .toLowerCase()
-        .includes(q),
+      (ngo || !ngoOnly(r)) &&
+      (!q ||
+        `${r.document_type} ${DOC_LABELS[r.document_type] ?? ""} ${r.operation} ${r.debit_account} ${r.credit_account}`
+          .toLowerCase()
+          .includes(q)),
   );
   const setD = (patch: Partial<Draft>) =>
     setDraft((d) => (d ? { ...d, ...patch } : d));

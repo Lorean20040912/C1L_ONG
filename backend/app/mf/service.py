@@ -105,6 +105,17 @@ def money(x) -> Decimal:
 _COMMERCIAL_DEFAULTS = {"l4_acc_surplus": "6124", "l4_acc_deficit": "7144"}
 
 
+def is_ngo(db: Session, organization_id: uuid.UUID) -> bool:
+    org = db.get(Organization, organization_id)
+    return org is not None and str(getattr(org.entity_type, "value", org.entity_type)).startswith("ngo")
+
+
+def _no_fund_outside_ngo(db: Session, organization_id: uuid.UUID, funder_id) -> None:
+    """Fondul de imobilizări (Dt 537/425 — Kt 341) e doar al organizațiilor necomerciale."""
+    if funder_id and not is_ngo(db, organization_id):
+        raise PostingError("Finanțatorul și fondul de imobilizări (341) se folosesc doar la organizațiile necomerciale")
+
+
 def l4_settings(db: Session, organization_id: uuid.UUID, on_date: date) -> dict:
     policy = policy_in_force(db, organization_id, on_date)
     stored = (policy.settings or {}) if policy else {}
@@ -402,6 +413,7 @@ def accept_for_accounting(
     `Dt 123.5 — Kt 121.3` + `Dt 537 — Kt 341`. Fără fond: doar `Dt 123.5 — Kt 121.3`."""
     _check_date(act_date)
     asset = asset_of(db, organization_id, asset_id)
+    _no_fund_outside_ngo(db, organization_id, funder_id or asset.funder_id)
     is_anm = asset.asset_kind == "anm"
     if asset.status != "suspended" or asset.asset_stage == "equipment":
         raise PostingError("Se acceptă doar fișele din investiții (neintrate în exploatare); echipamentul se transmite la instalare")
@@ -569,6 +581,7 @@ def modernize(
     (`Dt 537 — Kt 341`) cu aceeași sumă. Durata se prelungește cu `extend_life_months`."""
     _check_date(doc_date)
     asset = asset_of(db, organization_id, asset_id)
+    _no_fund_outside_ngo(db, organization_id, funder_id)
     if asset.status != "in_use":
         raise PostingError("Se modernizează doar obiectele în exploatare")
     source = asset_of(db, organization_id, source_asset_id) if source_asset_id else None
@@ -667,9 +680,11 @@ def writeoff(
             raise PostingError("Alegeți contul de cheltuieli pentru valoarea rămasă")
         # Planul general de conturi: ieșirea activelor imobilizate → 721 (721.2); lipsuri și furt → 714.4;
         # organizația necomercială: 716 / 717 / 718
-        if not code.replace(".", "").startswith(("721", "7144", "716", "717", "718")):
+        allowed = ("721", "7144", "716", "717", "718") if is_ngo(db, organization_id) else ("721", "7144")
+        if not code.replace(".", "").startswith(allowed):
             raise PostingError("Valoarea rămasă la casare se trece în 721.2 (cheltuieli cu active imobilizate), la lipsuri "
-                               "și furt în 714.4; la organizația necomercială în 716, 717 sau 718")  # fmt: skip
+                               "și furt în 714.4" + ("; la organizația necomercială în 716, 717 sau 718"
+                                                    if allowed[2:] else ""))  # fmt: skip
         loss = account(db, organization_id, code)
     if sale_amount is not None:
         sale_amount = money(sale_amount)

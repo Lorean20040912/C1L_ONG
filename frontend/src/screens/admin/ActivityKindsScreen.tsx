@@ -5,6 +5,7 @@ import { Checkbox } from "../../components/Checkbox";
 import { money } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
 import { ADMIN_ROLES, can, useShell } from "../../shell/tabs";
+import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages, ReadOnlyNote } from "./Messages";
 
 interface Template {
@@ -38,6 +39,7 @@ const EMPTY: Form = {
 /** Administrare → Setări → Genuri de activitate: nomenclatorul organizației (implicit setul formei organizatorice). */
 export function ActivityKindsScreen() {
   const { orgId, role } = useShell();
+  const ngo = useIsNgo(orgId);
   const [rows, setRows] = useState<ActivityKind[] | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [template, setTemplate] = useState("");
@@ -135,8 +137,10 @@ export function ActivityKindsScreen() {
       <Messages error={error} info={info} />
       <div className="hint">
         Genul de activitate se alege pe documente și pe rândurile operațiunilor
-        manuale. Tipul din rapoarte (ONG17 / 5-CON) se deduce din gen:
-        destinație specială, activitate economică sau alte mijloace.
+        manuale.{" "}
+        {ngo
+          ? "Tipul din rapoarte (ONG17 / 5-CON) se deduce din gen: destinație specială, activitate economică sau alte mijloace."
+          : "Genurile servesc la analiza cheltuielilor și veniturilor pe direcții de activitate."}
       </div>
       <table className="grid">
         <thead>
