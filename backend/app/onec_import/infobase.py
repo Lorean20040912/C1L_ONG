@@ -199,7 +199,7 @@ def read_infobase(path: Path) -> Infobase:
             cur, qty = meta.field(r, "Валютный"), meta.field(r, "Количественный")
             code = (r["_CODE"] or "").strip()
             codes[_hx(r["_IDRREF"])] = code
-            out.accounts.append({"code": code, "name": ((r.get(name_ro) or "").strip() if name_ro else "") or r["_DESCRIPTION"],
+            out.accounts.append({"guid": guid(_hx(r["_IDRREF"])), "code": code, "name": ((r.get(name_ro) or "").strip() if name_ro else "") or r["_DESCRIPTION"],
                                  "kind": ACCOUNT_KINDS.get(r.get("_KIND"), "active_passive"), "off_balance": bool(r.get("_OFFBALANCE")),
                                  "currency": bool(r.get(cur)), "quantity": bool(r.get(qty))})  # fmt: skip
 
@@ -372,6 +372,12 @@ def decode(meta: "_Meta", row: dict, enums: dict[str, str]) -> dict:
     return out
 
 
+def _owner(r: dict) -> str | None:
+    """Proprietarul elementului subordonat (simplu `_OWNERIDRREF` sau compus `_OWNERID_RRREF`, ca la conturile bancare)."""
+    h = _hx(r.get("_OWNERIDRREF")) or _hx(r.get("_OWNERID_RRREF"))
+    return guid(h) if h and h != EMPTY else None
+
+
 def read_objects(db: DatabaseReader, meta: "_Meta", out: Infobase) -> None:
     """Citește documentele și cataloagele din FULL_* cu părțile lor tabelare, plus denumirile tuturor cataloagelor."""
     enums: dict[str, str] = {}
@@ -408,7 +414,7 @@ def read_objects(db: DatabaseReader, meta: "_Meta", out: Infobase) -> None:
                         "_code": (r.get("_CODE") or "").strip() if isinstance(r.get("_CODE"), str) else r.get("_CODE"),
                         "_description": (r.get("_DESCRIPTION") or "").strip(), "_folder": r.get("_FOLDER") is False,
                         "_date": r["_DATE_TIME"].date() if r.get("_DATE_TIME") else None, "_parts": {},
-                        "_owner": guid(_hx(r["_OWNERIDRREF"])) if _hx(r.get("_OWNERIDRREF")) not in ("", EMPTY) else None,
+                        "_owner": _owner(r),
                         "_parent": guid(_hx(r["_PARENTIDRREF"])) if _hx(r.get("_PARENTIDRREF")) not in ("", EMPTY) else None})  # fmt: skip
             recs[_hx(r["_IDRREF"])] = rec
         if not full:

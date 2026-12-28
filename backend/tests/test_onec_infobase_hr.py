@@ -99,3 +99,33 @@ def test_personalul_salariile_si_proiectele_din_1c(db):
     assert again.stats["hr"]["contracts"]["created"] == 0 and again.stats["hr"]["payroll"]["entries"] == 0
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 4
     assert db.scalar(select(func.count()).select_from(Grant).where(Grant.organization_id == org.id)) == 1
+
+
+def test_banca_si_facturile_din_1c(db):
+    """Contul bancar al organizației, factura de cumpărare cu rândul ei și plata necontabilizată în 1C (ciornă)."""
+    user = make_user(db, "ibdoc@exemplu.md")
+    org = make_org(db, user, "AO Import Documente")
+    ib = _ib()
+    org_g, cp, acc, inv_g, pay_g = ib.organizations[0]["guid"], *(str(uuid.uuid4()) for _ in range(4))
+    ib.catalogs["counterparty"] = [{"guid": cp, "code": "1", "name": "SRL Furnizor Demo", "idno": "1099000000019"}]
+    ib.names[cp] = "SRL Furnizor Demo"
+    ib.objects["Reference.БанковскиеСчета"] = [_doc(acc, НомерСчета="MD24AG000225100013104168", _owner=org_g)]
+    ib.objects["Document.ПоступлениеТоваровУслуг"] = [_doc(inv_g, posted=False, Контрагент=cp, СуммаДокумента=D(300),
+        НомерВходящегоДокумента="FD-1", СуммаВключаетНДС=True, _parts={"Услуги": [
+            {"Содержание": "Servicii demo", "Количество": D(1), "Цена": D(300), "Сумма": D(300), "Субконто1": BL}]})]  # fmt: skip
+    ib.objects["Document.СписаниеСРасчетногоСчета"] = [_doc(pay_g, posted=False, Контрагент=cp, СуммаДокумента=D(300),
+        ВидОперации="ОплатаПоставщику", СчетОрганизации=acc, НазначениеПлатежа="Plata FD-1")]  # fmt: skip
+    for _ in range(2):  # repetat: nimic nou
+        run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    from app.bank.models import BankAccount
+    from app.documents.models import Document, Invoice, PaymentOrder
+
+    bank = db.scalars(select(BankAccount).where(BankAccount.organization_id == org.id)).all()
+    assert [b.iban for b in bank] == ["MD24AG000225100013104168"]
+    docs = db.execute(select(Document.type, Document.doc_number, Document.is_posted, Document.total_amount)
+                      .where(Document.organization_id == org.id, Document.is_posted.is_(False))).all()  # fmt: skip
+    assert sorted((t.value, n, p, a) for t, n, p, a in docs) == [("invoice", "FD-1", False, D(300)), ("payment_order", "1", False, D(300))]
+    inv = db.scalar(select(Invoice).join(Document).where(Document.organization_id == org.id))
+    assert [(ln.description, ln.amount, ln.line_kind.value) for ln in inv.lines] == [("Servicii demo", D(300), "service")]
+    order = db.scalar(select(PaymentOrder).join(Document).where(Document.organization_id == org.id))
+    assert (order.operation, order.bank_status, order.bank_account_id, order.purpose) == ("supplier", "draft", bank[0].id, "Plata FD-1")

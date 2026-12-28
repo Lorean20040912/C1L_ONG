@@ -19,6 +19,7 @@ from app.documents.models import Document
 from app.fixed_assets.models import FixedAsset
 from app.grants.models import BudgetLine
 from app.onec_import.infobase import Infobase, InfobaseError, turnovers
+from app.onec_import.infobase_docs import import_documents
 from app.onec_import.infobase_hr import import_hr
 from app.onec_import.infobase_projects import import_projects
 from app.onec_import.models import OnecIdMap, OnecImportRun
@@ -205,11 +206,13 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     stats["persons_without_idnp"] = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]
     # personalul și salariile ca obiecte ContaHub (contracte, scutiri, lunile de salarii cu cifrele din 1C)
     stats["hr"] = import_hr(db, org_id, run, ib, refs)
+    # documentele: conturi bancare, facturi de cumpărare cu rânduri, plăți și încasări (ordine de plată)
+    stats["docs"] = import_documents(db, org_id, run, ib, refs, user_id)
     run.stats = stats
     run.status = ImportStatus.done
     run.finished_at = datetime.now()
     write_audit(db, action="import_1c_infobase", entity="onec_import_runs", entity_id=run.id, organization_id=org_id,
-                user_id=user_id, new_values={k: v for k, v in stats.items() if k not in ("persons_without_idnp", "hr")})  # fmt: skip
+                user_id=user_id, new_values={k: v for k, v in stats.items() if k not in ("persons_without_idnp", "hr", "docs")})  # fmt: skip
     db.flush()
     return run
 

@@ -267,6 +267,11 @@ export function OnecImportScreen() {
         grants?: { created: number; existing: number };
         budget_lines?: { created: number };
         persons_without_idnp?: string[];
+        docs?: {
+          bank_accounts?: { created: number; counterparty_accounts: number };
+          invoices?: { total: number };
+          payments?: { total: number };
+        };
       };
       const hr = any.hr ?? {};
       const parts = [
@@ -281,6 +286,15 @@ export function OnecImportScreen() {
           : "",
         any.grants
           ? `${any.grants.created + any.grants.existing} proiecte (granturi) cu ${any.budget_lines?.created ?? 0} linii de buget noi`
+          : "",
+        any.docs?.invoices?.total
+          ? `${any.docs.invoices.total} facturi de cumpărare cu rânduri`
+          : "",
+        any.docs?.payments?.total
+          ? `${any.docs.payments.total} plăți și încasări din cont (cele necontabilizate în 1C — ciorne)`
+          : "",
+        any.docs?.bank_accounts?.created
+          ? `${any.docs.bank_accounts.created} conturi bancare`
           : "",
         hr.funding?.contracts
           ? `finanțarea pe ${hr.funding.contracts} contracte`
