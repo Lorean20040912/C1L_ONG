@@ -147,7 +147,7 @@ export function ActivityKindsScreen() {
           <tr>
             <th>Cod</th>
             <th>Denumire</th>
-            <th>Tipul în rapoarte</th>
+            {ngo && <th>Tipul în rapoarte</th>}
             <th>Stare</th>
           </tr>
         </thead>
@@ -163,11 +163,13 @@ export function ActivityKindsScreen() {
                 {k.name}{" "}
                 {k.is_default && <span className="badge ok">implicit</span>}
               </td>
-              <td>
-                {k.report_activity_type
-                  ? REPORT_TYPE_LABELS[k.report_activity_type]
-                  : "—"}
-              </td>
+              {ngo && (
+                <td>
+                  {k.report_activity_type
+                    ? REPORT_TYPE_LABELS[k.report_activity_type]
+                    : "—"}
+                </td>
+              )}
               <td>
                 {k.is_active ? (
                   "activ"
@@ -196,21 +198,25 @@ export function ActivityKindsScreen() {
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
-            <label htmlFor="ak-type">Tipul în rapoarte</label>
-            <select
-              id="ak-type"
-              value={form.report_activity_type}
-              onChange={(e) =>
-                setForm({ ...form, report_activity_type: e.target.value })
-              }
-            >
-              <option value="">— fără (entitate comercială) —</option>
-              {Object.entries(REPORT_TYPE_LABELS).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
+            {ngo && (
+              <>
+                <label htmlFor="ak-type">Tipul în rapoarte</label>
+                <select
+                  id="ak-type"
+                  value={form.report_activity_type}
+                  onChange={(e) =>
+                    setForm({ ...form, report_activity_type: e.target.value })
+                  }
+                >
+                  <option value="">— fără —</option>
+                  {Object.entries(REPORT_TYPE_LABELS).map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             <Checkbox
               label="Activ"
               checked={form.is_active}
@@ -254,11 +260,13 @@ export function ActivityKindsScreen() {
               value={template}
               onChange={(e) => setTemplate(e.target.value)}
             >
-              {templates.map((t) => (
-                <option key={t.code} value={t.code}>
-                  {t.name}
-                </option>
-              ))}
+              {templates
+                .filter((t) => ngo || ["srl", "ii", "gt"].includes(t.code))
+                .map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.name}
+                  </option>
+                ))}
             </select>
             <button className="b" onClick={loadTemplate} disabled={busy}>
               Adaugă genurile setului

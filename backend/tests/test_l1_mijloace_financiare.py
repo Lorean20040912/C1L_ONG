@@ -313,3 +313,15 @@ def test_operatiunile_ong_nu_apar_la_srl(client, db):
     assert not any("grant" in o["optional"] for k in meta for o in k["operations"])
     ops = client.get(f"/organizations/{org.id}/payment-orders/operations", headers=h).json()
     assert "tranche" not in {o["code"] for o in ops["incoming"]}
+
+
+def test_articole_de_miscare_ii_fara_dividende(client, db):
+    from app.workspaces.models import EntityType
+
+    user = make_user(db, "casier-ii@exemplu.md")
+    org = make_org(db, user, "ÎI L1")
+    org.entity_type = EntityType.ii
+    db.flush()
+    items = client.get(f"/organizations/{org.id}/cashfin/cash-flow-items", headers=auth_headers(user)).json()
+    names = " | ".join(i["name"] for i in items)
+    assert "titular" in names and "Dividende" not in names and "fondatorilor" not in names

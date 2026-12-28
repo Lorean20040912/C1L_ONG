@@ -57,3 +57,9 @@ CASH_FLOW_ITEMS_COMMERCIAL = [
     ("109", "Alte plăți", "out", "operating", False),
     ("201", "Transfer între conturi proprii / conversie valutară", "both", "operating", False),
 ]
+
+# ÎI și GȚ: nu au capital social și dividende — titularul (membrii GȚ) aduc mijloace și retrag din venit
+SINGLE_OWNER_RENAMES = {
+    "003": ("Aportul titularului (membrilor GȚ)", "financing"),
+    "104": ("Sume retrase de titular (membrii GȚ)", "financing"),
+}
