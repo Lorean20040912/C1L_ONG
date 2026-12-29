@@ -178,6 +178,7 @@ class GroupedPaymentInput:
     doc_number: str
     doc_date: date
     grant_id: uuid.UUID | None = None
+    own_activity: bool = False  # doar partea din activitatea proprie (fără grant), de ex. subdiviziunea economică
     purpose_limit: int = 210
     beneficiary_name: str | None = None
     beneficiary_iban: str | None = None
@@ -185,6 +186,27 @@ class GroupedPaymentInput:
     counterparty_id: uuid.UUID | None = None
     counterparty_bank_account_id: uuid.UUID | None = None
     is_urgent: bool = False
+
+
+def last_salary_iban(db: Session, organization_id: uuid.UUID, bank_id: uuid.UUID) -> str | None:
+    """Contul de tranzit al proiectului salarial (la MAIB, de ex.): cel din ultima plată a salariilor din acest cont
+    bancar — ordinul cumulat de salarii, altfel plata adusă din 1C cu „salari” în destinație."""
+    from sqlalchemy import or_
+
+    rows = db.execute(
+        select(PaymentOrder.beneficiary_iban, PaymentOrder.purpose)
+        .join(Document, Document.id == PaymentOrder.document_id)
+        .where(Document.organization_id == organization_id, PaymentOrder.bank_account_id == bank_id,
+               PaymentOrder.direction == PaymentDirection.outgoing, PaymentOrder.beneficiary_iban.is_not(None),
+               Document.deletion_mark.is_not(True),
+               or_(PaymentOrder.tax_kind == "net_salary", PaymentOrder.purpose.ilike("%salari%")))
+        .order_by(Document.doc_date.desc())
+        .limit(20)
+    ).all()  # fmt: skip
+    for iban, purpose in rows:
+        if "TRG" not in iban.upper():  # nu trezoreria (impozitul pe venit din salarii are „salarii” în destinație)
+            return iban
+    return None
 
 
 def create_grouped_payment(
@@ -244,7 +266,8 @@ def create_grouped_payment(
         for part in (row.entry.calc_details or {}).get("funding", []):
             grant_id = uuid.UUID(part["grant_id"]) if part.get("grant_id") else None  # None = activitatea proprie
             amount = Decimal(part[component])
-            if amount <= 0 or (grant and grant_id != grant.id) or (row.entry.id, grant_id) in paid:
+            if amount <= 0 or (grant and grant_id != grant.id) or (data.own_activity and grant_id is not None) \
+                    or (row.entry.id, grant_id) in paid:
                 continue
             lines.append(
                 PaymentOrderLine(
@@ -257,6 +280,8 @@ def create_grouped_payment(
         raise PostingError("Nu există sume de plătit (sau sunt deja incluse în alte plăți cumulate)")
     total = sum((ln.amount for ln in lines), Decimal(0))
     prefix = f"{label} {data.month:02d}.{data.year}" + (f" proiect {grant.code}" if grant else "")
+    if data.tax_kind == "net_salary" and not iban:
+        iban = last_salary_iban(db, organization_id, bank.id)
     people = sorted(((names[pid], amount) for pid, amount in per_person.items()), key=lambda x: x[0])
     purpose = build_purpose(prefix, people, data.purpose_limit)
 

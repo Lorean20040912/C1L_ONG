@@ -135,6 +135,9 @@ class PayIn(BaseModel):
     doc_date: date
     kinds: list[str] = Field(default_factory=lambda: list(TAX_KINDS), min_length=1)
     tax_counterparty_id: uuid.UUID | None = Field(default=None, description="gol = Ministerul Finanțelor / Trezoreria din contrapartide")
+    grant_id: uuid.UUID | None = Field(default=None, description="doar partea plătită din acest grant")
+    own_activity: bool = Field(default=False, description="doar partea din activitatea proprie (fără grant)")
+    salary_iban: str | None = Field(default=None, max_length=34, description="contul de tranzit al salariilor; gol = cel din ultima plată")
 
 
 class PayOut(BaseModel):
@@ -159,6 +162,8 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
     if treasury is None:
         treasury = next((c.id for c in db.scalars(select(Counterparty).where(Counterparty.organization_id == org))
                          if TREASURY.search(c.name or "")), None)  # fmt: skip
+    if body.grant_id and body.own_activity:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți fie grantul, fie activitatea proprie")
     left = {p.tax_kind: p.left for p in _due_and_ordered(db, org, year, month)}
     created, errors = [], {}
     for kind in body.kinds:
@@ -168,13 +173,16 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
         try:
             doc, order = create_grouped_payment(db, org, GroupedPaymentInput(
                 year=year, month=month, tax_kind=kind, bank_account_id=body.bank_account_id, doc_number=next_number(db, org),
-                doc_date=body.doc_date, counterparty_id=treasury if kind != "net_salary" else None), ctx.user.id)  # fmt: skip
+                doc_date=body.doc_date, counterparty_id=treasury if kind != "net_salary" else None,
+                grant_id=body.grant_id, own_activity=body.own_activity,
+                beneficiary_iban=body.salary_iban if kind == "net_salary" else None), ctx.user.id)  # fmt: skip
             sp.commit()
             created.append({"tax_kind": kind, "document_id": str(doc.id), "doc_number": doc.doc_number, "amount": str(doc.total_amount),
                             "beneficiary_iban": order.beneficiary_iban})  # fmt: skip
         except PostingError as exc:
             sp.rollback()
-            errors[KIND_LABEL[kind]] = str(exc)
+            if "Nu există sume de plătit" not in str(exc):  # altă sursă (grant / activitate proprie): nimic de plătit
+                errors[KIND_LABEL[kind]] = str(exc)
     db.commit()
     if any(c["tax_kind"] == "net_salary" for c in created):  # borderoul lunii pleacă în arhiva aleasă
         from app.storage.service import payroll_paid

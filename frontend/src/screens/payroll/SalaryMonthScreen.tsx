@@ -65,6 +65,10 @@ export function SalaryMonthScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [bank, setBank] = useState("");
   const [date, setDate] = useState(today());
+  // sursa banilor: totul, doar un grant (contul lui) sau activitatea proprie (subdiviziunea economică)
+  const [source, setSource] = useState("");
+  const [grants, setGrants] = useState<{ id: string; code: string }[]>([]);
+  const [salaryIban, setSalaryIban] = useState("");
   const { busy, error, info, run } = useAction();
   const allowed = can(role, POSTING_ROLES);
   const [y, m] = ym;
@@ -89,6 +93,11 @@ export function SalaryMonthScreen() {
       })
       .catch(() => undefined);
   }, [orgId]);
+  useEffect(() => {
+    api<{ id: string; code: string }[]>(`/organizations/${orgId}/grants`)
+      .then(setGrants)
+      .catch(() => setGrants([]));
+  }, [orgId]);
 
   const calculate = () =>
     run(async () => {
@@ -111,7 +120,13 @@ export function SalaryMonthScreen() {
         flow: Flow;
       }>(`${url}/pay`, {
         method: "POST",
-        body: { bank_account_id: bank, doc_date: date },
+        body: {
+          bank_account_id: bank,
+          doc_date: date,
+          grant_id: source && source !== "own" ? source : null,
+          own_activity: source === "own",
+          salary_iban: salaryIban.replace(/\s/g, "") || null,
+        },
       });
       setFlow(r.flow);
       const errs = Object.entries(r.errors);
@@ -266,6 +281,32 @@ export function SalaryMonthScreen() {
                         </option>
                       ))}
                     </select>
+                  </label>
+                  {grants.length > 0 && (
+                    <label>
+                      Plătite din{" "}
+                      <select
+                        value={source}
+                        onChange={(e) => setSource(e.target.value)}
+                      >
+                        <option value="">toate sursele</option>
+                        {grants.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            grantul {g.code}
+                          </option>
+                        ))}
+                        <option value="own">activitatea proprie</option>
+                      </select>
+                    </label>
+                  )}
+                  <label title="Gol: contul din ultima plată a salariilor din acest cont bancar">
+                    Contul de tranzit al salariilor{" "}
+                    <input
+                      value={salaryIban}
+                      placeholder="ca la plata precedentă"
+                      onChange={(e) => setSalaryIban(e.target.value)}
+                      style={{ width: "16em" }}
+                    />
                   </label>
                   <label>
                     Data{" "}
