@@ -18,6 +18,12 @@ Valorile (`value`): `date`, `doc_number`, `payer_iban`, `payer_idno`, `payer_nam
 (din IBAN), `bank_code` (= BIC-ul băncii beneficiarului, ca în 1C: câmpurile `BIC` la MAIB și `BIC_B` la FinComBank),
 `payer_bank`, `beneficiary_bank`, sau `const:<text>`.
 
+MAIB (șablonul băncii „Descarcă șablon” → dbf): 23 de coloane, primul rând gol (`blank_row_first`), destinația
+împărțită pe rânduri de 57 de caractere în DE1–DE3, restul în DE4 (`"line": i`, `"line_length": 57`, ultimul cu
+`"rest": true`), cel mult 240 de caractere (`purpose_length`). Plățile la buget (IBAN cu TRG): destinația în
+formatul trezoreriei `/P/suma/M/penalitate/codul fiscal al plătitorului/denumirea plătitorului/referința/text/`
+(`treasury_format`), suma de bază în P102 (`treasury_base`).
+
 Regulile din 1C (docs/09): numărul documentului doar cu cifre; din destinație se scot `%` și
 rândurile noi; destinația se taie la lungimea câmpului (OTP 210; MAIB DE1 + DE2).
 """
@@ -65,18 +71,64 @@ def clean_purpose(value: str | None) -> str:
     return " ".join((value or "").replace("%", "").split())
 
 
-def _value(order: ExportOrder | None, spec: dict, total: Decimal | None = None):
+def is_treasury(iban: str | None) -> bool:
+    return (iban or "")[4:7].upper() == "TRG"
+
+
+def treasury_purpose(purpose: str | None, amount: Decimal, payer_idno: str, payer_name: str) -> str:
+    """Destinația plății la buget în formatul trezoreriei (șablonul MAIB):
+    `/P/suma de bază/M/penalitate/codul fiscal al plătitorului/denumirea/număr de referință/text/`."""
+    text = clean_purpose(purpose)
+    if text.startswith("/P/"):
+        return text
+    return f"/P/{amount:.2f}".replace(".", ",") + f"/M//{payer_idno}/{clean_purpose(payer_name)}//{text}/"
+
+
+def purpose_text(order: ExportOrder, layout: dict | None = None) -> str:
+    layout = layout or {}
+    text = clean_purpose(order.purpose)
+    if layout.get("treasury_format") and is_treasury(order.beneficiary_iban):
+        text = treasury_purpose(order.purpose, order.amount, order.payer_idno, order.payer_name)
+    if layout.get("purpose_length"):
+        text = text[: int(layout["purpose_length"])]
+    return text
+
+
+def wrap_lines(text: str, width: int) -> list[str]:
+    """Rânduri de cel mult `width` caractere, rupte la spații când se poate (ca în șablonul MAIB)."""
+    lines, rest = [], text
+    while rest:
+        if len(rest) <= width:
+            lines.append(rest)
+            break
+        cut = rest.rfind(" ", 0, width + 1)
+        cut = cut if cut > width // 2 else width
+        lines.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    return lines
+
+
+def _value(order: ExportOrder | None, spec: dict, total: Decimal | None = None, layout: dict | None = None):
     source = spec.get("value", "")
     if source.startswith("const:"):
-        return source[6:]
+        return source[6:] if order is not None or spec.get("type", "C") != "N" else 0
     if order is None:  # rândul-total al lotului (MAIB): doar suma
         return total if source == "amount" else ("" if spec.get("type", "C") != "D" else None)
+    if source == "treasury_base":
+        return f"{order.amount:.2f}" if is_treasury(order.beneficiary_iban) else ""
+    if source == "treasury_zero":
+        return "0" if is_treasury(order.beneficiary_iban) else ""
     if source == "date":
         return order.date
     if source == "doc_number":
         return clean_doc_number(order.doc_number)
     if source == "purpose":
-        text = clean_purpose(order.purpose)
+        text = purpose_text(order, layout)
+        if "line" in spec:
+            lines = wrap_lines(text, int(spec.get("line_length", 57)))
+            if spec.get("rest"):
+                return " ".join(lines[spec["line"] :])
+            return lines[spec["line"]] if spec["line"] < len(lines) else ""
         if "part" in spec:
             size = spec.get("part_length", spec.get("length", 250))
             return text[spec["part"] * size : (spec["part"] + 1) * size]
@@ -142,20 +194,22 @@ def export_orders(orders: list[ExportOrder], layout: dict, encoding: str | None)
     fields = layout.get("fields") or []
     if exporter == "dbf":
         def cell(o, f):
-            v = _value(o, f)
+            v = _value(o, f, layout=layout)
             return v if f.get("type", "C") in ("D", "N") else _fmt(v, f)
 
         records = [[cell(o, f) for f in fields] for o in orders]
         if layout.get("total_row_first"):
             records.insert(0, [_value(None, f, total) for f in fields])
+        elif layout.get("blank_row_first"):  # șablonul MAIB: primul rând gol, cu 0 în coloanele numerice
+            records.insert(0, [0 if f.get("type") == "N" else ("" if f.get("type", "C") != "D" else None) for f in fields])
         return write_dbf(fields, records, encoding)
     if exporter == "fixed_width":
-        lines = ["".join(_fmt(_value(o, f), f).ljust(f["length"])[: f["length"]] for f in fields) for o in orders]
+        lines = ["".join(_fmt(_value(o, f, layout=layout), f).ljust(f["length"])[: f["length"]] for f in fields) for o in orders]
         return ("\r\n".join(lines) + "\r\n").encode(encoding, errors="replace")
     if exporter == "xml_rowdata":
         root = ET.Element(layout.get("root_tag", "ROWDATA"))
         for o in orders:
-            ET.SubElement(root, layout.get("row_tag", "ROW"), {f["name"]: _fmt(_value(o, f), f) for f in fields})
+            ET.SubElement(root, layout.get("row_tag", "ROW"), {f["name"]: _fmt(_value(o, f, layout=layout), f) for f in fields})
         return b'<?xml version="1.0" encoding="' + encoding.encode() + b'"?>\n' + ET.tostring(root, encoding=encoding, xml_declaration=False)
     if exporter == "client_bank_exchange":
         return _client_bank(orders, layout, encoding, total)

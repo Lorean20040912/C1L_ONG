@@ -12,7 +12,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.bank.exporters import clean_doc_number, clean_purpose
+from app.bank.exporters import clean_doc_number, clean_purpose, is_treasury, treasury_purpose
 from app.bank.models import BankAccount, BankFormat
 from app.catalogs.models import Counterparty
 from app.core import iban as ib
@@ -64,7 +64,7 @@ def purpose_limit(fmt: BankFormat | None) -> int | None:
     if fmt is None:
         return None
     layout = fmt.layout or {}
-    if layout.get("exporter") == "client_bank_exchange":
+    if layout.get("exporter") == "client_bank_exchange" or layout.get("purpose_length"):
         return int(layout.get("purpose_length", 210))
     sizes = [f.get("part_length", f.get("length")) for f in layout.get("fields", []) if f.get("value") == "purpose"]
     return sum(sizes) if sizes and all(sizes) else None
@@ -116,8 +116,11 @@ def check_orders(
                 expected = FORMAT_BY_BIC.get(bank_bic(bank) or "")
                 if fmt and expected and chosen.bank_name != expected:
                     warn(f"contul e la {bank.bank_name or expected}, iar formatul ales e {chosen.bank_name} — banca poate refuza fișierul")
-                if (limit := purpose_limit(chosen)) and len(clean_purpose(order.purpose)) > limit:
-                    warn(f"destinația are {len(clean_purpose(order.purpose))} caractere — se taie la {limit}")
+                text = clean_purpose(order.purpose)
+                if (chosen.layout or {}).get("treasury_format") and is_treasury(order.beneficiary_iban):
+                    text = treasury_purpose(order.purpose, doc.total_amount or 0, org.idno or "", org.name or "")
+                if (limit := purpose_limit(chosen)) and len(text) > limit:
+                    warn(f"destinația are {len(text)} caractere — se taie la {limit}")
             if (doc.currency or bank.currency) != "MDL":
                 err(f"plata în {doc.currency or bank.currency} se trimite prin formularul SWIFT al băncii, nu prin fișier")
         if not re.fullmatch(r"\d{13}", org.idno or ""):

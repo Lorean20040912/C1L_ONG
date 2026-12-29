@@ -180,6 +180,45 @@ def test_export_dbf_maib_cu_rand_total():
     assert rows[2]["URGENT"] == "U" and first["URGENT"] == "N"
 
 
+def test_export_maib_dupa_sablonul_bancii():
+    """Șablonul MAIB (dbf): 23 de coloane în ordinea băncii, primul rând gol cu 0, data AAAALLZZ ca text,
+    destinația pe DE1–DE4 (rânduri de 57), plata la buget cu destinația trezoreriei și suma de bază în P102."""
+    import importlib.util
+    import tempfile
+
+    from dbfread import DBF
+
+    from pathlib import Path
+
+    src = Path(__file__).parents[1] / "alembic/versions/bnk_0010_maib_export_sablon.py"
+    spec = importlib.util.spec_from_file_location("bnk_0010", src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    layout = mod.NEW
+    trez = "MD98TRGAAB12110001000000"
+    long = "Plata pentru servicii de consultanta conform actului de primire-predare nr. 2 din 01.12.2026 si contractului nr. 15"
+    data = export_orders([order(purpose=long), order(doc_number="13", amount=Decimal("5264.24"), beneficiary_iban=trez,
+                          beneficiary_name="MF - Trezoreria de Stat", beneficiary_idno="1006601000037",
+                          purpose="CAS 12.2026: Popescu I. 3 019,20")], layout, "cp1251")  # fmt: skip
+    with tempfile.NamedTemporaryFile(suffix=".dbf") as fh:
+        fh.write(data)
+        fh.flush()
+        table = DBF(fh.name, encoding="cp1251")
+        names = table.field_names
+        rows = list(table)
+    assert names == ["DATA", "NDOC", "CCL", "CCOR", "CCORT", "CFC", "CFCCOR", "CBC", "DENC", "CCLF", "CFCF", "DENCF",
+                     "P102", "M102", "A102", "SUMN", "TD", "DE1", "DE2", "DE3", "DE4", "BIC", "URGENT"]  # fmt: skip
+    assert len(rows) == 3 and rows[0]["SUMN"] == 0 and rows[0]["TD"] == 0 and rows[0]["CBC"] == 0 and rows[0]["DATA"] == ""
+    a, t = rows[1], rows[2]
+    assert a["DATA"] == "20261110" and a["NDOC"] == "0012" and a["DENC"] == "(R) Furnizor SRL" and a["TD"] == 1
+    assert a["CCL"] == OUR and a["CFC"] == "1012600000001" and a["P102"] == ""
+    assert all(len(a[k]) <= 57 for k in ("DE1", "DE2", "DE3")) and a["DE2"]
+    assert " ".join(a[k] for k in ("DE1", "DE2", "DE3", "DE4") if a[k]) == long
+    de = "".join(t[k] for k in ("DE1", "DE2", "DE3", "DE4"))
+    assert "".join(de.split()) == "".join("/P/5264,24/M//1012600000001/AO Alfa//CAS 12.2026: Popescu I. 3 019,20/".split())
+    assert t["P102"] == "5264.24" and t["M102"] == "0" and t["SUMN"] == 5264.24
+
+
 def test_export_xml_si_bs_client():
     xml = export_orders([order()], {"exporter": "xml_rowdata", "fields": [
         {"name": "DOCUMENTDATE", "value": "date", "format": "%y%m%d"}, {"name": "AMOUNT", "value": "amount"},

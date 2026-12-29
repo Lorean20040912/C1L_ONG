@@ -218,7 +218,7 @@ def test_export_ordine_si_potrivirea_la_import(client, db, ong):
                          json={"document_ids": [str(d1.id)], "format_id": str(maib.id), "force": True})  # fmt: skip
     assert forced.status_code == 201
     maib_rows = read_dbf(client.get(f"{base}/payment-batches/{forced.json()[0]['id']}/file", headers=h).content)
-    assert len(maib_rows) == 2 and maib_rows[0]["SUMN"] == 1500.0 and maib_rows[1]["DENC"] == "(R) Furnizor SRL"
+    assert len(maib_rows) == 2 and maib_rows[0]["SUMN"] == 0 and maib_rows[0]["NDOC"] == "" and maib_rows[1]["DENC"] == "(R) Furnizor SRL"  # rândul 1 gol, ca în șablonul MAIB
 
     # extrasul cu plata exportată confirmă ordinul, nu creează ciornă nouă
     profile = fmt(db, "MAIB", "import_statement", "txt")
