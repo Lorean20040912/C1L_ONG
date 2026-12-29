@@ -83,6 +83,8 @@ class Contract(Base):
     parent_contract_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contracts.id"))
     # la cumul intern: scutirile persoanei micșorează impozitul acestui contract (nu al celui de bază)
     exemption_carrier: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
+    # salariu fix după buget: concediul se plătește din salariul lunii (brutul lunii rămâne cel din contract)
+    fixed_salary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
 
     person: Mapped[Person] = relationship()
@@ -144,6 +146,7 @@ class PayrollPeriod(Base):
     year: Mapped[int] = mapped_column(Integer)
     month: Mapped[int] = mapped_column(Integer)
     is_closed: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
+    paid_on: Mapped[date | None] = mapped_column(Date)  # data plății salariului lunii (gol = luna următoare)
 
 
 class PayrollEntry(Base):
@@ -193,6 +196,9 @@ class PayrollInput(Base):
     month: Mapped[int] = mapped_column(Integer)
     worked_days: Mapped[int | None] = mapped_column(Integer)  # gol = toate zilele lucrătoare ale perioadei contractului
     sick_benefit: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    # contract civil: suma din actul de primire a serviciilor pe lună (ca suma contractului: brut sau total cu CAS);
+    # gol = suma lunară din contract, 0 = fără plată în lună
+    act_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
 
 
 class IndividualPayment(Base):

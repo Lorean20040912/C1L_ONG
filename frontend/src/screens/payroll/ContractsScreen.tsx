@@ -36,6 +36,7 @@ interface Form {
   work_rate: string;
   parent_contract_id: string;
   exemption_carrier: boolean;
+  fixed_salary: boolean;
   funding: Funding[];
   exemptions: Exemption[];
 }
@@ -57,6 +58,7 @@ const EMPTY: Form = {
   work_rate: "1",
   parent_contract_id: "",
   exemption_carrier: false,
+  fixed_salary: false,
   funding: [],
   exemptions: [],
 };
@@ -104,6 +106,7 @@ export function ContractsScreen() {
             work_rate: String(c.work_rate ?? "1"),
             parent_contract_id: c.parent_contract_id ?? "",
             exemption_carrier: c.exemption_carrier ?? false,
+            fixed_salary: c.fixed_salary ?? false,
             funding: c.funding,
             exemptions: c.exemptions,
           }
@@ -163,6 +166,7 @@ export function ContractsScreen() {
           form.type === "cim" &&
           form.cumul_kind === "intern" &&
           form.exemption_carrier,
+        fixed_salary: form.type === "cim" && form.fixed_salary,
         // rândurile de finanțare lăsate fără proiect nu se trimit
         funding: form.funding
           .filter((f) => f.grant_id)
@@ -464,6 +468,18 @@ export function ContractsScreen() {
                         })
                       }
                       label="Scutirile (personală, întreținuți) se aplică la acest contract, nu la cel de bază"
+                    />
+                  </>
+                )}
+                {form.type === "cim" && (
+                  <>
+                    <span />
+                    <Checkbox
+                      checked={form.fixed_salary}
+                      onChange={(e) =>
+                        setForm({ ...form, fixed_salary: e.target.checked })
+                      }
+                      label="Salariu fix după buget: concediul se plătește din salariul lunii, totalul lunii rămâne cel din contract"
                     />
                   </>
                 )}

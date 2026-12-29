@@ -17,11 +17,11 @@ from app.catalogs.models import Counterparty
 from app.core.db import get_db
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.payroll.models import Contract, Person, Timesheet
-from app.payroll.service import TAX_KINDS, GroupedPaymentInput, create_grouped_payment, period_entries
+from app.payroll.service import TAX_KINDS, GroupedPaymentInput, create_grouped_payment, get_period, period_entries
 from app.posting.engine import PostingError
 
 router = APIRouter(prefix="/organizations/{organization_id}/payroll-month", tags=["salarii"])
-KIND_LABEL = {"net_salary": "Salariul net (pe carduri)", "income_tax": "Impozitul pe venit", "cnas": "Contribuții CNAS",
+KIND_LABEL = {"net_salary": "Salariul net (carduri și prestatori)", "income_tax": "Impozitul pe venit", "cnas": "Contribuții CNAS",
               "cnam": "Prima CNAM"}  # fmt: skip
 TREASURY = re.compile(r"trezor|ministerul finan", re.I)
 
@@ -146,6 +146,75 @@ class PayOut(BaseModel):
     flow: MonthFlow
 
 
+def _remember_paid_on(db: Session, org: uuid.UUID, year: int, month: int, paid_on: date) -> None:
+    """Data ordinului salariului net devine data plății lunii (dacă nu e pusă). Dacă în luna plății s-a mai plătit
+    salariul altei luni, scutirile nu se mai cuvin: calculul făcut cu scutiri trebuie refăcut înainte de ordine."""
+    from app.payroll.calc import exemption_spent
+
+    period = get_period(db, org, year, month)
+    if period is None or period.paid_on is not None:
+        return
+    period.paid_on = paid_on
+    db.flush()
+    stale = sorted({r.person.full_name for r in period_entries(db, org, year, month)
+                    if (r.entry.calc_details or {}).get("exemptions") and not (r.entry.calc_details or {}).get("exemption_paid_month")
+                    and exemption_spent(db, r.person.id, year, month)})  # fmt: skip
+    if stale:
+        db.commit()  # data plății rămâne salvată pentru recalcul
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"În {paid_on:%m.%Y} se plătește și salariul lunii precedente, iar scutirile lunii de plată s-au dat la el. "
+            f"Recalculați luna (data plății {paid_on:%d.%m.%Y} e salvată), apoi faceți ordinele: " + ", ".join(stale),
+        )
+
+
+def _provider_counterparty(db: Session, org: uuid.UUID, person: Person) -> Counterparty:
+    """Contrapartida prestatorului (după IDNP, apoi după nume); dacă lipsește, se creează din fișa persoanei."""
+    from app.core import crypto
+
+    try:
+        idnp = crypto.decrypt(person.idnp_enc)
+    except Exception:  # noqa: BLE001 — IDNP-ul nu se poate citi: se caută doar după nume
+        idnp = None
+    idnp = idnp if idnp and re.fullmatch(r"\d{13}", idnp) else None
+    cp = db.scalar(select(Counterparty).where(Counterparty.organization_id == org, Counterparty.idno == idnp)) if idnp else None
+    cp = cp or db.scalar(select(Counterparty).where(Counterparty.organization_id == org,
+                                                    func.lower(Counterparty.name) == person.full_name.lower()))  # fmt: skip
+    if cp is None:
+        cp = Counterparty(organization_id=org, name=person.full_name, idno=idnp)
+        db.add(cp)
+        db.flush()
+    return cp
+
+
+def _pay_providers(db: Session, ctx: OrgContext, org: uuid.UUID, year: int, month: int, body: "PayIn",
+                   created: list, errors: dict) -> None:  # fmt: skip
+    """Contractele civile (prestatorii) nu merg pe contul de tranzit al salariilor: câte un ordin pe contul fiecăruia."""
+    from app.core.enums import ContractType
+    from app.documents.payments_router import next_number
+
+    people = {r.person.id: r.person for r in period_entries(db, org, year, month) if r.contract.type != ContractType.cim}
+    for person in sorted(people.values(), key=lambda p: p.full_name):
+        sp = db.begin_nested()
+        try:
+            cp = _provider_counterparty(db, org, person)
+            doc, order = create_grouped_payment(db, org, GroupedPaymentInput(
+                year=year, month=month, tax_kind="net_salary", bank_account_id=body.bank_account_id,
+                doc_number=next_number(db, org), doc_date=body.doc_date, counterparty_id=cp.id, person_id=person.id,
+                grant_id=body.grant_id, own_activity=body.own_activity,
+                purpose_prefix=f"Plata pentru servicii conform actului din {month:02d}.{year}"), ctx.user.id)  # fmt: skip
+            if not order.beneficiary_iban:
+                raise PostingError("lipsește contul bancar (IBAN) — adăugați-l la contrapartida prestatorului")
+            sp.commit()
+            created.append({"tax_kind": "net_salary", "document_id": str(doc.id), "doc_number": doc.doc_number,
+                            "amount": str(doc.total_amount), "beneficiary_iban": order.beneficiary_iban,
+                            "beneficiary": person.full_name})  # fmt: skip
+        except PostingError as exc:
+            sp.rollback()
+            if "Nu există sume de plătit" not in str(exc):
+                errors[f"Prestator {person.full_name}"] = str(exc)
+
+
 @router.post("/{year}/{month}/pay", response_model=PayOut)
 def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     """Ordinele cumulate pentru tot ce n-a fost încă inclus: salariul net, impozitul, CNAS, CNAM. Impozitele merg la
@@ -164,6 +233,8 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
                          if TREASURY.search(c.name or "")), None)  # fmt: skip
     if body.grant_id and body.own_activity:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Alegeți fie grantul, fie activitatea proprie")
+    if "net_salary" in body.kinds:
+        _remember_paid_on(db, org, year, month, body.doc_date)
     left = {p.tax_kind: p.left for p in _due_and_ordered(db, org, year, month)}
     created, errors = [], {}
     for kind in body.kinds:
@@ -183,6 +254,8 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
             sp.rollback()
             if "Nu există sume de plătit" not in str(exc):  # altă sursă (grant / activitate proprie): nimic de plătit
                 errors[KIND_LABEL[kind]] = str(exc)
+    if "net_salary" in body.kinds:
+        _pay_providers(db, ctx, org, year, month, body, created, errors)
     db.commit()
     if any(c["tax_kind"] == "net_salary" for c in created):  # borderoul lunii pleacă în arhiva aleasă
         from app.storage.service import payroll_paid

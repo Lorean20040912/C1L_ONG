@@ -10,7 +10,7 @@ import type { MonthClose, StepPreview } from "../../api/types";
 import { useCatalogs } from "../../catalog/useCatalogs";
 import { day, money, today } from "../../lib/format";
 import { useAction } from "../../lib/useAction";
-import { POSTING_ROLES, can, useShell } from "../../shell/tabs";
+import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
 import { Messages } from "../admin/Messages";
 import { TimesheetPanel } from "./TimesheetPanel";
 import type { OrganizationBrief } from "../../api/types";
@@ -284,6 +284,36 @@ export function PayrollScreen({
           value={period}
           onChange={(e) => e.target.value && setPeriod(e.target.value)}
         />
+        <label
+          htmlFor="pay-paid-on"
+          className="muted"
+          title="Scutirile se dau o dată pe luna plății: dacă în aceeași lună se plătește și salariul lunii precedente, luna aceasta se calculează fără scutiri. Gol = se plătește în luna următoare."
+        >
+          Data plății
+        </label>
+        <input
+          id="pay-paid-on"
+          className="b"
+          type="date"
+          value={sheet?.paid_on ?? ""}
+          disabled={!editable || busy || sheet?.is_closed}
+          onChange={(e) =>
+            run(async () => {
+              setSheet(
+                await api<PayrollPeriod>(
+                  `${base}/payroll/${year}/${month}/paid-on`,
+                  {
+                    method: "PUT",
+                    body: { paid_on: e.target.value || null },
+                  },
+                ),
+              );
+              return calculated
+                ? "Data plății s-a salvat — recalculați luna."
+                : "Data plății s-a salvat.";
+            })
+          }
+        />
         {editable && (
           <button
             className="b primary"
@@ -381,11 +411,21 @@ export function PayrollScreen({
           4,
           "Impozitele",
           calculated && grouped.length > 0 && pending === 0,
-          <a href="#plata-impozite">
-            {grouped.length
-              ? `${grouped.length} ordine${pending ? `, ${pending} neînregistrate` : ""}`
-              : "creați ordinele ↓"}
-          </a>,
+          <>
+            <a href="#plata-impozite">
+              {grouped.length
+                ? `${grouped.length} ordine${pending ? `, ${pending} neînregistrate` : ""}`
+                : "creați ordinele ↓"}
+            </a>{" "}
+            <button
+              className="b"
+              disabled={!calculated}
+              title="Ordinele pe fiecare sursă (grant / activitatea proprie): salariul net pe contul de tranzit, prestatorii pe contul lor, impozitele la Trezorerie"
+              onClick={() => openTab(tabForLink("Salariile lunii"))}
+            >
+              Ordinele pe surse
+            </button>
+          </>,
           NOTES.taxes,
         )}
       </div>

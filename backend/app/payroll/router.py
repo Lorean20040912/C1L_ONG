@@ -30,7 +30,9 @@ from app.payroll.calc import (
     working_days,
 )
 from app.month_close.depreciation import month_bounds
-from app.payroll.models import Contract, ContractFunding, ExemptionClaim, IndividualPayment, PayrollEntry, PayrollInput, Person
+from app.payroll.models import (
+    Contract, ContractFunding, ExemptionClaim, IndividualPayment, PayrollEntry, PayrollInput, PayrollPeriod, Person,
+)  # fmt: skip
 from app.payroll.service import (
     TAX_KINDS,
     GroupedPaymentInput,
@@ -256,6 +258,7 @@ class ContractIn(BaseModel):
     schedule_id: uuid.UUID | None = None
     parent_contract_id: uuid.UUID | None = None  # acord adițional la acest CIM
     exemption_carrier: bool = False  # cumul intern: scutirile se aplică aici, nu la contractul de bază
+    fixed_salary: bool = False  # salariu fix după buget: concediul se plătește din salariul lunii
     funding: list[FundingIn] = []
     exemptions: list[ExemptionIn] = []
 
@@ -280,6 +283,7 @@ class ContractOut(BaseModel):
     schedule_id: uuid.UUID | None = None
     parent_contract_id: uuid.UUID | None = None
     exemption_carrier: bool = False
+    fixed_salary: bool = False
     funding: list[FundingIn]
     exemptions: list[ExemptionIn]
 
@@ -305,6 +309,7 @@ def _contract_out(c: Contract) -> ContractOut:
         schedule_id=c.schedule_id,
         parent_contract_id=c.parent_contract_id,
         exemption_carrier=bool(c.exemption_carrier),
+        fixed_salary=bool(c.fixed_salary),
         funding=[
             FundingIn(
                 grant_id=f.grant_id,
@@ -487,6 +492,7 @@ def _apply_contract(contract: Contract, body: ContractIn) -> None:
     contract.schedule_id = body.schedule_id
     contract.parent_contract_id = body.parent_contract_id
     contract.exemption_carrier = body.exemption_carrier and contract.cumul_kind == CUMUL_INTERN
+    contract.fixed_salary = body.fixed_salary and body.type == ContractType.cim
     contract.funding = [ContractFunding(**f.model_dump()) for f in body.funding]
     contract.exemptions = [ExemptionClaim(person_id=body.person_id, **e.model_dump()) for e in body.exemptions]
 
@@ -692,6 +698,7 @@ class PayrollPeriodOut(BaseModel):
     month: int
     calculated: bool
     is_closed: bool
+    paid_on: date | None = None  # data plății salariului (gol = luna următoare)
     entries: list[PayrollEntryOut]
     totals: dict[str, Decimal]
 
@@ -728,9 +735,33 @@ def payroll_period(year: int, month: int, ctx: OrgContext = Depends(get_org_cont
         month=month,
         calculated=bool(entries),
         is_closed=bool(period and period.is_closed),
+        paid_on=period.paid_on if period else None,
         entries=entries,
         totals=totals,
     )
+
+
+class PaidOnIn(BaseModel):
+    paid_on: date | None = Field(default=None, description="data plății salariului lunii; gol = luna următoare")
+
+
+@router.put("/payroll/{year}/{month}/paid-on", response_model=PayrollPeriodOut)
+def set_paid_on(year: int, month: int, body: PaidOnIn, ctx: OrgContext = Depends(get_org_context),
+                db: Session = Depends(get_db)):  # fmt: skip
+    """Data plății: scutirile se dau o dată pe luna plății (dacă salariile a două luni se plătesc în aceeași lună,
+    a doua lună nu mai primește scutiri) — se pune înainte de calcul."""
+    ctx.require(POSTING_ROLES)
+    if not (2000 <= year <= 2100 and 1 <= month <= 12):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Luna nu este validă")
+    if body.paid_on is not None and body.paid_on < date(year, month, 1):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Salariul nu se poate plăti înainte de luna lui")
+    period = get_period(db, ctx.organization_id, year, month)
+    if period is None:
+        period = PayrollPeriod(organization_id=ctx.organization_id, year=year, month=month)
+        db.add(period)
+    period.paid_on = body.paid_on
+    db.commit()
+    return payroll_period(year, month, ctx, db)
 
 
 class GroupedPaymentIn(BaseModel):
@@ -865,6 +896,8 @@ def delete_grouped(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_con
 class PayrollInputIn(BaseModel):
     worked_days: int | None = Field(default=None, ge=0, le=31, description="CIM: zile lucrate; gol = toate zilele lucrătoare")
     sick_benefit: Decimal = Field(default=Decimal(0), ge=0, max_digits=15, decimal_places=2)
+    act_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2,
+                                       description="contract civil: suma din actul lunii; gol = suma din contract, 0 = fără plată")  # fmt: skip
 
 
 class PayrollInputOut(BaseModel):
@@ -875,6 +908,9 @@ class PayrollInputOut(BaseModel):
     working_days: int  # zilele lucrătoare ale perioadei contractului în lună
     worked_days: int | None
     sick_benefit: Decimal
+    act_amount: Decimal | None = None
+    contract_amount: Decimal | None = None  # suma lunară din contract (brut sau total, ca în contract)
+    amount_basis: str = "gross"
 
 
 def _available_days(contract: Contract, start: date, end: date, db: Session | None = None) -> int:
@@ -907,6 +943,8 @@ def list_payroll_inputs(
             working_days=_available_days(c, start, end),
             worked_days=saved[c.id].worked_days if c.id in saved else None,
             sick_benefit=saved[c.id].sick_benefit if c.id in saved else Decimal(0),
+            act_amount=saved[c.id].act_amount if c.id in saved else None,
+            contract_amount=c.gross_amount, amount_basis=c.amount_basis or "gross",
         )  # fmt: skip
         for c in contracts
     ]
@@ -928,6 +966,8 @@ def put_payroll_input(
     if contract.start_date > end or (contract.end_date and contract.end_date < start):
         raise _unprocessable("Contractul nu este activ în luna aleasă")
     available = _available_days(contract, start, end)
+    if body.act_amount is not None and contract.type == ContractType.cim:
+        raise _unprocessable("Suma din act se pune doar la contractele civile")
     if body.worked_days is not None:
         if contract.type != ContractType.cim:
             raise _unprocessable("Pontajul se aplică doar contractelor individuale de muncă")
@@ -941,20 +981,23 @@ def put_payroll_input(
             PayrollInput.contract_id == contract.id, PayrollInput.year == year, PayrollInput.month == month
         )
     )
-    old = {"worked_days": row.worked_days, "sick_benefit": str(row.sick_benefit)} if row else None
+    old = ({"worked_days": row.worked_days, "sick_benefit": str(row.sick_benefit),
+            "act_amount": None if row.act_amount is None else str(row.act_amount)} if row else None)  # fmt: skip
     if row is None:
         row = PayrollInput(contract_id=contract.id, year=year, month=month)
         db.add(row)
-    row.worked_days, row.sick_benefit = body.worked_days, body.sick_benefit
+    row.worked_days, row.sick_benefit, row.act_amount = body.worked_days, body.sick_benefit, body.act_amount
     db.flush()
     write_audit(
         db, action="update", entity="payroll_inputs", entity_id=row.id, organization_id=ctx.organization_id,
-        user_id=ctx.user.id, old_values=old, new_values={"worked_days": body.worked_days, "sick_benefit": str(body.sick_benefit)},
+        user_id=ctx.user.id, old_values=old, new_values={"worked_days": body.worked_days, "sick_benefit": str(body.sick_benefit),
+                                                         "act_amount": None if body.act_amount is None else str(body.act_amount)},
     )  # fmt: skip
     db.commit()
     return PayrollInputOut(
         contract_id=contract.id, person_name=contract.person.full_name, contract_type=contract.type,
         contract_number=contract.number, working_days=available, worked_days=row.worked_days, sick_benefit=row.sick_benefit,
+        act_amount=row.act_amount, contract_amount=contract.gross_amount, amount_basis=contract.amount_basis or "gross",
     )  # fmt: skip
 
 

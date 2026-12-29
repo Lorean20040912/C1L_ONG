@@ -41,6 +41,19 @@ def test_concediu_media_zilnica_si_brutul_lunii(db, ong):
     assert r.gross == D("7619.05") + D("1666.65") and r.details["absence_days_off"] == 5
 
 
+def test_salariu_fix_dupa_buget_concediul_din_salariu(db, ong):
+    """Contract cu salariu fix (buget fix): concediul la media zilnică, zilele lucrate = salariul − concediul, brutul
+    lunii rămâne cel din contract; zilele fără plată scad salariul ca de obicei."""
+    org, c, *_ = staff(db, ong)
+    c.fixed_salary = True
+    db.flush()
+    ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 11, 9), end=date(2026, 11, 13))
+    r = calc_of(db, c)
+    assert r.gross == D("10000.00") and D(r.details["fixed_salary"]["worked_part"]) == D("10000.00") - ab.amount
+    service.create_absence(db, org.id, None, kind="unpaid", contract_id=c.id, start=date(2026, 11, 2), end=date(2026, 11, 6))
+    assert calc_of(db, c).gross == D("10000.00") - D("2380.95")  # 5 din 21 zile fără plată
+
+
 def test_concediul_se_imparte_pe_luni_si_nu_se_suprapune(db, ong):
     org, c, *_ = staff(db, ong)
     ab = service.create_absence(db, org.id, None, kind="vacation", contract_id=c.id, start=date(2026, 10, 28), end=date(2026, 11, 3))

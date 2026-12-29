@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import ContractType, SubcontoType
@@ -273,6 +273,52 @@ def _gross_cim(db: Session, contract: Contract, year: int, month: int) -> Decima
     return money(gross + adjust.extra_gross)
 
 
+def pay_month(db: Session, organization_id: uuid.UUID, year: int, month: int) -> tuple[int, int]:
+    """Luna în care se plătește salariul lunii: data plății din statul de plată; gol = luna următoare."""
+    paid = db.scalar(select(PayrollPeriod.paid_on).where(
+        PayrollPeriod.organization_id == organization_id, PayrollPeriod.year == year, PayrollPeriod.month == month))  # fmt: skip
+    if paid is not None:
+        return paid.year, paid.month
+    return (year + 1, 1) if month == 12 else (year, month + 1)
+
+
+def exemption_spent(db: Session, person_id: uuid.UUID, year: int, month: int) -> tuple[int, int] | None:
+    """Scutirile se acordă o dată pe luna plății (impozitul se calculează la data achitării): dacă salariul unei luni
+    anterioare a persoanei se plătește în aceeași lună, scutirile lunii de plată s-au dat deja → luna aceea."""
+    org_id = db.scalar(select(Person.organization_id).where(Person.id == person_id))
+    target = pay_month(db, org_id, year, month)
+    prev = [(year, k) for k in range(month - 1, 0, -1)] + [(year - 1, 12)]
+    for y, k in prev:
+        if pay_month(db, org_id, y, k) != target:
+            continue
+        start, end = month_bounds(y, k)
+        had = db.scalar(
+            select(func.count(PayrollEntry.id))
+            .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+            .join(Contract, Contract.id == PayrollEntry.contract_id)
+            .where(PayrollPeriod.organization_id == org_id, PayrollPeriod.year == y, PayrollPeriod.month == k,
+                   Contract.person_id == person_id, Contract.type == ContractType.cim, PayrollEntry.income_code == "SAL")
+        ) or db.scalar(
+            select(func.count(Contract.id)).where(
+                Contract.person_id == person_id, Contract.type == ContractType.cim, Contract.is_main_job.is_(True),
+                Contract.start_date <= end, or_(Contract.end_date.is_(None), Contract.end_date >= start))
+        )  # fmt: skip
+        if had:
+            return y, k
+    return None
+
+
+def act_gross(db: Session, contract: Contract, amount: Decimal, on_date: date) -> Decimal:
+    """Brutul din suma actului: ca suma contractului — brut sau total cu CAS (brut = total / 1,24, la ban)."""
+    if (contract.amount_basis or "gross") != "total":
+        return money(amount)
+    from app.payroll.salary_calc import gross_from_total
+
+    org_id = contract.person.organization_id
+    pct = Decimal(0) if it_park_resident(db, org_id, on_date) else Decimal(rate_in_force(db, "CNAS_EMPLOYER", contract.type, on_date).value)
+    return gross_from_total(Decimal(amount), pct)
+
+
 def ytd_before(
     db: Session, contract: Contract, year: int, month: int, tax_rate: TaxRate, details: dict | None = None,
     no_exemptions: bool = False,
@@ -350,6 +396,7 @@ def ytd_before(
         gross = cnam = Decimal(0)
         personal = spouse = dependents = Decimal(0)
         withheld: Decimal | None = None
+        spent = exemption_spent(db, contract.person_id, year, m) is not None
         for c in mains:
             entry = stored.get((c.id, m))
             if entry is not None:
@@ -363,7 +410,7 @@ def ytd_before(
                     continue
                 gross += g
                 cnam += _percent(g, rate_in_force(db, "CNAM_EMPLOYEE", ContractType.cim, end))
-            if not no_exemptions and _active(c.start_date, c.end_date, start, end):
+            if not no_exemptions and not spent and _active(c.start_date, c.end_date, start, end):
                 amounts = _claim_amounts(db, c, start, end, None)
                 personal, spouse, dependents = (
                     max(personal, amounts["personal"]), spouse + amounts["spouse"], dependents + amounts["dependents"]
@@ -417,6 +464,8 @@ def internal_cumul_tax(
         )
     }
 
+    spent_months = {m for m in range(1, month + 1) if exemption_spent(db, person_id, year, m) is not None}
+
     def figures(group: list[Contract], m: int, start: date, end: date) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
         gross = cnam = personal = spouse = dependents = Decimal(0)
         for c in group:
@@ -430,7 +479,7 @@ def internal_cumul_tax(
                     continue
                 gross += g
                 cnam += _percent(g, rate_in_force(db, "CNAM_EMPLOYEE", ContractType.cim, end))
-            if exemption_allowed(c) and _active(c.start_date, c.end_date, start, end):
+            if exemption_allowed(c) and m not in spent_months and _active(c.start_date, c.end_date, start, end):
                 amounts = _claim_amounts(db, c, start, end, None)
                 personal, spouse, dependents = (
                     max(personal, amounts["personal"]), spouse + amounts["spouse"], dependents + amounts["dependents"]
@@ -620,6 +669,9 @@ def calculate_contract(
             PayrollInput.contract_id == contract.id, PayrollInput.year == year, PayrollInput.month == month
         )
     )
+    act = entry_input.act_amount if entry_input is not None and ctype != ContractType.cim else None
+    if act is not None and act <= 0:
+        return None  # contract civil fără act în lună: nimic de plătit
     sick_benefit = money(entry_input.sick_benefit) if entry_input and entry_input.sick_benefit else Decimal(0)
     if sick_benefit:
         details["sick_benefit"] = str(sick_benefit)
@@ -662,8 +714,20 @@ def calculate_contract(
             details["timesheet"] = True
         details["working_days"] = {"month": month_days, "worked": worked}
         gross = money(base_amount * worked / month_days) if month_days else Decimal(0)
+        if getattr(contract, "fixed_salary", False) and adjust.vacation_gross and month_days:
+            # salariu fix după buget: concediul se plătește din salariul zilelor lucrate + concediu, ca totalul
+            # lunii să rămână cel din contract (zilele fără plată / boală scad salariul ca de obicei)
+            paid_days = worked + adjust.vacation_days
+            fixed = money(base_amount * paid_days / month_days)
+            salary_part = max(Decimal(0), fixed - adjust.vacation_gross)
+            details["fixed_salary"] = {"month_salary": str(fixed), "vacation": str(adjust.vacation_gross),
+                                       "worked_part": str(salary_part), "proportional_worked_part": str(gross)}  # fmt: skip
+            gross = salary_part
         gross = money(gross + adjust.extra_gross)
     else:
+        if act is not None:
+            base_amount = act_gross(db, contract, act, end)
+            details["act_amount"] = {"amount": str(act), "basis": contract.amount_basis or "gross", "gross": str(base_amount)}
         gross = money(base_amount + adjust.extra_gross)
 
     cnas_rate = rate("CNAS_EMPLOYER")
@@ -675,6 +739,14 @@ def calculate_contract(
     if exemption_allowed(contract):
         carrier = exemption_carrier_of(db, contract.person_id, start, end)
         monthly = _claim_amounts(db, contract, start, end, details)
+        spent = exemption_spent(db, contract.person_id, year, month)
+        if spent is not None and any(monthly.values()):
+            monthly = {k: Decimal(0) for k in monthly}
+            py, pm = pay_month(db, contract.person.organization_id, year, month)
+            details["exemption_paid_month"] = (
+                f"fără scutiri: salariul lunii {spent[1]:02d}.{spent[0]} se plătește tot în {pm:02d}.{py}, "
+                "iar scutirile lunii de plată s-au acordat la el"
+            )
         if carrier is not None:  # scutirile se aplică la acordul de cumul intern ales
             monthly = {k: Decimal(0) for k in monthly}
             details["exemptions_moved_to"] = carrier.number or str(carrier.id)

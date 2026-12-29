@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.bank.rates import RateError, fresh_rate
-from app.l5.models import AbsenceMonth
+from app.l5.models import Absence, AbsenceMonth
 from app.posting.engine import PostingError
 
 CENT = Decimal("0.01")
@@ -21,6 +21,8 @@ class MonthAdjust:
     working_days_off: int = 0
     extra_gross: Decimal = Decimal(0)
     cnas_benefit: Decimal = Decimal(0)
+    vacation_days: int = 0  # zilele lucrătoare de concediu de odihnă (din working_days_off)
+    vacation_gross: Decimal = Decimal(0)  # indemnizația de concediu (din extra_gross)
 
 
 def month_adjust(db: Session, contract_id: uuid.UUID, year: int, month: int) -> MonthAdjust:
@@ -31,7 +33,13 @@ def month_adjust(db: Session, contract_id: uuid.UUID, year: int, month: int) -> 
             func.coalesce(func.sum(AbsenceMonth.cnas_benefit), 0),
         ).where(AbsenceMonth.contract_id == contract_id, AbsenceMonth.year == year, AbsenceMonth.month == month)
     ).one()
-    return MonthAdjust(int(row[0]), Decimal(row[1]), Decimal(row[2]))
+    vac = db.execute(
+        select(func.coalesce(func.sum(AbsenceMonth.working_days), 0), func.coalesce(func.sum(AbsenceMonth.extra_gross), 0))
+        .join(Absence, Absence.id == AbsenceMonth.absence_id)
+        .where(AbsenceMonth.contract_id == contract_id, AbsenceMonth.year == year, AbsenceMonth.month == month,
+               Absence.kind == "vacation")
+    ).one()  # fmt: skip
+    return MonthAdjust(int(row[0]), Decimal(row[1]), Decimal(row[2]), int(vac[0]), Decimal(vac[1]))
 
 
 def monthly_base(db: Session, organization_id: uuid.UUID, contract, end: date) -> tuple[Decimal, dict | None]:

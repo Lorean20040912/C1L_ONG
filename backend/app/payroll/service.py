@@ -3,6 +3,7 @@
 Funcțiile nu fac commit (DEZVOLTARE.md, principiul 5).
 """
 
+import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from app.audit.service import write_audit
 from app.bank.models import BankAccount
 from app.catalogs.models import Counterparty
 from app.core import iban as ib
-from app.core.enums import DocumentType, PaymentDirection
+from app.core.enums import ContractType, DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.grants.models import Grant
 from app.l2.banks import BeneficiaryError
@@ -186,6 +187,10 @@ class GroupedPaymentInput:
     counterparty_id: uuid.UUID | None = None
     counterparty_bank_account_id: uuid.UUID | None = None
     is_urgent: bool = False
+    # salariul net: fără persoană = CIM-urile (pe contul de tranzit al proiectului salarial); cu persoană = contractele
+    # civile ale ei (prestatorul, pe contul lui)
+    person_id: uuid.UUID | None = None
+    purpose_prefix: str | None = None
 
 
 def last_salary_iban(db: Session, organization_id: uuid.UUID, bank_id: uuid.UUID) -> str | None:
@@ -205,6 +210,34 @@ def last_salary_iban(db: Session, organization_id: uuid.UUID, bank_id: uuid.UUID
     ).all()  # fmt: skip
     for iban, purpose in rows:
         if "TRG" not in iban.upper():  # nu trezoreria (impozitul pe venit din salarii are „salarii” în destinație)
+            return iban
+    return None
+
+
+TAX_PURPOSE = {  # pe destinația fără spații (băncile o rup în rânduri de 35 de caractere, chiar în mijlocul cuvintelor)
+    "cnas": re.compile(r"asigurarisociale|contributiisociale|\bcas\b|cnas", re.I),
+    "cnam": re.compile(r"asistentamedical|medicala|cnam|primadeasigurare", re.I),
+    "income_tax": re.compile(r"impozit", re.I),
+}
+
+
+def learned_tax_iban(db: Session, organization_id: uuid.UUID, tax_kind: str) -> str | None:
+    """IBAN-ul Trezoreriei pentru acest impozit din plățile de până acum (ordinele cumulate, apoi cele aduse din 1C
+    după destinație): contrapartida „Trezoreria” are adesea un singur cont, iar CNAS / CNAM / impozitul merg pe conturi
+    diferite."""
+    rows = db.execute(
+        select(PaymentOrder.beneficiary_iban, PaymentOrder.purpose, PaymentOrder.tax_kind)
+        .join(Document, Document.id == PaymentOrder.document_id)
+        .where(Document.organization_id == organization_id, PaymentOrder.direction == PaymentDirection.outgoing,
+               PaymentOrder.beneficiary_iban.ilike("%TRG%"), Document.deletion_mark.is_not(True))
+        .order_by(Document.doc_date.desc())
+        .limit(300)
+    ).all()  # fmt: skip
+    pat = TAX_PURPOSE[tax_kind]
+    others = [p for k, p in TAX_PURPOSE.items() if k != tax_kind]
+    for iban, purpose, kind in rows:
+        text = re.sub(r"\s+", "", purpose or "")
+        if kind == tax_kind or (kind is None and pat.search(text) and not any(o.search(text) for o in others)):
             return iban
     return None
 
@@ -236,6 +269,14 @@ def create_grouped_payment(
                                            data.tax_kind, "MDL")  # fmt: skip
         except BeneficiaryError as e:
             raise PostingError(str(e)) from None
+        if (data.tax_kind in TAX_PURPOSE and not data.counterparty_bank_account_id and not data.beneficiary_iban
+                and (account is None or account.tax_kind != data.tax_kind)):
+            # contul Trezoreriei fără impozit precizat: se ia IBAN-ul pe care s-a plătit acest impozit până acum
+            learned = learned_tax_iban(db, organization_id, data.tax_kind)
+            if learned and learned != iban:
+                account, iban = choose_account(db, counterparty, None, learned, None, "MDL")
+                if account is not None and not account.tax_kind:
+                    account.tax_kind = data.tax_kind
     elif iban and (err := ib.error(iban)):
         raise PostingError(f"IBAN-ul beneficiarului: {err}")
 
@@ -263,6 +304,10 @@ def create_grouped_payment(
     per_person: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
     names: dict[uuid.UUID, str] = {}
     for row in rows:
+        if data.tax_kind == "net_salary":
+            civil = row.contract.type != ContractType.cim
+            if (data.person_id is None and civil) or (data.person_id is not None and (row.person.id != data.person_id or not civil)):
+                continue
         for part in (row.entry.calc_details or {}).get("funding", []):
             grant_id = uuid.UUID(part["grant_id"]) if part.get("grant_id") else None  # None = activitatea proprie
             amount = Decimal(part[component])
@@ -279,7 +324,7 @@ def create_grouped_payment(
     if not lines:
         raise PostingError("Nu există sume de plătit (sau sunt deja incluse în alte plăți cumulate)")
     total = sum((ln.amount for ln in lines), Decimal(0))
-    prefix = f"{label} {data.month:02d}.{data.year}" + (f" proiect {grant.code}" if grant else "")
+    prefix = data.purpose_prefix or (f"{label} {data.month:02d}.{data.year}" + (f" proiect {grant.code}" if grant else ""))
     if data.tax_kind == "net_salary" and not iban:
         iban = last_salary_iban(db, organization_id, bank.id)
     people = sorted(((names[pid], amount) for pid, amount in per_person.items()), key=lambda x: x[0])

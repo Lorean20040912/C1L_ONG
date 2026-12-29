@@ -65,3 +65,106 @@ def test_ordinele_pe_sursa_fiecare_grant_din_contul_lui(api):  # noqa: F811
     both = client.post(f"{url}/pay", headers=h, json={"bank_account_id": str(bank.id), "doc_date": "2026-12-05",
                                                      "grant_id": str(grants["own"].id), "own_activity": True})  # fmt: skip
     assert both.status_code == 422
+
+
+def test_scutirea_o_data_pe_luna_platii(api):  # noqa: F811
+    """Noiembrie plătit în decembrie, decembrie plătit tot în decembrie: scutirea lunii de plată s-a dat la noiembrie,
+    deci decembrie se impozitează fără scutire; ianuarie plătit în februarie își primește din nou scutirea."""
+    client, h, org, grants, lines, bank = api
+    mf(client, h, org)
+    p = new_person(client, h, org)
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    for m in range(1, 12):
+        assert client.post(f"{base(org)}/month-close/2026/{m}/steps/payroll/run", headers=h).status_code == 200
+    nov = client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"][0]
+    # decembrie, plătit pe 29.12 (noiembrie — implicit în luna următoare, tot în decembrie)
+    r = client.put(f"{base(org)}/payroll/2026/12/paid-on", json={"paid_on": "2026-12-29"}, headers=h)
+    assert r.status_code == 200 and r.json()["paid_on"] == "2026-12-29"
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    dec = client.get(f"{base(org)}/payroll/2026/12", headers=h).json()["entries"][0]
+    gross, cnam = Decimal(dec["gross"]), Decimal(dec["cnam_employee"])
+    assert Decimal(dec["income_tax"]) == ((gross - cnam) * Decimal("0.12")).quantize(Decimal("0.01"))
+    assert Decimal(dec["income_tax"]) > Decimal(nov["income_tax"]) and "exemption_paid_month" in dec["calc_details"]
+    # fără data plății (= ianuarie) decembrie primește scutirea
+    assert client.put(f"{base(org)}/payroll/2026/12/paid-on", json={"paid_on": None}, headers=h).status_code == 200
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    dec2 = client.get(f"{base(org)}/payroll/2026/12", headers=h).json()["entries"][0]
+    assert Decimal(dec2["income_tax"]) == Decimal(nov["income_tax"])
+    assert client.put(f"{base(org)}/payroll/2026/12/paid-on", json={"paid_on": "2026-11-30"}, headers=h).status_code == 422
+
+
+def test_ordinele_cer_recalcul_cand_luna_platii_e_ocupata(api):  # noqa: F811
+    client, h, org, grants, lines, bank = api
+    mf(client, h, org)
+    p = new_person(client, h, org)
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    for m in (11, 12):
+        assert client.post(f"{base(org)}/month-close/2026/{m}/steps/payroll/run", headers=h).status_code == 200
+    url = f"{base(org)}/payroll-month/2026/12/pay"
+    r = client.post(url, headers=h, json={"bank_account_id": str(bank.id), "doc_date": "2026-12-29"})
+    assert r.status_code == 409 and "Recalculați" in r.json()["detail"]
+    assert client.get(f"{base(org)}/payroll/2026/12", headers=h).json()["paid_on"] == "2026-12-29"
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    ok = client.post(url, headers=h, json={"bank_account_id": str(bank.id), "doc_date": "2026-12-29"})
+    assert ok.status_code == 200 and ok.json()["errors"] == {}
+
+
+def test_prestatorul_din_act_pe_contul_lui(api):  # noqa: F811
+    """Contractul civil: suma lunii din act (total cu CAS → brut / 1,24), fără act = fără plată; la ordine salariul
+    net al CIM-urilor merge pe contul de tranzit, iar prestatorul primește ordin separat pe contul lui."""
+    client, h, org, grants, lines, bank = api
+    mf(client, h, org)
+    a = new_person(client, h, org)
+    b = new_person(client, h, org, name="Rusu Maria", idnp="2099000000017", cpas="456")
+    assert client.post(f"{base(org)}/contracts", json=contract_body(a["id"], grants, lines), headers=h).status_code == 201
+    pl = contract_body(b["id"], grants, lines, type="civil", is_main_job=False, number="PL-1", gross_amount="4000",
+                       amount_basis="total", exemptions=[])  # fmt: skip
+    r = client.post(f"{base(org)}/contracts", json=pl, headers=h)
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    act = client.put(f"{base(org)}/payroll-inputs/2026/11/{cid}", json={"act_amount": "3350"}, headers=h)
+    assert act.status_code == 200 and Decimal(act.json()["act_amount"]) == Decimal("3350")
+    assert client.put(f"{base(org)}/payroll-inputs/2026/11/{r.json()['id']}", json={"worked_days": 3}, headers=h).status_code == 422
+    assert client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h).status_code == 200
+    rows = {e["person_name"]: e for e in client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"]}
+    assert Decimal(rows["Rusu Maria"]["gross"]) == Decimal("2701.61") and Decimal(rows["Rusu Maria"]["cnas_employer"]) == Decimal("648.39")
+    cp = client.post(f"{base(org)}/l2/counterparties/quick", json={"name": "Rusu Maria", "idno": "2099000000017"}, headers=h).json()
+    iban = "MD92AG000000022510000025"
+    assert client.post(f"{base(org)}/l2/counterparties/{cp['id']}/bank-accounts", json={"iban": iban}, headers=h).status_code == 201
+    paid = client.post(f"{base(org)}/payroll-month/2026/11/pay", headers=h, json={"bank_account_id": str(bank.id),
+                       "doc_date": "2026-12-05", "kinds": ["net_salary"], "salary_iban": "MD17AG000000022510000017"}).json()  # fmt: skip
+    assert paid["errors"] == {}, paid["errors"]
+    by = {c.get("beneficiary_iban"): c for c in paid["created"]}
+    assert Decimal(by[iban]["amount"]) == Decimal(rows["Rusu Maria"]["net"])
+    assert Decimal(by["MD17AG000000022510000017"]["amount"]) == Decimal(rows["Popescu Ion"]["net"])
+    # fără act în decembrie (0) — prestatorul nu se calculează
+    assert client.put(f"{base(org)}/payroll-inputs/2026/12/{cid}", json={"act_amount": "0"}, headers=h).status_code == 200
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    names = {e["person_name"] for e in client.get(f"{base(org)}/payroll/2026/12", headers=h).json()["entries"]}
+    assert names == {"Popescu Ion"}
+
+
+def test_iban_trezoreriei_invatat_din_platile_vechi(api):  # noqa: F811
+    """Trezoreria cu conturi fără impozit precizat (ca din 1C): CNAS / CNAM merg pe IBAN-ul pe care s-au plătit
+    până acum (după destinația ruptă în rânduri de bancă), nu pe contul principal al impozitului."""
+    client, h, org, grants, lines, bank = api
+    cas, cam, iv = "MD98TRGAAB12110001000000", "MD84TRGAAC12210001000000", "MD18TRGAAA11111003000000"
+    cp = client.post(f"{base(org)}/l2/counterparties/quick", json={"name": "MF - Trezoreria de Stat", "idno": "1006601000037"},
+                     headers=h).json()  # fmt: skip
+    for iban in (iv, cas, cam):
+        assert client.post(f"{base(org)}/l2/counterparties/{cp['id']}/bank-accounts", json={"iban": iban}, headers=h).status_code == 201
+    old = {cas: "/P/10/M//1099000000001/AO TEST//Contributii d e asigurari sociale de stat",
+           cam: "/P/10/M//1099000000001/AO TEST//Prime de asig urare obligatorie de asistenta medi cala"}
+    for i, (iban, purpose) in enumerate(old.items()):
+        r = client.post(f"{base(org)}/payment-orders", json={"doc_number": f"9{i}", "doc_date": "2026-10-05", "amount": "10",
+                        "bank_account_id": str(bank.id), "counterparty_id": cp["id"], "beneficiary_iban": iban, "purpose": purpose,
+                        "lines": [{"grant_id": str(grants["own"].id), "amount": "10"}]}, headers=h)  # fmt: skip
+        assert r.status_code == 201, r.text
+    p = new_person(client, h, org)
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    assert client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h).status_code == 200
+    r = client.post(f"{base(org)}/payroll-month/2026/11/pay", headers=h,
+                    json={"bank_account_id": str(bank.id), "doc_date": "2026-12-05", "kinds": ["income_tax", "cnas", "cnam"]})
+    assert r.status_code == 200 and r.json()["errors"] == {}, r.text
+    made = {c["tax_kind"]: c["beneficiary_iban"] for c in r.json()["created"]}
+    assert made == {"income_tax": iv, "cnas": cas, "cnam": cam}

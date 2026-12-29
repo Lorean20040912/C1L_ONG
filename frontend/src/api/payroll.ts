@@ -60,6 +60,7 @@ export interface Contract {
   schedule_id?: string | null;
   parent_contract_id?: string | null;
   exemption_carrier?: boolean;
+  fixed_salary?: boolean;
   funding: Funding[];
   exemptions: Exemption[];
 }
@@ -100,7 +101,12 @@ export interface PayrollEntry {
     exemption_warnings?: string[];
     cumulative?: CumulativeTax;
     cumul_kind?: CumulKind | null;
-    internal?: { base_cumulated: string; cumulated_internal_tax: string; withheld_before: string; to_withhold: string };
+    internal?: {
+      base_cumulated: string;
+      cumulated_internal_tax: string;
+      withheld_before: string;
+      to_withhold: string;
+    };
     cumul_extern?: { employer: string | null; note: string };
   } | null;
 }
@@ -123,6 +129,7 @@ export interface PayrollPeriod {
   month: number;
   calculated: boolean;
   is_closed: boolean;
+  paid_on?: string | null;
   entries: PayrollEntry[];
   totals: Record<string, string>;
 }
@@ -137,7 +144,12 @@ export interface GroupedPayment {
   is_posted: boolean | null;
   beneficiary_name?: string | null;
   beneficiary_iban?: string | null;
-  lines: { person_id: string | null; person_name: string | null; grant_id: string | null; amount: string }[];
+  lines: {
+    person_id: string | null;
+    person_name: string | null;
+    grant_id: string | null;
+    amount: string;
+  }[];
 }
 
 export interface IndividualPayment {
@@ -194,7 +206,15 @@ export interface Ipc21 {
     contribution: string;
   }[];
   tariffs: { row: string; tariff: string; c9: string; c11: string }[];
-  breakdown: { source: string; code: string; person: string; contract: string | null; c4: string; c5: string; c6: string }[];
+  breakdown: {
+    source: string;
+    code: string;
+    person: string;
+    contract: string | null;
+    c4: string;
+    c5: string;
+    c6: string;
+  }[];
   errors: string[];
 }
 
@@ -210,7 +230,8 @@ export const EXEMPTION_LABELS: Record<string, string> = {
   major_personal: "Scutire personală majorată (art. 33 alin. 2)",
   spouse: "Soț / soție (art. 34 alin. 2)",
   dependents: "Persoane întreținute (art. 35)",
-  disabled_dependents: "Persoane întreținute cu dizabilități severe / accentuate / congenitale",
+  disabled_dependents:
+    "Persoane întreținute cu dizabilități severe / accentuate / congenitale",
 };
 
 export function monthPeriod(offset = -1): string {
