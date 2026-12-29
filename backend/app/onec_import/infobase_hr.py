@@ -138,9 +138,14 @@ CIVIL_KINDS = {"Transferarea pentru servicii expert"}
 
 
 def _calculated_here(db: Session, c: Contract) -> bool:
-    """Contractul are salarii calculate în ContaHub (nu doar cele aduse din 1C): nu se mai schimbă la import."""
-    return any((e.calc_details or {}).get("source") != "1C"
-               for e in db.scalars(select(PayrollEntry).where(PayrollEntry.contract_id == c.id)))  # fmt: skip
+    """Contractul are salarii calculate în ContaHub în luni închise (nu doar cele aduse din 1C): nu se mai schimbă la
+    import. Lunile calculate aici, dar încă deschise, se recalculează după import."""
+    from app.payroll.models import PayrollPeriod
+
+    return any((e.calc_details or {}).get("source") != "1C" and closed
+               for e, closed in db.execute(select(PayrollEntry, PayrollPeriod.is_closed)
+                                           .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+                                           .where(PayrollEntry.contract_id == c.id)).all())  # fmt: skip
 
 
 def _job_on(jobs: list[Contract], when: date) -> Contract | None:

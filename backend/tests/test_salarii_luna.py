@@ -210,3 +210,16 @@ def test_lista_proiect_salarial_din_ordin_dupa_sablonul_maib(api, db):  # noqa: 
     assert row["NUME"] == "Stefanescu" and row["IDNP"] == IDNP and Decimal(str(row["SUMA_SALAR"])) == amount
     ws = load_workbook(io.BytesIO(client.get(url + "?fmt=xlsx", headers=h).content)).active
     assert [c.value for c in ws[1]] == ["Nume", "Prenume", "IDNP", "IBAN", "Suma Salariu"] and ws["C2"].value == IDNP
+
+
+def test_tipul_contractului_se_indreapta_cat_luna_e_deschisa(api):  # noqa: F811
+    """Un prestator adus greșit drept CIM se trece la contract civil cât timp lunile calculate aici sunt deschise;
+    după închiderea lunii tipul nu se mai schimbă."""
+    client, h, org, grants, lines, bank = api
+    p = new_person(client, h, org)
+    body = contract_body(p["id"], grants, lines)
+    cid = client.post(f"{base(org)}/contracts", json=body, headers=h).json()["id"]
+    assert client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h).status_code == 200
+    fix = {**body, "type": "civil", "is_main_job": False, "cumul_kind": None, "exemptions": []}
+    r = client.put(f"{base(org)}/contracts/{cid}", json=fix, headers=h)
+    assert r.status_code == 200 and r.json()["type"] == "civil", r.text

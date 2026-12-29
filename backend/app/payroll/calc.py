@@ -32,7 +32,7 @@ ultima cotă, ca suma părților să fie exact totalul.
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -314,9 +314,15 @@ def act_gross(db: Session, contract: Contract, amount: Decimal, on_date: date) -
         return money(amount)
     from app.payroll.salary_calc import gross_from_total
 
+    from app.posting.rules import policy_in_force
+
     org_id = contract.person.organization_id
     pct = Decimal(0) if it_park_resident(db, org_id, on_date) else Decimal(rate_in_force(db, "CNAS_EMPLOYER", contract.type, on_date).value)
-    return gross_from_total(Decimal(amount), pct)
+    gross = gross_from_total(Decimal(amount), pct)
+    policy = policy_in_force(db, org_id, on_date)
+    if ((policy.settings or {}) if policy else {}).get("total_gross_rounding") == "lei":  # ca la suma din contract
+        gross = gross.to_integral_value(rounding=ROUND_DOWN)
+    return gross
 
 
 def ytd_before(
@@ -670,8 +676,8 @@ def calculate_contract(
         )
     )
     act = entry_input.act_amount if entry_input is not None and ctype != ContractType.cim else None
-    if act is not None and act <= 0:
-        return None  # contract civil fără act în lună: nimic de plătit
+    if ctype != ContractType.cim and (act is None or act <= 0):
+        return None  # prestatorul se plătește doar în lunile în care e ales, cu suma din actul lunii
     sick_benefit = money(entry_input.sick_benefit) if entry_input and entry_input.sick_benefit else Decimal(0)
     if sick_benefit:
         details["sick_benefit"] = str(sick_benefit)

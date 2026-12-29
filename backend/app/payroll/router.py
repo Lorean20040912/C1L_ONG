@@ -607,12 +607,21 @@ def update_contract(
     contract = _get_contract(db, ctx, contract_id)
     _validate_contract(db, ctx, body, contract.id)
     calculated = db.scalar(select(func.count()).select_from(PayrollEntry).where(PayrollEntry.contract_id == contract.id))
-    if calculated and (body.person_id != contract.person_id or body.type != contract.type):
-        # lunile calculate citesc persoana și tipul prin contract: nu le schimbăm retroactiv
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Contractul are salarii calculate: persoana și tipul nu se mai schimbă (încheiați un contract nou)",
-        )
+    if calculated and body.person_id != contract.person_id:
+        # lunile calculate citesc persoana prin contract: nu o schimbăm retroactiv
+        raise HTTPException(status.HTTP_409_CONFLICT, "Contractul are salarii calculate: persoana nu se mai schimbă (încheiați un contract nou)")
+    if body.type != contract.type:
+        # tipul (CIM / civil) se poate îndrepta cât timp nicio lună calculată aici nu e închisă (lunile aduse din 1C
+        # păstrează cifrele din 1C); lunile deschise se recalculează
+        closed_here = [
+            e for e, closed in db.execute(
+                select(PayrollEntry, PayrollPeriod.is_closed).join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+                .where(PayrollEntry.contract_id == contract.id)
+            ).all() if closed and (e.calc_details or {}).get("source") != "1C"
+        ]  # fmt: skip
+        if closed_here:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "Contractul are luni calculate și închise: tipul nu se mai schimbă (încheiați un contract nou)")  # fmt: skip
     old = {"type": contract.type.value, "gross_amount": str(contract.gross_amount), "end_date": str(contract.end_date)}
     _apply_contract(contract, body)
     db.flush()
@@ -897,7 +906,7 @@ class PayrollInputIn(BaseModel):
     worked_days: int | None = Field(default=None, ge=0, le=31, description="CIM: zile lucrate; gol = toate zilele lucrătoare")
     sick_benefit: Decimal = Field(default=Decimal(0), ge=0, max_digits=15, decimal_places=2)
     act_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2,
-                                       description="contract civil: suma din actul lunii; gol = suma din contract, 0 = fără plată")  # fmt: skip
+                                       description="contract civil: suma din actul lunii; gol sau 0 = prestatorul nu e ales în lună")  # fmt: skip
 
 
 class PayrollInputOut(BaseModel):

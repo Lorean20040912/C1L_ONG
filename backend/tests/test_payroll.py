@@ -91,7 +91,18 @@ def contract(db, p, kind=ContractType.cim, gross="10000", main=True, funding=Non
     ]
     db.add(c)
     db.flush()
+    if kind != ContractType.cim:  # prestatorul se calculează doar în lunile alese, cu suma actului
+        pick(db, c)
     return c
+
+
+def pick(db, c, amount=None, months=None):
+    """Prestatorul ales în lunile date (implicit toate lunile 2026), cu suma actului (implicit cea din contract)."""
+    from app.payroll.models import PayrollInput
+
+    for y, m in months or [(2026, k) for k in range(1, 13)]:
+        db.add(PayrollInput(contract_id=c.id, year=y, month=m, act_amount=Decimal(amount or c.gross_amount)))
+    db.flush()
 
 
 def exempt(db, c, kind="personal", count=0):

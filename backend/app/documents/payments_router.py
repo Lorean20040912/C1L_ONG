@@ -505,7 +505,7 @@ class ToPayOut(BaseModel):
 @router.get("/to-pay", response_model=ToPayOut)
 def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ToPayOut:
     """Toate facturile primite (înregistrate) cu rest de achitat, de la toți furnizorii, plus conturile firmei cu soldul."""
-    from app.core import crypto
+    from app.grants.models import Grant
     from app.l2.models import CounterpartyBankAccount
     from app.posting.models import AccountTurnover
     from app.treasury.settlements import paid_by_invoice
@@ -546,10 +546,12 @@ def to_pay(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get
                             .where(AccountTurnover.account_id.in_(family_of(db, b.account_id))))  # fmt: skip
             bal = Decimal(bal)
         try:
-            iban = crypto.decrypt(b.iban_enc)
+            iban = b.iban  # cheia proprie a conturilor bancare (crypto_bank), nu cea a datelor personale
         except Exception:  # noqa: BLE001
             iban = ""
-        accounts.append(ToPayAccount(bank_account_id=b.id, label=f"{b.bank_name or 'Bancă'} …{iban[-4:]} ({b.currency})",
+        g = db.get(Grant, b.grant_id) if b.grant_id else None
+        grant = f" · {g.code}" if g is not None and g.code else ""
+        accounts.append(ToPayAccount(bank_account_id=b.id, label=f"{b.bank_name or 'Bancă'} …{iban[-6:]}{grant} ({b.currency})",
                                      currency=b.currency, balance=bal))  # fmt: skip
     return ToPayOut(invoices=out, accounts=accounts, total=sum((i.remaining for i in out), Decimal(0)))
 

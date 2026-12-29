@@ -158,6 +158,15 @@ export function PayrollScreen({
     setGpAccountId(pick?.id ?? "");
   }, [gpAccounts, gp.tax_kind]);
 
+  // contul plătitor ales din start (primul în lei), ca butonul să nu ceară un pas ascuns
+  useEffect(() => {
+    const first = catalogs.bankAccounts.find((b) => b.currency === "MDL");
+    if (first && !gp.bank_account_id)
+      setGp((g) =>
+        g.bank_account_id ? g : { ...g, bank_account_id: first.id },
+      );
+  }, [catalogs.bankAccounts, gp.bank_account_id]);
+
   const createGrouped = () =>
     run(async () => {
       if (!gp.bank_account_id) throw new Error("Alegeți contul bancar");
@@ -242,30 +251,6 @@ export function PayrollScreen({
     );
 
   const t = sheet?.totals ?? {};
-  const stepBox = (
-    n: number,
-    title: string,
-    done: boolean,
-    body: React.ReactNode,
-    note: string,
-  ) => (
-    <div
-      style={{
-        flex: "1 1 220px",
-        border: `1px solid ${done ? "#9bc59b" : "#e3e3e3"}`,
-        borderRadius: 10,
-        padding: "10px 14px",
-        background: done ? "#f3faf3" : "#fff",
-      }}
-    >
-      <div style={{ fontWeight: 600, marginBottom: 6 }}>
-        {done ? "✓" : `${n}.`} {title}
-        <Note text={note} />
-      </div>
-      {body}
-    </div>
-  );
-  const pending = grouped.filter((g) => !g.is_posted).length;
 
   return (
     <>
@@ -353,81 +338,25 @@ export function PayrollScreen({
       </div>
       <Messages error={error} info={info} />
 
-      <div
-        style={{
-          display: "flex",
-          gap: 12,
-          flexWrap: "wrap",
-          margin: "8px 0 14px",
-        }}
-      >
-        {stepBox(
-          1,
-          "Pontajul",
-          tsStatus === "validated",
-          <button className="b" onClick={openTimesheet}>
-            {tsStatus === "validated"
-              ? "Deschide pontajul"
-              : tsStatus
-                ? "Validați pontajul"
-                : "Întocmiți pontajul"}
-          </button>,
-          NOTES.timesheet,
-        )}
-        {stepBox(
-          2,
-          "Calculul",
-          calculated,
-          calculated ? (
-            <span className="muted">calculat și înregistrat</span>
-          ) : (
-            <span className="muted">apăsați „Calculează salariul”</span>
-          ),
-          NOTES.step,
-        )}
-        {stepBox(
-          3,
-          "Plata salariului",
-          false,
-          <>
-            <button
-              className="b"
-              disabled={!calculated}
-              onClick={() => openSheets("bank")}
-            >
-              Pe card (borderou bancă)
-            </button>{" "}
-            <button
-              className="b"
-              disabled={!calculated}
-              onClick={() => openSheets("cash")}
-            >
-              Din casă
-            </button>
-          </>,
-          NOTES.borderou,
-        )}
-        {stepBox(
-          4,
-          "Impozitele",
-          calculated && grouped.length > 0 && pending === 0,
-          <>
-            <a href="#plata-impozite">
-              {grouped.length
-                ? `${grouped.length} ordine${pending ? `, ${pending} neînregistrate` : ""}`
-                : "creați ordinele ↓"}
-            </a>{" "}
-            <button
-              className="b"
-              disabled={!calculated}
-              title="Ordinele pe fiecare sursă (grant / activitatea proprie): salariul net pe contul de tranzit, prestatorii pe contul lor, impozitele la Trezorerie"
-              onClick={() => openTab(tabForLink("Salariile lunii"))}
-            >
-              Ordinele pe surse
-            </button>
-          </>,
-          NOTES.taxes,
-        )}
+      <div className="bar" style={{ margin: "6px 0 4px" }}>
+        <button className="b" onClick={openTimesheet}>
+          Pontaj{tsStatus === "validated" ? " ✓" : ""}
+        </button>
+        <button
+          className="b"
+          disabled={!calculated}
+          title="Salariul net, prestatorii și impozitele pe fiecare sursă, plus lista pentru proiectul salarial"
+          onClick={() => openTab(tabForLink("Salariile lunii"))}
+        >
+          Ordine de plată
+        </button>
+        <button
+          className="b"
+          disabled={!calculated}
+          onClick={() => openSheets("cash")}
+        >
+          Plata din casă
+        </button>
       </div>
 
       {preview && (
@@ -454,14 +383,21 @@ export function PayrollScreen({
         </section>
       )}
 
-      <section>
-        <div className="bar" style={{ marginTop: 16 }}>
-          <h2 style={{ margin: 0 }}>
-            Statul de plată
-            <Note text={NOTES.sheet} />
-          </h2>
+      <TimesheetPanel
+        orgId={orgId}
+        year={year}
+        month={month}
+        editable={editable && !sheet?.is_closed}
+        entries={sheet?.calculated ? sheet.entries : []}
+      />
+
+      <details style={{ marginTop: 16 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+          Statul de plată complet (CNAM, CNAS, surse)
+        </summary>
+        <div className="bar">
           {!sheet?.calculated && (
-            <span className="muted">— luna nu este calculată</span>
+            <span className="muted">luna nu este calculată</span>
           )}
           <span className="sp" />
           {sheet?.calculated && (
@@ -599,27 +535,16 @@ export function PayrollScreen({
             </tfoot>
           </table>
         )}
-      </section>
-
-      <details style={{ marginTop: 14 }} open={!calculated}>
-        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-          Zile lucrate și indemnizații de boală
-          <Note text={NOTES.inputs} />
-        </summary>
-        <TimesheetPanel
-          orgId={orgId}
-          year={year}
-          month={month}
-          editable={editable && !sheet?.is_closed}
-        />
       </details>
 
       {sheet?.calculated && (
-        <section>
-          <h2 id="plata-impozite">
-            Plata impozitelor și contribuțiilor
-            <Note text={NOTES.grouped} />
-          </h2>
+        <details style={{ marginTop: 10 }}>
+          <summary
+            id="plata-impozite"
+            style={{ cursor: "pointer", fontWeight: 600 }}
+          >
+            Ordine pentru impozite făcute manual ({grouped.length})
+          </summary>
           <table className="grid">
             <thead>
               <tr>
@@ -845,6 +770,7 @@ export function PayrollScreen({
                   </select>
                 </div>
               </details>
+              <Messages error={error} info={info} />
               <div className="bar">
                 <button
                   className="b primary"
@@ -859,7 +785,7 @@ export function PayrollScreen({
               </div>
             </div>
           )}
-        </section>
+        </details>
       )}
       <div
         className="bar"

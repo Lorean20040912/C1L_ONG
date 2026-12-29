@@ -70,8 +70,14 @@ def _due_and_ordered(db: Session, org: uuid.UUID, year: int, month: int) -> list
             ordered[kind] = Decimal(amount)
     out = []
     for kind, (_label, component) in TAX_KINDS.items():
-        due = sum((Decimal(p[component]) for r in rows for p in (r.entry.calc_details or {}).get("funding", [])
-                   if Decimal(p.get(component) or 0) > 0), Decimal(0))  # fmt: skip
+        attr = {"income_tax": "income_tax", "cnas": "cnas_employer", "cnam": "cnam_employee", "net": "net"}[component]
+        due = Decimal(0)
+        for r in rows:
+            parts = (r.entry.calc_details or {}).get("funding") or []
+            if parts:
+                due += sum((Decimal(p.get(component) or 0) for p in parts if Decimal(p.get(component) or 0) > 0), Decimal(0))
+            else:  # rânduri fără repartizare pe surse (aduse din 1C): suma întreagă a rândului
+                due += Decimal(getattr(r.entry, attr) or 0)
         o = ordered.get(kind, Decimal(0))
         out.append(PayKind(tax_kind=kind, label=KIND_LABEL[kind], due=due, ordered=o, left=max(due - o, Decimal(0))))
     return out
@@ -101,9 +107,9 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
         Step(key="people", title="Angajații și contractele", done=employees > 0,
              detail=f"{employees} contracte active în lună" if employees else "Nu sunt contracte active — adăugați angajații",
              link="Angajare"),
-        Step(key="timesheet", title="Pontajul", done=bool(sheets) and all(s == "validated" for s in sheets),
-             detail=("validat" if sheets and all(s == "validated" for s in sheets) else "de validat") if sheets
-             else "fără pontaj: se iau toate zilele lucrătoare (sau zilele introduse la calcul)",
+        Step(key="timesheet", title="Pontajul", done=not sheets or all(s == "validated" for s in sheets),
+             detail=("validat" if all(s == "validated" for s in sheets) else "de validat") if sheets
+             else "opțional: fără pontaj se iau zilele lucrătoare (concediile și boala se scad singure)",
              link="Pontaj (tabel de pontaj)"),
         Step(key="calc", title="Calculul salariului", done=bool(rows),
              detail=f"brut {_m(totals['gross'])}, net {_m(totals['net'])}, impozit {_m(totals['income_tax'])} lei" if rows
