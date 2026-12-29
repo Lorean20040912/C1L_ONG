@@ -262,3 +262,58 @@ def pay_month(year: int, month: int, body: PayIn, ctx: OrgContext = Depends(get_
 
         payroll_paid(db, org, year, month)
     return PayOut(created=created, errors=errors, flow=month_flow(db, org, year, month))
+
+
+def salary_file_rows(db: Session, org_id: uuid.UUID, document_id: uuid.UUID):
+    """Lista proiectului salarial din ordinul salariului net (pe contul de tranzit): persoanele și sumele din ordin,
+    cardul fiecăruia din conturile personale (proiectul salarial al aceluiași cont plătitor, altfel oricare activ)."""
+    from collections import defaultdict
+
+    from app.core import crypto
+    from app.l5.models import PersonAccount, SalaryProject
+    from app.l5.salary_file import SalaryRow
+
+    row = db.execute(select(Document, PaymentOrder).join(PaymentOrder, PaymentOrder.document_id == Document.id)
+                     .where(Document.id == document_id, Document.organization_id == org_id)).first()  # fmt: skip
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ordinul nu a fost găsit")
+    doc, order = row
+    if order.kind != "grouped_tax" or order.tax_kind != "net_salary":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Lista pentru proiectul salarial se face din ordinul salariului net")
+    amounts: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    for ln in db.scalars(select(PaymentOrderLine).where(PaymentOrderLine.payment_order_id == order.id)):
+        if ln.person_id:
+            amounts[ln.person_id] += ln.amount
+    people = {p.id: p for p in db.scalars(select(Person).where(Person.id.in_(list(amounts))))}
+    cards: dict[uuid.UUID, str] = {}
+    for pa, project in db.execute(select(PersonAccount, SalaryProject).join(SalaryProject, SalaryProject.id == PersonAccount.project_id)
+                                  .where(PersonAccount.person_id.in_(list(amounts)), PersonAccount.is_active.is_(True),
+                                         SalaryProject.organization_id == org_id)):  # fmt: skip
+        if pa.person_id not in cards or project.bank_account_id == order.bank_account_id:
+            cards[pa.person_id] = pa.iban
+    missing = sorted(people[pid].full_name for pid in amounts if pid not in cards)
+    if missing:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Lipsește contul de card (Salarii → Proiect salarial → conturi personale): " + ", ".join(missing))  # fmt: skip
+    rows = [SalaryRow(people[pid].full_name, crypto.decrypt(people[pid].idnp_enc), cards[pid], amt) for pid, amt in amounts.items()]
+    rows.sort(key=lambda r: r.full_name)
+    total = sum((r.amount for r in rows), Decimal(0))
+    if total != doc.total_amount:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Suma listei ({total}) nu e suma ordinului ({doc.total_amount})")
+    return doc, rows
+
+
+@router.get("/{year}/{month}/salary-file/{document_id}")
+def salary_file(year: int, month: int, document_id: uuid.UUID, fmt: str = "dbf", ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Fișierul pentru „Cerere plată salarii” → „Import din fișier” (MAIB): Nume, Prenume, IDNP, IBAN, Suma Salariu."""
+    from fastapi import Response
+
+    from app.l5.salary_file import FORMATS, write
+
+    if fmt not in FORMATS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Formatul: dbf, csv, txt sau xlsx")
+    doc, rows = salary_file_rows(db, ctx.organization_id, document_id)
+    media = {"dbf": "application/x-dbf", "csv": "text/csv", "txt": "text/plain",
+             "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[fmt]  # fmt: skip
+    name = f"salarii_{doc.doc_date:%Y%m%d}_nr{re.sub(r'[^0-9A-Za-z]', '', doc.doc_number or '')}.{fmt}"
+    return Response(write(rows, fmt), media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})

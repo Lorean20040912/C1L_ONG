@@ -308,7 +308,7 @@ class ProjectIn(BaseModel):
     agreement_number: str | None = None
     agreement_date: date | None = None
     commission_percent: Decimal | None = Field(default=None, ge=0, le=100)
-    file_format: str = "csv"
+    file_format: str = "dbf"
     is_active: bool = True
 
 
@@ -504,8 +504,8 @@ def delete_sheet(sheet_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context)
 @router.get("/pay-sheets/{sheet_id}/file")
 def sheet_file(sheet_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
     """9.7.3 Fișierul de transfer către bancă."""
-    name, text = _run(db, lambda: service.sheet_file(db, ctx.organization_id, sheet_id))
-    return Response(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    name, data = _run(db, lambda: service.sheet_file(db, ctx.organization_id, sheet_id))
+    return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ───────────── rapoarte ─────────────

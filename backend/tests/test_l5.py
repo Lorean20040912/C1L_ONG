@@ -226,8 +226,10 @@ def test_borderou_banca_proiect_salarial_si_fisier(db, ong):
     db.flush()
     sheet = service.build_sheet(db, org.id, user.id, kind="bank", year=Y, month=M, sheet_date=date(2026, 12, 1), project_id=proj.id)
     service.issue_sheet(db, org.id, user.id, sheet.id)
-    name, text = service.sheet_file(db, org.id, sheet.id)
-    assert name.endswith(".csv") and "MD24AG000000000000001234" in text and "Popescu Ion" in text
+    name, data = service.sheet_file(db, org.id, sheet.id)
+    text = data.decode("cp1251")  # șablonul MAIB: Nume,Prenume,IDNP,IBAN,Suma Salariu
+    assert name.endswith(".csv") and text.startswith("Nume,Prenume,IDNP,IBAN,Suma Salariu\r\n")
+    assert ",MD24AG000000000000001234," in text and "Popescu,Ion," in text
     doc = service.pay_sheet(db, org.id, user.id, sheet.id, pay_date=date(2026, 12, 2))
     rows = [(code(db, e.debit_account_id), code(db, e.credit_account_id)) for e in db.scalars(select(EntryLine).where(EntryLine.document_id == doc.id))]
     assert rows == [("531", "242")]

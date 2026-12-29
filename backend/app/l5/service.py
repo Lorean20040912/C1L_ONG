@@ -2,8 +2,6 @@
 absențe (boală, concediu, ajutor material, fără plată), popriri, proiect salarial, borderouri, plăți."""
 
 import calendar
-import csv
-import io
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -521,8 +519,8 @@ def check_salary_project(db: Session, org: uuid.UUID, p: SalaryProject) -> None:
         raise PostingError("Contul bancar nu aparține organizației")
     if bank.currency != "MDL":
         raise PostingError("Proiectul salarial se ține pe cont în MDL")
-    if p.file_format not in ("csv", "txt"):
-        raise PostingError("Formatul fișierului: csv sau txt")
+    if p.file_format not in ("dbf", "csv", "txt", "xlsx"):
+        raise PostingError("Formatul fișierului: dbf, csv, txt sau xlsx (ca în șablonul băncii)")
 
 
 def check_person_account(db: Session, org: uuid.UUID, pa: PersonAccount) -> None:
@@ -786,17 +784,18 @@ def delete_sheet(db: Session, org: uuid.UUID, user_id, sheet_id: uuid.UUID) -> N
     _audit(db, org, user_id, "delete", "l5_pay_sheets", sheet_id)
 
 
-def sheet_file(db: Session, org: uuid.UUID, sheet_id: uuid.UUID) -> tuple[str, str]:
-    """Fișierul de transfer către bancă (proiect salarial): IBAN;beneficiar;suma;destinația."""
+def sheet_file(db: Session, org: uuid.UUID, sheet_id: uuid.UUID) -> tuple[str, bytes]:
+    """Fișierul pentru proiectul salarial după șablonul băncii (MAIB): Nume, Prenume, IDNP, IBAN, Suma Salariu."""
+    from app.core import crypto
+    from app.l5.salary_file import SalaryRow, write
+
     s = get_sheet(db, org, sheet_id)
     if s.kind != "bank" or s.status == "draft":
         raise PostingError("Fișierul se generează doar pentru borderouri de bancă îndreptate spre plată")
-    lines = sheet_lines(db, s.id)
-    names = dict(db.execute(select(Person.id, Person.full_name).where(Person.id.in_({ln.person_id for ln in lines}))).all())
-    buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";" if (db.get(SalaryProject, s.project_id).file_format == "csv") else "|", lineterminator="\r\n")
-    w.writerow(["IBAN", "Beneficiar", "Suma", "Destinatia"])
-    for ln in lines:
-        if ln.amount > 0 and ln.status != "paid":
-            w.writerow([ln.iban, names.get(ln.person_id, ""), f"{ln.amount:.2f}", f"Salariu {s.month:02d}.{s.year}"])
-    return f"salarii_{s.year}_{s.month:02d}_{s.number or str(s.id)[:8]}.{db.get(SalaryProject, s.project_id).file_format}", buf.getvalue()
+    lines = [ln for ln in sheet_lines(db, s.id) if ln.amount > 0 and ln.status != "paid"]
+    people = {p.id: p for p in db.scalars(select(Person).where(Person.id.in_({ln.person_id for ln in lines})))}
+    rows = [SalaryRow(people[ln.person_id].full_name, crypto.decrypt(people[ln.person_id].idnp_enc), ln.iban or "", ln.amount)
+            for ln in lines]
+    fmt = db.get(SalaryProject, s.project_id).file_format
+    fmt = fmt if fmt in ("dbf", "csv", "txt", "xlsx") else "csv"
+    return f"salarii_{s.year}_{s.month:02d}_{s.number or str(s.id)[:8]}.{fmt}", write(rows, fmt)

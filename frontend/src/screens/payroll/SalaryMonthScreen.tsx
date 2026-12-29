@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, downloadFile } from "../../api/client";
+import type { GroupedPayment } from "../../api/payroll";
 import { useAction } from "../../lib/useAction";
 import { day, money } from "../../lib/format";
 import { POSTING_ROLES, can, tabForLink, useShell } from "../../shell/tabs";
@@ -74,13 +75,41 @@ export function SalaryMonthScreen() {
   const [y, m] = ym;
   const url = `/organizations/${orgId}/payroll-month/${y}/${m}`;
 
+  // ordinele salariului net pe contul de tranzit (nu cele către prestatori): din ele — lista pentru proiectul salarial
+  const [cardOrders, setCardOrders] = useState<GroupedPayment[]>([]);
+  const loadCards = useCallback(
+    () =>
+      api<GroupedPayment[]>(
+        `/organizations/${orgId}/payroll/${y}/${m}/grouped-payments`,
+      )
+        .then((r) =>
+          setCardOrders(
+            r.filter(
+              (g) =>
+                g.tax_kind === "net_salary" &&
+                !g.lines.every((l) => l.person_name === g.beneficiary_name),
+            ),
+          ),
+        )
+        .catch(() => setCardOrders([])),
+    [orgId, y, m],
+  );
   const load = useCallback(
     () =>
       run(async () => {
         setFlow(await api<Flow>(url));
+        void loadCards();
       }),
-    [url, run],
+    [url, run, loadCards],
   );
+  const salaryFile = (g: GroupedPayment, fmt: string) =>
+    run(async () => {
+      await downloadFile(
+        `${url}/salary-file/${g.document_id}?fmt=${fmt}`,
+        `salarii_${g.doc_number ?? ""}.${fmt}`,
+      );
+      return "Fișierul s-a descărcat: în MAIB → Cerere plată salarii → Import din fișier.";
+    });
   useEffect(() => void load(), [load]);
   useEffect(() => {
     api<{ accounts: Account[] }>(
@@ -129,6 +158,7 @@ export function SalaryMonthScreen() {
         },
       });
       setFlow(r.flow);
+      void loadCards();
       const errs = Object.entries(r.errors);
       if (errs.length)
         throw new Error(errs.map(([k, v]) => `${k}: ${v}`).join("; "));
@@ -336,6 +366,44 @@ export function SalaryMonthScreen() {
                     Export ordine de plată
                   </button>
                 </div>
+              )}
+              {cardOrders.length > 0 && (
+                <section>
+                  <h3>Lista pentru proiectul salarial (carduri)</h3>
+                  <table className="grid">
+                    <tbody>
+                      {cardOrders.map((g) => (
+                        <tr key={g.document_id}>
+                          <td>
+                            Ordinul nr. {g.doc_number} din {day(g.doc_date)}
+                          </td>
+                          <td className="num">{money(g.amount)}</td>
+                          <td className="muted">
+                            {new Set(g.lines.map((l) => l.person_id)).size}{" "}
+                            angajați
+                          </td>
+                          <td>
+                            {["dbf", "xlsx", "csv", "txt"].map((f) => (
+                              <button
+                                key={f}
+                                className="b"
+                                disabled={busy}
+                                title="Șablonul MAIB: Nume, Prenume, IDNP, IBAN, Suma Salariu"
+                                onClick={() => salaryFile(g, f)}
+                              >
+                                .{f}
+                              </button>
+                            ))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="hint">
+                    Cardurile angajaților se țin la Salarii → Proiect salarial →
+                    conturi personale.
+                  </div>
+                </section>
               )}
               <div className="hint">
                 Impozitul, CNAS și CNAM merg la Trezorerie: IBAN-ul pe fiecare

@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from tests.test_iban import TREZ_CAS, TREZ_IV, mf
 from tests.test_payroll import ong  # noqa: F401
-from tests.test_payroll_api import api, base, contract_body, new_person  # noqa: F401
+from tests.test_payroll_api import IDNP, api, base, contract_body, new_person  # noqa: F401
 
 
 def test_salariile_lunii_pas_cu_pas(api):  # noqa: F811
@@ -168,3 +168,45 @@ def test_iban_trezoreriei_invatat_din_platile_vechi(api):  # noqa: F811
     assert r.status_code == 200 and r.json()["errors"] == {}, r.text
     made = {c["tax_kind"]: c["beneficiary_iban"] for c in r.json()["created"]}
     assert made == {"income_tax": iv, "cnas": cas, "cnam": cam}
+
+
+def test_lista_proiect_salarial_din_ordin_dupa_sablonul_maib(api, db):  # noqa: F811
+    """Ordinul salariului net → fișierul pentru „Cerere plată salarii” (MAIB): Nume, Prenume, IDNP, IBAN, Suma Salariu."""
+    import io
+    import tempfile
+
+    from dbfread import DBF
+    from openpyxl import load_workbook
+
+    from app.l5.models import PersonAccount, SalaryProject
+
+    client, h, org, grants, lines, bank = api
+    p = new_person(client, h, org, name="Ștefănescu Ana Maria")
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    assert client.post(f"{base(org)}/month-close/2026/11/steps/payroll/run", headers=h).status_code == 200
+    paid = client.post(f"{base(org)}/payroll-month/2026/11/pay", headers=h, json={"bank_account_id": str(bank.id),
+                       "doc_date": "2026-12-05", "kinds": ["net_salary"], "salary_iban": "MD17AG000000022510000017"}).json()  # fmt: skip
+    doc = paid["created"][0]
+    url = f"{base(org)}/payroll-month/2026/11/salary-file/{doc['document_id']}"
+    miss = client.get(url, headers=h)
+    assert miss.status_code == 422 and "Ștefănescu Ana Maria" in miss.json()["detail"]
+    proj = SalaryProject(organization_id=org.id, name="MAIB salarii", bank_account_id=bank.id)
+    db.add(proj)
+    db.flush()
+    db.add(PersonAccount(organization_id=org.id, project_id=proj.id, person_id=p["id"], iban="MD92AG000000022510000025"))
+    db.commit()
+    csv = client.get(url + "?fmt=csv", headers=h)
+    assert csv.status_code == 200, csv.text
+    amount = Decimal(doc["amount"])
+    assert csv.content.decode("cp1251") == f"Nume,Prenume,IDNP,IBAN,Suma Salariu\r\nStefanescu,Ana Maria,{IDNP},MD92AG000000022510000025,{amount:.2f}\r\n"
+    txt = client.get(url + "?fmt=txt", headers=h).content.decode("cp1251")
+    assert txt.startswith("Nume^Prenume^IDNP^IBAN^Suma_Salariu\r\nStefanescu^Ana Maria^")
+    with tempfile.NamedTemporaryFile(suffix=".dbf") as fh:
+        fh.write(client.get(url + "?fmt=dbf", headers=h).content)
+        fh.flush()
+        table = DBF(fh.name, encoding="cp1251")
+        assert table.field_names == ["NUME", "PRENUME", "IDNP", "IBAN", "SUMA_SALAR"]
+        (row,) = list(table)
+    assert row["NUME"] == "Stefanescu" and row["IDNP"] == IDNP and Decimal(str(row["SUMA_SALAR"])) == amount
+    ws = load_workbook(io.BytesIO(client.get(url + "?fmt=xlsx", headers=h).content)).active
+    assert [c.value for c in ws[1]] == ["Nume", "Prenume", "IDNP", "IBAN", "Suma Salariu"] and ws["C2"].value == IDNP

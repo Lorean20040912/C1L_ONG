@@ -155,6 +155,9 @@ def _fmt(value, spec: dict) -> str:
     return text[: spec["length"]] if spec.get("length") else text
 
 
+_RO = str.maketrans("ăâîșşțţĂÂÎȘŞȚŢ", "aaissttAAISSTT")
+
+
 def write_dbf(fields: list[dict], records: list[list], encoding: str) -> bytes:
     """dBase III fără memo: C (text), N (număr), D (dată AAAALLZZ)."""
     today = date.today()
@@ -179,7 +182,8 @@ def write_dbf(fields: list[dict], records: list[list], encoding: str) -> bytes:
             elif ftype == "N":
                 cell = (f"{Decimal(value or 0):.{decimals}f}" if value not in (None, "") else "").rjust(length).encode()
             else:
-                cell = str(value or "").encode(encoding, errors="replace")[:length].ljust(length, b" ")
+                text = str(value or "").translate(_RO)  # diacriticele românești nu există în cp1251
+                cell = text.encode(encoding, errors="replace")[:length].ljust(length, b" ")
             if len(cell) > length:
                 raise ExportError(f"valoarea din {name} nu încape în {length} caractere")
             out += cell
