@@ -577,6 +577,9 @@ def import_hr(
     stats["payroll"] = {"months": periods, "entries": entries,
                         "first_month": min(gross).isoformat() if gross else None}  # fmt: skip
     stats["absences"] = _import_leaves(db, org_id, run, ib, contracts)
+    from app.onec_import.infobase_records import import_records
+
+    stats.update(import_records(db, org_id, run, ib, refs, contracts, deps))  # ordine, pontaje, borderouri, popriri …
     return stats
 
 

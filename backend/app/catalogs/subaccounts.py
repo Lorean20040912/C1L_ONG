@@ -130,7 +130,8 @@ def tax_subaccount(purpose: str | None, operation: str) -> str | None:
         return "534.4"
     if "salari" in p or "venitdinsalar" in p:
         return "534.2"
-    if any(k in p for k in ("sursadeplata", "retinutlasursa", "art.90", "art90", "art.91", "art91")):
+    if any(k in p for k in ("sursadeplata", "retinutlasursa", "art.90", "art90", "art.91", "art91",
+                            "predareinposesie", "folosintaaproprietatii", "proprietatiiimobiliare")):  # chiria: reținut la sursă
         return "534.3"
     if "acciz" in p:
         return "534.5"

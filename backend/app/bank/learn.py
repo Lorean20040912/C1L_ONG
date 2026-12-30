@@ -139,9 +139,69 @@ def post_own_transfer(db: Session, organization_id: uuid.UUID, doc: Document, or
         raise PostingError("Alegeți contul contabil al contrapartidei")
     outgoing = str(getattr(order.direction, "value", order.direction)) == PaymentDirection.outgoing.value
     src, dst = (bank, other) if outgoing else (other, bank)
+    if (src.currency or "MDL") != (dst.currency or "MDL"):
+        _post_fx_transfer(db, organization_id, doc, src, dst, user_id)
+        return
     line = LineInput(debit_account_id=dst.account_id, credit_account_id=src.account_id, amount=Decimal(doc.total_amount),
                      entry_date=doc.doc_date, description=(order.purpose or "Transfer între conturi proprii")[:500],
                      analytics=[AnalyticsInput(side="D", subconto_type=SubcontoType.bank_account, ref_id=dst.id),
                                 AnalyticsInput(side="K", subconto_type=SubcontoType.bank_account, ref_id=src.id)])  # fmt: skip
     post_document(db, organization_id=organization_id, document_id=doc.id, lines=[line], user_id=user_id,
                   rule_refs=["transfer între conturi proprii"])  # fmt: skip
+
+
+def _post_fx_transfer(db: Session, organization_id: uuid.UUID, doc: Document, src: BankAccount, dst: BankAccount,
+                      user_id) -> None:  # fmt: skip
+    """Schimb valutar între conturile proprii (vânzarea valutei în contul în lei sau invers): contul în valută la
+    cursul oficial BNM al zilei, contul în lei cu suma primită / plătită efectiv; diferența dintre curs și cursul
+    băncii: 612.7 (favorabilă) / 714.7 (nefavorabilă). Sumele vin din rândurile ambelor extrase legate de document."""
+    from app.bank.models import BankImport, BankTransaction
+    from app.bank.rates import RateError, fresh_rate
+    from app.posting.engine import PostingError
+
+    amounts = {imp_bank: tx.amount for tx, imp_bank in db.execute(
+        select(BankTransaction, BankImport.bank_account_id).join(BankImport, BankImport.id == BankTransaction.import_id)
+        .where(BankTransaction.document_id == doc.id))}  # fmt: skip
+    if src.id not in amounts or dst.id not in amounts:
+        raise PostingError("Schimb valutar: lipsește rândul din extrasul celuilalt cont (importați ambele extrase)")
+    fx, lei = (src, dst) if (src.currency or "MDL") != "MDL" else (dst, src)
+    if (lei.currency or "MDL") != "MDL":
+        raise PostingError("Schimbul între două valute străine se înregistrează manual")
+    try:
+        rate = fresh_rate(db, organization_id, fx.currency, doc.doc_date).rate
+    except RateError as exc:
+        raise PostingError(str(exc)) from None
+    foreign, mdl = Decimal(amounts[fx.id]), Decimal(amounts[lei.id])
+    book = (foreign * Decimal(rate)).quantize(CENT, ROUND_HALF_UP)
+    codes = {a.code: a.id for a in db.scalars(select(Account).where(Account.organization_id == organization_id,
+                                                                    Account.code.in_(("612.7", "612", "714.7", "714"))))}  # fmt: skip
+    gain, loss = codes.get("612.7") or codes.get("612"), codes.get("714.7") or codes.get("714")
+    an = lambda side, b: AnalyticsInput(side=side, subconto_type=SubcontoType.bank_account, ref_id=b.id)  # noqa: E731
+    text = (f"Schimb valutar {foreign} {fx.currency} la cursul BNM {rate}")[:500]
+    lines = []
+    selling = src.id == fx.id  # valuta iese din contul în valută, intră lei
+    main = min(book, mdl)
+    if selling:
+        lines.append(LineInput(debit_account_id=lei.account_id, credit_account_id=fx.account_id, amount=main, entry_date=doc.doc_date,
+                               currency=fx.currency, currency_amount=foreign, description=text, analytics=[an("D", lei), an("K", fx)]))  # fmt: skip
+        if mdl > book and gain:
+            lines.append(LineInput(debit_account_id=lei.account_id, credit_account_id=gain, amount=mdl - book, entry_date=doc.doc_date,
+                                   description="Diferența favorabilă de curs la vânzarea valutei", analytics=[an("D", lei)]))  # fmt: skip
+        elif book > mdl and loss:
+            lines.append(LineInput(debit_account_id=loss, credit_account_id=fx.account_id, amount=book - mdl, entry_date=doc.doc_date,
+                                   currency=fx.currency, currency_amount=Decimal(0), description="Diferența nefavorabilă de curs la vânzarea valutei",
+                                   analytics=[an("K", fx)]))  # fmt: skip
+    else:  # cumpărarea valutei: lei ies, valuta intră la cursul BNM
+        lines.append(LineInput(debit_account_id=fx.account_id, credit_account_id=lei.account_id, amount=main, entry_date=doc.doc_date,
+                               currency=fx.currency, currency_amount=foreign, description=text, analytics=[an("D", fx), an("K", lei)]))  # fmt: skip
+        if mdl > book and loss:
+            lines.append(LineInput(debit_account_id=loss, credit_account_id=lei.account_id, amount=mdl - book, entry_date=doc.doc_date,
+                                   description="Diferența nefavorabilă de curs la cumpărarea valutei", analytics=[an("K", lei)]))  # fmt: skip
+        elif book > mdl and gain:
+            lines.append(LineInput(debit_account_id=fx.account_id, credit_account_id=gain, amount=book - mdl, entry_date=doc.doc_date,
+                                   currency=fx.currency, currency_amount=Decimal(0), description="Diferența favorabilă de curs la cumpărarea valutei",
+                                   analytics=[an("D", fx)]))  # fmt: skip
+    if (book != mdl) and len(lines) == 1:
+        raise PostingError("Lipsesc conturile 612.7 / 714.7 pentru diferența de curs")
+    post_document(db, organization_id=organization_id, document_id=doc.id, lines=lines, user_id=user_id,
+                  rule_refs=["schimb valutar între conturi proprii (curs BNM; diferența 612.7 / 714.7)"])  # fmt: skip

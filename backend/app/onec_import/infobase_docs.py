@@ -115,6 +115,11 @@ def _bank_accounts(ctx: _Ctx) -> dict:
             if d.get("СчетОрганизации") and d.get("СчетБанк"):
                 n = used.setdefault(d["СчетОрганизации"], {})
                 n[d["СчетБанк"]] = n.get(d["СчетБанк"], 0) + 1
+            other = ctx.bank_refs.get(d.get("СчетКонтрагента") or "")
+            if other and other["_owner"] == org_guid and d.get("СчетУчетаРасчетовСКонтрагентом"):
+                # transfer între conturile proprii: contul contabil al celuilalt cont (ex. cardul, fără plăți proprii)
+                n = used.setdefault(other["_guid"], {})
+                n[d["СчетУчетаРасчетовСКонтрагентом"]] = n.get(d["СчетУчетаРасчетовСКонтрагентом"], 0) + 1
     for b in ctx.bank_refs.values():
         iban = normalize_iban(b.get("НомерСчета") or "")
         if not iban:
@@ -127,13 +132,18 @@ def _bank_accounts(ctx: _Ctx) -> dict:
             if acc is None:
                 acc = next((x for x in ctx.db.scalars(select(BankAccount).where(BankAccount.organization_id == ctx.org_id))
                             if crypto.decrypt(x.iban_enc) == iban), None)  # fmt: skip
-            ledger = ctx.account(b.get("СчетУчета") or max(used.get(b["_guid"], {"": 0}).items(), key=lambda x: x[1])[0])
+            # contul contabil folosit cel mai des pe documentele de bancă ale contului; fișa contului (СчетУчета)
+            # doar când documentele lipsesc: în 1C fișa poate arăta alt cont (ex. 244 al cardului atașat)
+            most = max(used.get(b["_guid"], {"": 0}).items(), key=lambda x: x[1])[0]
+            ledger = ctx.account(most or b.get("СчетУчета"))
             if acc is None:
                 acc = BankAccount(organization_id=ctx.org_id, bank_name=bank, currency=currency, account_id=ledger)
                 acc.iban = iban
                 ctx.db.add(acc)
                 ctx.db.flush()
                 made += 1
+            if most and ledger and acc.account_id in (None, ctx.account(b.get("СчетУчета"))):
+                acc.account_id = ledger  # reimport: corectează contul luat din fișă, nu pe cel ales de contabil
             acc.account_id = acc.account_id or ledger
             if link is None:
                 _remember(ctx.db, ctx.org_id, ctx.run, "Catalog.БанковскиеСчета", b["_guid"], "bank_accounts", acc.id)

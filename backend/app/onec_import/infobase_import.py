@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
+from app.bank.models import BankAccount
 from app.catalogs.models import Account
 from app.core import crypto
 from app.core.enums import AccountKind, DocumentType, ImportStatus, SubcontoType
@@ -50,6 +51,69 @@ RO_TYPES = {"ПоступлениеТоваровУслуг": "intrări mărfuri
             "ЗакрытиеМесяца": "închiderea lunii", "АмортизацияОС": "amortizare", "ВводНачальныхОстатков": "solduri inițiale"}  # fmt: skip
 KINDS = {"active": AccountKind.active, "passive": AccountKind.passive, "active_passive": AccountKind.active_passive}
 
+
+
+
+def _grant_policy(db: Session, org_id: uuid.UUID, ib: Infobase) -> str | None:
+    """Politica granturilor după cum le ținea 1C, doar dacă organizația nu are încă politică: creanța pe 234 la
+    semnare (НКО_НачислениеЦелевыхСредств: Dt 234 — Kt 537) și încasarea Dt 242 — Kt 234 = „la semnare”; încasarea
+    direct pe 537 = „la încasare”. Fără politică tranșele din extras nu se pot înregistra."""
+    from app.posting.models import AccountingPolicy
+
+    if db.scalar(select(AccountingPolicy.id).where(AccountingPolicy.organization_id == org_id).limit(1)):
+        return None
+    receivable: dict[str, int] = defaultdict(int)
+    on_receipt = 0
+    first = None
+    for e in ib.entries:
+        if e.recorder_type == "НКО_НачислениеЦелевыхСредств" and (e.debit or "").startswith("234") and (e.credit or "").startswith(("537", "425")):
+            receivable[e.debit] += 1
+        elif e.recorder_type == "ПоступлениеНаРасчетныйСчет" and (e.debit or "").startswith("24") and (e.credit or "").startswith("537"):
+            on_receipt += 1
+        if e.period and (first is None or e.period < first):
+            first = e.period
+    if not receivable and not on_receipt:
+        return None
+    code = max(receivable, key=receivable.get) if receivable else None
+    acc = db.scalar(select(Account).where(Account.organization_id == org_id, Account.code == code)) if code else None
+    rule = "on_signing" if acc is not None and sum(receivable.values()) >= on_receipt else "on_receipt"
+    when = first.date() if isinstance(first, datetime) else (first or datetime(2015, 1, 1).date())
+    db.add(AccountingPolicy(organization_id=org_id, valid_from=when.replace(day=1), grant_recognition=rule,
+                            grant_receivable_account_id=acc.id if rule == "on_signing" else None))  # fmt: skip
+    db.flush()
+    return rule
+
+def _bank_sides(db: Session, ib: Infobase, own: dict[str, uuid.UUID]) -> dict[str, dict[tuple[str, str], uuid.UUID]]:
+    """Contul bancar al rândurilor 1C pe 24x (în 1C fără subconto): documentul plății → (latura, cont) → contul bancar.
+    Plata iese din contul organizației (Kt), încasarea intră în el (Dt), doar dacă contul rândului e contul contabil al
+    acelui cont bancar; altfel rândul e al altui cont propriu cu acel cont contabil (cardul atașat, 244). La transferul
+    între conturile proprii cealaltă latură e contul destinatar (СчетКонтрагента)."""
+    ledger = {b.id: db.get(Account, b.account_id).code for b in db.scalars(select(BankAccount).where(BankAccount.id.in_(list(own.values()))))
+              if b.account_id}  # fmt: skip
+    by_code: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for bid, code in ledger.items():
+        by_code[code].append(bid)
+
+    def pick(guid: str | None, code: str) -> uuid.UUID | None:
+        bid = own.get(guid or "")
+        if bid and ledger.get(bid) == code:
+            return bid
+        return by_code[code][0] if len(by_code[code]) == 1 else None
+
+    acc_code = {a["guid"]: a["code"] for a in ib.accounts if a.get("guid")}
+    out: dict[str, dict[tuple[str, str], uuid.UUID]] = {}
+    for kind, side in (("СписаниеСРасчетногоСчета", "K"), ("ПоступлениеНаРасчетныйСчет", "D")):
+        for d in ib.objects.get(f"Document.{kind}", []):
+            sides: dict[tuple[str, str], uuid.UUID] = {}
+            code = acc_code.get(d.get("СчетБанк") or "")
+            if code and (bid := pick(d.get("СчетОрганизации"), code)):
+                sides[(side, code)] = bid
+            other_code = acc_code.get(d.get("СчетУчетаРасчетовСКонтрагентом") or "")
+            if d.get("СчетКонтрагента") in own and other_code and (bid := pick(d["СчетКонтрагента"], other_code)):
+                sides[("D" if side == "K" else "K", other_code)] = bid
+            if sides:
+                out[d["_guid"]] = sides
+    return out
 
 def _foreign_entries(db: Session, org_id: uuid.UUID) -> int:
     """Înregistrările organizației care nu vin din acest import (atunci istoria 1C s-ar adăuga peste ele)."""
@@ -174,6 +238,14 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     stats.update(_catalogs(db, org_id, run, ib, refs, accounts))
     stats.update(import_projects(db, org_id, run, ib, refs))  # proiectele ONG → granturi și linii de buget
 
+    # conturile bancare proprii înaintea înregistrărilor: în 1C rândurile pe 242/244 n-au subconto „cont bancar”,
+    # contul e în documentul de bancă (СчетОрганизации); fără el extrasul nu se poate compara pe fiecare cont
+    from app.onec_import.infobase_docs import _bank_accounts, _Ctx
+
+    bank_ctx = _Ctx(db, org_id, run, ib, refs, user_id)
+    _bank_accounts(bank_ctx)
+    bank_lines = _bank_sides(db, ib, bank_ctx.own_accounts)
+    stats["policy"] = _grant_policy(db, org_id, ib)
     # istoria: câte un document pe fiecare document 1C, cu rândurile lui exact
     by_doc: dict[str, list] = defaultdict(list)
     for e in ib.entries:
@@ -192,6 +264,11 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
             analytics = [AnalyticsInput(side, SUBCONTO[kind], refs[(kind, ref)])
                          for side, subs in (("D", e.sub_dt), ("K", e.sub_ct)) for kind, ref in subs if (kind, ref) in refs]  # fmt: skip
             lost_subconto += sum((k, ref) not in refs for subs in (e.sub_dt, e.sub_ct) for k, ref in subs)
+            if g in bank_lines:
+                for side, code in (("D", e.debit), ("K", e.credit)):
+                    bank = bank_lines[g].get((side, code))
+                    if bank and not any(a.side == side and a.subconto_type == SubcontoType.bank_account for a in analytics):
+                        analytics.append(AnalyticsInput(side, SubcontoType.bank_account, bank))
             currency_lines += bool(e.currency_dt or e.currency_ct)
             if e.amount == 0:  # rândurile doar cu cantitate (sumă 0) nu au efect în balanță; negativ = storno în roșu
                 zero_lines += 1

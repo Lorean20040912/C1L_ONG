@@ -17,16 +17,23 @@ from decimal import Decimal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.audit.service import write_audit
 from app.bank.classify import guess_operation
 from app.bank.export_check import check_orders, is_resident
 from app.bank.exporters import ExportError, ExportOrder, clean_doc_number, export_orders
-from app.bank.models import BankAccount, BankFormat, BankImport, BankTransaction, PaymentBatch
+from app.bank.models import (
+    BankAccount,
+    BankFormat,
+    BankImport,
+    BankTransaction,
+    PaymentBatch,
+)
 from app.bank.parsers import ParseError, StatementRow, parse_amount, parse_statement
 from app.bank.rates import RateError, fresh_rate
 from app.catalogs.models import Account, Counterparty
 from app.core import iban as ib
 from app.core.crypto_bank import normalize_iban
-from app.core.enums import DocumentType, PaymentDirection
+from app.core.enums import DocumentType, PaymentDirection, SubcontoType
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.documents.posting import BASE_CURRENCY, order_kind, post_payment
 from app.grants.models import Grant
@@ -86,6 +93,13 @@ def find_counterparty(
         ):
             if normalize_iban(cp.iban_enc) == iban:
                 return cp
+        from app.l2.models import CounterpartyBankAccount
+
+        # celelalte conturi ale partenerului (aduse din 1C sau adăugate în fișă)
+        cp_id = db.scalar(select(CounterpartyBankAccount.counterparty_id).where(
+            CounterpartyBankAccount.organization_id == organization_id, CounterpartyBankAccount.iban == iban).limit(1))  # fmt: skip
+        if cp_id:
+            return db.get(Counterparty, cp_id)
     return None
 
 
@@ -111,7 +125,9 @@ def _grant_by_tranche(db: Session, organization_id: uuid.UUID, row: StatementRow
         return {w for w in re.split(r"[^a-z0-9]+", (t or "").lower()) if len(w) > 2}
 
     purpose = (row.purpose or "").upper()
-    by_code = {g for g, code, _ in rows if code and len(code) >= 4 and re.search(rf"(?<![A-Z0-9]){re.escape(code.upper())}(?![A-Z0-9])", purpose)}
+    squeezed = purpose.replace(" ", "")  # extrasele rup cuvintele: „G15 352”
+    by_code = {g for g, code, _ in rows if code and len(code) >= 4 and any(
+        re.search(rf"(?<![A-Z0-9]){re.escape(code.upper().replace(' ', ''))}(?![0-9])", t) for t in (purpose, squeezed))}  # fmt: skip
     if len(by_code) == 1:
         return by_code.pop()
     payer = words(cp_name or row.counterparty_name)
@@ -125,6 +141,8 @@ def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, co
     grantul cu tranșe neprimite după cod în destinație sau după numele finanțatorului."""
     if bank.grant_id:
         return bank.grant_id
+    if row is not None and row.direction == PaymentDirection.incoming and (by_code := _grant_by_tranche(db, organization_id, row, None)):
+        return by_code  # codul grantului scris în destinație bate istoricul partenerului (finanțatorul are mai multe granturi)
     if counterparty_id is None:
         return _grant_by_tranche(db, organization_id, row, cp_name) if row is not None else None
     last = db.scalar(
@@ -189,6 +207,66 @@ def _recorded_payment(db: Session, organization_id: uuid.UUID, bank: BankAccount
     )
 
 
+def _mistyped_payment(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: StatementRow,
+                      cp_id: uuid.UUID | None) -> Document | None:  # fmt: skip
+    """Plata adusă din 1C cu altă sumă decât în extras (tastată greșit): aceeași zi, același sens, același partener și
+    aceeași destinație, singura de felul ei și nelegată de alt rând. Extrasul e dovada băncii: rândul o confirmă."""
+    from app.bank.classify import _plain
+    from app.onec_import.models import OnecIdMap
+
+    if not cp_id or not row.purpose:
+        return None
+    linked = select(BankTransaction.document_id).where(BankTransaction.document_id.is_not(None))
+    onec = select(OnecIdMap.local_id).where(OnecIdMap.organization_id == organization_id)
+    want = _plain(row.purpose).replace(" ", "")[:40]
+    found = [
+        (doc, order)
+        for doc, order in db.execute(
+            select(Document, PaymentOrder)
+            .join(PaymentOrder, PaymentOrder.document_id == Document.id)
+            .where(Document.organization_id == organization_id, PaymentOrder.bank_account_id == bank.id,
+                   PaymentOrder.direction == row.direction, Document.doc_date == row.tx_date,
+                   Document.counterparty_id == cp_id, Document.total_amount != row.amount,
+                   Document.id.not_in(linked), Document.id.in_(onec))  # fmt: skip
+        )
+        if len(want) >= 12 and _plain(order.purpose).replace(" ", "")[:40] == want
+    ]
+    return found[0][0] if len(found) == 1 else None
+
+
+def _fix_amount(db: Session, organization_id: uuid.UUID, doc: Document, amount: Decimal, user_id) -> None:
+    """Suma documentului după extras; înregistrările vechi se anulează (se refac la confirmarea rândului)."""
+    from app.posting.engine import unpost_document
+
+    old = doc.total_amount
+    if doc.is_posted:
+        unpost_document(db, organization_id=organization_id, document_id=doc.id, user_id=user_id)
+    order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+    if order is not None and order.lines and old:
+        ratio = Decimal(amount) / Decimal(old)
+        for ln in order.lines:
+            ln.amount = (Decimal(ln.amount) * ratio).quantize(Decimal("0.01"))
+        order.lines[-1].amount += Decimal(amount) - sum((Decimal(ln.amount) for ln in order.lines), Decimal(0))
+    doc.total_amount = amount
+    db.flush()
+    write_audit(db, action="update", entity="documents", entity_id=doc.id, organization_id=organization_id, user_id=user_id,
+                old_values={"total_amount": str(old)}, new_values={"total_amount": str(amount), "reason": "suma din extrasul bancar"})  # fmt: skip
+
+
+def _bank_side_elsewhere(db: Session, organization_id: uuid.UUID, doc: Document, bank_account_id: uuid.UUID,
+                         direction: PaymentDirection) -> bool:  # fmt: skip
+    """Rândurile documentului nu ating contul contabil al contului bancar din extras pe latura băncii (Kt la plată,
+    Dt la încasare)."""
+    from app.posting.models import EntryLine
+
+    bank = db.get(BankAccount, bank_account_id)
+    if bank is None or not bank.account_id:
+        return False
+    lines = db.scalars(select(EntryLine).where(EntryLine.organization_id == organization_id, EntryLine.document_id == doc.id)).all()
+    side = "credit_account_id" if direction == PaymentDirection.outgoing else "debit_account_id"
+    return bool(lines) and all(getattr(ln, side) != bank.account_id for ln in lines)
+
+
 def onec_closed_years(db: Session, organization_id: uuid.UUID) -> set[int]:
     """Anii ținuți integral în 1C (plăți bancare aduse din 1C până în decembrie): acolo contabilitatea e cea din 1C,
     deja verificată și raportată — rândurile de extras care nu se regăsesc nu devin ciorne noi."""
@@ -205,6 +283,41 @@ def onec_closed_years(db: Session, organization_id: uuid.UUID) -> set[int]:
     return {int(y) for y, last in rows if last and last.month == 12}
 
 
+def _own_by_number(own_ibans: set[str], number: str) -> str | None:
+    """IBAN-ul propriu al cărui număr de cont (fără prefixul MDxxAG000…) e cel dat: un singur cont, cel puțin 8 cifre."""
+    digits = number.strip()
+    if not digits.isdigit() or len(digits) < 8:
+        return None
+    found = [i for i in own_ibans if i and i.endswith(digits)]
+    return found[0] if len(found) == 1 else None
+
+
+def _adopt_currency(db: Session, organization_id: uuid.UUID, bank: BankAccount, rows: list[StatementRow]) -> None:
+    """Contul fără nicio operație ia valuta din extras (în 1C contul valutar putea fi trecut în lei): altfel toate
+    rândurile ar fi refuzate. Contul contabil al contului în valută: 243.1 (conturi curente în valută, în țară)."""
+    from app.posting.models import EntryLineAnalytics
+
+    found = {r.currency for r in rows if r.currency and r.currency.isalpha()}
+    if len(found) != 1 or (cur := found.pop()) == bank.currency:
+        return
+    used = db.scalar(select(BankTransaction.id).join(BankImport, BankImport.id == BankTransaction.import_id)
+                     .where(BankImport.bank_account_id == bank.id).limit(1)) or db.scalar(  # fmt: skip
+        select(EntryLineAnalytics.entry_line_id).where(EntryLineAnalytics.subconto_type == SubcontoType.bank_account,
+                                            EntryLineAnalytics.ref_id == bank.id).limit(1))  # fmt: skip
+    if used:
+        return
+    old = bank.currency
+    bank.currency = cur
+    if cur != BASE_CURRENCY:
+        acc = db.get(Account, bank.account_id) if bank.account_id else None
+        if acc is None or not acc.code.startswith("243"):
+            bank.account_id = db.scalar(select(Account.id).where(Account.organization_id == organization_id,
+                                                                 Account.code.in_(("243.1", "243"))).order_by(Account.code.desc()).limit(1)) or bank.account_id  # fmt: skip
+    db.flush()
+    write_audit(db, action="update", entity="bank_accounts", entity_id=bank.id, organization_id=organization_id, user_id=None,
+                old_values={"currency": old}, new_values={"currency": cur, "reason": "valuta din extrasul bancar"})  # fmt: skip
+
+
 def _twin_transfer(db: Session, organization_id: uuid.UUID, bank: BankAccount, other: BankAccount, row: StatementRow):
     """Documentul transferului între conturile proprii creat din extrasul celuilalt cont (sens opus, aceeași zi și
     sumă), încă nelegat de un rând al acestui cont."""
@@ -215,12 +328,21 @@ def _twin_transfer(db: Session, organization_id: uuid.UUID, bank: BankAccount, o
         select(Document, PaymentOrder)
         .join(PaymentOrder, PaymentOrder.document_id == Document.id)
         .where(Document.organization_id == organization_id, PaymentOrder.bank_account_id == other.id,
-               PaymentOrder.direction == opposite, Document.doc_date == row.tx_date,
-               Document.total_amount == row.amount, Document.id.not_in(mine))
+               PaymentOrder.direction == opposite, Document.doc_date == row.tx_date, Document.id.not_in(mine))
     ):  # fmt: skip
-        if normalize_iban(order.beneficiary_iban or "") == normalize_iban(bank.iban):
+        if normalize_iban(order.beneficiary_iban or "") != normalize_iban(bank.iban):
+            continue
+        if doc.total_amount == row.amount and (doc.currency or BASE_CURRENCY) == (bank.currency or BASE_CURRENCY):
             return doc
+        if (doc.currency or BASE_CURRENCY) != (bank.currency or BASE_CURRENCY) and _fx_pair(order.purpose, row.purpose, doc.total_amount, row.amount):
+            return doc  # schimb valutar: aceeași tranzacție, sume în valute diferite
     return None
+
+
+def _fx_pair(purpose_a: str | None, purpose_b: str | None, amount_a, amount_b) -> bool:
+    """Ambele sume apar în destinația schimbului valutar („Tranzactie EUR1114.20/MDL22183.72”)."""
+    text = ((purpose_a or "") + " " + (purpose_b or "")).replace(" ", "").replace(",", ".")
+    return f"{Decimal(amount_a):.2f}" in text and f"{Decimal(amount_b):.2f}" in text
 
 
 def _own_transfer(db: Session, organization_id: uuid.UUID, bank: BankAccount, other: BankAccount, row: StatementRow,
@@ -319,7 +441,10 @@ def import_statement(
     org = db.get(Organization, organization_id)
     own_banks = {normalize_iban(b.iban): b for b in db.scalars(select(BankAccount).where(BankAccount.organization_id == organization_id))}
     own_ibans = set(own_banks)
+    _adopt_currency(db, organization_id, bank, parsed.rows)
     for row in parsed.rows:
+        if row.counterparty_iban and row.counterparty_iban not in own_ibans and (full := _own_by_number(own_ibans, row.counterparty_iban)):
+            row.counterparty_iban = full  # banca scrie uneori contul propriu fără prefixul IBAN (ex. la schimbul valutar)
         if row.counterparty_idno and org and row.counterparty_idno == org.idno and row.counterparty_iban not in own_ibans:
             # banca pune codul nostru fiscal la plătitorii persoane fizice (plăți pentru servicii prin cont/card):
             # partenerul e cel cu contul plătitor, nu organizația însăși
@@ -358,6 +483,15 @@ def import_statement(
             tx.document_id, tx.match = doc.id, "exported_order"
         elif recorded is not None:
             tx.document_id, tx.match = recorded.id, "existing_order"
+        elif row.tx_date.year not in closed_years and (typo := _mistyped_payment(db, organization_id, bank, row, cp.id if cp else None)):
+            _fix_amount(db, organization_id, typo, row.amount, user_id)
+            tx.document_id, tx.match = typo.id, "corrected_order"
+            order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == typo.id))
+            if row.direction == PaymentDirection.incoming and order is not None and not order.lines:
+                # tranșa de la finanțator dusă în 1C ca plată de la cumpărător: grantul după contract / destinație
+                if grant_id := suggest_grant(db, organization_id, bank, typo.counterparty_id, row, cp.name if cp else None):
+                    order.lines = [PaymentOrderLine(grant_id=grant_id, amount=row.amount)]
+                    db.flush()
         elif row.tx_date.year in closed_years:
             tx.match = "onec_year"  # anul e ținut în 1C: rândul rămâne doar în extras, fără ciornă
         else:
@@ -410,7 +544,7 @@ def post_transactions(
 ) -> dict[uuid.UUID, str | None]:
     """Confirmă rândurile: grantul / contrapartida aleasă de contabil, apoi înregistrarea ordinului.
     Fiecare rând în savepoint propriu: o eroare nu oprește celelalte. Rezultat: id → eroare (None = reușit)."""
-    _, rows = import_transactions(db, organization_id, import_id)
+    record, rows = import_transactions(db, organization_id, import_id)
     by_id = {tx.id: tx for tx in rows}
     results: dict[uuid.UUID, str | None] = {}
     closed_years = onec_closed_years(db, organization_id)
@@ -427,6 +561,13 @@ def post_transactions(
         try:
             doc = db.get(Document, tx.document_id)
             order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+            if (doc.is_posted and doc.doc_date.year not in closed_years and order is not None
+                    and _bank_side_elsewhere(db, organization_id, doc, record.bank_account_id, tx.direction)):  # fmt: skip
+                # plata adusă din 1C pe alt cont contabil decât al contului bancar din extras (în 1C contul bancar
+                # era legat de 244, iar banii au ieșit din 242): în anul încă deschis se refac rândurile după extras
+                from app.posting.engine import unpost_document
+
+                unpost_document(db, organization_id=organization_id, document_id=doc.id, user_id=user_id)
             if doc.is_posted or (tx.match != "new_draft" and doc.doc_date.year in closed_years):
                 # anul ținut în 1C rămâne exact cum e acolo, chiar și documentele neînregistrate
                 results[tx.id] = None
@@ -467,7 +608,8 @@ def post_transactions(
                 other = own_banks.get(normalize_iban(order.beneficiary_iban or "")) if order.beneficiary_iban else None
                 if other is not None:
                     order.account_id = other.account_id  # contul bancar fără cont contabil: rămâne de ales
-                elif (guess := guess_operation(order.direction, order.purpose, order.beneficiary_name)) != "other":
+                elif (guess := guess_operation(order.direction, order.purpose, order.beneficiary_name,
+                                               has_grant=any(ln.grant_id for ln in order.lines or []))) != "other":  # fmt: skip
                     order.operation = guess
             db.flush()
             from app.bank.learn import post_like, post_own_transfer
@@ -477,7 +619,11 @@ def post_transactions(
 
             from_1c = db.scalar(select(OnecIdMap.id).where(OnecIdMap.organization_id == organization_id,
                                                           OnecIdMap.local_id == doc.id).limit(1)) is not None  # fmt: skip
-            learn = not overridden and (tx.match in ("new_draft", "existing_order") or from_1c)
+            learn = not overridden and (tx.match in ("new_draft", "existing_order", "corrected_order") or from_1c)
+            if order.direction == PaymentDirection.incoming and any(ln.grant_id for ln in order.lines or []):
+                # tranșa de la finanțator: după politica granturilor (Dt 242 — Kt 234 / 537), nu după o încasare
+                # veche a aceluiași partener, care în 1C putea fi pusă greșit (ex. ca plată de la cumpărător, 221)
+                learn = False
             other = own_banks.get(normalize_iban(order.beneficiary_iban or "")) if order.beneficiary_iban else None
             if other is not None and other.id != order.bank_account_id and not overridden:
                 post_own_transfer(db, organization_id, doc, order, other, user_id)

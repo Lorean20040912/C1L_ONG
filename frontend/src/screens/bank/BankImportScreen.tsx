@@ -19,6 +19,7 @@ import type { PayOp } from "../PaymentForm";
 const MATCH: Record<string, string> = {
   exported_order: "ordin exportat",
   existing_order: "deja înregistrată",
+  corrected_order: "din 1C, suma corectată după extras",
   onec_year: "an ținut în 1C",
   new_draft: "ciornă nouă",
 };

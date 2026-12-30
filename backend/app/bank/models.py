@@ -92,7 +92,7 @@ class BankTransaction(Base):
     doc_number: Mapped[str | None] = mapped_column(String)
     counterparty_name: Mapped[str | None] = mapped_column(String)
     currency: Mapped[str | None] = mapped_column(CHAR(3))
-    match: Mapped[str | None] = mapped_column(String)  # new_draft / exported_order / existing_order
+    match: Mapped[str | None] = mapped_column(String)  # new_draft / exported_order / existing_order / corrected_order / onec_year
 
 
 class PaymentBatch(Base):
