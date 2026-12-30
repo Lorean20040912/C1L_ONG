@@ -23,6 +23,14 @@ from app.onec_import.models import OnecIdMap, OnecImportRun
 FUNDING = {"Гранты": "grant", "ФинансированиеОтУчредителя": "donație"}
 
 
+
+def misread(value: Decimal) -> Decimal:
+    """Cum citea importul vechi un număr cu lungime pară din 1C: prima zecimală intra și în partea întreagă
+    (123456.70 → 1234567.70)."""
+    whole = int(value)
+    frac = value - whole
+    return Decimal(whole * 10 + int(frac * 10)) + frac
+
 def _link(db: Session, org_id: uuid.UUID, onec_type: str, g: str) -> OnecIdMap | None:
     return db.scalar(select(OnecIdMap).where(OnecIdMap.organization_id == org_id, OnecIdMap.onec_type == onec_type,
                                              OnecIdMap.onec_guid == uuid.UUID(g)))  # fmt: skip
@@ -115,6 +123,10 @@ def import_projects(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Info
                 db.flush()
                 created += 1
             _remember(db, org_id, run, "Catalog.НКО_Проекты", p["_guid"], "grants", grant.id)
+        else:
+            total = Decimal(p.get("СуммаПроекта") or 0).quantize(Decimal("0.01"))
+            if total and grant.total_amount == misread(total):
+                grant.total_amount = total  # suma citită greșit de importul vechi (cifra în plus) se corectează
         refs[("grant", p["_guid"])] = grant.id
     db.flush()
     made = 0

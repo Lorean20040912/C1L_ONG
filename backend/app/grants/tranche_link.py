@@ -12,7 +12,7 @@ from decimal import Decimal
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.enums import PaymentDirection
+from app.core.enums import DocumentType, PaymentDirection
 from app.documents.models import Document, PaymentOrder
 from app.grants.models import Grant, GrantTranche
 from app.posting.models import EntryLine
@@ -48,6 +48,36 @@ def link_receipt(db: Session, tranche: GrantTranche, doc: Document) -> None:
     rerate_grant(db, db.get(Grant, tranche.grant_id), {tranche.number})
 
 
+def _recognize_on_receipt(db: Session, organization_id: uuid.UUID, tranche: GrantTranche, doc: Document,
+                          user_id: uuid.UUID | None) -> None:
+    """Politica „recunoaștere la semnare”: încasarea stinge creanța (Dt 242 — Kt 234). Tranșa încă nerecunoscută
+    se recunoaște la data încasării, cu suma în lei din extras (Dt 234 — Kt 425 / 537), ca creanța să nu rămână
+    în minus."""
+    from app.grants.advanced_router import _recognition_document, _recognition_number, _term
+    from app.posting.engine import post_document
+    from app.posting.models import AccountingPolicy
+    from app.posting.rules import OperationInput, build_lines, policy_in_force
+
+    policy: AccountingPolicy | None = policy_in_force(db, organization_id, doc.doc_date)
+    if policy is None or policy.grant_recognition != "on_signing" or not doc.total_amount:
+        return
+    grant = db.get(Grant, tranche.grant_id)
+    rec = _recognition_document(db, organization_id, grant, tranche)
+    if rec is not None and rec.is_posted:
+        return
+    if rec is None:
+        rec = Document(organization_id=organization_id, type=DocumentType.other, doc_number=_recognition_number(tranche, grant),
+                       doc_date=doc.doc_date, total_amount=doc.total_amount, currency="MDL", uploaded_by=user_id)  # fmt: skip
+        db.add(rec)
+        db.flush()
+    generated = build_lines(db, organization_id=organization_id, document_type="grant_income", doc_date=doc.doc_date,
+                            operations=[OperationInput(operation="recognition", amount=doc.total_amount,
+                                                       attributes={"term": _term(grant, doc.doc_date)}, grant_id=grant.id,
+                                                       description=f"Recunoaștere tranșa {tranche.number} {grant.code} (la încasare)")])  # fmt: skip
+    post_document(db, organization_id=organization_id, document_id=rec.id, lines=[g.line for g in generated], user_id=user_id,
+                  rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated])  # fmt: skip
+
+
 def auto_receive(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID, user_id: uuid.UUID | None = None) -> dict | None:
     """Încasarea înregistrată pe un singur grant → prima lui tranșă neprimită. Nimic dacă e deja legată, dacă grantul
     nu are tranșe deschise sau dacă tranșa are deja „Intrare de finanțare”."""
@@ -69,7 +99,10 @@ def auto_receive(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID
     )
     if tranche is None or funding_receipt_twin(db, organization_id, tranche) is not None:
         return None
+    was = tranche.status
     link_receipt(db, tranche, doc)
+    if was == "planned":
+        _recognize_on_receipt(db, organization_id, tranche, doc, user_id)
     from app.audit.service import write_audit
 
     write_audit(db, action="update", entity="grant_tranches", entity_id=tranche.id, organization_id=organization_id,

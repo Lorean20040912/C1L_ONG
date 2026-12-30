@@ -200,6 +200,14 @@ def _remember(db: Session, org_id: uuid.UUID, run: OnecImportRun, onec_type: str
                      import_run_id=run.id))  # fmt: skip
 
 
+def _from_statement(db: Session, doc_id: uuid.UUID) -> bool:
+    """Documentul a fost legat de un rând din extras și înregistrat de acolo (după importul 1C)."""
+    from app.bank.models import BankTransaction
+
+    return db.scalar(select(BankTransaction.id).where(BankTransaction.document_id == doc_id).limit(1)) is not None and bool(
+        db.scalar(select(EntryLine.id).where(EntryLine.document_id == doc_id).limit(1)))
+
+
 def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, ib: Infobase) -> OnecImportRun:
     org_id = organization_id
     if len(ib.organizations) > 1:
@@ -250,7 +258,7 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
     by_doc: dict[str, list] = defaultdict(list)
     for e in ib.entries:
         by_doc[e.recorder].append(e)
-    done = skipped = lines_total = zero_lines = lost_subconto = currency_lines = 0
+    done = skipped = kept = lines_total = zero_lines = lost_subconto = currency_lines = 0
     for g, entries in by_doc.items():
         info = ib.documents.get(g, {"type": entries[0].recorder_type, "number": "", "date": entries[0].period})
         onec_type = f"Document.{info['type']}"
@@ -288,7 +296,9 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
             continue
         if existing:  # importat deja: se reînregistrează cu analitica completă (proiect, linie de buget), aceleași sume
             doc = db.get(Document, existing.local_id)
-            if doc is not None and not doc.deletion_mark:
+            if doc is not None and _from_statement(db, doc.id):
+                kept += 1  # înregistrat din extrasul bancar (sumă corectată, grant, cont): extrasul rămâne sursa
+            elif doc is not None and not doc.deletion_mark:
                 post_document(db, organization_id=org_id, document_id=doc.id, lines=lines, user_id=user_id,
                               rule_refs=[f"import 1C: {info['type']}"], allow_storno=True)  # fmt: skip
             skipped += 1
@@ -304,7 +314,8 @@ def run_import(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID, i
         _remember(db, org_id, run, onec_type, g, "documents", doc.id)
         done += 1
         lines_total += len(lines)
-    stats["documents"] = {"created": done, "skipped": skipped, "lines": lines_total, "zero_amount_lines": zero_lines}
+    stats["documents"] = {"created": done, "skipped": skipped, "lines": lines_total, "zero_amount_lines": zero_lines,
+                          "kept_from_statement": kept}  # fmt: skip
     stats["subconto_not_linked"] = lost_subconto  # obiecte negăsite în cataloage (ex. persoana fără IDNP)
     stats["currency_lines"] = currency_lines  # suma în valută din 1C nu se păstrează, doar suma în lei
     stats["persons_without_idnp"] = [p["name"] for p in ib.catalogs.get("person", []) if len(p.get("idno", "")) != 13]

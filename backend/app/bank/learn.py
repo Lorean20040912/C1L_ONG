@@ -10,7 +10,7 @@ de activitate. Fără model, documentul se înregistrează după regulile obișn
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.bank.classify import guess_operation
@@ -150,13 +150,30 @@ def post_own_transfer(db: Session, organization_id: uuid.UUID, doc: Document, or
                   rule_refs=["transfer între conturi proprii"])  # fmt: skip
 
 
+def _book_value(db: Session, fx: BankAccount, foreign: Decimal, on_date) -> Decimal | None:
+    """Valoarea în lei a valutei vândute, la cursul cu care a intrat (valuta primită în aceeași zi pe contul în
+    valută, cu aceeași sumă). Altfel None: se ia suma în lei a conversiei."""
+    from app.bank.models import BankImport, BankTransaction
+
+
+    for tx in db.scalars(select(BankTransaction).join(BankImport, BankImport.id == BankTransaction.import_id).where(
+            BankImport.bank_account_id == fx.id, BankTransaction.tx_date == on_date,
+            BankTransaction.direction == PaymentDirection.incoming, BankTransaction.amount == foreign,
+            BankTransaction.document_id.is_not(None))):  # fmt: skip
+        mdl = db.scalar(select(func.sum(EntryLine.amount)).where(EntryLine.document_id == tx.document_id,
+                                                                 EntryLine.debit_account_id == fx.account_id))  # fmt: skip
+        if mdl:
+            return Decimal(mdl)
+    return None
+
+
 def _post_fx_transfer(db: Session, organization_id: uuid.UUID, doc: Document, src: BankAccount, dst: BankAccount,
                       user_id) -> None:  # fmt: skip
-    """Schimb valutar între conturile proprii (vânzarea valutei în contul în lei sau invers): contul în valută la
-    cursul oficial BNM al zilei, contul în lei cu suma primită / plătită efectiv; diferența dintre curs și cursul
-    băncii: 612.7 (favorabilă) / 714.7 (nefavorabilă). Sumele vin din rândurile ambelor extrase legate de document."""
+    """Schimb valutar între conturile proprii (vânzarea valutei în contul în lei sau invers), la cursul conversiei
+    (al finanțatorului / băncii), nu la cursul BNM: valuta iese la valoarea cu care a intrat, contul în lei cu suma
+    primită / plătită efectiv; o diferență rămasă: 612.7 (favorabilă) / 714.7 (nefavorabilă). Sumele vin din
+    rândurile ambelor extrase legate de document."""
     from app.bank.models import BankImport, BankTransaction
-    from app.bank.rates import RateError, fresh_rate
     from app.posting.engine import PostingError
 
     amounts = {imp_bank: tx.amount for tx, imp_bank in db.execute(
@@ -167,17 +184,16 @@ def _post_fx_transfer(db: Session, organization_id: uuid.UUID, doc: Document, sr
     fx, lei = (src, dst) if (src.currency or "MDL") != "MDL" else (dst, src)
     if (lei.currency or "MDL") != "MDL":
         raise PostingError("Schimbul între două valute străine se înregistrează manual")
-    try:
-        rate = fresh_rate(db, organization_id, fx.currency, doc.doc_date).rate
-    except RateError as exc:
-        raise PostingError(str(exc)) from None
     foreign, mdl = Decimal(amounts[fx.id]), Decimal(amounts[lei.id])
-    book = (foreign * Decimal(rate)).quantize(CENT, ROUND_HALF_UP)
+    # cursul finanțatorului / al băncii la conversie (lei / valută), nu cursul BNM: valuta iese din cont la cursul cu
+    # care a intrat în aceeași zi, deci fără diferență de curs; diferența apare doar dacă valuta a stat la alt curs
+    rate = (mdl / foreign).quantize(Decimal("0.0001"), ROUND_HALF_UP) if foreign else Decimal(0)
+    book = _book_value(db, fx, foreign, doc.doc_date) or mdl
     codes = {a.code: a.id for a in db.scalars(select(Account).where(Account.organization_id == organization_id,
                                                                     Account.code.in_(("612.7", "612", "714.7", "714"))))}  # fmt: skip
     gain, loss = codes.get("612.7") or codes.get("612"), codes.get("714.7") or codes.get("714")
     an = lambda side, b: AnalyticsInput(side=side, subconto_type=SubcontoType.bank_account, ref_id=b.id)  # noqa: E731
-    text = (f"Schimb valutar {foreign} {fx.currency} la cursul BNM {rate}")[:500]
+    text = (f"Schimb valutar {foreign} {fx.currency} la cursul {rate}")[:500]
     lines = []
     selling = src.id == fx.id  # valuta iese din contul în valută, intră lei
     main = min(book, mdl)
@@ -204,4 +220,4 @@ def _post_fx_transfer(db: Session, organization_id: uuid.UUID, doc: Document, sr
     if (book != mdl) and len(lines) == 1:
         raise PostingError("Lipsesc conturile 612.7 / 714.7 pentru diferența de curs")
     post_document(db, organization_id=organization_id, document_id=doc.id, lines=lines, user_id=user_id,
-                  rule_refs=["schimb valutar între conturi proprii (curs BNM; diferența 612.7 / 714.7)"])  # fmt: skip
+                  rule_refs=["schimb valutar între conturi proprii (cursul conversiei; diferența 612.7 / 714.7)"])  # fmt: skip

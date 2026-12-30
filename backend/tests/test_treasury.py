@@ -290,3 +290,22 @@ def test_alta_organizatie_nu_vede_documentele(client, api, ong, db):
     h2 = auth_headers(other)
     assert client.get(f"/organizations/{org2.id}/treasury/docs/{d}", headers=h2).status_code == 404
     assert client.get(f"/organizations/{ong['org'].id}/treasury/docs?kind=bank_receipt", headers=h2).status_code == 404
+
+
+def test_cotizatia_necalculata_merge_direct_la_venit(api, ong, db):
+    """Ca în 1C: fără calculul cotizațiilor (Dt 234 — Kt 617) încasarea e venit (Dt 242 — Kt 617.1)."""
+    extra = make_accounts(db, ong["org"], "617", "617.1")
+    bank = str(ong["bank"].id)
+    d = api.make_posted(kind="bank_receipt", operation="membership", amount="100.00", bank_account_id=bank)
+    assert api.entries(d) == [("242", "617.1", "100.00")]
+    from app.posting.engine import LineInput, post_document
+    from app.documents.models import Document
+    from app.core.enums import DocumentType
+
+    acc = Document(organization_id=ong["org"].id, type=DocumentType.other, doc_number="C-1", doc_date=date(2026, 11, 1))
+    db.add(acc)
+    db.flush()
+    post_document(db, organization_id=ong["org"].id, document_id=acc.id, user_id=None,
+                  lines=[LineInput(debit_account_id=ong["acc"]["234"].id, credit_account_id=extra["617"].id, amount=Decimal(50))])  # fmt: skip
+    d = api.make_posted(kind="bank_receipt", operation="membership", amount="50.00", bank_account_id=bank)
+    assert api.entries(d) == [("242", "234", "50.00")]  # calculate în prealabil: încasarea stinge creanța

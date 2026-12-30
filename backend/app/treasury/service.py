@@ -240,6 +240,16 @@ def _analytics(opdef: OpDef, doc: Document, td: TreasuryDoc) -> list[AnalyticsIn
     return []
 
 
+def _members_accrued(c: _Ctx) -> bool:
+    """Organizația calculează cotizațiile (Dt 234 — Kt 617) înainte de încasare."""
+    from app.catalogs.subaccounts import family_ids
+    from app.posting.models import EntryLine
+
+    debit, credit = family_ids(c.db, c.org, "234"), family_ids(c.db, c.org, "617")
+    return bool(debit and credit) and c.db.scalar(select(EntryLine.id).where(
+        EntryLine.organization_id == c.org, EntryLine.debit_account_id.in_(debit), EntryLine.credit_account_id.in_(credit)).limit(1)) is not None  # fmt: skip
+
+
 def _money_rows(c: _Ctx) -> list[Row]:
     doc, td = c.doc, c.td
     opdef = OPS[td.kind].get(td.operation or "")
@@ -287,6 +297,9 @@ def _money_rows(c: _Ctx) -> list[Row]:
             debit_id = td.account_id
         elif (sub := tax_subaccount(td.purpose, opdef.rule[1])) is not None:
             debit_id = c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code == sub))
+    if td.operation == "membership" and opdef.bank == "D" and not td.account_id and not _members_accrued(c):
+        # cotizațiile necalculate în prealabil (Dt 234 — Kt 617): încasarea e direct venit, ca în 1C (Dt 242 — Kt 617)
+        credit_id = c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code == "617"))
     if opdef.rule:
         op = OperationInput(operation=opdef.rule[1], amount=amount, grant_id=grant_id, budget_line_id=td.budget_line_id,
                             description=description,

@@ -168,7 +168,8 @@ def numeric_to_int(numeric, length, precision):
     sign = {0: '-', 1: ''}
     hex_str = ''.join('{:02X}'.format(byte) for byte in numeric)
     if precision:
-        result = ''.join([sign.get(int(hex_str[0])), hex_str[1:-precision], '.',
+        # lungime pară: ultimul semioctet e umplutură, partea întreagă se ia după lungime, nu de la coadă
+        result = ''.join([sign.get(int(hex_str[0])), hex_str[1:length + 1 - precision], '.',
                           hex_str[length + 1 - precision:length + 1]])
         return float(result)
     else:

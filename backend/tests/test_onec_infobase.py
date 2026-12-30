@@ -56,7 +56,7 @@ def test_istoria_se_importa_exact_si_nu_se_dubleaza(db):
     assert len(an) == 1 and an[0].side == "D"
     assert next(ln for ln in lines if ln.quantity).quantity == D("10")
     again = run_import(db, organization_id=org.id, user_id=user.id, ib=_ib())  # repetat: nimic nou
-    assert again.stats["documents"] == {"created": 0, "skipped": 2, "lines": 0, "zero_amount_lines": 0}
+    assert again.stats["documents"] == {"created": 0, "skipped": 2, "lines": 0, "zero_amount_lines": 0, "kept_from_statement": 0}
     assert db.scalar(select(func.count()).select_from(EntryLine).where(EntryLine.organization_id == org.id)) == 3
     assert turnovers(ib)["521.1"] == (D("750.00"), D("750.00"))
     from app.documents.models import Document

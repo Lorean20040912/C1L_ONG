@@ -8,11 +8,12 @@ Funcțiile nu fac commit (le face ruta).
 """
 
 import hashlib
+import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -339,8 +340,33 @@ def _twin_transfer(db: Session, organization_id: uuid.UUID, bank: BankAccount, o
     return None
 
 
+FX_TEXT = re.compile(r"([A-Z]{3})\s*(\d+(?:[.,]\d+)?)\s*/\s*MDL\s*(\d+(?:[.,]\d+)?)")
+
+
+def fx_amounts(purpose: str | None, currency: str) -> tuple[Decimal, Decimal] | None:
+    """Sumele schimbului valutar din destinație („Tranzactie EUR1000.00/MDL19910.00”): (valuta, lei)."""
+    for cur, foreign, mdl in FX_TEXT.findall((purpose or "").replace(" ", "")):
+        if cur == currency and Decimal(foreign.replace(",", ".")) > 0:
+            return Decimal(foreign.replace(",", ".")), Decimal(mdl.replace(",", "."))
+    return None
+
+
+def conversion_rate(db: Session, bank_account_id: uuid.UUID, currency: str, on_date) -> Decimal | None:
+    """Cursul real al conversiei valutei din contul în valută în aceeași zi (lei primiți / valuta vândută), din
+    rândul extrasului: așa valuta intrată și vândută în aceeași zi stă la cursul finanțatorului, fără diferență."""
+    from app.bank.models import BankImport, BankTransaction
+
+    rows = db.scalars(select(BankTransaction).join(BankImport, BankImport.id == BankTransaction.import_id).where(
+        BankImport.bank_account_id == bank_account_id, BankTransaction.tx_date == on_date,
+        BankTransaction.direction == PaymentDirection.outgoing))  # fmt: skip
+    for tx in rows:
+        if (pair := fx_amounts(tx.purpose, currency)) is not None:
+            return (pair[1] / pair[0]).quantize(Decimal("0.0001"), ROUND_HALF_UP)
+    return None
+
+
 def _fx_pair(purpose_a: str | None, purpose_b: str | None, amount_a, amount_b) -> bool:
-    """Ambele sume apar în destinația schimbului valutar („Tranzactie EUR1114.20/MDL22183.72”)."""
+    """Ambele sume apar în destinația schimbului valutar („Tranzactie EUR1000.00/MDL19910.00”)."""
     text = ((purpose_a or "") + " " + (purpose_b or "")).replace(" ", "").replace(",", ".")
     return f"{Decimal(amount_a):.2f}" in text and f"{Decimal(amount_b):.2f}" in text
 
@@ -491,6 +517,8 @@ def import_statement(
                 # tranșa de la finanțator dusă în 1C ca plată de la cumpărător: grantul după contract / destinație
                 if grant_id := suggest_grant(db, organization_id, bank, typo.counterparty_id, row, cp.name if cp else None):
                     order.lines = [PaymentOrderLine(grant_id=grant_id, amount=row.amount)]
+                    if order.operation in ("customer", "other"):
+                        order.operation = "tranche"  # în 1C: „ОплатаПокупателя” (Dt 242 — Kt 221)
                     db.flush()
         elif row.tx_date.year in closed_years:
             tx.match = "onec_year"  # anul e ținut în 1C: rândul rămâne doar în extras, fără ciornă
@@ -597,6 +625,8 @@ def post_transactions(
                     if item.exchange_rate <= 0:
                         raise BankError("Cursul trebuie să fie pozitiv")
                     order.exchange_rate = item.exchange_rate
+                elif (conv := conversion_rate(db, record.bank_account_id, doc.currency, doc.doc_date)) is not None:
+                    order.exchange_rate = conv  # cursul finanțatorului / băncii la care s-a convertit valuta în aceeași zi
                 else:  # cursul curent din tabel, verificat pe limita de vechime
                     try:
                         order.exchange_rate = fresh_rate(db, organization_id, doc.currency, doc.doc_date).rate

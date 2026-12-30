@@ -24,6 +24,8 @@ DEFAULT_SUB: dict[str, str] = {
     "226": "226.1",  # Creanțe ale titularilor de avans
     "216": "216.1",  # Produse finite
     "217": "217.1",  # Bunuri procurate în vederea revânzării
+    "616": "616.1",  # Venituri aferente mijloacelor cu destinație specială
+    "617": "617.1",  # Alte venituri (cotizații etc.)
 }
 # după contul corespondent: costul vânzărilor mărfurilor / produselor; contribuțiile din costuri (CNAS)
 COUNTER_SUB: dict[tuple[str, str], str] = {
@@ -32,6 +34,10 @@ COUNTER_SUB: dict[tuple[str, str], str] = {
     ("533", "81"): "533.1",
     ("533", "82"): "533.1",
     ("533", "71"): "533.1",
+    # finanțările pe proiecte (planul 1C pentru ONG): creanța / încasarea și recunoașterea venitului pe 537.3
+    ("537", "234"): "537.3",
+    ("537", "24"): "537.3",
+    ("537", "616"): "537.3",
 }
 # în valută străină: casa în valută
 FX_SUB: dict[str, str] = {"241": "241.2"}
