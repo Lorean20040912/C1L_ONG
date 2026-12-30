@@ -604,6 +604,8 @@ export function Absences() {
       amount: string;
       employer_amount: string;
       cnas_amount: string;
+      number?: string | null;
+      details?: { source?: string } | null;
     }[]
   >([]);
   const [f, setF] = useState({
@@ -619,6 +621,65 @@ export function Absences() {
   });
   const [preview, setPreview] = useState<string | null>(null);
   const contracts = useContractChoices(orgId, f.start_date);
+  // tipăriturile documentului, într-o singură listă (în loc de 5 butoane pe rând)
+  const prints = (r: { id: string; kind: string }) => {
+    const out: { label: string; go: () => Promise<void> }[] = [];
+    const docx = (path: string, file: string) => () =>
+      downloadFile(`${base}/${path}/${r.id}`, file);
+    if (r.kind === "vacation" || r.kind === "unpaid") {
+      out.push({
+        label: "Ordin (T-6)",
+        go: async () =>
+          printHrOrder(await api<HrPrint>(`${base}/print/hr/leave/${r.id}`)),
+      });
+      out.push({
+        label: "Ordin (T-6) în Word",
+        go: docx("print/hr-docx/leave", "ordin.docx"),
+      });
+    }
+    if (r.kind === "material_aid") {
+      out.push({
+        label: "Ordin",
+        go: async () =>
+          printMaterialAid(
+            await api<MaterialAidOrder>(
+              `${base}/print/hr/material-aid/${r.id}`,
+            ),
+          ),
+      });
+      out.push({
+        label: "Ordin în Word",
+        go: docx("print/hr-docx/material-aid", "ordin.docx"),
+      });
+    }
+    if (r.kind === "bonus") {
+      out.push({
+        label: "Ordin (T-11a)",
+        go: async () =>
+          printBonusOrder(
+            await api<BonusOrder>(`${base}/print/hr/bonus/${r.id}`),
+          ),
+      });
+      out.push({
+        label: "Ordin (T-11a) în Word",
+        go: docx("print/hr-docx/bonus", "ordin.docx"),
+      });
+    }
+    if (r.kind === "vacation" || r.kind === "sick") {
+      out.push({
+        label: "Calculul mediei",
+        go: async () =>
+          printAverageNote(
+            await api<AverageNote>(`${base}/print/hr/average/${r.id}`),
+          ),
+      });
+      out.push({
+        label: "Calculul mediei în Word",
+        go: docx("print/docx/average", "calculul-mediei.docx"),
+      });
+    }
+    return out;
+  };
   const { busy, error, info, run } = useAction();
   const load = useCallback(
     async () => setRows(await api(`${base}/l5/absences`)),
@@ -681,9 +742,9 @@ export function Absences() {
     <>
       <h1>Foaie de boală, concediu, ajutor material</h1>
       <div className="hint">
-        Media zilnică: concediu = venit 12 luni / zile lucrate; boală = venit 12
-        luni / zile calendaristice × % după stagiu; primele 3 zile le plătește
-        angajatorul, restul CNAS. Recalculați luna după modificări.
+        Media zilnică: concediu — venitul ultimelor 3 luni (HG 426/2004); boală
+        — ultimele 12 luni × % după stagiu (Legea 289/2004), primele 3 zile le
+        plătește angajatorul, restul CNAS.
       </div>
       <Messages error={error} info={info} />
       {preview && <div className="hint">{preview}</div>}
@@ -820,151 +881,39 @@ export function Absences() {
               <td>
                 {day(r.start_date)} – {day(r.end_date)}
               </td>
-              <td>{r.calendar_days}</td>
+              <td className="num">{r.calendar_days}</td>
               <td className="num">{r.avg_daily ? money(r.avg_daily) : ""}</td>
-              <td>{money(r.amount)}</td>
-              <td>{money(r.employer_amount)}</td>
-              <td>{money(r.cnas_amount)}</td>
-              <td>
-                {(r.kind === "vacation" || r.kind === "unpaid") && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      run(async () =>
-                        printHrOrder(
-                          await api<HrPrint>(`${base}/print/hr/leave/${r.id}`),
-                        ),
-                      )
-                    }
-                  >
-                    Ordin (T-6)
-                  </button>
-                )}{" "}
-                {(r.kind === "vacation" || r.kind === "unpaid") && (
-                  <button
-                    type="button"
-                    title="Descarcă ordinul în Word (.docx)"
-                    onClick={() =>
-                      run(() =>
-                        downloadFile(
-                          `${base}/print/hr-docx/leave/${r.id}`,
-                          "ordin.docx",
-                        ),
-                      )
-                    }
-                  >
-                    Word
-                  </button>
-                )}{" "}
-                {r.kind === "material_aid" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      run(async () =>
-                        printMaterialAid(
-                          await api<MaterialAidOrder>(
-                            `${base}/print/hr/material-aid/${r.id}`,
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    Ordin
-                  </button>
-                )}
-                {r.kind === "material_aid" && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      title="Descarcă ordinul în Word (.docx)"
-                      onClick={() =>
-                        run(() =>
-                          downloadFile(
-                            `${base}/print/hr-docx/material-aid/${r.id}`,
-                            "ordin.docx",
-                          ),
-                        )
-                      }
-                    >
-                      Word
-                    </button>
-                  </>
-                )}
-                {r.kind === "bonus" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      run(async () =>
-                        printBonusOrder(
-                          await api<BonusOrder>(
-                            `${base}/print/hr/bonus/${r.id}`,
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    Ordin (T-11a)
-                  </button>
-                )}
-                {r.kind === "bonus" && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      title="Descarcă ordinul în Word (.docx)"
-                      onClick={() =>
-                        run(() =>
-                          downloadFile(
-                            `${base}/print/hr-docx/bonus/${r.id}`,
-                            "ordin.docx",
-                          ),
-                        )
-                      }
-                    >
-                      Word
-                    </button>
-                  </>
-                )}
-                {(r.kind === "vacation" || r.kind === "sick") && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      run(async () =>
-                        printAverageNote(
-                          await api<AverageNote>(
-                            `${base}/print/hr/average/${r.id}`,
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    Calculul mediei
-                  </button>
-                )}
-                {(r.kind === "vacation" || r.kind === "sick") && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      title="Calculul salariului mediu în Word (.docx)"
-                      onClick={() =>
-                        run(() =>
-                          downloadFile(
-                            `${base}/print/docx/average/${r.id}`,
-                            "calculul-mediei.docx",
-                          ),
-                        )
-                      }
-                    >
-                      Word
-                    </button>
-                  </>
-                )}{" "}
-                {can(role, POSTING_ROLES) && (
+              <td className="num">{money(r.amount)}</td>
+              <td className="num">{money(r.employer_amount)}</td>
+              <td className="num">{money(r.cnas_amount)}</td>
+              <td className="nowrap">
+                <select
+                  value=""
+                  aria-label="Tipărire"
+                  onChange={(e) => {
+                    const act = prints(r).find(
+                      (x) => x.label === e.target.value,
+                    );
+                    if (act) run(act.go);
+                  }}
+                >
+                  <option value="">Tipărire…</option>
+                  {prints(r).map((x) => (
+                    <option key={x.label}>{x.label}</option>
+                  ))}
+                </select>{" "}
+                {can(role, POSTING_ROLES) && r.details?.source !== "1C" && (
                   <button type="button" onClick={() => del(r.id)}>
                     Șterge
                   </button>
+                )}
+                {r.details?.source === "1C" && (
+                  <span
+                    className="muted"
+                    title="Calculat în 1C; luna e închisă"
+                  >
+                    din 1C
+                  </span>
                 )}
               </td>
             </tr>
