@@ -538,7 +538,11 @@ def average_docx(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
     else:
         formula("Numărul zilelor de sărbătoare în perioada de concediu: ", str(d["holidays_in"]))
         formula("Durata concediului: ", f"{d['paid_days']} zile")
-        formula(f"Suma calculată = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = {lei(d['avg_daily'])} × {d['paid_days']} = ", f"{lei(d['amount'])} lei")
+        if d.get("split_1c"):
+            formula(f"Concediul calculat în 1C: {lei(d['split_1c']['avg'])} × {d['paid_days']} = {lei(d['split_1c']['total'])} lei, împărțit pe locurile "
+                    "de muncă după venitul fiecăruia; partea acestui loc de muncă: ", f"{lei(d['amount'])} lei")  # fmt: skip
+        else:
+            formula(f"Suma calculată = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = {lei(d['avg_daily'])} × {d['paid_days']} = ", f"{lei(d['amount'])} lei")
     _para(doc, space_after=14)
     _line(doc, ["Contabil", ("", "(semnătura)"), (d.get("chief_accountant") or "", "(numele, prenumele)")], [2.4, 5, 6])
     return _send(doc, f"calculul-mediei-{d['person']}-{d['period_from']}")

@@ -26,16 +26,47 @@ interface Head {
   person: string;
   tab_number: string;
 }
-export type HireOrder = Head & Job & { form: "T-1"; start_date: string; conditions: string; allowance: string; probation_months: string };
-export type TransferOrder = Head & { form: "T-5"; start_date: string; kind_label: string; old: Job; new: Job; salary: Money; allowance: string; reason: string };
-export type DismissalOrder = Head & Job & { form: "T-8"; dismissal_date: string; unused_leave_days: string; reason: string };
+export type HireOrder = Head &
+  Job & {
+    form: "T-1";
+    start_date: string;
+    conditions: string;
+    allowance: string;
+    probation_months: string;
+  };
+export type TransferOrder = Head & {
+  form: "T-5";
+  start_date: string;
+  kind_label: string;
+  old: Job;
+  new: Job;
+  salary: Money;
+  allowance: string;
+  reason: string;
+};
+export type DismissalOrder = Head &
+  Job & {
+    form: "T-8";
+    dismissal_date: string;
+    unused_leave_days: string;
+    reason: string;
+  };
 interface Leave {
   label: string;
   days: number;
   from: string;
   to: string;
 }
-export type LeaveOrder = Head & Job & { form: "T-6"; work_from: string; work_to: string; main: Leave | null; extra: Leave | null; total: Leave; reason: string };
+export type LeaveOrder = Head &
+  Job & {
+    form: "T-6";
+    work_from: string;
+    work_to: string;
+    main: Leave | null;
+    extra: Leave | null;
+    total: Leave;
+    reason: string;
+  };
 export type HrPrint = HireOrder | TransferOrder | DismissalOrder | LeaveOrder;
 
 /** „10 martie 2026” (ca formatul românesc al machetei 1C). */
@@ -44,7 +75,8 @@ const long = (s: string | null | undefined) => {
   const [y, m, d] = s.split("-");
   return `${d} ${MONTHS[Number(m) - 1]} ${y}`;
 };
-const dd = (s: string | null | undefined) => (s ? s.split("-").reverse().join(".") : "");
+const dd = (s: string | null | undefined) =>
+  s ? s.split("-").reverse().join(".") : "";
 /** „”10” martie 2026” — ca în machetă: ziua între ghilimele, luna și anul după. */
 const quoted = (s: string | null | undefined) => {
   if (!s) return "”____” _____________ 20___";
@@ -91,7 +123,11 @@ function footer(d: Head) {
 <div class="hsign"><div class="lbl">Cu ordinul (dispoziția)<br>angajatul a făcut cunoștință</div>${field("", "semnătura personală")}${field(quoted(null), "")}</div>`;
 }
 
-const salary = (m: Money, allowance: string, label = "cu rata tarifară (salariu)") =>
+const salary = (
+  m: Money,
+  allowance: string,
+  label = "cu rata tarifară (salariu)",
+) =>
   `<div class="row money"><div class="lbl">${label}</div><div style="flex:1">${field(`${m.lei} lei ${m.bani} bani`, "cu cifre")}</div></div>
 <div class="row money"><div class="lbl">adaos</div><div style="flex:1">${field(allowance, "")}</div></div>`;
 
@@ -158,11 +194,26 @@ ${field(d.position, "funcția (specialitatea, profesia)")}
 ${footer(d)}`;
 }
 
-const TITLES = { "T-1": "Ordin de angajare", "T-5": "Ordin de transferare", "T-6": "Ordin de acordare a concediului", "T-8": "Ordin de concediere" };
+const TITLES = {
+  "T-1": "Ordin de angajare",
+  "T-5": "Ordin de transferare",
+  "T-6": "Ordin de acordare a concediului",
+  "T-8": "Ordin de concediere",
+};
 
 export function printHrOrder(d: HrPrint) {
-  const body = d.form === "T-1" ? t1(d) : d.form === "T-5" ? t5(d) : d.form === "T-8" ? t8(d) : t6(d);
-  printDoc(`${TITLES[d.form]} ${d.number} ${d.person}`, `${CSS}<div class="hr">${body}</div>`);
+  const body =
+    d.form === "T-1"
+      ? t1(d)
+      : d.form === "T-5"
+        ? t5(d)
+        : d.form === "T-8"
+          ? t8(d)
+          : t6(d);
+  printDoc(
+    `${TITLES[d.form]} ${d.number} ${d.person}`,
+    `${CSS}<div class="hr">${body}</div>`,
+  );
 }
 
 export interface AverageNote {
@@ -177,7 +228,15 @@ export interface AverageNote {
   days: number;
   holidays_in: number;
   paid_days: number;
-  months: { year: number; month: number; worked: string; norm: string; calendar: number; holidays: number; gross: string }[];
+  months: {
+    year: number;
+    month: number;
+    worked: string;
+    norm: string;
+    calendar: number;
+    holidays: number;
+    gross: string;
+  }[];
   source: string;
   base_total: string;
   base_days: string;
@@ -188,19 +247,33 @@ export interface AverageNote {
   cnas_amount: string;
   contract_gross: string;
   chief_accountant: string;
+  split_1c?: { avg: string; total: string } | null;
 }
 
-const n2 = (v: string | number) => Number(v).toLocaleString("ro-MD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const n2 = (v: string | number) =>
+  Number(v).toLocaleString("ro-MD", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
 /** „Calculul salariului mediu” (1C: Расчет среднего заработка, varianta română) la concediu și foaia de boală. */
 export function printAverageNote(d: AverageNote) {
   const sick = d.kind === "sick";
   const tot = d.months.reduce(
-    (s, m) => ({ worked: s.worked + Number(m.worked), norm: s.norm + Number(m.norm), cal: s.cal + m.calendar, hol: s.hol + m.holidays, gross: s.gross + Number(m.gross) }),
+    (s, m) => ({
+      worked: s.worked + Number(m.worked),
+      norm: s.norm + Number(m.norm),
+      cal: s.cal + m.calendar,
+      hol: s.hol + m.holidays,
+      gross: s.gross + Number(m.gross),
+    }),
     { worked: 0, norm: 0, cal: 0, hol: 0, gross: 0 },
   );
   const rows = d.months
-    .map((m) => `<tr><td>${MONTHS[m.month - 1]} ${m.year}</td><td class="n">${m.worked}</td><td class="n">${m.norm}</td><td class="n">${m.calendar}</td><td class="n">${m.holidays}</td><td class="n">${n2(m.gross)}</td></tr>`)
+    .map(
+      (m) =>
+        `<tr><td>${MONTHS[m.month - 1]} ${m.year}</td><td class="n">${m.worked}</td><td class="n">${m.norm}</td><td class="n">${m.calendar}</td><td class="n">${m.holidays}</td><td class="n">${n2(m.gross)}</td></tr>`,
+    )
     .join("");
   const perWork = tot.worked ? tot.gross / tot.worked : 0;
   const formula =
@@ -212,7 +285,11 @@ export function printAverageNote(d: AverageNote) {
     ? `<p>Procentul indemnizației (după stagiul de cotizare): <b>${d.percent}%</b>; indemnizația zilnică = ${n2(d.avg_daily)} × ${d.percent}% = <b>${n2((Number(d.avg_daily) * Number(d.percent)) / 100)}</b></p>
 <p>Durata: <b>${d.days}</b> zile calendaristice. <b>Suma calculată: ${n2(d.amount)}</b> lei, din care angajatorul ${n2(d.employer_amount)}, CNAS ${n2(d.cnas_amount)}.</p>`
     : `<p>Numărul zilelor de sărbătoare în perioada de concediu: <b>${d.holidays_in}</b></p><p>Durata concediului: <b>${d.paid_days}</b> zile</p>
-<p><b>Suma calculată: ${n2(d.amount)}</b> lei = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = ${n2(d.avg_daily)} × ${d.paid_days}</p>`;
+${
+  d.split_1c
+    ? `<p>Concediul calculat în 1C: ${n2(d.split_1c.avg)} × ${d.paid_days} = ${n2(d.split_1c.total)} lei, împărțit pe locurile de muncă după venitul fiecăruia; <b>partea acestui loc de muncă: ${n2(d.amount)}</b> lei</p>`
+    : `<p><b>Suma calculată: ${n2(d.amount)}</b> lei = (Salariu mediu p/u 1 zi calendaristică) × (Zile) = ${n2(d.avg_daily)} × ${d.paid_days}</p>`
+}`;
   printDoc(
     `Calculul salariului mediu ${d.person}`,
     `<table class="plain"><tr><td style="width:22%"><b>Întreprinderea:</b></td><td>${esc(d.org_name)}</td></tr><tr><td><b>Codul fiscal:</b></td><td>${esc(d.idno)}</td></tr></table>
@@ -234,16 +311,34 @@ interface OrgHead {
   number: string;
   doc_date: string;
 }
-export type MaterialAidOrder = OrgHead & { person: string; tab_number: string; department: string; position: string; amount: string; amount_words: string; reason: string };
+export type MaterialAidOrder = OrgHead & {
+  person: string;
+  tab_number: string;
+  department: string;
+  position: string;
+  amount: string;
+  amount_words: string;
+  reason: string;
+};
 export type BonusOrder = OrgHead & {
   motive: string;
   kind_label: string;
-  rows: { person: string; tab_number: string; department: string; position: string; amount: string }[];
+  rows: {
+    person: string;
+    tab_number: string;
+    department: string;
+    position: string;
+    amount: string;
+  }[];
   total: string;
   reason: string;
 };
 
-const lei = (v: string) => Number(v).toLocaleString("ro-MD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const lei = (v: string) =>
+  Number(v).toLocaleString("ro-MD", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
 /** „Ordinul privind plata ajutorului material” (1C: ПриказОВыплатеМатериальнойПомощи, varianta română). */
 export function printMaterialAid(d: MaterialAidOrder) {
@@ -261,7 +356,10 @@ ${footer({ ...d, person: d.person, tab_number: d.tab_number })}</div>`,
 /** „Ordinul privind stimulentele angajaților” (T-11a): toți angajații premiați prin același ordin. */
 export function printBonusOrder(d: BonusOrder) {
   const rows = d.rows
-    .map((r) => `<tr><td>${esc(r.person)}</td><td class="c">${esc(r.tab_number)}</td><td>${esc(r.department)}</td><td>${esc(r.position)}</td><td class="n">${lei(r.amount)}</td><td></td></tr>`)
+    .map(
+      (r) =>
+        `<tr><td>${esc(r.person)}</td><td class="c">${esc(r.tab_number)}</td><td>${esc(r.department)}</td><td>${esc(r.position)}</td><td class="n">${lei(r.amount)}</td><td></td></tr>`,
+    )
     .join("");
   printDoc(
     `Ordin privind stimulentele ${d.number}`,

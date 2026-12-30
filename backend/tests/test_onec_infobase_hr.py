@@ -150,3 +150,45 @@ def test_banca_si_facturile_din_1c(db):
     assert db.get(PaymentOrder, order.id).bank_status == "exported"
     assert [ln.description for ln in db.get(Invoice, inv.id).lines] == ["Corectat"]
     assert db.scalar(select(func.count()).select_from(PaymentOrder).join(Document).where(Document.organization_id == org.id)) == 1
+
+
+def test_concediile_din_1c(db):
+    """Отпуск din 1C → documentul de concediu al contractului, cu suma din 1C împărțită pe luni; fără dubluri."""
+    from app.l5.models import Absence, AbsenceMonth
+
+    user = make_user(db, "ibconc@exemplu.md")
+    org = make_org(db, user, "AO Concedii 1C")
+    ib = _ib()
+    leave = str(uuid.uuid4())
+    ib.objects["Document.Отпуск"] = [_doc(leave, _number="0000-000005", _date=date(2026, 8, 20), Сотрудник=E, ФизическоеЛицо=P,
+                                          ДатаНачалаОсновногоОтпуска=date(2026, 8, 25), ДатаОкончанияОсновногоОтпуска=date(2026, 9, 7),
+                                          КоличествоДнейОсновногоОтпуска=D(14), СреднийЗаработок=D("450.00"), Начислено=D("6300.00"),
+                                          _parts={"Начисления": [{"Сотрудник": E, "Результат": D("6300.00")}],
+                                                  "СреднийЗаработокОбщий": [{"Период": date(2026, 7, 1), "Сотрудник": E, "Сумма": D(14000)}],
+                                                  "ОтработанноеВремяДляСреднегоОбщий": [{"Период": date(2026, 7, 1), "Сотрудник": E,
+                                                      "ОтработаноДнейКалендарных": D(31), "ОтработаноДней": D(23), "НормаДней": D(23),
+                                                      "ПраздничныхДней": D(0)}]})]  # fmt: skip
+    # același document vine și cu înregistrările contabile (fondul social), ca în 1C
+    ib.documents[leave] = {"type": "Отпуск", "number": "0000-000005", "date": date(2026, 8, 20)}
+    ib.entries.append(Entry(leave, "Отпуск", date(2026, 8, 20), 1, "712", "533.1", D(1512), sub_dt=[("budget_line", BL2)]))
+    run = run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    assert run.stats["hr"]["absences"] == {"created": 1, "skipped": 0}
+    ab = db.scalar(select(Absence).where(Absence.organization_id == org.id))
+    assert (ab.kind, ab.number, ab.start_date, ab.end_date, ab.amount, ab.avg_daily) == (
+        "vacation", "0000-000005", date(2026, 8, 25), date(2026, 9, 7), D("6300.00"), D("450.00"))
+    months = db.execute(select(AbsenceMonth.month, AbsenceMonth.working_days, AbsenceMonth.extra_gross)
+                        .where(AbsenceMonth.absence_id == ab.id).order_by(AbsenceMonth.month)).all()  # fmt: skip
+    assert [m for m, _, _ in months] == [8, 9] and sum(x for _, _, x in months) == D("6300.00")
+    assert months[0][2] == D("2625.00")  # 5 din 12 zile plătite (fără 27 și 31 august) cad în august
+    # calculul mediei: luna din 1C, venitul și zilele (calendaristice − sărbători), ca în documentul 1C
+    from app.payroll.hrprints import average_note
+
+    class Ctx:
+        organization_id = org.id
+
+    note = average_note(ab.id, Ctx(), db)
+    assert note["months"] == [{"year": 2026, "month": 7, "worked": "23", "norm": "23", "calendar": 31, "holidays": 0, "gross": "14000.00"}]
+    assert (note["paid_days"], note["holidays_in"], note["base_total"], note["base_days"]) == (14, 0, "14000.00", "31")
+    again = run_import(db, organization_id=org.id, user_id=user.id, ib=ib)
+    assert again.stats["hr"]["absences"]["created"] == 0
+    assert db.scalar(select(func.count()).select_from(Absence).where(Absence.organization_id == org.id)) == 1

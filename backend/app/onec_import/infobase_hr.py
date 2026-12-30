@@ -576,4 +576,80 @@ def import_hr(
     db.flush()
     stats["payroll"] = {"months": periods, "entries": entries,
                         "first_month": min(gross).isoformat() if gross else None}  # fmt: skip
+    stats["absences"] = _import_leaves(db, org_id, run, ib, contracts)
     return stats
+
+
+def _import_leaves(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, contracts: dict[str, Contract]) -> dict:
+    """Concediile din 1C (Отпуск) → „Foaie de boală, concediu”: câte un document pe fiecare contract din rândurile
+    lui, cu sumele calculate de 1C (nu se recalculează). Salariul lunii vine deja din 1C, deci rândurile pe luni
+    țin doar zilele, pentru pontaj și pentru media zilnică a concediilor următoare."""
+    from app.l5.models import Absence, AbsenceMonth
+    from app.l5.service import month_range, paid_leave_days, working_days_between
+
+    created = skipped = 0
+    for d in ib.objects.get("Document.Отпуск", []):
+        if not _valid(d):
+            continue
+        start, end = d.get("ДатаНачалаОсновногоОтпуска"), d.get("ДатаОкончанияОсновногоОтпуска")
+        if not start or not end or end < start:
+            skipped += 1
+            continue
+        if _link(db, org_id, "Absence.Отпуск", d["_guid"]):
+            continue  # adus la un import anterior
+        per_job: dict[str, Decimal] = defaultdict(Decimal)
+        for r in d["_parts"].get("Начисления", []):
+            if r.get("Сотрудник") in contracts:
+                per_job[r["Сотрудник"]] += _money(r.get("Результат"))
+        jobs = {g: a for g, a in per_job.items() if a > 0} or (
+            {d["Сотрудник"]: _money(d.get("Начислено"))} if d.get("Сотрудник") in contracts else {})
+        if not jobs:
+            skipped += 1
+            continue
+        days = int(d.get("КоличествоДнейОсновногоОтпуска") or (end - start).days + 1)
+        # baza mediei din 1C: venitul lunilor pe fiecare angajare și zilele lunilor (calendaristice − sărbători)
+        time_rows = {r["Период"]: r for r in d["_parts"].get("ОтработанноеВремяДляСреднегоОбщий", []) if r.get("Период")}
+        base_sum: dict[tuple[str, date], Decimal] = defaultdict(Decimal)
+        for r in d["_parts"].get("СреднийЗаработокОбщий", []):
+            if r.get("Период") and r.get("Сотрудник"):
+                base_sum[(r["Сотрудник"], r["Период"])] += _money(r.get("Сумма"))
+        first = None
+        for g, amount in jobs.items():
+            c = contracts[g]
+            overlap = db.scalar(select(Absence.id).where(Absence.contract_id == c.id, Absence.start_date <= end,
+                                                         Absence.end_date >= start).limit(1))  # fmt: skip
+            if overlap:
+                skipped += 1
+                continue
+            paid_days = paid_leave_days(start, end) or days  # pentru împărțirea pe luni
+            months_1c = [{"year": p_.year, "month": p_.month, "gross": str(base_sum.get((g, p_), Decimal(0))),
+                          "calendar": int(t.get("ОтработаноДнейКалендарных") or 0), "holidays": int(t.get("ПраздничныхДней") or 0),
+                          "worked": int(t.get("ОтработаноДней") or 0), "norm": int(t.get("НормаДней") or 0)}
+                         for p_, t in sorted(time_rows.items())]  # fmt: skip
+            base_total = sum((Decimal(m["gross"]) for m in months_1c), Decimal(0))
+            base_days = sum((Decimal(m["calendar"] - m["holidays"]) for m in months_1c), Decimal(0))
+            ab = Absence(organization_id=org_id, kind="vacation", number=d["_number"], contract_id=c.id,
+                         start_date=start, end_date=end, calendar_days=(end - start).days + 1,
+                         base_total=base_total or None, base_days=base_days or None,
+                         avg_daily=(amount / days).quantize(CENT) if days else None,  # zilele plătite de 1C
+                         amount=amount, employer_amount=amount,
+                         details={"source": "1C", "paid_days": days, "months": months_1c,
+                                  "holidays_in": int(d.get("ПраздничныхДнейВПериодОтпуска") or 0),
+                                  "avg_daily_1c": str(_money(d.get("СреднийЗаработок"))), "total_1c": str(_money(d.get("Начислено")))},
+                         note="din 1C (Отпуск)")  # fmt: skip
+            db.add(ab)
+            db.flush()
+            months = list(month_range(start, end))
+            left = amount
+            for i, (y, m) in enumerate(months):
+                a, b = max(start, date(y, m, 1)), min(end, month_bounds(y, m)[1])
+                pay = left if i == len(months) - 1 else (amount * paid_leave_days(a, b) / paid_days).quantize(CENT)
+                left -= pay
+                db.add(AbsenceMonth(absence_id=ab.id, contract_id=c.id, year=y, month=m,
+                                    working_days=working_days_between(a, b), extra_gross=pay))  # fmt: skip
+            first = first or ab.id
+            created += 1
+        if first:
+            _remember(db, org_id, run, "Absence.Отпуск", d["_guid"], "l5_absences", first)  # documentul contabil e deja „Document.Отпуск”
+    db.flush()
+    return {"created": created, "skipped": skipped}

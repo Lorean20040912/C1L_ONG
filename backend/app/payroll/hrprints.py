@@ -175,19 +175,30 @@ def average_note(absence_id: uuid.UUID, ctx: OrgContext = Depends(get_org_contex
         m["norm"] = max(m["norm"], Decimal(wd.get("month") or 0))
         m["gross"] += Decimal(e.gross)
     out = []
+    onec = (a.details or {}).get("source") == "1C" and (a.details or {}).get("months")
+    if onec:  # concediu adus din 1C: baza exact cum a calculat-o 1C
+        months = {}
+        out = [{"year": m["year"], "month": m["month"], "worked": str(m["worked"]), "norm": str(m["norm"]), "calendar": m["calendar"],
+                "holidays": m["holidays"], "gross": f"{Decimal(m['gross']):.2f}"} for m in a.details["months"]]  # fmt: skip
     for (y, mo), m in sorted(months.items()):
         hol = sum(1 for d in holidays(y) if d.month == mo)
         out.append({"year": y, "month": mo, "worked": f"{m['worked']:g}", "norm": f"{m['norm']:g}", "calendar": cal.monthrange(y, mo)[1],
                     "holidays": hol, "gross": f"{m['gross']:.2f}"})  # fmt: skip
     hol_in = sum(1 for d in {d for y in range(a.start_date.year, a.end_date.year + 1) for d in holidays(y)} if a.start_date <= d <= a.end_date)
     days = (a.end_date - a.start_date).days + 1
+    paid_days = days - hol_in
+    if onec and a.details.get("paid_days"):  # zilele și sărbătorile cum le-a socotit 1C
+        paid_days, hol_in = int(a.details["paid_days"]), int(a.details.get("holidays_in") or 0)
     return {
         **_org(db, ctx), "kind": a.kind, "number": a.number or "", "doc_date": a.start_date.isoformat(), "person": db.get(Person, c.person_id).full_name,
-        "period_from": a.start_date.isoformat(), "period_to": a.end_date.isoformat(), "days": days, "holidays_in": hol_in, "paid_days": days - hol_in,
+        "period_from": a.start_date.isoformat(), "period_to": a.end_date.isoformat(), "days": days, "holidays_in": hol_in, "paid_days": paid_days,
         "months": out, "source": (a.details or {}).get("source", "history"), "base_total": f"{Decimal(a.base_total or 0):.2f}",
-        "base_days": f"{Decimal(a.base_days or 0):g}", "avg_daily": f"{Decimal(a.avg_daily or 0):.2f}", "percent": f"{Decimal(a.percent or 100):g}",
+        "base_days": f"{Decimal(a.base_days or 0).normalize():f}", "avg_daily": f"{Decimal(a.avg_daily or 0):.2f}", "percent": f"{Decimal(a.percent or 100):g}",
         "amount": f"{Decimal(a.amount):.2f}", "employer_amount": f"{Decimal(a.employer_amount):.2f}", "cnas_amount": f"{Decimal(a.cnas_amount):.2f}",
         "contract_gross": f"{Decimal(c.gross_amount):.2f}",
+        # concediu din 1C împărțit pe mai multe locuri de muncă: totalul documentului 1C
+        "split_1c": ({"avg": a.details.get("avg_daily_1c"), "total": a.details.get("total_1c")}
+                     if onec and a.details.get("total_1c") and Decimal(a.details["total_1c"]) != Decimal(a.amount) else None),
     }  # fmt: skip
 
 
