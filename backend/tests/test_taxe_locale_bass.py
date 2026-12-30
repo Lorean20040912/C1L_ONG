@@ -107,11 +107,12 @@ def test_bass_si_cnam_din_salarii(api):  # noqa: F811
     assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
     mc = f"{base(org)}/month-close/2026/11/steps/payroll"
     client.post(f"{mc}/run", headers=h)
-    bass = _rpt(client, org, h, "bass", year="2026", month="11").json()
+    # salariul lui noiembrie se plătește în decembrie: BASS și CNAM (IPC21) pe decembrie
+    bass = _rpt(client, org, h, "bass", year="2026", month="12").json()
     persons = [r for r in bass["rows"] if r["cells"].get("name") == "Popescu Ion"]
     assert len(persons) == 1 and persons[0]["cells"]["contrib"] == "2400.00" and persons[0]["cells"]["base"] == "10000.00"
     assert bass["totals"]["contrib"] == "2400.00" and all(c["ok"] for c in bass["checks"])
-    cnam = _rpt(client, org, h, "cnam", year="2026", month="11").json()
+    cnam = _rpt(client, org, h, "cnam", year="2026", month="12").json()
     assert cnam["totals"]["cnam"] == "900.00" and all(c["ok"] for c in cnam["checks"])  # cota din tax_rates × 10000
     for code in ("bass", "cnam"):
         for ext in ("xlsx", "pdf"):

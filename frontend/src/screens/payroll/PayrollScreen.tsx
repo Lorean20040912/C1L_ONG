@@ -76,6 +76,8 @@ export function PayrollScreen({
   const [details, setDetails] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const { busy, error, info, run } = useAction();
+  // formularul ordinului manual are mesajele lui, lângă buton (nu și sus în pagină)
+  const gpAct = useAction();
   const editable = can(role, POSTING_ROLES);
 
   const [year, month] = period.split("-").map(Number);
@@ -168,7 +170,7 @@ export function PayrollScreen({
   }, [catalogs.bankAccounts, gp.bank_account_id]);
 
   const createGrouped = () =>
-    run(async () => {
+    gpAct.run(async () => {
       if (!gp.bank_account_id) throw new Error("Alegeți contul bancar");
       if (gpCp && !gpAccountId)
         throw new Error(
@@ -272,9 +274,9 @@ export function PayrollScreen({
         <label
           htmlFor="pay-paid-on"
           className="muted"
-          title="Scutirile se dau o dată pe luna plății: dacă în aceeași lună se plătește și salariul lunii precedente, luna aceasta se calculează fără scutiri. Gol = se plătește în luna următoare."
+          title="Data planificată a îndreptării către plată. Scutirile se dau o dată pe luna plății, iar IPC21 ia salariul în luna plății. Data reală pe fiecare angajat e data ordinului salariului net. Gol = se plătește în luna următoare."
         >
-          Data plății
+          Data plății (planificată)
         </label>
         <input
           id="pay-paid-on"
@@ -345,10 +347,10 @@ export function PayrollScreen({
         <button
           className="b"
           disabled={!calculated}
-          title="Salariul net, prestatorii și impozitele pe fiecare sursă, plus lista pentru proiectul salarial"
+          title="Ordinele: salariul net, prestatorii și impozitele pe fiecare sursă, plus lista pentru proiectul salarial. Data ordinului salariului net = data reală a plății (IPC21 pe luna ei)."
           onClick={() => openTab(tabForLink("Salariile lunii"))}
         >
-          Ordine de plată
+          Îndreptare către plată
         </button>
         <button
           className="b"
@@ -387,8 +389,27 @@ export function PayrollScreen({
         orgId={orgId}
         year={year}
         month={month}
-        editable={editable && !sheet?.is_closed}
+        editable={editable && !sheet?.is_closed && !sheet?.has_payments}
+        locked={
+          sheet?.has_payments
+            ? "Luna are ordine de plată: ca să schimbați zilele sau sumele, ștergeți întâi ordinele (Îndreptare către plată)."
+            : undefined
+        }
         entries={sheet?.calculated ? sheet.entries : []}
+        onChanged={async () => {
+          // luna calculată se recalculează singură după fiecare modificare: rezultatul de pe rând e mereu cel actual
+          if (!calculated || sheet?.is_closed) return false;
+          try {
+            await api(`${step}/run`, { method: "POST" });
+          } catch (e) {
+            throw new Error(
+              `Salvat, dar luna nu s-a recalculat: ${e instanceof Error ? e.message : String(e)}`,
+            );
+          } finally {
+            load();
+          }
+          return true;
+        }}
       />
 
       <details style={{ marginTop: 16 }}>
@@ -770,7 +791,7 @@ export function PayrollScreen({
                   </select>
                 </div>
               </details>
-              <Messages error={error} info={info} />
+              <Messages error={gpAct.error} info={gpAct.info} />
               <div className="bar">
                 <button
                   className="b primary"

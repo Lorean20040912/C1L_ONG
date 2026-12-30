@@ -20,7 +20,7 @@ def test_salariile_lunii_pas_cu_pas(api):  # noqa: F811
     flow = client.get(url, headers=h).json()
     steps = {s["key"]: s for s in flow["steps"]}
     assert flow["employees"] == 1 and steps["calc"]["done"] and not steps["pay"]["done"]
-    assert flow["ipc21_deadline"] == "2026-12-25"
+    assert flow["ipc21_deadline"] == "2027-01-25"  # plătit în decembrie → IPC21 pe decembrie, până la 25.01
     due = {x["tax_kind"]: Decimal(x["due"]) for x in flow["payments"]}
     assert due["net_salary"] == Decimal(flow["totals"]["net"]) and due["income_tax"] == Decimal(flow["totals"]["income_tax"])
     r = client.post(f"{url}/pay", headers=h, json={"bank_account_id": str(bank.id), "doc_date": "2026-12-05"})
@@ -223,3 +223,33 @@ def test_tipul_contractului_se_indreapta_cat_luna_e_deschisa(api):  # noqa: F811
     fix = {**body, "type": "civil", "is_main_job": False, "cumul_kind": None, "exemptions": []}
     r = client.put(f"{base(org)}/contracts/{cid}", json=fix, headers=h)
     assert r.status_code == 200 and r.json()["type"] == "civil", r.text
+
+
+def test_ipc21_pe_luna_indreptarii_catre_plata(api):  # noqa: F811
+    """Ca în 1C: calculul lunii nu intră în IPC21; intră îndreptarea către plată, în luna datei ei. Noiembrie plătit pe
+    09.12 și decembrie plătit pe 29.12 → ambele în IPC21 pe decembrie; nimic pe noiembrie. Ordinul dintr-o altă lună
+    decât data plății din calcul cere recalcul."""
+    client, h, org, grants, lines, bank = api
+    mf(client, h, org)
+    p = new_person(client, h, org)
+    assert client.post(f"{base(org)}/contracts", json=contract_body(p["id"], grants, lines), headers=h).status_code == 201
+    for m in (11, 12):
+        assert client.post(f"{base(org)}/month-close/2026/{m}/steps/payroll/run", headers=h).status_code == 200
+    pay = {"bank_account_id": str(bank.id), "kinds": ["net_salary"]}
+    nov = client.post(f"{base(org)}/payroll-month/2026/11/pay", headers=h, json={**pay, "doc_date": "2026-12-09"})
+    assert nov.status_code == 200 and nov.json()["errors"] == {}, nov.text
+    assert client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"][0]["paid_on"] == "2026-12-09"
+    # decembrie: data plății pusă la 29.12, dar ordinul făcut pe 05.01 → altă lună: se cere recalculul
+    assert client.put(f"{base(org)}/payroll/2026/12/paid-on", json={"paid_on": "2026-12-29"}, headers=h).status_code == 200
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    late = client.post(f"{base(org)}/payroll-month/2026/12/pay", headers=h, json={**pay, "doc_date": "2027-01-05"})
+    assert late.status_code == 409 and "recalculați" in late.json()["detail"]
+    assert client.put(f"{base(org)}/payroll/2026/12/paid-on", json={"paid_on": "2026-12-29"}, headers=h).status_code == 200
+    assert client.post(f"{base(org)}/month-close/2026/12/steps/payroll/run", headers=h).status_code == 200
+    dec = client.post(f"{base(org)}/payroll-month/2026/12/pay", headers=h, json={**pay, "doc_date": "2026-12-29"})
+    assert dec.status_code == 200 and dec.json()["errors"] == {}, dec.text
+    tax = sum(Decimal(client.get(f"{base(org)}/payroll/2026/{m}", headers=h).json()["entries"][0]["income_tax"]) for m in (11, 12))
+    ipc_dec = client.get(f"{base(org)}/reports/ipc21/2026/12", headers=h).json()
+    ipc_nov = client.get(f"{base(org)}/reports/ipc21/2026/11", headers=h).json()
+    assert Decimal(ipc_dec["total"]["c5"]) == tax and len(ipc_dec["nominal"]) == 2
+    assert Decimal(ipc_nov["total"]["c5"]) == 0 and ipc_nov["nominal"] == []

@@ -380,6 +380,14 @@ def test_chiria_se_retine_la_fol(db, ong):
 # ───────────────────────── IPC21 ─────────────────────────
 
 
+def paid_same_month(db, org_id):
+    from app.payroll.models import PayrollPeriod
+
+    db.scalar(select(PayrollPeriod).where(PayrollPeriod.organization_id == org_id, PayrollPeriod.year == Y,
+                                          PayrollPeriod.month == M)).paid_on = date(Y, M, 30)  # fmt: skip
+    db.flush()
+
+
 def test_ipc21_este_suma_calculelor(db, ong):
     user, org, _, _, bl, _ = ong
     dept = Department(organization_id=org.id, name="Oficiul Chișinău", cuatm="0100")
@@ -393,6 +401,7 @@ def test_ipc21_este_suma_calculelor(db, ong):
     post_individual(db, org.id, doc.id, user.id)
     # o plată neînregistrată nu intră în declarație
     individual(db, org, person(db, org, "Lungu Ana", "2004444444444"), bl["chirie"], "donation", "500")
+    paid_same_month(db, org.id)  # IPC21 ia salariul în luna plății: aici se plătește în aceeași lună
 
     r = ipc21.build(db, org.id, Y, M)
     rows = {x.code: x for x in r.table1}
@@ -431,7 +440,8 @@ def test_ipc21_semnaleaza_cpas_lipsa(db, ong):
     p = person(db, org, cpas=None)
     contract(db, p, funding=[(g["sor"], bl["sal"], 100)])
     run_step(db, org.id, Y, M, "payroll", user.id)
-    assert any("CPAS" in e for e in ipc21.build(db, org.id, Y, M).errors)
+    # fără dată de plată, salariul lunii se declară în IPC21 pe luna următoare
+    assert any("CPAS" in e for e in ipc21.build(db, org.id, Y, M + 1).errors)
 
 
 def test_finantarea_se_schimba_in_mijlocul_lunii(db, ong):

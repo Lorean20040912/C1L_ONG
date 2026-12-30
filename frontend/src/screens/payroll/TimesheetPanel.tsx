@@ -30,13 +30,17 @@ export function TimesheetPanel({
   editable,
   entries,
   onChanged,
+  locked,
 }: {
   orgId: string;
   year: number;
   month: number;
   editable: boolean;
   entries: PayrollEntry[];
-  onChanged?: () => void;
+  /** după salvare; întoarce true dacă luna s-a și recalculat */
+  onChanged?: () => Promise<boolean> | void;
+  /** de ce nu se poate modifica (ex. luna are ordine de plată) */
+  locked?: string;
 }) {
   const [rows, setRows] = useState<PayrollInput[]>([]);
   const [draft, setDraft] = useState<
@@ -86,8 +90,10 @@ export function TimesheetPanel({
         },
       });
       load();
-      onChanged?.();
-      return "Salvat. Apăsați „Calculează salariul”.";
+      const recalculated = await onChanged?.();
+      return recalculated
+        ? "Salvat și recalculat."
+        : "Salvat. Apăsați „Calculează salariul”.";
     });
   const set = (id: string, k: "days" | "sick" | "act", v: string) =>
     setDraft({ ...draft, [id]: { ...draft[id], [k]: v } });
@@ -106,48 +112,109 @@ export function TimesheetPanel({
       ...(byContract.get(e.contract_id) ?? []),
       e,
     ]);
-  const result = (id: string) => {
+  // coloanele rezultatului, ca în borderoul de calcul din 1C: brut, CAS, CNAM, scutiri (luna și cumulat), impozit, net
+  type Col = "gross" | "cas" | "cnam" | "ex" | "exCum" | "tax" | "net";
+  const CIM_COLS: [Col, string, string][] = [
+    ["gross", "Brut", ""],
+    [
+      "cas",
+      "CAS",
+      "Contribuția de asigurări sociale, plătită de angajator (nu se reține din salariu)",
+    ],
+    ["cnam", "CNAM", "Prima de asigurare medicală, reținută din salariu"],
+    [
+      "ex",
+      "Scutire luna",
+      "Scutirea personală și pentru persoanele întreținute, acordată în lună",
+    ],
+    [
+      "exCum",
+      "Scutire cumulat",
+      "Scutirile acordate de la începutul anului (calculul cumulativ)",
+    ],
+    ["tax", "Impozit", ""],
+    ["net", "Net", ""],
+  ];
+  const CIV_COLS = CIM_COLS.filter(([k]) => k !== "ex" && k !== "exCum");
+  const result = (id: string): Record<Col, number> | null => {
     const list = byContract.get(id) ?? [];
-    const s = (k: "gross" | "income_tax" | "net") =>
-      list.reduce((a, e) => a + Number(e[k] ?? 0), 0);
-    return list.length
-      ? { gross: s("gross"), tax: s("income_tax"), net: s("net") }
-      : null;
+    if (!list.length) return null;
+    const s = (f: (e: PayrollEntry) => string | null | undefined) =>
+      list.reduce((a, e) => a + Number(f(e) ?? 0), 0);
+    // câmpurile scutirilor din calcul sunt cumulate de la începutul anului; scutirea lunii e în calc_details
+    const from1c = (e: PayrollEntry) =>
+      (e.calc_details as { source?: string } | null)?.source === "1C";
+    // (la rândurile aduse din 1C câmpurile țin scutirea lunii, iar cumulatul e în calc_details)
+    const cum = s((e) =>
+      e.calc_details?.exemption_cumulative !== undefined
+        ? e.calc_details.exemption_cumulative
+        : from1c(e)
+          ? "0"
+          : String(
+              Number(e.personal_exemption ?? 0) +
+                Number(e.dependents_exemption ?? 0),
+            ),
+    );
+    const month = s((e) =>
+      e.calc_details?.exemption_month !== undefined
+        ? e.calc_details.exemption_month
+        : from1c(e)
+          ? String(
+              Number(e.personal_exemption ?? 0) +
+                Number(e.dependents_exemption ?? 0),
+            )
+          : "0",
+    );
+    return {
+      gross: s((e) => e.gross),
+      cas: s((e) => e.cnas_employer),
+      cnam: s((e) => e.cnam_employee),
+      ex: month,
+      exCum: cum,
+      tax: s((e) => e.income_tax),
+      net: s((e) => e.net),
+    };
   };
   const cim = rows.filter((r) => r.contract_type === "cim");
   const providers = rows.filter((r) => r.contract_type !== "cim" && chosen(r));
   const free = rows.filter((r) => r.contract_type !== "cim" && !chosen(r));
-  const total = (list: PayrollInput[]) =>
-    list.reduce(
-      (a, r) => {
-        const x = result(r.contract_id);
-        return x
-          ? { gross: a.gross + x.gross, tax: a.tax + x.tax, net: a.net + x.net }
-          : a;
-      },
-      { gross: 0, tax: 0, net: 0 },
-    );
-  const cells = (id: string) => {
+  const heads = (cols: [Col, string, string][]) =>
+    cols.map(([k, l, t]) => (
+      <th key={k} className="num" title={t || undefined}>
+        {l}
+      </th>
+    ));
+  const cells = (id: string, cols: [Col, string, string][]) => {
     const x = result(id);
-    return (
-      <>
-        <td className="num">{x ? money(String(x.gross)) : ""}</td>
-        <td className="num">{x ? money(String(x.tax)) : ""}</td>
-        <td className="num">
-          <b>{x ? money(String(x.net)) : ""}</b>
-        </td>
-      </>
-    );
+    return cols.map(([k]) => (
+      <td key={k} className={k === "exCum" ? "num muted" : "num"}>
+        {k === "net" ? (
+          <b>{x ? money(String(x[k])) : ""}</b>
+        ) : x && (x[k] || k === "gross" || k === "tax") ? (
+          money(String(x[k]))
+        ) : (
+          ""
+        )}
+      </td>
+    ));
   };
-  const foot = (list: PayrollInput[], span: number, tail = 0) => {
-    const t = total(list);
+  const foot = (
+    list: PayrollInput[],
+    cols: [Col, string, string][],
+    span: number,
+    tail = 0,
+  ) => {
+    const t = (k: Col) =>
+      list.reduce((a, r) => a + (result(r.contract_id)?.[k] ?? 0), 0);
     return (
       <tfoot>
         <tr>
           <th colSpan={span}>Total</th>
-          <th className="num">{money(String(t.gross))}</th>
-          <th className="num">{money(String(t.tax))}</th>
-          <th className="num">{money(String(t.net))}</th>
+          {cols.map(([k]) => (
+            <th key={k} className="num">
+              {k === "exCum" ? "" : money(String(t(k)))}
+            </th>
+          ))}
           {tail > 0 && <th colSpan={tail} />}
         </tr>
       </tfoot>
@@ -174,6 +241,7 @@ export function TimesheetPanel({
 
   return (
     <>
+      {locked && <div className="hint">{locked}</div>}
       <Messages error={error} info={info} />
       <section>
         <h2>Angajați (CIM)</h2>
@@ -192,9 +260,7 @@ export function TimesheetPanel({
                   Zile lucrate
                 </th>
                 <th className="num">Boală (angajator)</th>
-                <th className="num">Brut</th>
-                <th className="num">Impozit</th>
-                <th className="num">Net</th>
+                {heads(CIM_COLS)}
               </tr>
             </thead>
             <tbody>
@@ -228,11 +294,11 @@ export function TimesheetPanel({
                       onBlur={() => blur(r)}
                     />
                   </td>
-                  {cells(r.contract_id)}
+                  {cells(r.contract_id, CIM_COLS)}
                 </tr>
               ))}
             </tbody>
-            {foot(cim, 4)}
+            {foot(cim, CIM_COLS, 4)}
           </table>
         )}
       </section>
@@ -246,9 +312,7 @@ export function TimesheetPanel({
                 <th>Prestatorul</th>
                 <th>Contract</th>
                 <th className="num">Suma din act</th>
-                <th className="num">Brut</th>
-                <th className="num">Impozit</th>
-                <th className="num">Net</th>
+                {heads(CIV_COLS)}
                 <th />
               </tr>
             </thead>
@@ -278,7 +342,7 @@ export function TimesheetPanel({
                       <span className="muted"> cu CAS</span>
                     )}
                   </td>
-                  {cells(r.contract_id)}
+                  {cells(r.contract_id, CIV_COLS)}
                   <td>
                     {editable && (
                       <button
@@ -297,7 +361,7 @@ export function TimesheetPanel({
                 </tr>
               ))}
             </tbody>
-            {foot(providers, 3, 1)}
+            {foot(providers, CIV_COLS, 3, 1)}
           </table>
         )}
         {editable && (

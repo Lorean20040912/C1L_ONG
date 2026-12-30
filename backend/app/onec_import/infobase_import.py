@@ -259,8 +259,23 @@ def _catalogs(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, 
         created = 0
         for c in ib.catalogs.get(kind, []):
             link = _link(db, org_id, onec_type, c["guid"])
+            if link and kind == "person":
+                # importurile vechi au dublat persoanele care în 1C apar de două ori: se unesc la reimport
+                mine = db.get(Person, link.local_id)
+                same = _same_person(db, org_id, c["name"] or c["code"] or "?",
+                                    c.get("idno", "") if len(c.get("idno", "")) == 13 else "", exclude=link.local_id)  # fmt: skip
+                if mine is not None and same is not None:
+                    # se păstrează fișa cu IDNP (cea completată), cealaltă se unește în ea
+                    keep, drop = (mine, same) if crypto.decrypt(mine.idnp_enc) and not crypto.decrypt(same.idnp_enc) else (same, mine)
+                    keep_id, drop_id = keep.id, drop.id
+                    if _merge_person(db, drop=drop_id, keep=keep_id):
+                        link.local_id = keep_id
             if link:
                 refs[(kind, c["guid"])] = link.local_id
+                if kind == "person" and c.get("cpas"):  # CPAS adus din 1C doar unde fișa nu-l are
+                    p = db.get(Person, link.local_id)
+                    if p is not None and not p.cpas:
+                        p.cpas = c["cpas"][:20]
                 continue
             name = c["name"] or c["code"] or "?"
             if kind == "item":
@@ -272,7 +287,19 @@ def _catalogs(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, 
                                  depreciation_account_id=accounts["124"].id if "124" in accounts else None)  # fmt: skip
             else:
                 idnp = c.get("idno", "") if len(c.get("idno", "")) == 13 else ""  # fără IDNP valabil: se completează în fișa persoanei
-                obj = Person(organization_id=org_id, full_name=name, idnp_enc=crypto.encrypt(idnp), birth_date=c.get("birth_date"))
+                # în 1C aceeași persoană apare uneori de două ori (același IDNP sau același nume, una fără IDNP):
+                # se leagă de persoana existentă, nu se dublează
+                same = _same_person(db, org_id, name, idnp)
+                if same is not None:
+                    if idnp and not crypto.decrypt(same.idnp_enc):  # fișa cu IDNP e cea bună: îi ia și numele
+                        same.idnp_enc, same.full_name = crypto.encrypt(idnp), name
+                    if c.get("cpas") and not same.cpas:
+                        same.cpas = c["cpas"][:20]
+                    _remember(db, org_id, run, onec_type, c["guid"], table, same.id)
+                    refs[(kind, c["guid"])] = same.id
+                    continue
+                obj = Person(organization_id=org_id, full_name=name, idnp_enc=crypto.encrypt(idnp), birth_date=c.get("birth_date"),
+                             cpas=(c.get("cpas") or "")[:20] or None)
             db.add(obj)
             db.flush()
             _remember(db, org_id, run, onec_type, c["guid"], table, obj.id)
@@ -281,3 +308,52 @@ def _catalogs(db: Session, org_id: uuid.UUID, run: OnecImportRun, ib: Infobase, 
         stats[{"item": "items", "fixed_asset": "fixed_assets", "person": "persons"}[kind]] = {"created": created}
     db.flush()
     return stats
+
+
+def _norm_name(s: str) -> str:
+    import unicodedata
+
+    return " ".join("".join(ch for ch in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(ch) != "Mn").split())
+
+
+def _same_person(db: Session, org_id: uuid.UUID, name: str, idnp: str, exclude: uuid.UUID | None = None) -> Person | None:
+    """Persoana deja existentă în firmă: după IDNP; altfel după nume, când una dintre ele nu are IDNP."""
+    key = _norm_name(name)
+    by_name = None
+    for p in db.scalars(select(Person).where(Person.organization_id == org_id, Person.id != exclude) if exclude
+                        else select(Person).where(Person.organization_id == org_id)):  # fmt: skip
+        try:
+            other = crypto.decrypt(p.idnp_enc) or ""
+        except Exception:  # noqa: BLE001
+            other = ""
+        if idnp and other == idnp:
+            return p
+        if by_name is None and _norm_name(p.full_name) == key and (not idnp or not other):
+            by_name = p
+    return by_name
+
+
+def _merge_person(db: Session, drop: uuid.UUID, keep: uuid.UUID) -> bool:
+    """Mută tot ce ține de persoana dublată pe cea păstrată (toate coloanele cu cheie spre persons.id) și o șterge.
+    Dacă vreo mutare se lovește de o regulă de unicitate, nu se schimbă nimic."""
+    from sqlalchemy import text as sql
+
+    from app.core.db import Base
+
+    if drop == keep:
+        return False
+    refs = [(t.name, col.name) for t in Base.metadata.sorted_tables for col in t.columns
+            for fk in col.foreign_keys if fk.column.table.name == "persons" and fk.column.name == "id"]  # fmt: skip
+    sp = db.begin_nested()
+    try:
+        for table, col in refs:
+            db.execute(sql(f'UPDATE "{table}" SET "{col}" = :keep WHERE "{col}" = :drop'), {"keep": keep, "drop": drop})
+        db.execute(sql("UPDATE onec_id_map SET local_id = :keep WHERE local_table = 'persons' AND local_id = :drop"),
+                   {"keep": keep, "drop": drop})  # fmt: skip
+        db.execute(sql("DELETE FROM persons WHERE id = :drop"), {"drop": drop})
+        sp.commit()
+        db.expire_all()
+        return True
+    except Exception:  # noqa: BLE001 — conflict de unicitate: persoanele rămân cum erau
+        sp.rollback()
+        return False

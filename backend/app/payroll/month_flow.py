@@ -52,6 +52,7 @@ class MonthFlow(BaseModel):
     payments: list[PayKind]
     ipc21_deadline: date
     steps: list[Step]
+    from_1c: bool = False  # luna adusă din 1C: plătită și declarată acolo
 
 
 def _due_and_ordered(db: Session, org: uuid.UUID, year: int, month: int) -> list[PayKind]:
@@ -98,11 +99,21 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
     totals = {k: sum((getattr(r.entry, k) or Decimal(0) for r in rows), Decimal(0))
               for k in ("gross", "net", "income_tax", "cnas_employer", "cnam_employee")}  # fmt: skip
     pays = _due_and_ordered(db, org, year, month)
-    ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
+    # IPC21 și impozitele: până la 25 a lunii de după luna plății (îndreptarea către plată), nu a lunii calculate
+    from app.payroll.calc import pay_month as _pay_month
+
+    py, pm = _pay_month(db, org, year, month)
+    paid_months = {(r.entry.paid_on.year, r.entry.paid_on.month) for r in rows if r.entry.paid_on}
+    if paid_months:
+        py, pm = max(paid_months)
+    ny, nm = (py + 1, 1) if pm == 12 else (py, pm + 1)
     deadline = date(ny, nm, 25)
     # roșu doar pentru ultima lună de declarat: lunile vechi au fost, de regulă, demult depuse
     late = deadline < date.today() <= (date(ny + 1, 1, 25) if nm == 12 else date(ny, nm + 1, 25))
     left = [p for p in pays if p.left > 0]
+    from_1c = bool(rows) and all((r.entry.calc_details or {}).get("source") == "1C" for r in rows)
+    paid_1c = sorted({r.entry.paid_on for r in rows if r.entry.paid_on})
+    paid_txt = ", ".join(f"{d:%d.%m.%Y}" for d in paid_1c) or "—"
     steps = [
         Step(key="people", title="Angajații și contractele", done=employees > 0,
              detail=f"{employees} contracte active în lună" if employees else "Nu sunt contracte active — adăugați angajații",
@@ -114,15 +125,17 @@ def month_flow(db: Session, org: uuid.UUID, year: int, month: int) -> MonthFlow:
         Step(key="calc", title="Calculul salariului", done=bool(rows),
              detail=f"brut {_m(totals['gross'])}, net {_m(totals['net'])}, impozit {_m(totals['income_tax'])} lei" if rows
              else "necalculat — apăsați „Calculează”", link="Calcul salariu"),
-        Step(key="pay", title="Plata salariilor și a impozitelor", done=bool(rows) and not left,
-             detail="toate ordinele sunt făcute" if rows and not left
+        Step(key="pay", title="Plata salariilor și a impozitelor", done=from_1c or (bool(rows) and not left),
+             detail=f"plătit în 1C (îndreptare către plată: {paid_txt})" if from_1c
+             else "toate ordinele sunt făcute" if rows and not left
              else ("de făcut: " + ", ".join(f"{p.label.lower()} {_m(p.left)}" for p in left)) if rows else "după calcul",
              link="Borderouri bancă"),
-        Step(key="ipc21", title="Declarația IPC21", done=False, link="IPC21", late=late,
-             detail=f"termen: {deadline:%d.%m.%Y}" + (" — a trecut; verificați dacă declarația e depusă" if late else "")),
+        Step(key="ipc21", title="Declarația IPC21", done=from_1c, link="IPC21", late=late and not from_1c,
+             detail=f"declarat din 1C în IPC21 pe {pm:02d}.{py}" if from_1c
+             else f"se declară în IPC21 pe {pm:02d}.{py} (luna plății), termen: {deadline:%d.%m.%Y}" + (" — a trecut; verificați dacă declarația e depusă" if late else "")),
     ]  # fmt: skip
     return MonthFlow(year=year, month=month, employees=employees or 0, calculated=bool(rows), totals=totals, payments=pays,
-                     ipc21_deadline=deadline, steps=steps)  # fmt: skip
+                     ipc21_deadline=deadline, steps=steps, from_1c=from_1c)  # fmt: skip
 
 
 def _check(year: int, month: int) -> None:
@@ -157,11 +170,34 @@ def _remember_paid_on(db: Session, org: uuid.UUID, year: int, month: int, paid_o
     salariul altei luni, scutirile nu se mai cuvin: calculul făcut cu scutiri trebuie refăcut înainte de ordine."""
     from app.payroll.calc import exemption_spent
 
+    from app.documents.models import Document, PaymentOrder, PaymentOrderLine
+    from app.payroll.models import PayrollEntry
+
     period = get_period(db, org, year, month)
-    if period is None or period.paid_on is not None:
+    if period is None:
         return
+    old = period.paid_on
+    if old is not None and (old.year, old.month) == (paid_on.year, paid_on.month):
+        return
+    started = db.scalar(
+        select(func.count()).select_from(PaymentOrderLine)
+        .join(PaymentOrder, PaymentOrder.id == PaymentOrderLine.payment_order_id)
+        .join(Document, Document.id == PaymentOrder.document_id)
+        .join(PayrollEntry, PayrollEntry.id == PaymentOrderLine.payroll_entry_id)
+        .where(PayrollEntry.period_id == period.id, PaymentOrder.tax_kind == "net_salary", Document.deletion_mark.is_not(True))
+    )  # fmt: skip
+    if started:
+        return  # o parte s-a îndreptat deja către plată: restul ia data ordinului lui pe rând (IPC21)
     period.paid_on = paid_on
     db.flush()
+    if old is not None and period_entries(db, org, year, month):
+        # calculul s-a făcut pentru plata din altă lună: scutirile și luna IPC21 depind de luna plății
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Ordinul e din {paid_on:%m.%Y}, iar calculul s-a făcut cu data plății {old:%d.%m.%Y}. Data plății s-a "
+            f"schimbat în {paid_on:%d.%m.%Y}: recalculați luna, apoi faceți ordinele.",
+        )
     stale = sorted({r.person.full_name for r in period_entries(db, org, year, month)
                     if (r.entry.calc_details or {}).get("exemptions") and not (r.entry.calc_details or {}).get("exemption_paid_month")
                     and exemption_spent(db, r.person.id, year, month)})  # fmt: skip

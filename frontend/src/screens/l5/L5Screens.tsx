@@ -661,7 +661,7 @@ export function Absences() {
         cnas_amount: string;
       }>(`${base}/l5/absences/preview`, { method: "POST", body: body() });
       setPreview(
-        `Media zilnică: ${r.avg_daily ?? "—"}; total ${money(r.amount)} (angajator ${money(r.employer_amount)}, CNAS ${money(r.cnas_amount)})`,
+        `Media zilnică: ${r.avg_daily ? money(r.avg_daily) : "—"}; total ${money(r.amount)} (angajator ${money(r.employer_amount)}, CNAS ${money(r.cnas_amount)})`,
       );
     });
   const save = () =>
@@ -821,7 +821,7 @@ export function Absences() {
                 {day(r.start_date)} – {day(r.end_date)}
               </td>
               <td>{r.calendar_days}</td>
-              <td>{r.avg_daily ?? ""}</td>
+              <td className="num">{r.avg_daily ? money(r.avg_daily) : ""}</td>
               <td>{money(r.amount)}</td>
               <td>{money(r.employer_amount)}</td>
               <td>{money(r.cnas_amount)}</td>

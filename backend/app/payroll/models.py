@@ -175,6 +175,8 @@ class PayrollEntry(Base):
     net: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
     calc_details: Mapped[dict | None] = mapped_column(JSONB)
+    # data reală a plății rândului (îndreptarea către plată); gol = data plății lunii sau luna următoare
+    paid_on: Mapped[date | None] = mapped_column(Date)
 
 
 class PayrollInput(Base):

@@ -99,6 +99,8 @@ export interface PayrollEntry {
   calc_details: {
     funding?: { grant_code: string | null; share: string; gross: string }[];
     exemption_warnings?: string[];
+    exemption_month?: string;
+    exemption_cumulative?: string;
     cumulative?: CumulativeTax;
     cumul_kind?: CumulKind | null;
     internal?: {
@@ -130,6 +132,7 @@ export interface PayrollPeriod {
   calculated: boolean;
   is_closed: boolean;
   paid_on?: string | null;
+  has_payments?: boolean;
   entries: PayrollEntry[];
   totals: Record<string, string>;
 }

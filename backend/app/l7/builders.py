@@ -710,17 +710,25 @@ def build_contributions(db: Session, ctx: OrgContext, q: dict) -> Table:
         for k, v in zip(keys, vals, strict=True):
             totals[k] += v
     t.totals = totals
-    # control: impozitul din IPC21 (Tabelul 1, rândul total) pe lunile cu stat de plată
-    ipc_tax = ZERO
-    for row in t.rows:
-        month = MONTHS_RO.index(row.cells["month"].split()[0])
+    # control: IPC21 ia salariile în luna îndreptării către plată (data plății rândului), nu în luna calculului;
+    # impozitul declarat pe lunile anului = impozitul rândurilor plătite în acele luni (+ plățile către persoane fizice)
+    from app.payroll.service import paid_in_month
+
+    ipc_tax, paid_tax = ZERO, ZERO
+    for month in range(1, 13):
+        paid = paid_in_month(db, ctx.organization_id, year, month)
+        if not paid:
+            continue
+        paid_tax += sum((r.entry.income_tax or ZERO for r in paid), ZERO)
         try:
-            ipc_tax += ipc21.build(db, ctx.organization_id, year, month).total.c5
+            rep = ipc21.build(db, ctx.organization_id, year, month)
+            ipc_tax += sum((b["c5"] for b in rep.breakdown if b.get("source") == "payroll"), ZERO)
         except Exception:  # noqa: BLE001 — raportul IPC21 poate lipsi / avea erori; controlul se omite
             ipc_tax = None
             break
     if ipc_tax is not None:
-        t.checks.append({"label": "Impozit pe venit = total IPC21 (Tabelul 1, c.5) pe lunile cu stat", "ok": ipc_tax == totals["tax"], "expected": ipc_tax, "actual": totals["tax"]})
+        t.checks.append({"label": "Impozitul salariilor plătite în an = IPC21 (Tabelul 1, c.5, pe luna plății)", "ok": ipc_tax == paid_tax,
+                         "expected": ipc_tax, "actual": paid_tax})  # fmt: skip
     t.checks.append({"label": "Net = brut − CNAM − impozit (fără rețineri suplimentare)", "ok": totals["gross"] - totals["cnam"] - totals["tax"] == totals["net"],
                      "expected": totals["gross"] - totals["cnam"] - totals["tax"], "actual": totals["net"]})  # fmt: skip
     return t

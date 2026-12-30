@@ -73,6 +73,11 @@ export function ContractsScreen() {
   const [schedules, setSchedules] = useState<WorkSchedule[]>([]);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
+  // filtrele listei: tipul, starea (în vigoare implicit) și căutarea după nume
+  const [kind, setKind] = useState<"" | "cim" | "civil">("");
+  const [state, setState] = useState<"active" | "ended" | "all">("active");
+  const [q, setQ] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
   const { busy, error, info, run } = useAction();
   const editable = can(role, POSTING_ROLES);
   const base = `/organizations/${orgId}`;
@@ -195,9 +200,64 @@ export function ContractsScreen() {
       printHrOrder(await api<HrPrint>(`${base}/print/hr/contract/${editId}`)),
     );
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const shown = (rows ?? []).filter(
+    (c) =>
+      (!kind || c.type === kind) &&
+      (state === "all" ||
+        (state === "active") === (!c.end_date || c.end_date >= todayIso)) &&
+      (!q || c.person_name.toLowerCase().includes(q.toLowerCase())),
+  );
+
   return (
     <>
-      <h1>Contracte (CIM și civile)</h1>
+      <h1>Contracte</h1>
+      <div className="bar">
+        <select
+          aria-label="Filtru după tip"
+          value={kind}
+          onChange={(e) => setKind(e.target.value as typeof kind)}
+        >
+          <option value="">Toate</option>
+          <option value="cim">Angajați (CIM)</option>
+          <option value="civil">Prestatori (contracte civile)</option>
+        </select>
+        <select
+          aria-label="Filtru după stare"
+          value={state}
+          onChange={(e) => setState(e.target.value as typeof state)}
+        >
+          <option value="active">În vigoare</option>
+          <option value="ended">Încheiate</option>
+          <option value="all">Toate perioadele</option>
+        </select>
+        <input
+          aria-label="Caută persoana"
+          placeholder="Caută după nume"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <span className="muted">{shown.length} contracte</span>
+        <span className="sp" />
+        {editable && (
+          <button
+            className="b primary"
+            onClick={() => {
+              edit(null);
+              setFormOpen(true);
+              setTimeout(
+                () =>
+                  document
+                    .getElementById("contract-form")
+                    ?.scrollIntoView({ behavior: "smooth" }),
+                50,
+              );
+            }}
+          >
+            + Contract nou
+          </button>
+        )}
+      </div>
       <ReadOnlyNote
         show={!editable}
         what="contractele le introduce contabilul"
@@ -216,12 +276,22 @@ export function ContractsScreen() {
           </tr>
         </thead>
         <tbody>
-          {rows?.map((c) => (
+          {shown.map((c) => (
             <tr
               key={c.id}
               className={editId === c.id ? "sel" : ""}
               onDoubleClick={() => editable && edit(c)}
-              onClick={() => editable && edit(c)}
+              onClick={() => {
+                if (!editable) return;
+                edit(c);
+                setTimeout(
+                  () =>
+                    document
+                      .getElementById("contract-form")
+                      ?.scrollIntoView({ behavior: "smooth" }),
+                  50,
+                );
+              }}
             >
               <td>{c.person_name}</td>
               <td>
@@ -259,10 +329,10 @@ export function ContractsScreen() {
               </td>
             </tr>
           ))}
-          {rows?.length === 0 && (
+          {rows && shown.length === 0 && (
             <tr>
               <td colSpan={7} className="muted">
-                Nu sunt contracte.
+                Nu sunt contracte după filtrul ales.
               </td>
             </tr>
           )}
@@ -271,9 +341,15 @@ export function ContractsScreen() {
 
       {editable && (
         <details
+          id="contract-form"
           className="add"
           key={editId ?? "new"}
-          open={!!editId || rows?.length === 0}
+          open={!!editId || formOpen || rows?.length === 0}
+          onToggle={(e) => {
+            const open = (e.currentTarget as HTMLDetailsElement).open;
+            setFormOpen(open);
+            if (!open && editId) edit(null);
+          }}
         >
           <summary>
             {editId ? "Modificarea contractului" : "+ Contract nou"}

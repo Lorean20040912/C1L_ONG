@@ -416,10 +416,17 @@ def import_hr(
     taxes: dict[date, dict[str, dict[str, Decimal]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(Decimal))
     )
+    # data „Îndreptării către plată” = data reală a plății (IPC21 ia salariul în luna ei): (persoana, luna) → data
+    paid_dates: dict[tuple[str, date], date] = {}
     for d in o.get("Document.НаправлениеНаВыплату", []):
         if not _valid(d) or not d.get("МесяцНачисления"):
             continue
         month = d["МесяцНачисления"].replace(day=1)
+        when = d.get("_date")
+        when = when.date() if hasattr(when, "date") and callable(when.date) else when
+        for who in {r.get("ФизическоеЛицо") for r in d["_parts"].get("Налоги", []) + d["_parts"].get("Сотрудники", [])}:
+            if who and when and ((who, month) not in paid_dates or when < paid_dates[(who, month)]):
+                paid_dates[(who, month)] = when
         for r in d["_parts"].get("Начисления", []):
             if r.get("Сотрудник") in contracts:
                 gross[month][r["Сотрудник"]] += _money(r.get("Результат"))
@@ -492,7 +499,17 @@ def import_hr(
         if period is not None and db.scalar(
             select(PayrollEntry.id).where(PayrollEntry.period_id == period.id).limit(1)
         ):
-            continue  # luna are deja salarii (importate sau calculate în ContaHub): nu se suprascrie
+            # luna are deja salarii (importate sau calculate în ContaHub): nu se suprascrie; rândurile aduse din 1C
+            # primesc doar data îndreptării către plată, dacă le lipsește
+            for e, c in db.execute(select(PayrollEntry, Contract).join(Contract, Contract.id == PayrollEntry.contract_id)
+                                   .where(PayrollEntry.period_id == period.id, PayrollEntry.paid_on.is_(None))).all():  # fmt: skip
+                if (e.calc_details or {}).get("source") != "1C":
+                    continue
+                g = next((k for k, v in contracts.items() if v.id == c.id), None)
+                when = paid_dates.get((person_of.get(g), month)) if g else None
+                if when:
+                    e.paid_on = when
+            continue
         if period is None:
             period = PayrollPeriod(
                 organization_id=org_id, year=month.year, month=month.month
@@ -548,7 +565,12 @@ def import_hr(
                                     personal_exemption=ex - dep_ex, dependents_exemption=dep_ex,
                                     taxable_income=max(amount - ex - cnam, Decimal(0)), income_tax=tax,
                                     cnam_employee=cnam, cnas_employer=cnas, net=amount - tax - cnam,
-                                    calc_details={"source": "1C", "note": "cifrele din 1C (НаправлениеНаВыплату)"}))  # fmt: skip
+                                    paid_on=paid_dates.get((person, month)),
+                                    calc_details={"source": "1C", "note": "cifrele din 1C (НаправлениеНаВыплату)",
+                                                  # la rândurile din 1C câmpurile scutirii țin scutirea LUNII
+                                                  "exemption_month": str(ex),
+                                                  "exemption_cumulative": str(cum_exemption.get((person, month), before))
+                                                  if g == carrier else "0"}))  # fmt: skip
                 entries += 1
         periods += 1
     db.flush()

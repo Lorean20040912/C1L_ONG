@@ -765,6 +765,8 @@ def calculate_contract(
         )  # fmt: skip
         personal, spouse, dependents = step.personal, step.spouse, step.dependents
         taxable, income_tax = step.taxable, step.to_withhold
+        # scutirea acordată în luna aceasta (câmpurile entry-ului țin suma cumulată de la începutul anului)
+        details["exemption_month"] = str(sum(monthly.values(), Decimal(0)) if not step.ceiling_exceeded else Decimal(0))
         details["cumulative"] = {
             "gross": str(step.state.gross),
             "cnam": str(step.state.cnam),

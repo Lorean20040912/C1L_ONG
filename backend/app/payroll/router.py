@@ -35,6 +35,7 @@ from app.payroll.models import (
 )  # fmt: skip
 from app.payroll.service import (
     TAX_KINDS,
+    _entries_in_payments,
     GroupedPaymentInput,
     create_grouped_payment,
     delete_grouped_payment,
@@ -700,6 +701,7 @@ class PayrollEntryOut(BaseModel):
     net: Decimal | None
     sick_benefit: Decimal | None = None
     calc_details: dict | None
+    paid_on: date | None = None  # data îndreptării către plată a rândului (IPC21 în luna ei)
 
 
 class PayrollPeriodOut(BaseModel):
@@ -708,6 +710,7 @@ class PayrollPeriodOut(BaseModel):
     calculated: bool
     is_closed: bool
     paid_on: date | None = None  # data plății salariului (gol = luna următoare)
+    has_payments: bool = False  # există ordine pe calculul lunii: calculul nu se mai reface până nu se șterg
     entries: list[PayrollEntryOut]
     totals: dict[str, Decimal]
 
@@ -729,7 +732,7 @@ def payroll_period(year: int, month: int, ctx: OrgContext = Depends(get_org_cont
                 k: getattr(r.entry, k)
                 for k in (
                     "income_code", "period_start", "period_end", "gross", "cnas_employer", "cnam_employee",
-                    "personal_exemption", "dependents_exemption", "taxable_income", "income_tax", "net", "sick_benefit", "calc_details",
+                    "personal_exemption", "dependents_exemption", "taxable_income", "income_tax", "net", "sick_benefit", "calc_details", "paid_on",
                 )
             },
         )  # fmt: skip
@@ -745,6 +748,7 @@ def payroll_period(year: int, month: int, ctx: OrgContext = Depends(get_org_cont
         calculated=bool(entries),
         is_closed=bool(period and period.is_closed),
         paid_on=period.paid_on if period else None,
+        has_payments=bool(period and _entries_in_payments(db, period)),
         entries=entries,
         totals=totals,
     )

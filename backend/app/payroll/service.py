@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.audit.service import write_audit
@@ -135,6 +135,32 @@ def period_entries(db: Session, organization_id: uuid.UUID, year: int, month: in
         .order_by(Person.full_name, Contract.start_date)
     ).all()
     return [EntryRow(*r) for r in rows]
+
+
+def paid_in_month(db: Session, organization_id: uuid.UUID, year: int, month: int) -> list[EntryRow]:
+    """Rândurile de calcul îndreptate către plată în luna dată (ca documentul „Îndreptare către plată” din 1C):
+    data plății rândului (ordinul salariului net / importul din 1C); altfel data plății lunii; altfel luna următoare
+    celei calculate. IPC21 și termenul impozitelor se iau după această lună."""
+    rows = db.execute(
+        select(PayrollEntry, Contract, Person, PayrollPeriod.year, PayrollPeriod.month, PayrollPeriod.paid_on)
+        .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+        .join(Contract, Contract.id == PayrollEntry.contract_id)
+        .join(Person, Person.id == Contract.person_id)
+        .where(
+            PayrollPeriod.organization_id == organization_id,
+            Person.organization_id == organization_id,
+            # un salariu se plătește cel mult peste câteva luni: căutăm în anul dinainte și în luna însăși
+            (PayrollPeriod.year * 12 + PayrollPeriod.month).between(year * 12 + month - 13, year * 12 + month),
+        )
+        .order_by(Person.full_name, Contract.start_date, PayrollPeriod.year, PayrollPeriod.month)
+    ).all()
+    out = []
+    for entry, contract, person, y, m, period_paid in rows:
+        when = entry.paid_on or period_paid
+        target = (when.year, when.month) if when else ((y + 1, 1) if m == 12 else (y, m + 1))
+        if target == (year, month):
+            out.append(EntryRow(entry, contract, person))
+    return out
 
 
 # ───────────────────────── plata cumulată ─────────────────────────
@@ -323,6 +349,12 @@ def create_grouped_payment(
             names[row.person.id] = row.person.full_name
     if not lines:
         raise PostingError("Nu există sume de plătit (sau sunt deja incluse în alte plăți cumulate)")
+    if data.tax_kind == "net_salary" and data.doc_date:
+        # ordinul salariului net e îndreptarea către plată: data lui e data reală a plății rândului (IPC21, scutiri)
+        included = {ln.payroll_entry_id for ln in lines}
+        for row in rows:
+            if row.entry.id in included and row.entry.paid_on is None:
+                row.entry.paid_on = data.doc_date
     total = sum((ln.amount for ln in lines), Decimal(0))
     prefix = data.purpose_prefix or (f"{label} {data.month:02d}.{data.year}" + (f" proiect {grant.code}" if grant else ""))
     if data.tax_kind == "net_salary" and not iban:
@@ -382,9 +414,20 @@ def delete_grouped_payment(db: Session, organization_id: uuid.UUID, document_id:
     doc, order = row
     if doc.is_posted:
         raise PostingError("Plata este înregistrată; anulați înregistrarea întâi")
+    entry_ids = {ln.payroll_entry_id for ln in order.lines if ln.payroll_entry_id} if order.tax_kind == "net_salary" else set()
     db.delete(order)
     db.flush()
     db.delete(doc)
+    db.flush()
+    for entry in db.scalars(select(PayrollEntry).where(PayrollEntry.id.in_(entry_ids))) if entry_ids else []:
+        # data plății rândului = cel mai vechi ordin de salariu net rămas care îl cuprinde
+        entry.paid_on = db.scalar(
+            select(func.min(Document.doc_date)).select_from(PaymentOrderLine)
+            .join(PaymentOrder, PaymentOrder.id == PaymentOrderLine.payment_order_id)
+            .join(Document, Document.id == PaymentOrder.document_id)
+            .where(PaymentOrderLine.payroll_entry_id == entry.id, PaymentOrder.tax_kind == "net_salary",
+                   Document.deletion_mark.is_not(True))
+        )  # fmt: skip
     write_audit(
         db, action="delete", entity="documents", entity_id=document_id, organization_id=organization_id, user_id=user_id
     )

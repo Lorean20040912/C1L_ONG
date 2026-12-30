@@ -30,6 +30,7 @@ interface Flow {
   payments: PayKind[];
   ipc21_deadline: string;
   steps: Step[];
+  from_1c?: boolean;
 }
 interface Account {
   id: string;
@@ -268,7 +269,7 @@ export function SalaryMonthScreen() {
               );
             })}
           </ol>
-          {flow.calculated && (
+          {flow.calculated && !flow.from_1c && (
             <>
               <h2>
                 De plătit pe {MONTHS[m - 1]} {y}
@@ -338,8 +339,8 @@ export function SalaryMonthScreen() {
                       style={{ width: "16em" }}
                     />
                   </label>
-                  <label>
-                    Data{" "}
+                  <label title="Data reală a plății: salariul intră în IPC21 pe luna acestei date, iar scutirile se dau o dată pe luna plății">
+                    Data plății{" "}
                     <input
                       type="date"
                       value={date}

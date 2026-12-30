@@ -217,6 +217,9 @@ def read_infobase(path: Path) -> Infobase:
                 inn = meta.field(r, "ИНН")
                 if inn:
                     rec["idno"] = re.sub(r"\D", "", r.get(inn) or "")
+                cpas = meta.field(r, "СтраховойНомерПФР")  # CPAS (codul personal de asigurări sociale)
+                if cpas and (r.get(cpas) or "").strip():
+                    rec["cpas"] = re.sub(r"\s", "", r.get(cpas))
                 born = meta.field(r, "ДатаРождения")
                 if born and r.get(born) and r[born].year > 1900:
                     rec["birth_date"] = r[born].date()

@@ -6,7 +6,7 @@
 - Tabelul 2: evidența nominală CNAS și totalurile pe tarife.
 - Verificările din §5 înainte de export.
 
-Sursele: `payroll_entries` ale lunii (codul vine din contract: CIM → SAL, civil → PL,
+Sursele: `payroll_entries` îndreptate către plată în lună (data plății rândului, ca în 1C) (codul vine din contract: CIM → SAL, civil → PL,
 deci scutirea nu poate ajunge la PL) și documentele „Plată către persoană fizică”
 înregistrate, cu data calculării în lună.
 """
@@ -27,7 +27,7 @@ from app.core.enums import ContractType
 from app.documents.models import Document
 from app.month_close.depreciation import month_bounds
 from app.payroll.models import IndividualPayment, Person
-from app.payroll.service import period_entries
+from app.payroll.service import paid_in_month
 from app.workspaces.models import Organization
 
 ZERO = Decimal(0)
@@ -106,7 +106,7 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Ipc
             return rows[code]
         return rows[ROW_BY_CODE[code]]
 
-    entries = period_entries(db, organization_id, year, month)
+    entries = paid_in_month(db, organization_id, year, month)
     departments = {d.id: d for d in db.scalars(select(Department).where(Department.organization_id == organization_id))}
     annex: dict[str, Decimal] = defaultdict(Decimal)
     tariffs: dict[Decimal, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
@@ -121,7 +121,8 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Ipc
             cuatm = (dept.cuatm if dept and dept.cuatm else None) or org.cuatm or "—"
             annex[cuatm] += e.income_tax or ZERO
         expected = "SAL" if r.contract.type == ContractType.cim else "PL"
-        if e.income_code not in (expected, f"{expected}s", f"{expected} a)"):
+        from_1c = (e.calc_details or {}).get("source") == "1C"  # declarat deja din 1C cu codul de atunci
+        if not from_1c and e.income_code not in (expected, f"{expected}s", f"{expected} a)"):
             report.errors.append(f"{r.person.full_name}: contract {r.contract.type.value} declarat la {e.income_code}")
         if r.contract.type == ContractType.civil and ((e.personal_exemption or 0) or (e.dependents_exemption or 0)):
             report.errors.append(f"{r.person.full_name}: scutire aplicată la contract civil")

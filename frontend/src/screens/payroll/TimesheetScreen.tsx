@@ -481,92 +481,8 @@ export function TimesheetScreen({
               <span className="muted small">Word și Excel — după salvare</span>
             )}
           </div>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "6px 16px",
-              alignItems: "center",
-              margin: "6px 0",
-            }}
-          >
-            <label>
-              Număr{" "}
-              <input
-                className="b"
-                size={6}
-                disabled={!editable}
-                value={ts.doc_number ?? ""}
-                placeholder="auto"
-                onChange={(e) => setHead({ doc_number: e.target.value })}
-              />
-            </label>
-            <label>
-              Data{" "}
-              <input
-                className="b"
-                type="date"
-                disabled={!editable}
-                value={ts.doc_date}
-                onChange={(e) => setHead({ doc_date: e.target.value })}
-              />
-            </label>
-            <label>
-              Date pentru{" "}
-              <select
-                className="b"
-                disabled={!editable}
-                value={ts.period_kind}
-                onChange={(e) =>
-                  setHead(
-                    { period_kind: e.target.value },
-                    e.target.value !== "custom",
-                  )
-                }
-              >
-                {PERIODS.map(([k, l]) => (
-                  <option key={k} value={k}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {ts.period_kind === "custom" ? (
-              <>
-                <label>
-                  De la{" "}
-                  <input
-                    className="b"
-                    type="date"
-                    disabled={!editable}
-                    value={ts.period_from}
-                    {...inMonth}
-                    onChange={(e) => setHead({ period_from: e.target.value })}
-                  />
-                </label>
-                <label>
-                  până la{" "}
-                  <input
-                    className="b"
-                    type="date"
-                    disabled={!editable}
-                    value={ts.period_to}
-                    {...inMonth}
-                    onChange={(e) => setHead({ period_to: e.target.value })}
-                  />
-                </label>
-                {editable && (
-                  <button className="b" onClick={() => fill(ts)}>
-                    Aplică perioada
-                  </button>
-                )}
-              </>
-            ) : (
-              <span className="muted">
-                {dmy(ts.period_from)} – {dmy(ts.period_to)}
-              </span>
-            )}
-            {hasGrants && (
+          {hasGrants && (
+            <div className="bar" style={{ margin: "6px 0" }}>
               <label title="Ca subdiviziunea din 1C: pontajul doar pentru angajații finanțați din proiect, cu partea lor de implicare">
                 Proiect{" "}
                 <select
@@ -587,47 +503,140 @@ export function TimesheetScreen({
                   ))}
                 </select>
               </label>
-            )}
-          </div>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "6px 16px",
-              margin: "6px 0",
-            }}
-          >
-            <label>
-              Aprobat: nume, prenume{" "}
-              <input
-                className="b"
-                size={24}
-                disabled={!editable}
-                value={ts.approver_name ?? ""}
-                onChange={(e) => setHead({ approver_name: e.target.value })}
-              />
-            </label>
-            <label>
-              Funcția{" "}
-              <input
-                className="b"
-                size={34}
-                disabled={!editable}
-                value={ts.approver_position ?? ""}
-                onChange={(e) => setHead({ approver_position: e.target.value })}
-              />
-            </label>
-            <label>
-              Comentariu{" "}
-              <input
-                className="b"
-                size={30}
-                disabled={!editable}
-                value={ts.comment ?? ""}
-                onChange={(e) => setHead({ comment: e.target.value })}
-              />
-            </label>
-          </div>
+            </div>
+          )}
+          <details style={{ margin: "6px 0" }}>
+            <summary className="muted">
+              Datele documentului (număr, dată, perioadă, cine aprobă)
+            </summary>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "6px 16px",
+                alignItems: "center",
+                margin: "6px 0",
+              }}
+            >
+              <label>
+                Număr{" "}
+                <input
+                  className="b"
+                  size={6}
+                  disabled={!editable}
+                  value={ts.doc_number ?? ""}
+                  placeholder="auto"
+                  onChange={(e) => setHead({ doc_number: e.target.value })}
+                />
+              </label>
+              <label>
+                Data{" "}
+                <input
+                  className="b"
+                  type="date"
+                  disabled={!editable}
+                  value={ts.doc_date}
+                  onChange={(e) => setHead({ doc_date: e.target.value })}
+                />
+              </label>
+              <label>
+                Date pentru{" "}
+                <select
+                  className="b"
+                  disabled={!editable}
+                  value={ts.period_kind}
+                  onChange={(e) =>
+                    setHead(
+                      { period_kind: e.target.value },
+                      e.target.value !== "custom",
+                    )
+                  }
+                >
+                  {PERIODS.map(([k, l]) => (
+                    <option key={k} value={k}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {ts.period_kind === "custom" ? (
+                <>
+                  <label>
+                    De la{" "}
+                    <input
+                      className="b"
+                      type="date"
+                      disabled={!editable}
+                      value={ts.period_from}
+                      {...inMonth}
+                      onChange={(e) => setHead({ period_from: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    până la{" "}
+                    <input
+                      className="b"
+                      type="date"
+                      disabled={!editable}
+                      value={ts.period_to}
+                      {...inMonth}
+                      onChange={(e) => setHead({ period_to: e.target.value })}
+                    />
+                  </label>
+                  {editable && (
+                    <button className="b" onClick={() => fill(ts)}>
+                      Aplică perioada
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="muted">
+                  {dmy(ts.period_from)} – {dmy(ts.period_to)}
+                </span>
+              )}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "6px 16px",
+                margin: "6px 0",
+              }}
+            >
+              <label>
+                Aprobat: nume, prenume{" "}
+                <input
+                  className="b"
+                  size={24}
+                  disabled={!editable}
+                  value={ts.approver_name ?? ""}
+                  onChange={(e) => setHead({ approver_name: e.target.value })}
+                />
+              </label>
+              <label>
+                Funcția{" "}
+                <input
+                  className="b"
+                  size={34}
+                  disabled={!editable}
+                  value={ts.approver_position ?? ""}
+                  onChange={(e) =>
+                    setHead({ approver_position: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Comentariu{" "}
+                <input
+                  className="b"
+                  size={30}
+                  disabled={!editable}
+                  value={ts.comment ?? ""}
+                  onChange={(e) => setHead({ comment: e.target.value })}
+                />
+              </label>
+            </div>
+          </details>
           {ts.rows.length === 0 ? (
             <div className="hint">
               Nu sunt contracte individuale de muncă active în perioada aleasă
