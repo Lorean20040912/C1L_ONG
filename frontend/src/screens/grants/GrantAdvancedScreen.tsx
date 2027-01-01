@@ -15,6 +15,7 @@ import { useAction } from "../../lib/useAction";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { ADMIN_ROLES, POSTING_ROLES, can, useShell } from "../../shell/tabs";
 import { TrancheRates } from "../donor/TrancheRates";
+import { TransferExpense } from "./TransferExpense";
 
 /** Donatorii, versiunile de buget și tranșele unui grant (docs/02 §9a). */
 export function GrantAdvancedScreen() {
@@ -214,6 +215,15 @@ export function GrantAdvancedScreen() {
           ))}
         </select>
       </div>
+      {grant && editable && (
+        <TransferExpense
+          orgId={orgId}
+          grant={grant}
+          grants={catalogs.grants.filter(
+            (g) => g.id !== grant.id || g.budget_lines.length > 1,
+          )}
+        />
+      )}
       {grant && (
         <>
           <section>

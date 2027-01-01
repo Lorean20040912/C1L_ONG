@@ -61,6 +61,8 @@ export interface Contract {
   parent_contract_id?: string | null;
   exemption_carrier?: boolean;
   fixed_salary?: boolean;
+  /** documentul „Contract” cu originalul semnat */
+  document_id?: string | null;
   funding: Funding[];
   exemptions: Exemption[];
 }

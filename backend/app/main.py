@@ -51,6 +51,7 @@ from app.payroll.month_flow import router as payroll_month_router
 from app.sales.matching import router as receipt_matching_router
 from app.feedback.router import router as feedback_router
 from app.grants.advanced_router import router as grants_advanced_router
+from app.grants.transfer_router import router as grants_transfer_router
 from app.grants.allocation_router import router as allocation_router
 from app.grants.distribution import router as distribution_router
 from app.grants.router import router as grants_router
@@ -132,6 +133,7 @@ app.include_router(grants_router)
 app.include_router(month_close_router)
 app.include_router(grants_admin_router)
 app.include_router(grants_advanced_router)
+app.include_router(grants_transfer_router)
 app.include_router(allocation_router)
 app.include_router(distribution_router)
 app.include_router(accounting_admin_router)

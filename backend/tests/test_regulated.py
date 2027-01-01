@@ -171,12 +171,13 @@ def test_5con_trimestrul_iv(client, ong):
     v = _values(report)
     expected = {
         "011": "0.3", "017": "1.5", "012": "1.5", "029": "2.0", "024": "2.0", "010": "3.8",
-        "072": "1.5", "070": "1.5", "091": "0.1", "090": "0.1", "210": "0.6", "230": "1.1", "120": "1.7",
+        "072": "1.5", "070": "2.6", "091": "0.1", "090": "0.1", "210": "0.6", "230": "0", "120": "0.6",
         "040": "3.3", "300": "40", "320": "12", "013": "0",
     }  # fmt: skip
     assert {k: v[k] for k in expected} == {k: Decimal(x) for k, x in expected.items()}
     assert report["header"]["flag1"] == "1" and report["header"]["TRIM"] == "4"
-    assert any("fără articol 5-CON" in c["message"] for c in report["checks"])
+    # cheltuiala fără articol, plătită furnizorului (Kt 521), se deduce ca „alte servicii” (089), nu mai rămâne nerepartizată
+    assert v["089"] == Decimal("1.1")
     assert not [c for c in report["checks"] if c["severity"] == "error"]
 
     h = auth_headers(user)

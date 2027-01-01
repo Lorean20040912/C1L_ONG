@@ -19,6 +19,7 @@ import { useIsNgo } from "../../lib/useIsNgo";
 import { Messages, ReadOnlyNote } from "../admin/Messages";
 import { Checkbox } from "../../components/Checkbox";
 import { printHrOrder, type HrPrint } from "./hrPrints";
+import { OriginalButton } from "../../components/OriginalButton";
 
 interface Form {
   person_id: string;
@@ -354,6 +355,14 @@ export function ContractsScreen() {
           <summary>
             {editId ? "Modificarea contractului" : "+ Contract nou"}
           </summary>
+          {editId && (
+            <ContractOriginal
+              orgId={orgId}
+              contract={rows?.find((r) => r.id === editId)}
+              editable={editable}
+              onCreated={load}
+            />
+          )}
           {editId && form.type === "cim" && (
             <div className="bar">
               {editId && form.type === "cim" && (
@@ -980,5 +989,48 @@ export function ContractsScreen() {
         </details>
       )}
     </>
+  );
+}
+
+/** Originalul semnat al contractului (scan / .docx): documentul „Contract” se creează la prima atașare. */
+function ContractOriginal({
+  orgId,
+  contract,
+  editable,
+  onCreated,
+}: {
+  orgId: string;
+  contract: Contract | undefined;
+  editable: boolean;
+  onCreated: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  if (!contract) return null;
+  if (contract.document_id)
+    return (
+      <div className="bar">
+        <OriginalButton
+          orgId={orgId}
+          documentId={contract.document_id}
+          canAttach={editable}
+        />
+      </div>
+    );
+  if (!editable) return null;
+  return (
+    <div className="bar">
+      <button
+        className="b"
+        onClick={() =>
+          api(`/organizations/${orgId}/contracts/${contract.id}/document`, {
+            method: "POST",
+          }).then(onCreated, (e) => setError((e as Error).message))
+        }
+        title="Se creează documentul „Contract” (fără înregistrări contabile), apoi atașați scanul semnat"
+      >
+        Adaugă originalul semnat
+      </button>
+      {error && <span className="error">{error}</span>}
+    </div>
   );
 }

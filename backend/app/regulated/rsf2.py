@@ -137,14 +137,12 @@ def _result(db: Session, organization_id, year: int) -> tuple[dict[str, int], De
     Înregistrările de închidere (33x, 351) nu se numără."""
     special_income = other_income = special_expense = other_expense = Decimal(0)
     for line in _lines(db, organization_id, date(year, 1, 1), date(year, 12, 31), _class_filter(("6", "7"), ("6", "7"))):
-        if (inc := line.income()) is not None:
-            account, amount = inc
+        for account, amount in line.incomes():
             if account.startswith("616"):
                 special_income += amount
             else:
                 other_income += amount
-        if (exp := line.expense()) is not None:
-            account, amount = exp
+        for account, amount in line.expenses():
             if account.startswith("716"):
                 special_expense += amount
             else:
@@ -222,6 +220,26 @@ def _sources_of_financing(db: Session, organization_id, year: int, variant: str 
     return rows
 
 
+def _prior_year_corrections(db: Session, organization_id, start: date, end: date) -> Decimal:
+    """Corecțiile anilor precedenți înregistrate în an (Dt/Kt 332 cu un cont din afara 33x, 6, 7): intră în r200 la sfârșit.
+    Închiderea rezultatului (333/336 → 332) și rândurile 6/7 nu se numără — ele sunt deja în r210."""
+    debit, credit = aliased(Account), aliased(Account)
+    rows = db.execute(
+        select(EntryLine.amount, debit.code, credit.code)
+        .join(debit, debit.id == EntryLine.debit_account_id)
+        .join(credit, credit.id == EntryLine.credit_account_id)
+        .where(EntryLine.organization_id == organization_id, EntryLine.entry_date.between(start, end))
+        .where((debit.code.startswith("332")) | (credit.code.startswith("332")))
+    ).all()
+    total = Decimal(0)
+    for amount, d, c in rows:
+        other = c if d.startswith("332") else d
+        if other.startswith(("33", "6", "7")):
+            continue
+        total += amount if d.startswith("332") else -amount  # sold debitor (ca în `_balances`)
+    return total
+
+
 def compute(db: Session, org: Organization, year: int, variant: str = CORRECTED) -> dict:
     if variant not in VARIANTS:
         raise ValueError(f"Varianta RSF2 necunoscută: {variant}")
@@ -239,12 +257,13 @@ def compute(db: Session, org: Organization, year: int, variant: str = CORRECTED)
     table1["200"] = tuple(sum(table1[k][i] for k in ("060", "130", "180")) for i in range(4))  # type: ignore[assignment]
 
     equity_start = _sum(opening, "33")
+    equity_closing = equity_start + _prior_year_corrections(db, org.id, start, end)
     blank = dict.fromkeys(T3_ROWS, 0)
     return {
         "variant": variant,
         "table1": table1,
         "opening": _balance_sheet(opening, equity_start, None),
-        "closing": _balance_sheet(closing, _sum(opening, "33"), result_raw),
+        "closing": _balance_sheet(closing, equity_closing, result_raw),
         # Anexa 2: în varianta corectată rămâne necompletată; excedentul anului (r210 din bilanț) se calculează oricum
         "result": result if variant == CLASSIC else blank,
         "previous": previous if variant == CLASSIC else blank,

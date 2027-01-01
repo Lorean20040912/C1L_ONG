@@ -66,6 +66,15 @@ class ContractIn(BaseModel):
 class ModeIn(BaseModel):
     mode: str = Field(pattern="^(services|payroll)$")
     services_from: date | None = None  # gol = de la începutul contractului
+    patent_number: str | None = Field(default=None, max_length=40)
+    patent_valid_to: date | None = None
+
+
+class PatentIn(BaseModel):
+    """Patenta reînnoită (alt număr / altă dată de valabilitate)."""
+
+    patent_number: str = Field(min_length=1, max_length=40)
+    patent_valid_to: date
 
 
 class ActIn(BaseModel):
@@ -99,6 +108,9 @@ class ServiceContractOut(BaseModel):
     mode: str
     mode_label: str
     services_from: date | None
+    patent_number: str | None = None
+    patent_valid_to: date | None = None
+    warnings: list[str] = []
     acts: list[ActOut] = []
 
 
@@ -146,12 +158,25 @@ def _acts(db: Session, c: Contract) -> list[ActOut]:
                    income_tax=p.income_tax, net=p.net, budget_line_id=p.budget_line_id, is_posted=d.is_posted) for d, p in rows]  # fmt: skip
 
 
+def _patent_warnings(c: Contract, acts: list[ActOut]) -> list[str]:
+    if c.services_from is None:
+        return []
+    if not c.patent_number or c.patent_valid_to is None:
+        return ["Lipsesc numărul patentei și data până la care e valabilă: fără ele nu se poate verifica scutirea de rețineri"]
+    late = [a.doc_number or str(a.accrual_date) for a in acts if a.accrual_date > c.patent_valid_to]
+    if late:
+        return [f"Patenta {c.patent_number} e valabilă până la {c.patent_valid_to:%d.%m.%Y}, dar actele {', '.join(late)} sunt de după "
+                "această dată: fără patentă valabilă se rețin impozit 12%, CAS 24% și CNAM 9%"]  # fmt: skip
+    return []
+
+
 def _out(db: Session, c: Contract) -> ServiceContractOut:
     mode = _mode(c)
+    acts = _acts(db, c)
     return ServiceContractOut(
         contract_id=c.id, person_id=c.person_id, person_name=c.person.full_name, number=c.number, start_date=c.start_date,
         end_date=c.end_date, amount=c.gross_amount, mode=mode, mode_label=MODES[mode], services_from=c.services_from,
-        acts=_acts(db, c),
+        patent_number=c.patent_number, patent_valid_to=c.patent_valid_to, warnings=_patent_warnings(c, acts), acts=acts,
     )  # fmt: skip
 
 
@@ -232,6 +257,10 @@ def set_mode(contract_id: uuid.UUID, body: ModeIn, ctx: OrgContext = Depends(get
             raise HTTPException(status.HTTP_409_CONFLICT, "Din această lună contractul e deja calculat ca salariu; "
                                                           "folosiți „Mută pe plată pentru servicii” (conversia)")  # fmt: skip
         c.services_from = start
+        if body.patent_number:
+            c.patent_number = body.patent_number.strip()
+        if body.patent_valid_to:
+            c.patent_valid_to = body.patent_valid_to
     write_audit(db, action="update", entity="contracts", entity_id=c.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
                 new_values={"mode": body.mode, "services_from": str(c.services_from) if c.services_from else None})  # fmt: skip
     db.commit()
@@ -281,6 +310,18 @@ def _make_payments(db: Session, ctx: OrgContext, c: Contract, number: str, accru
     return created
 
 
+@router.put("/{contract_id}/patent", response_model=ServiceContractOut)
+def set_patent(contract_id: uuid.UUID, body: PatentIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ServiceContractOut:
+    """Patenta prestatorului (sau cea reînnoită): numărul și data până la care e valabilă."""
+    ctx.require(POSTING_ROLES)
+    c = _contract(db, ctx, contract_id)
+    c.patent_number, c.patent_valid_to = body.patent_number.strip(), body.patent_valid_to
+    write_audit(db, action="update", entity="contracts", entity_id=c.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"patent_number": c.patent_number, "patent_valid_to": str(c.patent_valid_to)})  # fmt: skip
+    db.commit()
+    return _out(db, c)
+
+
 @router.post("/{contract_id}/acts", response_model=ServiceContractOut, status_code=status.HTTP_201_CREATED)
 def add_act(contract_id: uuid.UUID, body: ActIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ServiceContractOut:
     """Actul de primire a serviciilor: devine „Plată către persoană fizică” (servicii, cod PL), pe linia contractului."""
@@ -288,6 +329,9 @@ def add_act(contract_id: uuid.UUID, body: ActIn, ctx: OrgContext = Depends(get_o
     c = _contract(db, ctx, contract_id)
     if c.services_from is None or body.act_date < c.services_from.replace(day=1):
         raise _bad("Contractul se plătește prin salarizare la această dată; actul lunii se trece în „Salariile lunii”")
+    if c.patent_valid_to is not None and body.act_date > c.patent_valid_to:
+        raise _bad(f"Patenta {c.patent_number or ''} a expirat la {c.patent_valid_to:%d.%m.%Y}: actul se plătește ca prestări "
+                   "servicii (impozit, CAS, CNAM) sau înregistrați întâi patenta reînnoită")  # fmt: skip
     try:
         _make_payments(db, ctx, c, body.doc_number.strip(), body.act_date, body.payment_date, body.amount, body.post)
     except PostingError as exc:

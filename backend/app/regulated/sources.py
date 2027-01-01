@@ -139,12 +139,69 @@ class _Line:
             return self.debit, -self.entry.amount
         return None
 
+    def incomes(self) -> list[tuple[str, Decimal]]:
+        """Ambele părți ale rândului în clasa 6: o mutare Dt 618 — Kt 617 dă +617 și −618 (nu un venit nou)."""
+        out = []
+        if _is(self.credit, "6") and not _is(self.debit, *CLOSING_PREFIXES):
+            out.append((self.credit, self.entry.amount))
+        if _is(self.debit, "6") and not _is(self.credit, *CLOSING_PREFIXES):
+            out.append((self.debit, -self.entry.amount))
+        return out
+
+    def expenses(self) -> list[tuple[str, Decimal]]:
+        """Ambele părți ale rândului în clasa 7: o mutare Dt 718 — Kt 716 dă +718 și −716."""
+        out = []
+        if _is(self.debit, "7") and not _is(self.credit, *CLOSING_PREFIXES):
+            out.append((self.debit, self.entry.amount))
+        if _is(self.credit, "7") and not _is(self.debit, *CLOSING_PREFIXES):
+            out.append((self.credit, -self.entry.amount))
+        return out
+
     def expense(self) -> tuple[str, Decimal] | None:
         if _is(self.debit, "7") and not _is(self.credit, *CLOSING_PREFIXES):
             return self.debit, self.entry.amount
         if _is(self.credit, "7") and not _is(self.debit, *CLOSING_PREFIXES):
             return self.credit, -self.entry.amount
         return None
+
+
+# articolul 5-CON când linia nu are articol de cost: după contul corespondent, apoi după cuvinte din linia bugetară / conținut
+_CON5_BY_ACCOUNT = (("531", "100"), ("533.1", "111"), ("533.2", "112"), ("533", "110"), ("124", "091"), ("113", "092"),
+                    ("114", "092"), ("534.3", "130"), ("213", "063"), ("214", "063"), ("246", "063"))  # fmt: skip
+_CON5_BY_WORD = (
+    (("combustib", "carburant", "benzin", "motorin"), "056"),
+    (("chiri", "arend", "locatiun", "locațiun"), "130"),
+    (("internet", "telefon", "mobil", "comunica", "postal", "poștal"), "072"),
+    (("deplasar", "cazare", "diurn"), "140"),
+    (("transport", "taxi", "bilet"), "071"),
+    (("comision", "bancar", "com.plati", "com.trans", "acceptare a carduri", "accep tare"), "076"),
+    (("audit",), "077"),
+    (("juridic", "notar"), "078"),
+    (("publicit", "promov", "mediatiz", "facebook", "videorep", "reportaj", "tipar", "banner", "hosting", "domeniu"), "080"),
+    (("instruir", "training", "formare"), "081"),
+    (("protocol", "coffee", "cafea", "pauz"), "150"),
+    (("energie electr", "energia electr"), "060"),
+    (("energie term", "încălzir", "incalzir"), "061"),
+    (("apă potabil", "apa potabil"), "062"),
+    (("asigurar",), "160"),
+    (("reparați", "reparati", "reparație", "reparatie"), "074"),
+)
+
+
+def infer_con5_article(debit: str, credit: str, budget_line: str | None, description: str | None) -> str | None:
+    counter = credit if debit.startswith("7") else debit
+    for prefix, article in _CON5_BY_ACCOUNT:
+        if _is(counter, prefix):
+            return article
+    text = f"{budget_line or ''} {description or ''}".lower()
+    for words, article in _CON5_BY_WORD:
+        if any(w in text for w in words):
+            return article
+    if _is(counter, "211", "217"):
+        return "069"
+    if _is(counter, "521", "522", "544"):
+        return "089"
+    return None
 
 
 def _lines(db: Session, organization_id: uuid.UUID, date_from: date, date_to: date, *extra) -> list[_Line]:
@@ -157,6 +214,7 @@ def _lines(db: Session, organization_id: uuid.UUID, date_from: date, date_to: da
             func.coalesce(line_item.designation_category, budget_item.designation_category),
             func.coalesce(line_item.name, budget_item.name),
             BudgetLine.income_kind,
+            BudgetLine.name,
             exists().where(GrantDonor.grant_id == Grant.id, GrantDonor.donor_id == Donor.id,
                            func.upper(func.coalesce(Donor.country, "MD")).notin_(RESIDENT_COUNTRIES)).label("foreign"),
         )
@@ -175,8 +233,9 @@ def _lines(db: Session, organization_id: uuid.UUID, date_from: date, date_to: da
         .order_by(EntryLine.entry_date, EntryLine.id)
     )  # fmt: skip
     return [
-        _Line(entry, d, k, grant, (con5 or "").strip() or None, category, item, number, kind, bool(foreign))
-        for entry, d, k, grant, number, con5, category, item, kind, foreign in db.execute(query).all()
+        _Line(entry, d, k, grant, (con5 or "").strip() or infer_con5_article(d, k, bl_name, entry.description), category, item,
+              number, kind, bool(foreign))  # fmt: skip
+        for entry, d, k, grant, number, con5, category, item, kind, bl_name, foreign in db.execute(query).all()
     ]
 
 
@@ -275,14 +334,12 @@ def ong17_sources(db: Session, organization_id: uuid.UUID, year: int) -> SourceR
     result = SourceResult()
     for ln in _lines(db, organization_id, date_from, date_to, _class_filter(("6", "7"), ("6", "7"))):
         result.has_activity = True
-        if (inc := ln.income()) is not None:
-            account, amount = inc
+        for account, amount in ln.incomes():
             c = ln.contribution(amount)
             result.add(f"ong17.income.{ln.activity(account)}", c)
             if ln.designation:
                 result.add("ong17.income.designation", c)
-        if (exp := ln.expense()) is not None:
-            account, amount = exp
+        for account, amount in ln.expenses():
             activity = ln.activity(account)
             c = ln.contribution(amount)
             result.add(f"ong17.expense.{activity}", c)
@@ -320,9 +377,9 @@ def annex_1d(db: Session, organization_id: uuid.UUID, year: int, result: SourceR
         for ln in _lines(db, organization_id, date(y, 1, 1), date(last, 12, 31), cash, EntryLine.grant_id == grant.id):
             if _is(ln.debit, "24"):
                 received += ln.entry.amount
-            if (exp := ln.expense()) is not None:
+            for _account, amount in ln.expenses():
                 category = ln.designation_category if ln.designation_category in DESIGNATION_CATEGORIES else "unclassified"
-                spent[ln.entry.entry_date.year - y][category] += exp[1]
+                spent[ln.entry.entry_date.year - y][category] += amount
         if received == 0:
             received = grant.total_amount  # tranșa nu e încă înregistrată: suma din decizia SFS
         totals = [sum(spent[o].values(), Decimal(0)) if y + o <= year else None for o in range(3)]
@@ -376,8 +433,7 @@ def con5_sources(
     flt = _class_filter(("6", "7", *AMORTIZATION), ("6", "7", *AMORTIZATION))
     for ln in _lines(db, organization_id, date_from, date_to, flt):
         result.has_activity = True
-        if (inc := ln.income()) is not None:
-            account, amount = inc
+        for account, amount in ln.incomes():
             c = ln.contribution(amount)
             funding = (ln.grant.funding_type or "").strip().lower() if ln.grant else ""
             # ca în 1C (НКО_Статистический5CON): 011 = finanțare de la fondator / cotizații; 014–017 și 020–023 după forma primirii
@@ -404,8 +460,8 @@ def con5_sources(
                     result.add(f"con5.income.{activity}.{form}", c)
         amortization = next((AMORTIZATION[p] for p in AMORTIZATION if _is(ln.credit, p)), None)
         reversal = next((AMORTIZATION[p] for p in AMORTIZATION if _is(ln.debit, p)), None)
-        if (exp := ln.expense()) is not None:
-            amount = exp[1]
+        if ln.expense() is not None:
+            amount = sum((a for _c, a in ln.expenses()), Decimal(0))  # Dt 7 — Kt 7 pe același articol: 0
             article = amortization or ln.con5_article
         elif amortization or reversal:
             amount = ln.entry.amount if amortization else -ln.entry.amount

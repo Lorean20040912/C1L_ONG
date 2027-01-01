@@ -16,7 +16,7 @@ from app.auth.deps import POSTING_ROLES, OrgContext, get_org_context
 from app.catalogs.models import Department
 from app.core import crypto
 from app.core.db import get_db
-from app.core.enums import ContractType
+from app.core.enums import ContractType, DocumentType
 from app.documents.models import Document, PaymentOrder, PaymentOrderLine
 from app.payroll import ipc21, irm19
 from app.payroll.calc import (
@@ -296,6 +296,7 @@ class ContractOut(BaseModel):
     parent_contract_id: uuid.UUID | None = None
     exemption_carrier: bool = False
     fixed_salary: bool = False
+    document_id: uuid.UUID | None = None  # documentul cu originalul semnat (scanul contractului)
     funding: list[FundingIn]
     exemptions: list[ExemptionIn]
 
@@ -322,6 +323,7 @@ def _contract_out(c: Contract) -> ContractOut:
         parent_contract_id=c.parent_contract_id,
         exemption_carrier=bool(c.exemption_carrier),
         fixed_salary=bool(c.fixed_salary),
+        document_id=c.document_id,
         funding=[
             FundingIn(
                 grant_id=f.grant_id,
@@ -553,6 +555,23 @@ def contract_choices(on: date | None = None, ctx: OrgContext = Depends(get_org_c
 
 @router.get("/contracts/{contract_id}", response_model=ContractOut)
 def get_contract(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    return _contract_out(_get_contract(db, ctx, contract_id))
+
+
+@router.post("/contracts/{contract_id}/document", response_model=ContractOut)
+def contract_document(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Documentul „Contract” (fără înregistrări) la care se atașează originalul semnat; îl creează o singură dată."""
+    ctx.require(POSTING_ROLES)
+    c = _get_contract(db, ctx, contract_id)
+    if c.document_id is None:
+        doc = Document(organization_id=ctx.organization_id, type=DocumentType.contract, doc_number=c.number, doc_date=c.start_date,
+                       total_amount=c.gross_amount, currency="MDL", uploaded_by=ctx.user.id)  # fmt: skip
+        db.add(doc)
+        db.flush()
+        c.document_id = doc.id
+        write_audit(db, action="create", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                    new_values={"type": "contract", "contract_id": str(c.id)})  # fmt: skip
+        db.commit()
     return _contract_out(_get_contract(db, ctx, contract_id))
 
 

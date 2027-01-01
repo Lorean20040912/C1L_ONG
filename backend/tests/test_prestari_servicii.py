@@ -140,3 +140,37 @@ def test_conversia_fixeaza_calea_si_izolare(client, db, ong):  # noqa: F811
     make_org(db, other, "AO Alta Prestari", role=UserRole.chief_accountant)
     assert client.post(f"{base(org)}/service-contracts/{c.id}/convert/preview", json={"date_from": "2026-11-01", "date_to": "2026-11-30"},
                        headers=auth_headers(other)).status_code == 404  # fmt: skip
+
+
+def test_patenta_valabila_la_data_actului(client, db, ong):  # noqa: F811
+    user, org, _acc, _grants, lines, _bank = ong
+    h = auth_headers(user)
+    p = person(db, org, "Titular Patenta Fictiv", "2099000000025")
+    body = {"person_id": str(p.id), "number": "PS-2", "start_date": "2026-03-01", "amount": "1000",
+            "budget_line_id": str(lines["chirie"].id), "mode": "services"}  # fmt: skip
+    c = client.post(f"{base(org)}/service-contracts", json=body, headers=h).json()
+    assert any("numărul patentei" in w for w in c["warnings"])
+    url = f"{base(org)}/service-contracts/{c['contract_id']}"
+    r = client.put(f"{url}/patent", json={"patent_number": "AB 000001", "patent_valid_to": "2026-03-07"}, headers=h)
+    assert r.status_code == 200 and r.json()["warnings"] == [] and r.json()["patent_valid_to"] == "2026-03-07"
+    act = {"doc_number": "ACT-3", "act_date": "2026-03-31", "amount": "1000", "payment_date": "2026-04-03"}
+    r = client.post(f"{url}/acts", json=act, headers=h)
+    assert r.status_code == 422 and "a expirat" in r.json()["detail"]
+    # patenta reînnoită acoperă actul
+    client.put(f"{url}/patent", json={"patent_number": "AB 000002", "patent_valid_to": "2026-07-07"}, headers=h)
+    r = client.post(f"{url}/acts", json=act, headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["acts"][0]["income_tax"] == "0.00" and r.json()["warnings"] == []
+
+
+def test_originalul_contractului(client, db, ong):  # noqa: F811
+    user, org, _acc, grants, lines, _bank = ong
+    h = auth_headers(user)
+    p = person(db, org, "Angajat Original Fictiv", "2099000000033")
+    c = contract(db, p, funding=[(grants["sor"], lines["chirie"], "100")])
+    r = client.post(f"{base(org)}/contracts/{c.id}/document", headers=h)
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["document_id"]
+    assert doc_id and client.post(f"{base(org)}/contracts/{c.id}/document", headers=h).json()["document_id"] == doc_id
+    doc = db.get(Document, doc_id)
+    assert doc.type.value == "contract" and doc.is_posted is not True

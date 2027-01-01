@@ -89,6 +89,9 @@ class Contract(Base):
     # contract civil plătit ca „plată pentru servicii” (doar impozitul reținut, fără CNAS / CNAM) din această dată;
     # gol = prin calculul salariului (CNAS + CNAM + impozit), ca până acum
     services_from: Mapped[date | None] = mapped_column(Date)
+    # patenta de întreprinzător a prestatorului (calea fără rețineri): după `patent_valid_to` actele nu se mai pot plăti așa
+    patent_number: Mapped[str | None] = mapped_column(String(40))
+    patent_valid_to: Mapped[date | None] = mapped_column(Date)
 
     person: Mapped[Person] = relationship()
     funding: Mapped[list["ContractFunding"]] = relationship(
