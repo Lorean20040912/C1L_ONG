@@ -174,3 +174,8 @@ def test_originalul_contractului(client, db, ong):  # noqa: F811
     assert doc_id and client.post(f"{base(org)}/contracts/{c.id}/document", headers=h).json()["document_id"] == doc_id
     doc = db.get(Document, doc_id)
     assert doc.type.value == "contract" and doc.is_posted is not True
+    # documentul „Contract” (doar originalul) nu apare ca „document neînregistrat” la închiderea lunii
+    from app.month_close.steps import checks
+
+    res = checks(db, org.id, doc.doc_date.year, doc.doc_date.month)
+    assert not [e for e in res.errors if "neînregistrat" in e]

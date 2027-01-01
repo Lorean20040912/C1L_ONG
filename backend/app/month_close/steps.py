@@ -17,11 +17,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.catalogs.models import Account
-from app.core.enums import AccountKind
+from app.core.enums import AccountKind, DocumentType
 from app.documents.models import Document
 from app.grants.models import Grant
 from app.month_close.depreciation import month_bounds
@@ -295,6 +295,8 @@ def checks(
         Document.doc_date.between(start, end),
         Document.is_posted.is_not(True),
         Document.deletion_mark.is_not(True),
+        # contractele semnate (și actele lor de recepție, doar originalul, fără înregistrări) nu sunt „documente uitate”
+        or_(Document.type.is_(None), Document.type != DocumentType.contract),
     )
     if own_documents:
         query = query.where(Document.id.not_in(own_documents))
