@@ -363,6 +363,13 @@ export function ContractsScreen() {
               onCreated={load}
             />
           )}
+          {editId && (
+            <ContractActs
+              orgId={orgId}
+              contractId={editId}
+              editable={editable}
+            />
+          )}
           {editId && form.type === "cim" && (
             <div className="bar">
               {editId && form.type === "cim" && (
@@ -1032,5 +1039,119 @@ function ContractOriginal({
       </button>
       {error && <span className="error">{error}</span>}
     </div>
+  );
+}
+
+type ContractDoc = {
+  id: string;
+  type: string | null;
+  doc_number: string | null;
+  doc_date: string | null;
+  total_amount: string | null;
+};
+
+/** Actele de recepție (și celelalte documente) ale contractului: doar originalele semnate, fără înregistrări. */
+function ContractActs({
+  orgId,
+  contractId,
+  editable,
+}: {
+  orgId: string;
+  contractId: string;
+  editable: boolean;
+}) {
+  const [docs, setDocs] = useState<ContractDoc[] | null>(null);
+  const [number, setNumber] = useState("");
+  const [date, setDate] = useState("");
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const url = `/organizations/${orgId}/contracts/${contractId}/documents`;
+  useEffect(() => {
+    setDocs(null);
+    api<ContractDoc[]>(url).then(setDocs, (e) =>
+      setError((e as Error).message),
+    );
+  }, [url]);
+  const add = () => {
+    setError(null);
+    api<ContractDoc[]>(url, {
+      method: "POST",
+      body: JSON.stringify({
+        doc_number: number.trim(),
+        doc_date: date,
+        total_amount: amount.trim() ? parseAmount(amount) : null,
+      }),
+    }).then(
+      (r) => {
+        setDocs(r);
+        setNumber("");
+        setAmount("");
+      },
+      (e) => setError((e as Error).message),
+    );
+  };
+  return (
+    <details className="sub">
+      <summary>Actele contractului{docs ? ` (${docs.length})` : ""}</summary>
+      {docs && docs.length > 0 && (
+        <table className="t">
+          <thead>
+            <tr>
+              <th>Nr.</th>
+              <th>Data</th>
+              <th className="num">Suma</th>
+              <th>Originalul</th>
+            </tr>
+          </thead>
+          <tbody>
+            {docs.map((d) => (
+              <tr key={d.id}>
+                <td>{d.doc_number}</td>
+                <td>{d.doc_date ? day(d.doc_date) : ""}</td>
+                <td className="num">
+                  {d.total_amount ? money(d.total_amount) : ""}
+                </td>
+                <td>
+                  <OriginalButton
+                    orgId={orgId}
+                    documentId={d.id}
+                    canAttach={editable}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {docs && docs.length === 0 && <p className="hint">Niciun act încă.</p>}
+      {editable && (
+        <div className="bar">
+          <input
+            placeholder="Nr. actului"
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+          />
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <input
+            placeholder="Suma (opțional)"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          <button
+            className="b"
+            disabled={!number.trim() || !date}
+            onClick={add}
+            title="Actul se păstrează ca original (fără înregistrări); plata se face prin calcul și ordinul de plată"
+          >
+            Adaugă actul
+          </button>
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </details>
   );
 }

@@ -31,7 +31,7 @@ from app.payroll.calc import (
 )
 from app.month_close.depreciation import month_bounds
 from app.payroll.models import (
-    Contract, ContractFunding, ExemptionClaim, IndividualPayment, PayrollEntry, PayrollInput, PayrollPeriod, Person,
+    Contract, ContractDocument, ContractFunding, ExemptionClaim, IndividualPayment, PayrollEntry, PayrollInput, PayrollPeriod, Person,
 )  # fmt: skip
 from app.payroll.service import (
     TAX_KINDS,
@@ -575,6 +575,51 @@ def contract_document(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_
     return _contract_out(_get_contract(db, ctx, contract_id))
 
 
+class ContractDocIn(BaseModel):
+    doc_number: str = Field(min_length=1, max_length=60)
+    doc_date: date
+    total_amount: Decimal | None = Field(default=None, ge=0)
+
+
+class ContractDocOut(BaseModel):
+    id: uuid.UUID
+    type: str | None
+    doc_number: str | None
+    doc_date: date | None
+    total_amount: Decimal | None
+
+
+def _contract_docs(db: Session, c: Contract) -> list[ContractDocOut]:
+    docs = db.scalars(
+        select(Document).join(ContractDocument, ContractDocument.document_id == Document.id)
+        .where(ContractDocument.contract_id == c.id).order_by(Document.doc_date, Document.doc_number)
+    ).all()  # fmt: skip
+    return [ContractDocOut(id=d.id, type=d.type.value if d.type else None, doc_number=d.doc_number, doc_date=d.doc_date,
+                           total_amount=d.total_amount) for d in docs]  # fmt: skip
+
+
+@router.get("/contracts/{contract_id}/documents", response_model=list[ContractDocOut])
+def contract_documents(contract_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Actele de recepție și celelalte documente ale contractului (doar originale, fără înregistrări)."""
+    return _contract_docs(db, _get_contract(db, ctx, contract_id))
+
+
+@router.post("/contracts/{contract_id}/documents", response_model=list[ContractDocOut], status_code=status.HTTP_201_CREATED)
+def add_contract_document(contract_id: uuid.UUID, body: ContractDocIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)):
+    """Un act de recepție al contractului, pentru originalul semnat (plata se face separat, prin calcul / ordin)."""
+    ctx.require(POSTING_ROLES)
+    c = _get_contract(db, ctx, contract_id)
+    doc = Document(organization_id=ctx.organization_id, type=DocumentType.act, doc_number=body.doc_number.strip(), doc_date=body.doc_date,
+                   total_amount=body.total_amount, currency="MDL", uploaded_by=ctx.user.id)  # fmt: skip
+    db.add(doc)
+    db.flush()
+    db.add(ContractDocument(contract_id=c.id, document_id=doc.id))
+    write_audit(db, action="create", entity="documents", entity_id=doc.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"type": "act", "contract_id": str(c.id)})  # fmt: skip
+    db.commit()
+    return _contract_docs(db, c)
+
+
 @router.get("/contracts/{contract_id}/net-to-gross")
 def contract_net_to_gross(contract_id: uuid.UUID, year: int, month: int, net: Decimal, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> dict:
     """Salariul brut pentru un net dorit (1C „Calculul salariului de la net la brut”)."""
@@ -958,8 +1003,9 @@ class PayrollInputOut(BaseModel):
 
 def _available_days(contract: Contract, start: date, end: date, db: Session | None = None) -> int:
     """Zilele graficului de lucru al contractului în perioada lui din lună."""
-    from app.payroll.schedule import schedule_days
     from sqlalchemy.orm import object_session
+
+    from app.payroll.schedule import schedule_days
 
     return schedule_days(db or object_session(contract), contract, max(start, contract.start_date), min(end, contract.end_date) if contract.end_date else end)
 

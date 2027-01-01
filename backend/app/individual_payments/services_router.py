@@ -1,14 +1,13 @@
-"""„Contract de prestări servicii” → act → plată (Codul fiscal art. 90: impozitul reținut la sursă, cod PL, IPC21 rândul 31).
+"""„Contract de prestări servicii” → act → plată.
 
 Două căi, alese de contabil pe fiecare contract (programul nu decide în locul lui):
-- **doar impozitul reținut** („plată pentru servicii”, ca documentul 1C „Перечисление за услуги”): actul lunii devine
-  documentul „Plată către persoană fizică” (tipul „Servicii de la titular de patentă”, fără rețineri),
-  Dt cheltuieli — Kt 544, Dt 544 — Kt 534; plata sumei nete: Bancă / Casă → „Plată către persoană fizică”
-  (Dt 544 — Kt 242 / 241). CNAS și CNAM nu se calculează pe această cale;
-- **prin salarizare** (contractul civil de până acum): CNAS + CNAM + impozit, cu cotele din `tax_rates` pentru
-  contractul civil, Tabelul 2 din IPC21.
+- **titular de patentă** (ca documentul 1C „Перечисление за услуги”): actul lunii devine documentul „Plată către
+  persoană fizică” (tipul „Servicii de la titular de patentă”, fără rețineri și fără contribuții, nu intră în IPC21);
+  plata: Bancă / Casă → „Plată către persoană fizică”. Actele de după data de valabilitate a patentei sunt refuzate;
+- **prin salarizare** (persoana fără patentă, Codul fiscal art. 88 alin.(5)): impozit 12%, CAS 24%, CNAM 9%, fără
+  scutiri, cu cotele din `tax_rates` pentru contractul civil, Tabelul 2 din IPC21.
 
-Conversia: contractul civil calculat ca salariu trece pe calea „doar impozitul reținut” pentru lunile alese —
+Conversia: contractul civil calculat ca salariu trece pe calea „titular de patentă” pentru lunile alese —
 întâi previzualizarea (ce se schimbă la impozit, CNAM, CNAS și luna din IPC21), apoi aplicarea.
 """
 
@@ -324,7 +323,7 @@ def set_patent(contract_id: uuid.UUID, body: PatentIn, ctx: OrgContext = Depends
 
 @router.post("/{contract_id}/acts", response_model=ServiceContractOut, status_code=status.HTTP_201_CREATED)
 def add_act(contract_id: uuid.UUID, body: ActIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> ServiceContractOut:
-    """Actul de primire a serviciilor: devine „Plată către persoană fizică” (servicii, cod PL), pe linia contractului."""
+    """Actul de primire a serviciilor de la titularul de patentă: devine „Plată către persoană fizică”, pe linia contractului."""
     ctx.require(POSTING_ROLES)
     c = _contract(db, ctx, contract_id)
     if c.services_from is None or body.act_date < c.services_from.replace(day=1):

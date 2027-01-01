@@ -59,7 +59,7 @@ const STATUS: Record<MonthRow["status"], string> = {
   blocked: "nu se poate",
 };
 
-/** „Contract de prestări servicii” → act → plată cu impozitul reținut (cod PL, IPC21 rândul 31). */
+/** „Contract de prestări servicii” → act → plată: ca salariu (impozit, CAS, CNAM) sau, la titularul de patentă, fără rețineri. */
 export function ServiceContractsScreen() {
   const { orgId, role } = useShell();
   const { catalogs } = useCatalogs(orgId);
@@ -161,7 +161,7 @@ export function ServiceContractsScreen() {
         payment_date: "",
       });
       load();
-      return "Actul a fost înregistrat (impozitul reținut intră în IPC21, rândul 31).";
+      return "Actul a fost înregistrat (titular de patentă: fără rețineri, nu intră în IPC21).";
     });
 
   const setMode = (c: ServiceContract, mode: "services" | "payroll") =>
@@ -229,8 +229,9 @@ export function ServiceContractsScreen() {
       <div className="hint">
         Pașii: <b>contract</b> → <b>act</b> (suma lunii) → <b>plată</b> (Bancă →
         Plată din cont → „Plată către persoană fizică”). Pentru fiecare contract
-        alegeți cum se plătește: doar cu impozitul reținut 12% (cod PL) sau prin
-        salarizare (cu CNAS și CNAM). {meta?.note}
+        alegeți cum se plătește: ca salariu (impozit 12%, CAS 24%, CNAM 9%, fără
+        scutiri) sau, doar la titularul de patentă valabilă, fără rețineri.{" "}
+        {meta?.note}
       </div>
       <ReadOnlyNote
         show={!editable}

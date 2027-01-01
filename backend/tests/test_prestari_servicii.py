@@ -179,3 +179,12 @@ def test_originalul_contractului(client, db, ong):  # noqa: F811
 
     res = checks(db, org.id, doc.doc_date.year, doc.doc_date.month)
     assert not [e for e in res.errors if "neînregistrat" in e]
+
+    # actele de recepție ale contractului: legate de contract, listate, nici ele „neînregistrate”
+    r = client.post(f"{base(org)}/contracts/{c.id}/documents", headers=h,
+                    json={"doc_number": "ACT 1", "doc_date": str(doc.doc_date), "total_amount": "1500"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    acts = client.get(f"{base(org)}/contracts/{c.id}/documents", headers=h).json()
+    assert [(a["doc_number"], a["type"], a["total_amount"]) for a in acts] == [("ACT 1", "act", "1500.00")]
+    res = checks(db, org.id, doc.doc_date.year, doc.doc_date.month)
+    assert not [e for e in res.errors if "neînregistrat" in e]

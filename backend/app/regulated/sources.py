@@ -17,6 +17,7 @@ Tipul activității (docs/06 §5) se stabilește pe fiecare înregistrare, în o
 5. altfel — „altele”.
 """
 
+import re
 import uuid
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
@@ -168,23 +169,23 @@ class _Line:
 # articolul 5-CON când linia nu are articol de cost: după contul corespondent, apoi după cuvinte din linia bugetară / conținut
 _CON5_BY_ACCOUNT = (("531", "100"), ("533.1", "111"), ("533.2", "112"), ("533", "110"), ("124", "091"), ("113", "092"),
                     ("114", "092"), ("534.3", "130"), ("213", "063"), ("214", "063"), ("246", "063"))  # fmt: skip
-_CON5_BY_WORD = (
-    (("combustib", "carburant", "benzin", "motorin"), "056"),
+_CON5_BY_WORD = (  # începutul unui cuvânt (ex. „mobil” nu prinde „automobil”, dar prinde „mobilier” — de aceea lipsește)
+    (("combustib", "carburant", "benzin", "motorin", "diesel", "petrol", "fuel"), "056"),
     (("chiri", "arend", "locatiun", "locațiun"), "130"),
-    (("internet", "telefon", "mobil", "comunica", "postal", "poștal"), "072"),
+    (("internet", "telefon", "servicii poștale", "servicii postale"), "072"),
     (("deplasar", "cazare", "diurn"), "140"),
     (("transport", "taxi", "bilet"), "071"),
-    (("comision", "bancar", "com.plati", "com.trans", "acceptare a carduri", "accep tare"), "076"),
+    (("comision", "taxe bancare", "taxa bancar", "com.plati", "com.trans", "acceptare a carduri", "accep tare"), "076"),
     (("audit",), "077"),
-    (("juridic", "notar"), "078"),
-    (("publicit", "promov", "mediatiz", "facebook", "videorep", "reportaj", "tipar", "banner", "hosting", "domeniu"), "080"),
-    (("instruir", "training", "formare"), "081"),
+    (("notar",), "078"),
+    (("publicit", "promov", "mediatiz", "videorep", "reportaj", "banner", "pliant"), "080"),
+    (("instruir", "training"), "081"),
     (("protocol", "coffee", "cafea", "pauz"), "150"),
     (("energie electr", "energia electr"), "060"),
     (("energie term", "încălzir", "incalzir"), "061"),
     (("apă potabil", "apa potabil"), "062"),
-    (("asigurar",), "160"),
-    (("reparați", "reparati", "reparație", "reparatie"), "074"),
+    (("asigurare obligator",), "160"),
+    (("reparați", "reparati", "renovar"), "074"),
 )
 
 
@@ -195,7 +196,7 @@ def infer_con5_article(debit: str, credit: str, budget_line: str | None, descrip
             return article
     text = f"{budget_line or ''} {description or ''}".lower()
     for words, article in _CON5_BY_WORD:
-        if any(w in text for w in words):
+        if any(re.search(r"(?<![a-zăâîșşțţ])" + re.escape(w), text) for w in words):
             return article
     if _is(counter, "211", "217"):
         return "069"

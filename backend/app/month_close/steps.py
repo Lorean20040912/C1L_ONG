@@ -25,6 +25,7 @@ from app.core.enums import AccountKind, DocumentType
 from app.documents.models import Document
 from app.grants.models import Grant
 from app.month_close.depreciation import month_bounds
+from app.payroll.models import ContractDocument
 from app.posting.engine import PostingError, turnover_differences
 from app.posting.models import AccountTurnover, EntryLine
 from app.posting.rules import GeneratedLine, OperationInput, build_lines
@@ -77,6 +78,9 @@ def income_plan(
             EntryLine.organization_id == organization_id,
             EntryLine.entry_date.between(start, end),
             is_716 | is_616 | back_716 | back_616,
+            # închiderea conturilor de venituri/cheltuieli (pe 33x) nu e cheltuială sau venit al lunii
+            ~debit.code.like("33%"),
+            ~credit.code.like("33%"),
         )
         .group_by(Grant.id)
         .order_by(Grant.code)
@@ -118,9 +122,8 @@ def income_plan(
 
 
 def closing_account(db: Session, organization_id: uuid.UUID, on_date) -> Account:
-    from app.posting.rules import policy_in_force
-
     from app.features.service import is_commercial
+    from app.posting.rules import policy_in_force
 
     policy = policy_in_force(db, organization_id, on_date)
     default = "351" if is_commercial(db, organization_id) else "336"  # SRL / ÎI / GȚ: rezultatul financiar total
@@ -297,6 +300,7 @@ def checks(
         Document.deletion_mark.is_not(True),
         # contractele semnate (și actele lor de recepție, doar originalul, fără înregistrări) nu sunt „documente uitate”
         or_(Document.type.is_(None), Document.type != DocumentType.contract),
+        Document.id.not_in(select(ContractDocument.document_id)),
     )
     if own_documents:
         query = query.where(Document.id.not_in(own_documents))
