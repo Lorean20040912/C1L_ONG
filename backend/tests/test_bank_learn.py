@@ -72,8 +72,9 @@ def test_plata_din_1c_nu_se_dubleaza_iar_formula_ei_se_invata(client, db, ong): 
 
     results = {r["transaction_id"]: r for r in post_all(client, h, org, body)}
     assert results[by_no["101"]["id"]]["ok"] and results[by_no["102"]["id"]]["ok"], results
-    # comisionul din 1C fără cont corespondent și fără model: contabilul alege contul (planul de test nu are 713.5)
-    assert not results[by_no[None]["id"]]["ok"] and "Alegeți contul" in results[by_no[None]["id"]]["error"], results
+    # comisionul din 1C fără cont corespondent, pe contul proiectului: cheltuială cu destinație specială (716)
+    assert results[by_no[None]["id"]]["ok"], results
+    assert entries(db, acc, fee.id) == [("716", "242", Decimal("15.00"))]
     assert entries(db, acc, by_no["102"]["document_id"]) == [("537", "616", Decimal("600.00")), ("716", "242", Decimal("600.00"))]
     assert entries(db, acc, old.id) == [("537", "616", Decimal("1250.50")), ("716", "242", Decimal("1250.50"))]
 

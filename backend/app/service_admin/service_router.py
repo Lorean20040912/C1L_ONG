@@ -396,7 +396,7 @@ def set_ban(body: BanIn, ctx: OrgContext = Depends(get_org_context), db: Session
 def _create_backup(db: Session, ctx: OrgContext, kind: str) -> BaseBackup:
     org = db.get(Organization, ctx.organization_id)
     raw, meta = bk.export_org(db, org.id, {"id": str(org.id), "name": org.name, "idno": org.idno})
-    row = BaseBackup(organization_id=org.id, kind=kind, filename=f"contahub-{org.idno}-{datetime.utcnow():%Y%m%d-%H%M%S}.chb.gz", content=raw, created_by=ctx.user.id, **meta)
+    row = BaseBackup(organization_id=org.id, kind=kind, filename=f"contahub-{org.idno}-{datetime.utcnow():%Y%m%d-%H%M%S}.chb.gz", content=raw, created_by=ctx.user.id, **{k: v for k, v in meta.items() if k != "unreadable"})
     db.add(row)
     db.flush()
     write_audit(db, action="backup", entity="base_backups", entity_id=row.id, organization_id=org.id, user_id=ctx.user.id,
@@ -443,7 +443,10 @@ def download_portable(ctx: OrgContext = Depends(get_org_context), db: Session = 
                 new_values={"portable": True, "rows": meta["rows_count"]})  # fmt: skip
     db.commit()
     name = f"contahub-{org.idno}-{datetime.utcnow():%Y%m%d-%H%M%S}-portabil.chb.gz"
-    return Response(raw, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    if meta.get("unreadable"):  # câmpuri criptate cu o cheie veche: goale în pachet, de completat din nou
+        headers["X-Unreadable"] = ",".join(f"{k}={v}" for k, v in meta["unreadable"].items())
+    return Response(raw, media_type="application/gzip", headers=headers)
 
 
 @router.get("/backups/{backup_id}/download")

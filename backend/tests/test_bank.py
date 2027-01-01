@@ -346,6 +346,22 @@ def test_diferente_de_curs_pe_537_si_pe_venituri_financiare(db, ong):
                                      if s["step"] == "fx_difference")).is_posted  # fmt: skip
 
 
+def test_contul_in_valuta_golit_nu_se_reevalueaza_pe_bucati_de_proiect(db, ong):
+    """Tranșa intră pe proiect, conversia iese fără proiect: soldul contului e 0 EUR și 0 lei — nicio diferență."""
+    user, org, acc, grant, supplier, donor, bank = ong
+    eur = dict(currency="EUR", entry_date=date(2026, 11, 5))
+    post_lines(db, org, user, [
+        LineInput(debit_account_id=acc["243"].id, credit_account_id=acc["537"].id, amount=Decimal("19500.00"),
+                  currency_amount=Decimal(1000), grant_id=grant.id, **eur),
+        LineInput(debit_account_id=acc["242"].id, credit_account_id=acc["243"].id, amount=Decimal("19500.00"),
+                  currency_amount=Decimal(1000), **eur),
+    ], "OP-CONV")  # fmt: skip
+    db.add(ExchangeRate(organization_id=org.id, currency="EUR", rate_date=date(2026, 11, 30), rate=Decimal("19.8")))
+    db.flush()
+    plan = preview_step(db, org.id, 2026, 11, "fx_difference")
+    assert plan.lines == [] and plan.errors == []
+
+
 def test_cursul_prea_vechi_se_refuza_cu_mesaj_clar(db, ong):
     user, org, acc, grant, supplier, donor, bank = ong
     post_lines(db, org, user, [

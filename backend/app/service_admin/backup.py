@@ -17,10 +17,11 @@ from decimal import Decimal
 from sqlalchemy import Table, delete, insert, select, text, update
 from sqlalchemy import types as satypes
 from sqlalchemy.dialects import postgresql as pg
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import app.models  # noqa: F401 — toate tabelele în metadata
 from app.core.db import Base
-import app.models  # noqa: F401,E402 — toate tabelele în metadata
 
 FORMAT = "contahub-backup"
 # pachet portabil (altă instalare, alte chei): datele criptate pleacă în clar în pachet și se recriptează la primire
@@ -45,18 +46,24 @@ def scoped_tables() -> tuple[list[Table], dict[str, dict]]:
     for name, t in tables.items():
         if _org_col(t) is not None:
             scope[name] = {"kind": "org"}
-    changed = True
-    while changed:
-        changed = False
-        for name, t in tables.items():
-            if name in scope:
-                continue
-            for fk in t.foreign_key_constraints:
-                parent = fk.referred_table.name
-                if parent in scope and parent != name:
-                    scope[name] = {"kind": "child", "fk": fk}
+    # tabelele fără coloana organizației: prin legăturile către tabele deja în scop (rangul mai mic → fără cicluri).
+    # O legătură obligatorie ajunge; altfel oricare din cele opționale (un rând cu o singură legătură goală
+    # nu se pierde din copie și nici nu rămâne la înlocuire)
+    rank = {n: 0 for n in scope}
+    for only_required in (True, False):
+        changed = True
+        while changed:
+            changed = False
+            for name, t in tables.items():
+                if name in scope:
+                    continue
+                fks = [fk for fk in t.foreign_key_constraints if fk.referred_table.name in rank and fk.referred_table.name != name]
+                required = [fk for fk in fks if not any(c.nullable for c in fk.columns)]
+                if required or (fks and not only_required):
+                    chosen = required[:1] or fks
+                    rank[name] = max(rank[fk.referred_table.name] for fk in chosen) + 1
+                    scope[name] = {"kind": "child", "fks": chosen}
                     changed = True
-                    break
     # graf de dependențe între tabelele din scop
     deps: dict[str, set[str]] = {n: set() for n in scope}
     optional: dict[tuple[str, str], list] = {}
@@ -75,9 +82,23 @@ def scoped_tables() -> tuple[list[Table], dict[str, dict]]:
         ready = sorted(n for n, d in remaining.items() if all(p in done or p == n for p in d))
         if not ready:
             # ciclu: ignoră muchiile cu FK nul-abil (se completează ulterior)
+            # doar muchiile din ciclu (părintele depinde, prin alte tabele, de acesta): celelalte așteaptă ordinea firească
             progressed = False
+
+            def reaches(start: str, goal: str) -> bool:
+                seen, stack = set(), [start]
+                while stack:
+                    x = stack.pop()
+                    for q in remaining.get(x, ()):
+                        if q == goal:
+                            return True
+                        if q not in seen and q in remaining and q != x:
+                            seen.add(q)
+                            stack.append(q)
+                return False
+
             for n in sorted(remaining):
-                blocking = [p for p in remaining[n] if p not in order and p != n]
+                blocking = [p for p in remaining[n] if p not in order and p != n and reaches(p, n)]
                 if blocking and all(optional.get((n, p)) for p in blocking):
                     for p in blocking:
                         deferred[n].update(optional[(n, p)])
@@ -103,14 +124,15 @@ def _scope_where(t: Table, scope: dict, org_id: uuid.UUID, tables: dict[str, Tab
     info = scope[t.name]
     if info["kind"] == "org":
         return _org_col(t) == org_id
-    fk = info["fk"]
-    parent = fk.referred_table
-    cols = [c for c in fk.columns]
-    refs = [e.column for e in fk.elements]
-    sub = select(*refs).where(_scope_where(parent, scope, org_id, tables))
-    from sqlalchemy import tuple_
+    from sqlalchemy import or_, tuple_
 
-    return tuple_(*cols).in_(sub) if len(cols) > 1 else cols[0].in_(sub)
+    conds = []
+    for fk in info["fks"]:
+        cols = [c for c in fk.columns]
+        refs = [e.column for e in fk.elements]
+        sub = select(*refs).where(_scope_where(fk.referred_table, scope, org_id, tables))
+        conds.append(tuple_(*cols).in_(sub) if len(cols) > 1 else cols[0].in_(sub))
+    return or_(*conds) if len(conds) > 1 else conds[0]
 
 
 def _to_json(v):
@@ -180,6 +202,7 @@ def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | 
     ordered, scope = scoped_tables()
     by_name = {t.name: t for t in ordered}
     data: dict[str, list] = {}
+    unreadable: dict[str, int] = {}
     rows_total = 0
     for t in ordered:
         if only is not None and t.name not in only:
@@ -192,7 +215,10 @@ def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | 
             if portable:
                 for k in row:
                     if (t.name, k) in PORTABLE:
-                        row[k] = _plain(row[k])
+                        try:
+                            row[k] = _plain(row[k])
+                        except BackupError:  # criptat cu o cheie veche: rămâne cum e (necitibil și aici), se completează din nou
+                            unreadable[f"{t.name}.{k}"] = unreadable.get(f"{t.name}.{k}", 0) + 1
             rows.append(row)
         if rows:
             data[t.name] = rows
@@ -200,7 +226,8 @@ def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | 
     head = db.scalar(text("select version_num from alembic_version limit 1"))
     doc = {"format": FORMAT, "version": 1, "portable": portable, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
     raw = gzip.compress(json.dumps(doc, ensure_ascii=False).encode())
-    return raw, {"tables_count": len(data), "rows_count": rows_total, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
+    return raw, {"tables_count": len(data), "rows_count": rows_total, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw),
+                 "unreadable": unreadable}  # fmt: skip
 
 
 def read_package(raw: bytes) -> dict:
@@ -272,7 +299,13 @@ def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace"
             deferred = scope[t.name]["deferred"]
             where = _scope_where(t, scope, org_id, by_name)
             if deferred:
-                db.execute(update(t).where(where).values({c: None for c in deferred}))
+                # rândurile se șterg oricum: direct, dacă nimic nu le mai cere; golirea legăturii poate încălca
+                # unicitatea (ex. rulajele pe proiect devin „fără proiect” de două ori)
+                try:
+                    with db.begin_nested():
+                        db.execute(delete(t).where(where))
+                except IntegrityError:
+                    db.execute(update(t).where(where).values({c: None for c in deferred}))
         for t in reversed(ordered):
             db.execute(delete(t).where(_scope_where(t, scope, org_id, by_name)))
     stats = {"tables": 0, "rows": 0, "skipped_existing": 0}

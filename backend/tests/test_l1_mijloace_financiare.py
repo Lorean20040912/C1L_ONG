@@ -325,3 +325,17 @@ def test_articole_de_miscare_ii_fara_dividende(client, db):
     items = client.get(f"/organizations/{org.id}/cashfin/cash-flow-items", headers=auth_headers(user)).json()
     names = " | ".join(i["name"] for i in items)
     assert "titular" in names and "Dividende" not in names and "fondatorilor" not in names
+
+
+def test_comisionul_pe_proiect_merge_pe_cheltuielile_cu_destinatie_speciala(api, ong, db):
+    from app.grants.models import Grant
+
+    org, bank = ong["org"], str(ong["mdl"].id)
+    make_accounts(db, org, "713", "713.5", "716", "716.1")
+    g = Grant(organization_id=org.id, code="P-9", title="Proiect", funding_type="grant", currency="MDL",
+              total_amount=Decimal(1000), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31))  # fmt: skip
+    db.add(g)
+    db.flush()
+    fee = dict(kind="bank_payment", operation="bank_fee", amount="5.00", bank_account_id=bank)
+    assert api.entries(api.go(fee, grant_id=str(g.id))) == [("716.1", "242", "5.00")]
+    assert api.entries(api.go(fee)) == [("713.5", "242", "5.00")]

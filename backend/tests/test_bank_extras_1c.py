@@ -340,3 +340,27 @@ def test_restituirea_platii_gresite_nu_e_transa():
     from app.bank.classify import guess_operation
 
     assert guess_operation("incoming", "RefundOfErroneousPayment. Transfer gresit.", has_grant=True) == "supplier_refund"
+
+
+def test_plata_pentru_servicii_nu_ia_proiectul_din_istoricul_partenerului(client, db, ong):  # noqa: F811
+    """Banca acceptantă are plăți mai vechi pe proiect; încasarea QR / card pentru cursuri rămâne fără proiect."""
+    from app.documents.models import PaymentOrderLine
+    from app.posting.models import EntryLine
+
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    h = auth_headers(user)
+    extra = make_accounts(db, org, "618", "618.1", "713", "713.5")
+    old = onec_doc(db, org, bank, supplier, date(2026, 3, 1), "50.00", "Comision", lines=[(acc["521"], acc["242"])])
+    db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == old.id)).lines = [
+        PaymentOrderLine(grant_id=grant.id, amount=Decimal(50))]  # fmt: skip
+    db.flush()
+    qr = "Transfer pentru operatiuni de accep tare a cardurilor la plata QR AO TEST ( MDL 2.00 ) 1"
+    row = f"05.03.2026^31^C^{OUR}^{SUPPLIER_IBAN}^1003600000001^Furnizor SRL^MDL^98.00^{qr}^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(row)).json()
+    doc_id = uuid.UUID(body["transactions"][0]["document_id"])
+    order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc_id))
+    assert order.operation == "service_income" and order.lines == []
+    assert all(r["ok"] for r in post_all(client, h, org, body))
+    assert sorted(entries(db, acc | extra, doc_id)) == [("242", "618.1", Decimal("98.00")), ("713.5", "618.1", Decimal("2.00"))]
+    assert {x.grant_id for x in db.scalars(select(EntryLine).where(EntryLine.document_id == doc_id))} == {None}

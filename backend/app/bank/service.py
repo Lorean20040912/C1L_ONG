@@ -468,6 +468,13 @@ def _draft(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: Stat
             rate = fresh_rate(db, organization_id, bank.currency, row.tx_date).rate
         except RateError:
             rate = None  # la înregistrare contabilul vede motivul (curs lipsă / depășit) și îl poate introduce
+    name = row.counterparty_name or (cp.name if cp else None)
+    operation = guess_operation(row.direction, row.purpose, name, has_grant=bool(grant_id))
+    if operation in ("service_income", "membership") and grant_id and grant_id != bank.grant_id:
+        # plata pentru servicii (cursuri, QR / card) și cotizația sunt venitul organizației, nu al proiectului
+        # găsit după istoricul partenerului (banca acceptantă); doar contul dedicat proiectului îl păstrează
+        grant_id = None
+        operation = guess_operation(row.direction, row.purpose, name, has_grant=False)
     order = PaymentOrder(
         document_id=doc.id,
         direction=row.direction,
@@ -475,12 +482,10 @@ def _draft(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: Stat
         purpose=row.purpose,
         bank_account_id=bank.id,
         beneficiary_iban=row.counterparty_iban,
-        beneficiary_name=row.counterparty_name or (cp.name if cp else None),
+        beneficiary_name=name,
         beneficiary_idno=row.counterparty_idno or (cp.idno if cp else None),
         bank_status="executed",
-        operation=_receipt_kind(db, organization_id, cp.id if cp else None,
-                                guess_operation(row.direction, row.purpose, row.counterparty_name or (cp.name if cp else None),
-                                                has_grant=bool(grant_id))),
+        operation=_receipt_kind(db, organization_id, cp.id if cp else None, operation),
         lines=[PaymentOrderLine(grant_id=grant_id, amount=row.amount)] if grant_id else [],
     )
     db.add(order)

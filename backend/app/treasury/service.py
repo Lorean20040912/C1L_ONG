@@ -316,6 +316,8 @@ def _money_rows(c: _Ctx) -> list[Row]:
     default = opdef.default_account
     if td.operation == "service_income" and not org_is_ngo(c.db, c.org):
         default = "611.3"  # entitatea comercială: venit din prestarea serviciilor
+    if td.operation == "bank_fee" and grant_id and org_is_ngo(c.db, c.org):
+        default = "716.1"  # comisionul pe proiect: cheltuială cu destinație specială, acoperită de finanțare (616)
     if account is None and default:
         account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code == default))
         if account is None and "." in default:  # planul fără subcont: contul sintetic

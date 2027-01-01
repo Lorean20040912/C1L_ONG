@@ -59,8 +59,15 @@ def income_plan(
 ) -> StepResult:
     start, end = month_bounds(year, month)
     debit, credit = aliased(Account), aliased(Account)
-    amount_716 = func.sum(case((debit.code == SPECIAL_EXPENSE, EntryLine.amount), else_=0))
-    amount_616 = func.sum(case((credit.code == SPECIAL_INCOME, EntryLine.amount), else_=0))
+    # tot grupul contului (716, 716.1 …): salariile pe proiect vin pe 716, venitul lor pe 616.1
+    def family(acc, code):
+        return (acc.code == code) | acc.code.like(f"{code}.%")
+
+    is_716, back_716 = family(debit, SPECIAL_EXPENSE), family(credit, SPECIAL_EXPENSE)
+    is_616, back_616 = family(credit, SPECIAL_INCOME), family(debit, SPECIAL_INCOME)
+    # net: mutările / stornările (Kt 716, Dt 616) se scad
+    amount_716 = func.sum(case((is_716, EntryLine.amount), else_=0)) - func.sum(case((back_716, EntryLine.amount), else_=0))
+    amount_616 = func.sum(case((is_616, EntryLine.amount), else_=0)) - func.sum(case((back_616, EntryLine.amount), else_=0))
     query = (
         select(Grant, amount_716, amount_616)
         .join(EntryLine, EntryLine.grant_id == Grant.id)
@@ -69,7 +76,7 @@ def income_plan(
         .where(
             EntryLine.organization_id == organization_id,
             EntryLine.entry_date.between(start, end),
-            (debit.code == SPECIAL_EXPENSE) | (credit.code == SPECIAL_INCOME),
+            is_716 | is_616 | back_716 | back_616,
         )
         .group_by(Grant.id)
         .order_by(Grant.code)

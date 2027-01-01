@@ -368,10 +368,14 @@ def test_pachet_portabil_se_deschide_pe_alta_instalare_cu_alte_chei(client, env,
     ba = BankAccount(organization_id=org.id, currency="MDL", account_id=acc["242"].id)
     ba.iban = "MD24AG000000022512345678"
     person = Person(organization_id=org.id, full_name="Persoana Test", idnp_enc=crypto.encrypt("2099000000001"))
-    db.add_all([ba, person])
+    # criptat cu o cheie veche (nu se mai poate citi): câmpul pleacă gol, pachetul se face
+    stale = Person(organization_id=org.id, full_name="Persoana Veche", idnp_enc="gAAAAABcheie-veche-necitibila")
+    db.add_all([ba, person, stale])
     db.flush()
     post(db, org, admin, acc, "250", date(2026, 5, 1))
-    raw = client.get(f"/organizations/{org.id}/service/backups/portable", headers=h).content
+    resp = client.get(f"/organizations/{org.id}/service/backups/portable", headers=h)
+    assert resp.headers.get("X-Unreadable") == "persons.idnp_enc=1"
+    raw = resp.content
     pkg = json.loads(gzip.decompress(raw))
     assert pkg["portable"] is True
     assert "MD24AG000000022512345678" in json.dumps(pkg["tables"]["bank_accounts"])
@@ -408,3 +412,31 @@ def test_pachet_portabil_se_deschide_pe_alta_instalare_cu_alte_chei(client, env,
     assert r.status_code == 422
     monkeypatch.undo()
     crypto._fernet.cache_clear()
+
+
+def test_copia_contine_tot_si_inlocuirea_merge_peste_rulajele_pe_proiecte(env, db):
+    """Linia de buget fără articol de cost intră în copie; „Înlocuiește” peste o bază cu rulaje pe două proiecte
+    și unul fără proiect pe același cont și aceeași lună (golirea legăturii ar da două rânduri „fără proiect”)."""
+    from app.grants.models import BudgetLine, Grant
+    from app.service_admin import backup as bk
+
+    admin, _, _, org, acc = env
+    grants = [Grant(organization_id=org.id, code=f"P-{i}", title="Proiect", funding_type="grant", currency="MDL",
+                    total_amount=Decimal(100), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31)) for i in (1, 2)]  # fmt: skip
+    db.add_all(grants)
+    db.flush()
+    db.add(BudgetLine(grant_id=grants[0].id, code="1.1", name="Fără articol", planned_amount=Decimal(100)))
+    doc = Document(organization_id=org.id, type=DocumentType.other, doc_number="P1", doc_date=date(2026, 5, 1), uploaded_by=admin.id)
+    db.add(doc)
+    db.flush()
+    post_document(db, organization_id=org.id, document_id=doc.id, user_id=admin.id, lines=[
+        LineInput(debit_account_id=acc["242"].id, credit_account_id=acc["521"].id, amount=Decimal(10), entry_date=date(2026, 5, 1), grant_id=g)
+        for g in (grants[0].id, grants[1].id, None)])  # fmt: skip
+    raw, meta = bk.export_org(db, org.id, {"id": str(org.id), "name": org.name, "idno": org.idno})
+    pkg = bk.read_package(raw)
+    assert [r["name"] for r in pkg["tables"]["budget_lines"]] == ["Fără articol"]
+    before = db.scalar(select(func.count()).select_from(AccountTurnover).where(AccountTurnover.organization_id == org.id))
+    bk.restore_org(db, org.id, pkg, "replace")
+    bk.restore_org(db, org.id, pkg, "replace")
+    assert db.scalar(select(func.count()).select_from(AccountTurnover).where(AccountTurnover.organization_id == org.id)) == before
+    assert db.scalar(select(func.count()).select_from(BudgetLine).where(BudgetLine.grant_id == grants[0].id)) == 1

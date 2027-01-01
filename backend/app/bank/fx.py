@@ -82,6 +82,17 @@ def fx_plan(
         if not balances:
             result.rows.append(StepRow(label="Soldurile în valută pe finanțator se reevaluează în pasul ONG „nko_reval”"))
             return result
+    # contul golit în valută (intrările pe proiect, conversia fără proiect): nu se reevaluează pe bucăți de proiect,
+    # ar da diferențe false care se anulează pe cont; rămâne doar eventualul rest în lei, pe cont întreg
+    totals: dict[tuple, list[Decimal]] = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    for (account_id, _grant, currency), (mdl, cur) in balances.items():
+        totals[(account_id, currency)][0] += mdl
+        totals[(account_id, currency)][1] += cur
+    for (account_id, currency), (mdl, cur) in totals.items():
+        if cur == 0 and sum(1 for k in balances if k[0] == account_id and k[2] == currency) > 1:
+            balances = {k: v for k, v in balances.items() if not (k[0] == account_id and k[2] == currency)}
+            if mdl != 0:
+                balances[(account_id, None, currency)] = [mdl, Decimal(0)]
     grants = {g.id: g for g in db.scalars(select(Grant).where(Grant.organization_id == organization_id))}
     rates: dict[str, Decimal | None] = {}
     for (account_id, grant_id, currency), (mdl, cur) in sorted(
