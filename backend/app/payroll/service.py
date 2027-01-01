@@ -137,11 +137,8 @@ def period_entries(db: Session, organization_id: uuid.UUID, year: int, month: in
     return [EntryRow(*r) for r in rows]
 
 
-def paid_in_month(db: Session, organization_id: uuid.UUID, year: int, month: int) -> list[EntryRow]:
-    """Rândurile de calcul îndreptate către plată în luna dată (ca documentul „Îndreptare către plată” din 1C):
-    data plății rândului (ordinul salariului net / importul din 1C); altfel data plății lunii; altfel luna următoare
-    celei calculate. IPC21 și termenul impozitelor se iau după această lună."""
-    rows = db.execute(
+def _recent_rows(db: Session, organization_id: uuid.UUID, year: int, month: int) -> list:
+    return db.execute(
         select(PayrollEntry, Contract, Person, PayrollPeriod.year, PayrollPeriod.month, PayrollPeriod.paid_on)
         .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
         .join(Contract, Contract.id == PayrollEntry.contract_id)
@@ -154,12 +151,53 @@ def paid_in_month(db: Session, organization_id: uuid.UUID, year: int, month: int
         )
         .order_by(Person.full_name, Contract.start_date, PayrollPeriod.year, PayrollPeriod.month)
     ).all()
+
+
+def _paid_month(entry: PayrollEntry, y: int, m: int, period_paid: date | None) -> tuple[int, int]:
+    when = entry.paid_on or period_paid
+    return (when.year, when.month) if when else ((y + 1, 1) if m == 12 else (y, m + 1))
+
+
+def paid_in_month(db: Session, organization_id: uuid.UUID, year: int, month: int) -> list[EntryRow]:
+    """Rândurile de calcul îndreptate către plată în luna dată (ca documentul „Îndreptare către plată” din 1C):
+    data plății rândului (ordinul salariului net / importul din 1C); altfel data plății lunii; altfel luna următoare
+    celei calculate. Termenul impozitelor se ia după această lună; IPC21 folosește `directed_in_month`."""
+    return [
+        EntryRow(entry, contract, person)
+        for entry, contract, person, y, m, period_paid in _recent_rows(db, organization_id, year, month)
+        if _paid_month(entry, y, m, period_paid) == (year, month)
+    ]
+
+
+@dataclass
+class DirectedRow:
+    """O parte din rândul de calcul îndreptată către plată într-o lună, cu impozitul și CNAM reținute atunci."""
+
+    row: EntryRow
+    paid_on: date | None
+    gross: Decimal
+    income_tax: Decimal
+    cnam_employee: Decimal
+
+
+def directed_in_month(db: Session, organization_id: uuid.UUID, year: int, month: int) -> list[DirectedRow]:
+    """Ce s-a îndreptat către plată în lună (IPC21, Tabelul 1): salariul unei luni poate fi plătit în mai multe
+    documente, în luni diferite (avans, rest), cu impozitul reținut la fiecare plată. Rândurile aduse din 1C țin
+    plățile în `calc_details["payouts"]` (din „НаправлениеНаВыплату”); celelalte se plătesc întregi, în luna
+    dată de `paid_in_month`."""
     out = []
-    for entry, contract, person, y, m, period_paid in rows:
-        when = entry.paid_on or period_paid
-        target = (when.year, when.month) if when else ((y + 1, 1) if m == 12 else (y, m + 1))
-        if target == (year, month):
-            out.append(EntryRow(entry, contract, person))
+    for entry, contract, person, y, m, period_paid in _recent_rows(db, organization_id, year, month):
+        row = EntryRow(entry, contract, person)
+        payouts = (entry.calc_details or {}).get("payouts")
+        if payouts:
+            for p in payouts:
+                when = date.fromisoformat(p["date"])
+                if (when.year, when.month) == (year, month):
+                    out.append(DirectedRow(row, when, Decimal(p["gross"]), Decimal(p.get("income_tax") or 0),
+                                           Decimal(p.get("cnam_employee") or 0)))  # fmt: skip
+        elif _paid_month(entry, y, m, period_paid) == (year, month):
+            out.append(DirectedRow(row, entry.paid_on or period_paid, entry.gross, entry.income_tax or Decimal(0),
+                                   entry.cnam_employee or Decimal(0)))  # fmt: skip
     return out
 
 

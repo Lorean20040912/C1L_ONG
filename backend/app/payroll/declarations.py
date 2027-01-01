@@ -15,7 +15,7 @@ from app.auth.deps import OrgContext
 from app.l7.builders import MONTHS_RO, bad
 from app.l7.tabular import Col, Row, Table, plain
 from app.payroll import ipc21
-from app.payroll.service import paid_in_month
+from app.payroll.service import directed_in_month, period_entries
 
 ZERO = Decimal(0)
 
@@ -52,15 +52,16 @@ def build_bass(db: Session, ctx: OrgContext, q: dict) -> Table:
     total_contrib = sum((n.contribution for n in rep.nominal), ZERO)
     t.totals = {"base": total_base, "sick": sum((n.sick_benefit for n in rep.nominal), ZERO), "contrib": total_contrib}
     tariff_contrib = sum((v[1] for v in by_tariff.values()), ZERO)
-    stat_contrib = sum(((r.entry.cnas_employer or ZERO) for r in paid_in_month(db, ctx.organization_id, year, month)), ZERO)
+    stat_contrib = sum(((r.entry.cnas_employer or ZERO) for r in period_entries(db, ctx.organization_id, year, month)
+                        if (r.entry.cnas_employer or ZERO) > 0), ZERO)  # fmt: skip
     t.checks = [
         {"label": "Total pe cote = total evidență nominală", "ok": tariff_contrib == total_contrib, "expected": total_contrib, "actual": tariff_contrib},
-        {"label": "Contribuția BASS = CNAS angajator al salariilor plătite în lună", "ok": stat_contrib == total_contrib, "expected": stat_contrib, "actual": total_contrib},
+        {"label": "Contribuția BASS = CNAS angajator al salariilor calculate pentru lună", "ok": stat_contrib == total_contrib, "expected": stat_contrib, "actual": total_contrib},
     ]  # fmt: skip
     for e in rep.errors:
         t.checks.append({"label": e, "ok": False, "expected": None, "actual": None})
     if not rep.nominal:
-        t.notes.append("Nu există salarii îndreptate către plată în luna aleasă (IPC21 ia salariul în luna plății).")
+        t.notes.append("Nu există salarii calculate pentru luna aleasă (Tabelul 2 din IPC21 ia contribuțiile lunii calculate).")
     t.notes.append("Declarația BASS se depune în IPC21 (Tabelul 2, XML). Un format XML separat nu este disponibil în repo: tabelul este ieșire de verificare.")
     return t
 
@@ -73,13 +74,13 @@ def build_cnam(db: Session, ctx: OrgContext, q: dict) -> Table:
             Col("cnam", "Prima CNAM reținută", "money", 16)]  # fmt: skip
     t = Table("cnam", "Declarația CNAM — prime de asigurare medicală", f"{MONTHS_RO[month]} {year} · {rep.organization.name}", cols, params={k: v for k, v in q.items() if v})
     people: dict[str, list] = {}
-    for r in paid_in_month(db, ctx.organization_id, year, month):
-        e = r.entry
+    for d in directed_in_month(db, ctx.organization_id, year, month):
+        r, e = d.row, d.row.entry
         if e.income_code != "SAL":
             continue
         p = people.setdefault(r.person.full_name, [ZERO, ZERO, set()])
-        p[0] += e.gross
-        p[1] += e.cnam_employee or ZERO
+        p[0] += d.gross
+        p[1] += d.cnam_employee
         p[2].add(r.contract.number)
     for i, (name, (gross, cnam, contracts)) in enumerate(sorted(people.items()), 1):
         t.rows.append(Row({"no": i, "name": name, "contract": ", ".join(sorted(str(c) for c in contracts if c)), "gross": gross, "cnam": cnam},

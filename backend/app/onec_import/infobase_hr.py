@@ -88,6 +88,100 @@ def _split(
     return out
 
 
+def _payouts(o: dict) -> dict[tuple[str, date], list[dict]]:
+    """Plățile din „НаправлениеНаВыплату”, pe (angajare, luna calculată): data documentului, brutul îndreptat și
+    impozitul / CNAM reținute atunci (ale persoanei, împărțite pe angajările ei din document după brut). Salariul
+    unei luni poate fi plătit în mai multe documente, în luni diferite: IPC21 (Tabelul 1) le declară pe fiecare
+    în luna lui."""
+    out: dict[tuple[str, date], list[dict]] = defaultdict(list)
+    kinds = {"ПодоходныйНалог": "income_tax", "МедицинскоеСтрахованиеССотрудника": "cnam_employee"}
+    for d in sorted(o.get("Document.НаправлениеНаВыплату", []), key=lambda d: (d.get("_date"), d.get("_number") or "")):
+        if not _valid(d) or not d.get("МесяцНачисления") or not d.get("_date"):
+            continue
+        month = d["МесяцНачисления"].replace(day=1)
+        when = d["_date"]
+        when = when.date() if hasattr(when, "date") and callable(when.date) else when
+        person = {r.get("Сотрудник"): r.get("ФизическоеЛицо") for r in d["_parts"].get("Сотрудники", [])}
+        jobs: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))  # persoana → angajare → brut
+        for r in d["_parts"].get("Начисления", []):
+            if r.get("Сотрудник"):
+                jobs[person.get(r["Сотрудник"]) or ""][r["Сотрудник"]] += _money(r.get("Результат"))
+        taxes: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+        for r in d["_parts"].get("Налоги", []):
+            if r.get("ФизическоеЛицо") and r.get("ВидНалога") in kinds:
+                taxes[r["ФизическоеЛицо"]][kinds[r["ВидНалога"]]] += _money(r.get("Результат"))
+        for who, gross in jobs.items():
+            split = {k: _split(taxes[who].get(k, Decimal(0)), gross) for k in kinds.values()}
+            for g, amount in gross.items():
+                out[(g, month)].append({"date": when.isoformat(), "document": d.get("_number"), "gross": str(amount),
+                                        **{k: str(v[g]) for k, v in split.items()}})  # fmt: skip
+    return out
+
+
+def _cnas_bases(ib: Infobase) -> dict[tuple[str, date], Decimal]:
+    """Baza contribuției CNAS a persoanei pe luna calculată, din documentele de calcul 1C („Расчетная база” de pe
+    rândul „СоциальныйФонд”). Poate diferi de brutul îndreptat către plată (recalculări): Tabelul 2 din IPC21
+    declară baza calculată."""
+    out: dict[tuple[str, date], Decimal] = defaultdict(Decimal)
+    for kind in ("НачислениеЗарплаты", "Отпуск"):
+        for d in ib.objects.get(f"Document.{kind}", []):
+            if not _valid(d):
+                continue
+            month = (d.get("МесяцНачисления") or d["_date"]).replace(day=1)
+            line = {r.get("ИдентификаторСтрокиВидаРасчета"): r.get("ФизическоеЛицо") for r in d["_parts"].get("Налоги", [])
+                    if r.get("ВидНалога") == "СоциальныйФонд" and r.get("ФизическоеЛицо")}  # fmt: skip
+            for r in d["_parts"].get("Показатели", []):
+                who = line.get(r.get("ИдентификаторСтрокиВидаРасчета"))
+                if who and ib.names.get(r.get("Показатель"), r.get("Показатель")) == "Расчетная база":
+                    out[(who, month)] += _money(r.get("Значение"))
+    return out
+
+
+def attach_1c_payments(db: Session, org_id: uuid.UUID, ib: Infobase) -> dict:
+    """Completează rândurile de calcul aduse din 1C (cele calculate în ContaHub nu se ating):
+    - `calc_details["payouts"]` — plățile din „НаправлениеНаВыплату” (`_payouts`), pentru IPC21 Tabelul 1;
+    - `cnas_base` / `cnas_tariff` — baza CNAS calculată de 1C (`_cnas_bases`), când diferă de brut.
+    Se poate repeta fără efecte în plus."""
+    payouts = _payouts(ib.objects)
+    bases = _cnas_bases(ib)
+
+    def guids(kind: str) -> dict[uuid.UUID, str]:
+        return {m.local_id: str(m.onec_guid) for m in db.scalars(
+            select(OnecIdMap).where(OnecIdMap.organization_id == org_id, OnecIdMap.onec_type == kind))}  # fmt: skip
+
+    by_contract, by_person = guids("Catalog.Сотрудники"), guids("Catalog.ФизическиеЛица")
+    stats = {"payouts": 0, "cnas_base": 0}
+    per_person: dict[tuple[str, date], list[PayrollEntry]] = defaultdict(list)
+    for e, period, c in db.execute(
+        select(PayrollEntry, PayrollPeriod, Contract)
+        .join(PayrollPeriod, PayrollPeriod.id == PayrollEntry.period_id)
+        .join(Contract, Contract.id == PayrollEntry.contract_id)
+        .where(PayrollPeriod.organization_id == org_id)
+    ).all():
+        if (e.calc_details or {}).get("source") != "1C":
+            continue
+        month = date(period.year, period.month, 1)
+        rows = payouts.get((by_contract.get(e.contract_id, ""), month))
+        # plățile trebuie să acopere exact brutul rândului; altfel rămâne data plății rândului
+        if rows and sum((Decimal(r["gross"]) for r in rows), Decimal(0)) == e.gross and e.calc_details.get("payouts") != rows:
+            e.calc_details = {**e.calc_details, "payouts": rows}
+            stats["payouts"] += 1
+        if by_person.get(c.person_id):
+            per_person[(by_person[c.person_id], month)].append(e)
+    for key, entries in per_person.items():
+        base = bases.get(key)
+        if base is None or base == sum((e.cnas_base or Decimal(0) for e in entries), Decimal(0)):
+            continue
+        split = _split(base, {e.id: e.cnas_employer or Decimal(0) for e in entries})
+        for e in entries:
+            e.cnas_base = split[e.id]
+            if e.cnas_base and e.cnas_employer:
+                e.cnas_tariff = (e.cnas_employer * 100 / e.cnas_base).quantize(CENT)
+            stats["cnas_base"] += 1
+    db.flush()
+    return stats
+
+
 def _funding(db: Session, ib: Infobase, refs: dict, contracts: dict[str, Contract], employees: dict) -> dict:
     """Finanțarea contractului (grant și linie de buget) = cea a ultimului salariu calculat în 1C: rândurile
     Dt cheltuieli / Kt 531 ale persoanei, cu linia de buget pe debit; CNAS (Kt 533) dă linia contribuțiilor."""
@@ -574,6 +668,7 @@ def import_hr(
                 entries += 1
         periods += 1
     db.flush()
+    stats["payroll_1c_payments"] = attach_1c_payments(db, org_id, ib)
     stats["payroll"] = {"months": periods, "entries": entries,
                         "first_month": min(gross).isoformat() if gross else None}  # fmt: skip
     stats["absences"] = _import_leaves(db, org_id, run, ib, contracts)

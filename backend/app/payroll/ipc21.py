@@ -6,9 +6,11 @@
 - Tabelul 2: evidența nominală CNAS și totalurile pe tarife.
 - Verificările din §5 înainte de export.
 
-Sursele: `payroll_entries` îndreptate către plată în lună (data plății rândului, ca în 1C) (codul vine din contract: CIM → SAL, civil → PL,
-deci scutirea nu poate ajunge la PL) și documentele „Plată către persoană fizică”
-înregistrate, cu data calculării în lună.
+Sursele: Tabelul 1 — salariul îndreptat către plată în lună, cu impozitul și CNAM reținute la plată
+(`service.directed_in_month`: plățile din 1C pe documente, altfel data plății rândului) și documentele
+„Plată către persoană fizică” înregistrate, cu data calculării în lună; codul vine din rândul de calcul
+(CIM → SAL, civil → PL, deci scutirea nu poate ajunge la PL). Tabelul 2 — contribuțiile CNAS calculate
+pentru luna declarată (`payroll_entries` ale perioadei), pe persoană.
 """
 
 import uuid
@@ -27,7 +29,7 @@ from app.core.enums import ContractType
 from app.documents.models import Document
 from app.month_close.depreciation import month_bounds
 from app.payroll.models import IndividualPayment, Person
-from app.payroll.service import paid_in_month
+from app.payroll.service import directed_in_month, period_entries
 from app.workspaces.models import Organization
 
 ZERO = Decimal(0)
@@ -106,20 +108,20 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Ipc
             return rows[code]
         return rows[ROW_BY_CODE[code]]
 
-    entries = paid_in_month(db, organization_id, year, month)
     departments = {d.id: d for d in db.scalars(select(Department).where(Department.organization_id == organization_id))}
     annex: dict[str, Decimal] = defaultdict(Decimal)
-    tariffs: dict[Decimal, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
-    for r in entries:
-        e = r.entry
+    # Tabelul 1: ce s-a îndreptat către plată în lună și impozitul / CNAM reținute la acea plată
+    for d in directed_in_month(db, organization_id, year, month):
+        r, e = d.row, d.row.entry
         target = row_for(e.income_code)
-        target.c4 += e.gross
-        target.c5 += e.income_tax or ZERO
+        target.c4 += d.gross
+        target.c5 += d.income_tax
         if e.income_code == "SAL":
-            target.c6 += e.cnam_employee or ZERO
+            target.c6 += d.cnam_employee
             dept = departments.get(r.contract.department_id)
-            cuatm = (dept.cuatm if dept and dept.cuatm else None) or org.cuatm or "—"
-            annex[cuatm] += e.income_tax or ZERO
+            cuatm = dept.cuatm if dept else None
+            if cuatm:  # doar subdiviziunile cu cod de localitate; altfel anexa rămâne goală (ca în declarațiile depuse)
+                annex[cuatm] += d.income_tax
         expected = "SAL" if r.contract.type == ContractType.cim else "PL"
         from_1c = (e.calc_details or {}).get("source") == "1C"  # declarat deja din 1C cu codul de atunci
         if not from_1c and e.income_code not in (expected, f"{expected}s", f"{expected} a)"):
@@ -132,32 +134,58 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Ipc
                 "code": e.income_code,
                 "person": r.person.full_name,
                 "contract": r.contract.number,
-                "c4": e.gross,
-                "c5": e.income_tax or ZERO,
-                "c6": (e.cnam_employee or ZERO) if e.income_code == "SAL" else ZERO,
+                "paid_on": d.paid_on,
+                "c4": d.gross,
+                "c5": d.income_tax,
+                "c6": d.cnam_employee if e.income_code == "SAL" else ZERO,
             }
         )
-        if e.cnas_employer and e.cnas_employer > 0:
-            idnp = crypto.decrypt(r.person.idnp_enc)
-            report.nominal.append(
-                NominalRow(
-                    no=len(report.nominal) + 1,
-                    person_id=r.person.id,
-                    full_name=r.person.full_name,
-                    idnp=idnp,
-                    cpas=r.person.cpas,
-                    period_start=e.period_start,
-                    period_end=e.period_end,
-                    insured_category=e.insured_category,
-                    tariff=e.cnas_tariff or ZERO,
-                    function_code=r.contract.special_function_code,
-                    base=e.cnas_base or ZERO,
-                    sick_benefit=e.sick_benefit or ZERO,
-                    contribution=e.cnas_employer,
-                )
+
+    # Tabelul 2: contribuțiile CNAS calculate pentru luna declarată (nu luna plății), câte un rând pe persoană,
+    # categorie și tarif (contractele aceleiași persoane se adună); codul ocupației e al contractului de bază,
+    # altfel al contractului cu baza cea mai mare
+    tariffs: dict[Decimal, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+    groups: dict[tuple, NominalRow] = {}
+    person_no: dict[uuid.UUID, int] = {}
+    lead: dict[tuple, tuple] = {}  # contractul care dă codul ocupației rândului
+    for r in period_entries(db, organization_id, year, month):
+        e = r.entry
+        if not (e.cnas_employer and e.cnas_employer > 0):
+            continue
+        category = e.insured_category if (e.insured_category or "").isdigit() else None  # doar codul din clasificator
+        key = (r.person.id, category, e.cnas_tariff or ZERO)
+        n = groups.get(key)
+        if n is None:
+            no = person_no.setdefault(r.person.id, len(person_no) + 1)
+            n = groups[key] = NominalRow(
+                no=no,
+                person_id=r.person.id,
+                full_name=r.person.full_name,
+                idnp=crypto.decrypt(r.person.idnp_enc),
+                cpas=r.person.cpas,
+                period_start=e.period_start,
+                period_end=e.period_end,
+                insured_category=category,
+                tariff=e.cnas_tariff or ZERO,
+                function_code=r.contract.special_function_code,
+                base=ZERO,
+                sick_benefit=ZERO,
+                contribution=ZERO,
             )
-            tariffs[e.cnas_tariff or ZERO][0] += e.cnas_base or ZERO
-            tariffs[e.cnas_tariff or ZERO][1] += e.cnas_employer
+        if e.period_start and (n.period_start is None or e.period_start < n.period_start):
+            n.period_start = e.period_start
+        if e.period_end and (n.period_end is None or e.period_end > n.period_end):
+            n.period_end = e.period_end
+        n.base += e.cnas_base or ZERO
+        n.sick_benefit += e.sick_benefit or ZERO
+        n.contribution += e.cnas_employer
+        rank = (bool(r.contract.is_main_job), bool(r.contract.special_function_code), e.cnas_base or ZERO)
+        if rank > lead.get(key, (False, False, ZERO)) or key not in lead:
+            lead[key] = rank
+            n.function_code = r.contract.special_function_code
+        tariffs[e.cnas_tariff or ZERO][0] += e.cnas_base or ZERO
+        tariffs[e.cnas_tariff or ZERO][1] += e.cnas_employer
+    report.nominal = list(groups.values())
 
     payments = db.execute(
         select(IndividualPayment, Person, Document)
@@ -213,7 +241,7 @@ def _checks(report: Ipc21) -> None:
     """Regulile din docs/05 §5."""
     annex_total = sum((a["c3"] for a in report.annex), ZERO)
     sal = sum((x.c5 for x in report.table1 if x.code in ("SAL", "SAL a)")), ZERO)
-    if annex_total != sal:
+    if report.annex and annex_total != sal:
         report.errors.append(f"Anexa: total {annex_total} ≠ impozitul SAL din Tabelul 1 {sal}")
     nominal_total = sum((n.contribution for n in report.nominal), ZERO)
     if nominal_total != sum((t["c11"] for t in report.tariffs), ZERO):

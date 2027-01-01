@@ -226,8 +226,8 @@ def test_pontaj_si_indemnizatie_de_boala(api):
     entry = client.get(f"{base(org)}/payroll/2026/11", headers=h).json()["entries"][0]
     assert entry["gross"] == "4761.90" and entry["sick_benefit"] == "150.00"
     assert entry["calc_details"]["timesheet"] is True
-    # salariul lui noiembrie se plătește în decembrie: IPC21 de decembrie
-    nominal = client.get(f"{base(org)}/reports/ipc21/2026/12", headers=h).json()["nominal"][0]
+    # Tabelul 2 din IPC21 ține contribuțiile lunii calculate: noiembrie (chiar dacă se plătește în decembrie)
+    nominal = client.get(f"{base(org)}/reports/ipc21/2026/11", headers=h).json()["nominal"][0]
     assert nominal["sick_benefit"] == "150.00"
     # fără pontaj calculul rămâne cel obișnuit
     assert client.put(f"{url}/{c['id']}", json={"sick_benefit": "0"}, headers=h).status_code == 200

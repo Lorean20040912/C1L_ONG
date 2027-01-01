@@ -712,14 +712,14 @@ def build_contributions(db: Session, ctx: OrgContext, q: dict) -> Table:
     t.totals = totals
     # control: IPC21 ia salariile în luna îndreptării către plată (data plății rândului), nu în luna calculului;
     # impozitul declarat pe lunile anului = impozitul rândurilor plătite în acele luni (+ plățile către persoane fizice)
-    from app.payroll.service import paid_in_month
+    from app.payroll.service import directed_in_month
 
     ipc_tax, paid_tax = ZERO, ZERO
     for month in range(1, 13):
-        paid = paid_in_month(db, ctx.organization_id, year, month)
+        paid = directed_in_month(db, ctx.organization_id, year, month)
         if not paid:
             continue
-        paid_tax += sum((r.entry.income_tax or ZERO for r in paid), ZERO)
+        paid_tax += sum((d.income_tax for d in paid), ZERO)
         try:
             rep = ipc21.build(db, ctx.organization_id, year, month)
             ipc_tax += sum((b["c5"] for b in rep.breakdown if b.get("source") == "payroll"), ZERO)

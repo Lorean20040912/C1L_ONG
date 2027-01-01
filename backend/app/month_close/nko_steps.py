@@ -225,14 +225,41 @@ def _turnover(db: Session, organization_id: uuid.UUID, prefix: str, side: str, s
     )
 
 
+def _net(db: Session, organization_id: uuid.UUID, prefix: str, side: str, start, end) -> Decimal:
+    """Rulajul net al grupului (stornările și mutările între subconturi se scad), fără închiderea în rezultat (33x)."""
+    in_group = select(Account.id).where(
+        Account.organization_id == organization_id, or_(Account.code == prefix, Account.code.like(f"{prefix}.%"))
+    )
+    result_accounts = select(Account.id).where(Account.organization_id == organization_id, Account.code.like("33%"))
+    normal, back = (
+        (EntryLine.debit_account_id, EntryLine.credit_account_id)
+        if side == "D"
+        else (EntryLine.credit_account_id, EntryLine.debit_account_id)
+    )
+
+    def total(column, other):
+        return Decimal(
+            db.scalar(
+                select(func.coalesce(func.sum(EntryLine.amount), 0)).where(
+                    EntryLine.organization_id == organization_id,
+                    column.in_(in_group),
+                    other.not_in(result_accounts),
+                    EntryLine.entry_date.between(start, end),
+                )
+            )
+        )
+
+    return total(normal, back) - total(back, normal)
+
+
 def checks_step(db: Session, organization_id: uuid.UUID, year: int, month: int) -> StepResult:
     """616 = 716 (de la 1 ianuarie, cifră de control a veniturilor din surse țintă) și 123 − 124 = 341."""
     from datetime import date
 
     _, end = month_bounds(year, month)
     result = StepResult()
-    income = _turnover(db, organization_id, "616", "K", date(year, 1, 1), end)
-    expense = _turnover(db, organization_id, "716", "D", date(year, 1, 1), end)
+    income = _net(db, organization_id, "616", "K", date(year, 1, 1), end)
+    expense = _net(db, organization_id, "716", "D", date(year, 1, 1), end)
     if income == expense:
         result.rows.append(StepRow(label=f"616 = 716: {income}", amount=income))
     else:

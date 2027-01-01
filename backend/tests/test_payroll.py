@@ -440,8 +440,8 @@ def test_ipc21_semnaleaza_cpas_lipsa(db, ong):
     p = person(db, org, cpas=None)
     contract(db, p, funding=[(g["sor"], bl["sal"], 100)])
     run_step(db, org.id, Y, M, "payroll", user.id)
-    # fără dată de plată, salariul lunii se declară în IPC21 pe luna următoare
-    assert any("CPAS" in e for e in ipc21.build(db, org.id, Y, M + 1).errors)
+    # Tabelul 2 (evidența nominală CNAS) ține contribuțiile lunii calculate
+    assert any("CPAS" in e for e in ipc21.build(db, org.id, Y, M).errors)
 
 
 def test_finantarea_se_schimba_in_mijlocul_lunii(db, ong):
@@ -484,6 +484,65 @@ def test_cotele_confirmate_nu_mai_sunt_marcate_de_verificat(db):
     }.items():
         assert rows[key].value == Decimal(value)
         assert "de verificat" not in rows[key].legal_basis
+
+
+def test_ipc21_plata_in_doua_luni_si_tabelul2_pe_luna_calculata(db, ong):
+    """Salariul unei luni plătit în două documente (avans în luna calculată, restul în luna următoare), cu impozitul
+    reținut la fiecare plată (nu proporțional cu brutul): Tabelul 1 declară fiecare plată în luna ei; Tabelul 2
+    ține contribuțiile CNAS ale lunii calculate, cu contractele aceleiași persoane într-un singur rând."""
+    from app.payroll.models import PayrollEntry, PayrollPeriod
+
+    _, org, _, g, bl, _ = ong
+    org.idno = "1099000000017"
+    ana = person(db, org, "Testescu Ana", "2099000000011", cpas="20990000011")
+    dan = person(db, org, "Probescu Dan", "2099000000022", cpas="20990000022")
+    main = contract(db, ana, gross="6000", funding=[(g["sor"], bl["sal"], 100)])
+    second = contract(db, ana, ContractType.civil, gross="1000", main=False, funding=[(g["sor"], bl["sal"], 100)])
+    other = contract(db, dan, gross="3000", funding=[(g["sor"], bl["sal"], 100)])
+    main.special_function_code, second.special_function_code = "121308", "235103"  # codurile CORM ale funcțiilor
+    period = PayrollPeriod(organization_id=org.id, year=Y, month=10, is_closed=True)
+    db.add(period)
+    db.flush()
+
+    def entry(c, gross, tax, cnam, cnas, paid_on, payouts=None, start=date(Y, 10, 1), category="angajat", **kw):
+        details = {"source": "1C"} | ({"payouts": payouts} if payouts else {})
+        e = PayrollEntry(period_id=period.id, contract_id=c.id, income_code="SAL", period_start=start,
+                         period_end=date(Y, 10, 31), insured_category=category, cnas_tariff=Decimal(24),
+                         cnas_base=Decimal(kw.get("base", gross)), gross=Decimal(gross), income_tax=Decimal(tax),
+                         cnam_employee=Decimal(cnam), cnas_employer=Decimal(cnas), paid_on=paid_on,
+                         calc_details=details)  # fmt: skip
+        db.add(e)
+        return e
+
+    # Ana: 6000 plătiți 2500 pe 25.10 (impozit 100) și 3500 pe 10.11 (impozit 431.40); al doilea contract, pe 10.11
+    entry(main, "6000", "531.40", "540", "1440", date(Y, 10, 25), payouts=[
+        {"date": "2026-10-25", "gross": "2500", "income_tax": "100.00", "cnam_employee": "225.00"},
+        {"date": "2026-11-10", "gross": "3500", "income_tax": "431.40", "cnam_employee": "315.00"},
+    ], base="5990")  # fmt: skip
+    entry(second, "1000", "109.20", "90", "240", date(Y, 11, 10), start=date(Y, 10, 15))
+    entry(other, "3000", "327.60", "270", "720", date(Y, 11, 10), category="101")
+    db.flush()
+
+    october, november = ipc21.build(db, org.id, Y, 10), ipc21.build(db, org.id, Y, 11)
+    sal = lambda r: next(x for x in r.table1 if x.code == "SAL")
+    assert (sal(october).c4, sal(october).c5, sal(october).c6) == (Decimal(2500), Decimal("100.00"), Decimal("225.00"))
+    assert (sal(november).c4, sal(november).c5, sal(november).c6) == (
+        Decimal(7500), Decimal("431.40") + Decimal("109.20") + Decimal("327.60"), Decimal("675.00"))  # fmt: skip
+    # Tabelul 2: în luna calculată (octombrie), nu în luna plății (noiembrie)
+    assert november.nominal == [] and november.tariffs == []
+    rows = {n.full_name: n for n in october.nominal}
+    assert [n.no for n in october.nominal] == [1, 2]
+    ana_row = rows["Testescu Ana"]
+    assert (ana_row.base, ana_row.contribution) == (Decimal(6990), Decimal(1680))  # baza CNAS, nu brutul plătit
+    assert (ana_row.period_start, ana_row.period_end) == (date(Y, 10, 1), date(Y, 10, 31))
+    assert ana_row.insured_category is None and rows["Probescu Dan"].insured_category == "101"
+    assert ana_row.function_code == "121308"  # al contractului de bază
+    assert october.tariffs == [{"row": "r11b", "tariff": Decimal(24), "c9": Decimal(9990), "c11": Decimal(2400)}]
+    assert october.errors == [] and november.errors == []
+    root = ET.fromstring(ipc21.to_xml(october))
+    assert [r.findtext("c7") for r in root.findall("dinamicTable2/row")] == ["101", ""]  # codul, nu „angajat”
+    assert root.findtext("table1/row/r11c4") == "2500.00" and root.findtext("dinamicTable2/total/tot2c11") == "2400.00"
+    assert [r.findtext("c3") for r in ET.fromstring(ipc21.to_xml(november)).findall("dinamicTable2/row")] == [""]
 
 
 def test_ipc21_gol_are_aceeasi_structura(db, ong):

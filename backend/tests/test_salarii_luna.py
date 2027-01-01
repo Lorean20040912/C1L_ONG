@@ -226,9 +226,10 @@ def test_tipul_contractului_se_indreapta_cat_luna_e_deschisa(api):  # noqa: F811
 
 
 def test_ipc21_pe_luna_indreptarii_catre_plata(api):  # noqa: F811
-    """Ca în 1C: calculul lunii nu intră în IPC21; intră îndreptarea către plată, în luna datei ei. Noiembrie plătit pe
-    09.12 și decembrie plătit pe 29.12 → ambele în IPC21 pe decembrie; nimic pe noiembrie. Ordinul dintr-o altă lună
-    decât data plății din calcul cere recalcul."""
+    """Ca în 1C: Tabelul 1 din IPC21 ia îndreptarea către plată, în luna datei ei. Noiembrie plătit pe 09.12 și
+    decembrie plătit pe 29.12 → impozitul ambelor în IPC21 pe decembrie, nimic pe noiembrie. Tabelul 2 (CNAS) ține
+    contribuțiile lunii calculate: câte un rând în fiecare lună. Ordinul dintr-o altă lună decât data plății din
+    calcul cere recalcul."""
     client, h, org, grants, lines, bank = api
     mf(client, h, org)
     p = new_person(client, h, org)
@@ -251,5 +252,5 @@ def test_ipc21_pe_luna_indreptarii_catre_plata(api):  # noqa: F811
     tax = sum(Decimal(client.get(f"{base(org)}/payroll/2026/{m}", headers=h).json()["entries"][0]["income_tax"]) for m in (11, 12))
     ipc_dec = client.get(f"{base(org)}/reports/ipc21/2026/12", headers=h).json()
     ipc_nov = client.get(f"{base(org)}/reports/ipc21/2026/11", headers=h).json()
-    assert Decimal(ipc_dec["total"]["c5"]) == tax and len(ipc_dec["nominal"]) == 2
-    assert Decimal(ipc_nov["total"]["c5"]) == 0 and ipc_nov["nominal"] == []
+    assert Decimal(ipc_dec["total"]["c5"]) == tax and len(ipc_dec["nominal"]) == 1
+    assert Decimal(ipc_nov["total"]["c5"]) == 0 and len(ipc_nov["nominal"]) == 1

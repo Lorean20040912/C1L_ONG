@@ -70,6 +70,20 @@ def test_cifra_de_control_616_716_semnaleaza_diferenta(db, ong):  # noqa: F811
     assert r.errors and "616 = 716" in r.errors[0] and "diferență -100" in r.errors[0]
 
 
+def test_cifra_de_control_616_716_scade_stornarile(db, ong):  # noqa: F811
+    """O cheltuială stornată (Kt 716) și venitul ei stornat (Dt 616) nu strică cifra de control."""
+    user, org, acc, (a, _b, _), bl, _ = ong
+    from app.posting.engine import LineInput
+    from tests.test_nko import post
+
+    line = dict(grant_id=a.id, budget_line_id=bl["A1"].id)
+    post(db, org, user, "C", [LineInput(debit_account_id=acc["716"].id, credit_account_id=acc["521"].id, amount=Decimal(100), **line)])
+    post(db, org, user, "S", [LineInput(debit_account_id=acc["521"].id, credit_account_id=acc["716"].id, amount=Decimal(40), **line)])
+    mc.run_step(db, org.id, 2026, 4, "special_purpose_income", user.id)
+    r = mc.preview_step(db, org.id, 2026, 4, "nko_checks")
+    assert not r.errors and r.rows[0].amount == Decimal("60.00")
+
+
 def test_reevaluarea_243_si_425_pe_finantator(db):
     user = make_user(db, "nk2@test.md")
     org = make_org(db, user, "AO NK2")
