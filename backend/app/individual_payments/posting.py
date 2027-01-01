@@ -7,6 +7,7 @@ buget) — Kt 544, Dt 544 — Kt 534 (impozitul reținut), plus 537/616 pentru g
 """
 
 import uuid
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +32,9 @@ PAYMENT_KINDS = {
     "donation": ("DON pf", "WITHHOLDING_DON_PF", "Donație către persoană fizică"),
     "interest": ("DOB", "WITHHOLDING_DOB", "Dobândă"),
     "royalty": ("ROY", "WITHHOLDING_ROY", "Royalty"),
+    # prestator cu patentă de întreprinzător: impozitul și contribuțiile le achită el; nu se reține nimic și plata
+    # nu intră în IPC21 (contractele civile obișnuite se plătesc prin salarii: art. 88 alin.(5) Codul fiscal)
+    "patent": ("", None, "Servicii de la titular de patentă"),
 }
 
 
@@ -40,6 +44,11 @@ def compute(db: Session, payment: IndividualPayment) -> None:
     if kind is None:
         raise PostingError("Tip de plată necunoscut")
     income_code, rate_code, _ = kind
+    if rate_code is None:
+        payment.income_code, payment.tax_rate_id = income_code, None
+        payment.income_tax = Decimal(0)
+        payment.net = payment.gross
+        return
     rate = rate_in_force(db, rate_code, None, payment.accrual_date)
     payment.income_code = income_code
     payment.tax_rate_id = rate.id
@@ -79,7 +88,8 @@ def operations(db: Session, organization_id: uuid.UUID, doc: Document, payment: 
     payment.grant_id = grant.id if grant else None
     funding = funding_of(grant) if grant else "general"
     person = db.get(Person, payment.person_id)
-    label = f"{PAYMENT_KINDS[payment.payment_kind][2]} ({payment.income_code}) — {person.full_name}"
+    code = f" ({payment.income_code})" if payment.income_code else ""
+    label = f"{PAYMENT_KINDS[payment.payment_kind][2]}{code} — {person.full_name}"
     common = dict(
         attributes={"funding": funding, "income_code": payment.income_code},
         entry_date=payment.accrual_date,

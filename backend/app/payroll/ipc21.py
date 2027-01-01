@@ -200,6 +200,8 @@ def build(db: Session, organization_id: uuid.UUID, year: int, month: int) -> Ipc
         .order_by(IndividualPayment.accrual_date)
     ).all()
     for p, person, doc in payments:
+        if not p.income_code:  # titular de patentă: nu se declară în IPC21
+            continue
         target = row_for(p.income_code)
         target.c4 += p.gross
         target.c5 += p.income_tax or ZERO

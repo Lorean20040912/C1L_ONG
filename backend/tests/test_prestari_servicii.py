@@ -48,8 +48,8 @@ def test_contract_nou_cu_alegerea_caii_act_si_plata(client, db, ong):  # noqa: F
     r = client.post(f"{base(org)}/service-contracts/{c['contract_id']}/acts", json=act, headers=h)
     assert r.status_code == 201, r.text
     a = r.json()["acts"][0]
-    assert (a["gross"], a["income_tax"], a["net"], a["is_posted"]) == ("3000.00", "360.00", "2640.00", True)
-    assert pl_row(client, h, org, 2026, 10)["c4"] == "3000.00" and pl_row(client, h, org, 2026, 10)["c5"] == "360.00"
+    assert (a["gross"], a["income_tax"], a["net"], a["is_posted"]) == ("3000.00", "0.00", "3000.00", True)  # titular de patentă
+    assert Decimal(pl_row(client, h, org, 2026, 10)["c4"] or 0) == 0  # nu intră în IPC21
     # salariile lunii nu mai iau contractul (chiar dacă i s-ar pune o sumă de act)
     pick(db, db.get(Contract, c["contract_id"]), amount="3000", months=[(2026, 10)])
     prev = client.post(f"{base(org)}/month-close/2026/10/steps/payroll/preview", headers=h).json()
@@ -93,7 +93,7 @@ def test_conversia_salariu_in_plata_pentru_servicii(client, db, ong):  # noqa: F
     rows = {x["month"]: x for x in r.json()["rows"]}
     assert rows[9]["status"] == "blocked" and "ordinul" in rows[9]["reason"]
     assert rows[10]["status"] == "convert" and rows[10]["recalc_payroll"]
-    assert Decimal(rows[10]["before_cnas"]) == entry.cnas_employer and rows[10]["after_income_tax"] == "240.00"
+    assert Decimal(rows[10]["before_cnas"]) == entry.cnas_employer and rows[10]["after_income_tax"] == "0"
     assert (rows[10]["before_ipc21_month"], rows[10]["after_ipc21_month"]) == ("11.2026", "10.2026")
     assert rows[11]["status"] == "convert" and not rows[11]["recalc_payroll"]
     # previzualizarea nu schimbă nimic
@@ -109,9 +109,9 @@ def test_conversia_salariu_in_plata_pentru_servicii(client, db, ong):  # noqa: F
     assert inp.act_amount == 0
     # IPC21: suma lunii 10 o singură dată (acum în luna 10), nu și în luna 11 ca salariu;
     # în luna 10 e și salariul lui septembrie (blocat, plătit în octombrie)
-    assert pl_row(client, h, org, 2026, 10)["c4"] == "4000.00"
-    assert pl_row(client, h, org, 2026, 11)["c4"] == "2000.00"  # doar actul lunii 11 (plata pentru servicii)
-    assert pl_row(client, h, org, 2026, 11)["c5"] == "240.00"
+    # titularul de patentă nu intră în IPC21: în luna 10 rămâne doar salariul lui septembrie (plătit în octombrie)
+    assert pl_row(client, h, org, 2026, 10)["c4"] == "2000.00"
+    assert Decimal(pl_row(client, h, org, 2026, 11)["c4"] or 0) == 0
     # a doua aplicare nu dublează
     assert client.post(url, json=period, headers=h).status_code == 422
     # din octombrie pe plată pentru servicii; septembrie (blocat, dinainte) rămâne pe salarii

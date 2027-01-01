@@ -58,7 +58,7 @@ class IndividualPaymentOut(BaseModel):
 class PaymentKindOut(BaseModel):
     kind: str
     income_code: str
-    rate_code: str
+    rate_code: str | None
     title: str
 
 

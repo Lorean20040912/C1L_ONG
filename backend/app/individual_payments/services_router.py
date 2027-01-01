@@ -2,7 +2,7 @@
 
 Două căi, alese de contabil pe fiecare contract (programul nu decide în locul lui):
 - **doar impozitul reținut** („plată pentru servicii”, ca documentul 1C „Перечисление за услуги”): actul lunii devine
-  documentul „Plată către persoană fizică” (tipul „Servicii prestate”, cota WITHHOLDING_PL din cotele în vigoare),
+  documentul „Plată către persoană fizică” (tipul „Servicii de la titular de patentă”, fără rețineri),
   Dt cheltuieli — Kt 544, Dt 544 — Kt 534; plata sumei nete: Bancă / Casă → „Plată către persoană fizică”
   (Dt 544 — Kt 242 / 241). CNAS și CNAM nu se calculează pe această cale;
 - **prin salarizare** (contractul civil de până acum): CNAS + CNAM + impozit, cu cotele din `tax_rates` pentru
@@ -45,11 +45,12 @@ from app.posting.router import http_error
 router = APIRouter(prefix="/organizations/{organization_id}/service-contracts", tags=["prestări servicii"])
 CENT = Decimal("0.01")
 MODES = {
-    "services": "Doar impozitul reținut 12% (plată pentru servicii, cod PL) — fără CNAS și CNAM",
-    "payroll": "Prin salarizare: CNAS + CNAM + impozit (ca până acum la contractele civile)",
+    "payroll": "Contract de prestări servicii: impozit 12%, CAS 24%, CNAM 9%, fără scutiri (se calculează la Salarii)",
+    "services": "Prestator cu patentă de întreprinzător: fără rețineri și fără contribuții (le achită el), nu intră în IPC21",
 }
-MODE_NOTE = ("Alegeți calea după contract și legea în vigoare (Codul fiscal art. 90; legea bugetului asigurărilor "
-             "sociale pentru CNAS). Programul nu alege în locul dumneavoastră.")
+MODE_NOTE = ("Plata pentru servicii către o persoană fizică fără patentă se tratează ca salariu la reținerea impozitului "
+             "(Codul fiscal art. 88 alin.(5)): impozit 12%, CAS 24%, CNAM 9%, fără scutiri. Doar titularul de patentă "
+             "se plătește fără rețineri; cereți copia patentei valabile în perioada serviciilor.")
 
 
 class ContractIn(BaseModel):
@@ -269,7 +270,7 @@ def _make_payments(db: Session, ctx: OrgContext, c: Contract, number: str, accru
                        doc_number=number if len(parts) == 1 else f"{number}/{i}", total_amount=part, currency="MDL")  # fmt: skip
         db.add(doc)
         db.flush()
-        p = IndividualPayment(document_id=doc.id, person_id=c.person_id, payment_kind="services", accrual_date=accrual, payment_date=payment,
+        p = IndividualPayment(document_id=doc.id, person_id=c.person_id, payment_kind="patent", accrual_date=accrual, payment_date=payment,
                               gross=part, budget_line_id=line, grant_id=grant_id, contract_id=c.id)  # fmt: skip
         compute(db, p)
         db.add(p)
@@ -318,8 +319,7 @@ def _ym(d: date | None) -> str | None:
 
 
 def plan_conversion(db: Session, c: Contract, date_from: date, date_to: date) -> _Plan:
-    from app.individual_payments.posting import PAYMENT_KINDS
-    from app.payroll.calc import act_gross, money, rate_in_force
+    from app.payroll.calc import act_gross
 
     plan = _Plan()
     if date_to < date_from:
@@ -358,13 +358,12 @@ def plan_conversion(db: Session, c: Contract, date_from: date, date_to: date) ->
             continue
         if row.status != "blocked" and db.scalar(
             select(IndividualPayment.id).where(IndividualPayment.contract_id == c.id, IndividualPayment.accrual_date.between(start, end),
-                                               IndividualPayment.payment_kind == "services").limit(1)) is not None:  # fmt: skip
+                                               IndividualPayment.payment_kind.in_(("services", "patent"))).limit(1)) is not None:  # fmt: skip
             row.status, row.reason = "skip", "luna e deja mutată pe plată pentru servicii"
             continue
         # plata pentru servicii: IPC21 ia luna datei calculării — data plății, dacă se știe (ca luna din IPC21 să rămână)
         row.accrual_date = row.payment_date or end
-        rate = rate_in_force(db, PAYMENT_KINDS["services"][1], None, row.accrual_date)
-        row.after_income_tax = money(row.gross * rate.value / 100)
+        row.after_income_tax = Decimal(0)  # titular de patentă: fără rețineri
         row.after_ipc21_month = _ym(row.accrual_date)
     if any(r.status == "convert" and r.recalc_payroll for r in plan.rows):
         plan.notes.append("La lunile deja calculate, calculul salariului se refă automat (contractul iese din salarii).")

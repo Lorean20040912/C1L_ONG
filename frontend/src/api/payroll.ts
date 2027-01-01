@@ -176,7 +176,7 @@ export interface IndividualPayment {
 export interface PaymentKind {
   kind: string;
   income_code: string;
-  rate_code: string;
+  rate_code: string | null;
   title: string;
 }
 

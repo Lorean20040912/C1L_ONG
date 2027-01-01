@@ -116,7 +116,7 @@ export function ServiceContractsScreen() {
       });
       setSel(saved);
       load();
-      return mode === "services" ? "De acum contractul se plătește ca servicii." : "Contractul se plătește din nou prin salarizare.";
+      return mode === "services" ? "De acum contractul se plătește ca prestator cu patentă (fără rețineri)." : "Contractul se plătește din nou prin salarizare.";
     });
 
   const preview = (c: ServiceContract) =>
@@ -129,7 +129,7 @@ export function ServiceContractsScreen() {
       const out = await api<ConvertOut>(`${base}/${c.contract_id}/convert`, { method: "POST", body: period });
       setPlan(out);
       load();
-      return "Lunile au fost mutate pe plată pentru servicii.";
+      return "Lunile au fost mutate pe plată către titular de patentă.";
     });
 
   return (
@@ -170,7 +170,7 @@ export function ServiceContractsScreen() {
                 {day(c.start_date)} – {c.end_date ? day(c.end_date) : "…"}
               </td>
               <td className="num">{money(c.amount)}</td>
-              <td>{c.mode === "services" ? `plată pentru servicii din ${day(c.services_from)}` : "prin salarizare"}</td>
+              <td>{c.mode === "services" ? `titular de patentă din ${day(c.services_from)}` : "impozit, CAS, CNAM (ca salariu)"}</td>
               <td className="num">{c.acts.length}</td>
             </tr>
           ))}
@@ -227,7 +227,7 @@ export function ServiceContractsScreen() {
                   <label htmlFor="sm-from">Plătește ca servicii începând cu (gol = de la început): </label>
                   <input id="sm-from" type="date" value={modeFrom} onChange={(e) => setModeFrom(e.target.value)} />
                   <button className="b" disabled={busy} onClick={() => setMode(sel, "services")}>
-                    Trece pe plată pentru servicii
+                    Trece pe titular de patentă
                   </button>
                 </>
               ) : (
@@ -259,7 +259,7 @@ export function ServiceContractsScreen() {
           )}
           {editable && (
             <details className="add">
-              <summary>Mută pe plată pentru servicii (contract trecut până acum ca salariu)</summary>
+              <summary>Mută pe titular de patentă (doar dacă prestatorul are patentă valabilă)</summary>
               <div className="hint">
                 Alegeți lunile. Întâi vedeți ce se schimbă (impozit, CNAM, CNAS și luna din IPC21); abia apoi aplicați. Lunile
                 aduse din 1C, închise sau deja plătite prin ordin rămân cum sunt.
