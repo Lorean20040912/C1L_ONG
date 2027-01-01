@@ -31,6 +31,7 @@ class StorageConnection(Base):
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_check_ok: Mapped[bool | None] = mapped_column(Boolean)
     last_check_message: Mapped[str | None] = mapped_column(Text)
+    layout: Mapped[str | None] = mapped_column(String)  # gol = pe lună (ca până acum); project = proiect / linie, an / fel
 
 
 class StoredFile(Base):

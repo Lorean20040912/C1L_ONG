@@ -36,6 +36,7 @@ from app.l6.models import (  # noqa: F401
     WriteoffItem,
     YearCloseRun,
 )
+from app.donations.models import Donation, DonationUse  # noqa: F401
 from app.donor_reports.models import DonorReport, DonorReportFile, DonorReportRow  # noqa: F401
 from app.grants.models import Allocation, BudgetLine, BudgetVersion, CostItem, Donor, Grant, GrantDonor, GrantTranche
 from app.month_close.models import MonthCloseRun

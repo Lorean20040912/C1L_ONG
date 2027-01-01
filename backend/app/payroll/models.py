@@ -86,6 +86,9 @@ class Contract(Base):
     # salariu fix după buget: concediul se plătește din salariul lunii (brutul lunii rămâne cel din contract)
     fixed_salary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id"))
+    # contract civil plătit ca „plată pentru servicii” (doar impozitul reținut, fără CNAS / CNAM) din această dată;
+    # gol = prin calculul salariului (CNAS + CNAM + impozit), ca până acum
+    services_from: Mapped[date | None] = mapped_column(Date)
 
     person: Mapped[Person] = relationship()
     funding: Mapped[list["ContractFunding"]] = relationship(
@@ -222,6 +225,7 @@ class IndividualPayment(Base):
     cost_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cost_items.id"))
     grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("grants.id"))
     budget_line_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("budget_lines.id"))
+    contract_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contracts.id"))  # contractul de prestări servicii
 
 
 class Timesheet(Base):

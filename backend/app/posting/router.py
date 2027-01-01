@@ -240,6 +240,12 @@ def _refuse_dedicated(db: Session, doc: Document, action: str) -> None:
 
                     if db.scalar(select(DepDoc.id).where(DepDoc.document_id == doc.id)) is not None:
                         route = "depozit/docs"
+                    # donațiile și folosirea lor
+                    from app.donations.models import Donation, DonationUse
+
+                    if db.scalar(select(Donation.id).where(Donation.document_id == doc.id)) is not None or db.scalar(
+                        select(DonationUse.id).where(DonationUse.document_id == doc.id)) is not None:
+                        route = "donations"
     if route:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Documentul se înregistrează prin /{route}/{doc.id}/{action}")
 

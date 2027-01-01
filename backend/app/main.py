@@ -55,6 +55,10 @@ from app.grants.allocation_router import router as allocation_router
 from app.grants.distribution import router as distribution_router
 from app.grants.router import router as grants_router
 from app.individual_payments.router import router as individual_payments_router
+from app.individual_payments.services_router import router as service_contracts_router
+from app.donations.router import router as donations_router
+from app.payroll.cpas import router as cpas_router
+from app.storage.arrange_router import router as arrange_router
 from app.month_close.router import router as month_close_router
 from app.onec_import.router import router as onec_import_router
 from app.payroll.router import router as payroll_router
@@ -142,6 +146,10 @@ app.include_router(docxforms_router)
 app.include_router(xlsxforms_router)
 app.include_router(schedule_router)
 app.include_router(individual_payments_router)
+app.include_router(service_contracts_router)
+app.include_router(donations_router)
+app.include_router(cpas_router)
+app.include_router(arrange_router)
 app.include_router(account_reports_router)
 app.include_router(regulated_router)
 app.include_router(regulated_settings_router)

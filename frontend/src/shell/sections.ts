@@ -316,6 +316,7 @@ export const SECTIONS: Section[] = [
         "Borderouri casierie",
         "Borderouri bancă",
         "Plată către persoană fizică",
+        "Contract de prestări servicii",
         "Contracte civile",
         "Calculator salarii",
       ],
@@ -340,6 +341,7 @@ export const SECTIONS: Section[] = [
       ],
       Cataloage: [
         "Persoane fizice",
+        "Completează CPAS automat",
         "Grafice de lucru",
         "Tipuri de calcul",
         "Parametrii de contabilizare a salariului",
@@ -377,6 +379,11 @@ export const SECTIONS: Section[] = [
         icon: "♡",
         desc: "Datele proiectelor: cod, perioadă, cont, donatori",
       },
+      {
+        link: "Donații",
+        icon: "🎁",
+        desc: "Donații mici: bani, bunuri, un voucher, servicii — cu sau fără destinație",
+      },
     ],
     groups: {
       "1. Proiecte și buget": [
@@ -387,6 +394,7 @@ export const SECTIONS: Section[] = [
       ],
       "2. Bani primiți și cheltuiți": [
         "Finanțare primită",
+        "Donații",
         "Plăți pe proiect",
         "Distribuirea cheltuielilor pe proiecte",
         "Trecere / vânzare valută",
@@ -415,6 +423,7 @@ export const SECTIONS: Section[] = [
         "Articole de cheltuieli",
         "Date pentru rapoarte",
         "Arhiva documentelor",
+        "Aranjează documentele în Drive",
       ],
     },
   },
@@ -618,6 +627,7 @@ export const SECTIONS: Section[] = [
         "Funcționalitate",
         "Genuri de activitate",
         "Arhiva documentelor",
+        "Aranjează documentele în Drive",
         "e-Factura: setări și fișiere XML",
         "Setări verificări",
       ],

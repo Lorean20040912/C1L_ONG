@@ -74,6 +74,13 @@ class PersonIn(BaseModel):
             raise ValueError("IDNP are 13 cifre")
         return v
 
+    @field_validator("cpas")
+    @classmethod
+    def _cpas(cls, v: str | None) -> str | None:
+        from app.payroll.cpas import normalize_cpas
+
+        return normalize_cpas(v)
+
 
 class PersonOut(BaseModel):
     id: uuid.UUID
@@ -84,9 +91,12 @@ class PersonOut(BaseModel):
     cpas: str | None
     gender: str | None = None
     tab_number: str | None = None
+    cpas_warning: str | None = None  # verificarea blândă a CPAS-ului (nu blochează salvarea)
 
 
 def _person_out(p: Person, full: bool = False) -> PersonOut:
+    from app.payroll.cpas import cpas_warning
+
     idnp = crypto.decrypt(p.idnp_enc)
     return PersonOut(
         id=p.id,
@@ -97,6 +107,7 @@ def _person_out(p: Person, full: bool = False) -> PersonOut:
         cpas=p.cpas,
         gender=p.gender,
         tab_number=p.tab_number,
+        cpas_warning=cpas_warning(p.cpas, idnp),
     )
 
 

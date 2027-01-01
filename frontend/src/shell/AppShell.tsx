@@ -25,6 +25,10 @@ import { useAuth } from "../auth/AuthContext";
 import { ActivityKindsScreen } from "../screens/admin/ActivityKindsScreen";
 import { EconomicActivityScreen } from "../screens/admin/EconomicActivityScreen";
 import { StorageScreen } from "../screens/admin/StorageScreen";
+import { ArrangeDocsScreen } from "../screens/admin/ArrangeDocsScreen";
+import { DonationsScreen } from "../screens/nko/DonationsScreen";
+import { ServiceContractsScreen } from "../screens/payroll/ServiceContractsScreen";
+import { CpasFillScreen } from "../screens/payroll/CpasFillScreen";
 import { FeaturesScreen } from "../screens/admin/FeaturesScreen";
 import { ChartScreen } from "../screens/l8/ChartScreen";
 import {
@@ -986,6 +990,14 @@ function Screen({
       return <PaymentProjectScreen />;
     case "nko-accrual":
       return <FundingAccrualScreen />;
+    case "donations":
+      return <DonationsScreen />;
+    case "service-contracts":
+      return <ServiceContractsScreen />;
+    case "cpas-fill":
+      return <CpasFillScreen />;
+    case "arrange-docs":
+      return <ArrangeDocsScreen />;
     case "stock-distribution":
       return <StockDistributionScreen />;
     case "asset-invoice":

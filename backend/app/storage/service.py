@@ -124,10 +124,17 @@ def _kind_folder(db: Session, doc: Document) -> str:
 
 
 def compute_placement(db: Session, sf: StoredFile) -> tuple[list[str], str]:
-    """(foldere, nume fișier): `<organizație>/<grant>/<linie de buget>/<an-lună>/<fișier>`; fără grant: `<organizație>/<fel>/<an-lună>/<fișier>`."""
+    """(foldere, nume fișier): `<organizație>/<grant>/<linie de buget>/<an-lună>/<fișier>`; fără grant: `<organizație>/<fel>/<an-lună>/<fișier>`.
+    Cu aranjarea „pe proiecte” (`storage_connections.layout = project`): `arrange.project_placement`."""
     org = db.get(Organization, sf.organization_id)
     org_name = safe_name(org.name if org else None, "Organizație")
     original = safe_name(sf.file_name, "original", 100)
+    conn = db.get(StorageConnection, sf.connection_id) if sf.connection_id else None
+    if sf.document_id and conn is not None and conn.layout == "project":
+        from app.storage.arrange import project_placement, unique_in_storage
+
+        parts, name = project_placement(db, db.get(Document, sf.document_id), sf.file_name, sf.mime_type)
+        return parts, unique_in_storage(db, sf, parts, name)
     if sf.document_id:
         doc = db.get(Document, sf.document_id)
         line, grant = _line_and_grant(db, doc)

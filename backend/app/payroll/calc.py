@@ -658,6 +658,8 @@ def calculate_contract(
     start, end = month_bounds(year, month)
     if not _active(contract.start_date, contract.end_date, start, end):
         return None
+    if contract.type != ContractType.cim and contract.services_from is not None and start >= contract.services_from.replace(day=1):
+        return None  # plătit ca „plată pentru servicii” (documentul „Plată către persoană fizică”), nu prin salarii
     period_start = max(start, contract.start_date)
     period_end = min(end, contract.end_date) if contract.end_date else end
     ctype = contract.type

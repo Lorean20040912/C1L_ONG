@@ -69,6 +69,10 @@ export type TabKind =
   | "nko-payroll-lines"
   | "nko-payments"
   | "nko-accrual"
+  | "donations"
+  | "service-contracts"
+  | "cpas-fill"
+  | "arrange-docs"
   | "security"
   | "audit"
   | "tasks"
@@ -318,6 +322,10 @@ export const SCREEN_LINKS: Record<string, TabKind> = {
   "Linii bugetare pe salarii": "nko-payroll-lines",
   "Plăți pe proiect": "nko-payments",
   "Calcul surse țintă": "nko-accrual",
+  Donații: "donations",
+  "Contract de prestări servicii": "service-contracts",
+  "Completează CPAS automat": "cpas-fill",
+  "Aranjează documentele în Drive": "arrange-docs",
   "Repartizarea cheltuielilor": "month-close",
   "Securitatea contului": "security",
   "Jurnal de audit": "audit",

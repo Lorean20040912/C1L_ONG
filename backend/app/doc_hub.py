@@ -143,11 +143,13 @@ def _others(db: Session, org, date_from, date_to, q, known: set) -> tuple[list[d
     from app.core.enums import DocumentStatus, DocumentType
     from app.l7.builders import DOC_TYPE_LABELS
     from app.fix6.models import ScannedFile
+    from app.storage.arrange import ATTACHED_NOTE
 
     qo = (select(Document, Counterparty.name).outerjoin(Counterparty, Counterparty.id == Document.counterparty_id)
           .where(Document.organization_id == org, Document.type.is_not(None), Document.type != DocumentType.contract,
                  Document.status.is_distinct_from(DocumentStatus.rejected),
-                 ~select(ScannedFile.document_id).where(ScannedFile.document_id == Document.id).exists()))  # fmt: skip
+                 ~select(ScannedFile.document_id).where(ScannedFile.document_id == Document.id,
+                                                        ScannedFile.note.is_distinct_from(ATTACHED_NOTE)).exists()))  # fmt: skip
     res, cut = _fetch(db, _filters(qo, date_from, date_to, q))
     from app.core.db import Base
 
