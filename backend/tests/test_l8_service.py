@@ -440,3 +440,24 @@ def test_copia_contine_tot_si_inlocuirea_merge_peste_rulajele_pe_proiecte(env, d
     bk.restore_org(db, org.id, pkg, "replace")
     assert db.scalar(select(func.count()).select_from(AccountTurnover).where(AccountTurnover.organization_id == org.id)) == before
     assert db.scalar(select(func.count()).select_from(BudgetLine).where(BudgetLine.grant_id == grants[0].id)) == 1
+
+
+def test_pachetul_de_pe_alta_instalare_gaseste_formularele_dupa_cod(env, db):
+    """Formularele (și cotele, formatele de extras) vin din migrări cu alți identificatori pe alt calculator:
+    rândurile organizației le găsesc după cheia naturală (cod + versiune)."""
+    from app.regulated.models import ReportForm, ReportingCalendar
+    from app.service_admin import backup as bk
+
+    _, _, _, org, _ = env
+    form = db.scalars(select(ReportForm).limit(1)).first()
+    db.add(ReportingCalendar(organization_id=org.id, form_id=form.id, period_from=date(2026, 1, 1),
+                             period_to=date(2026, 3, 31), due_date=date(2026, 4, 25)))  # fmt: skip
+    db.flush()
+    raw, _ = bk.export_org(db, org.id, {"id": str(org.id), "name": org.name, "idno": org.idno}, portable=True)
+    pkg = bk.read_package(raw)
+    foreign = str(uuid.uuid4())  # identificatorul aceluiași formular pe instalarea sursă
+    pkg["refs"]["report_forms"][foreign] = pkg["refs"]["report_forms"].pop(str(form.id))
+    for r in pkg["tables"]["reporting_calendar"]:
+        r["form_id"] = foreign
+    bk.restore_org(db, org.id, pkg, "replace")
+    assert [c.form_id for c in db.scalars(select(ReportingCalendar).where(ReportingCalendar.organization_id == org.id))] == [form.id]

@@ -29,6 +29,21 @@ PORTABLE = {("bank_accounts", "iban_enc"), ("counterparties", "iban_enc"), ("per
 SECRETS = {"efactura_api_settings", "storage_connections"}  # parole și tokenuri nu pleacă din instalare
 EXCLUDED = {"base_backups", "active_sessions", "background_jobs", "org_locks", "alembic_version", "organization_members", "member_blocks"}
 BATCH = 1000
+# nomenclatoarele comune ale instalării (din migrări, cu identificatori diferiți pe alt calculator):
+# rândurile organizației le găsesc la primire după cheia naturală
+GLOBAL_KEYS = {
+    "report_forms": ("code", "version"),
+    "tax_rates": ("code", "applies_to", "valid_from"),
+    "bank_formats": ("bank_name", "file_type", "direction", "version"),  # doar cele comune (fără organizație)
+    "task_templates": ("feature_code", "title"),
+}
+
+
+def _global_rows(name: str):
+    t = Base.metadata.tables[name]
+    keys = GLOBAL_KEYS[name]
+    query = select(t.c.id, *(t.c[k] for k in keys))
+    return query.where(t.c.organization_id.is_(None)) if "organization_id" in t.c else query
 
 
 class BackupError(Exception):
@@ -185,8 +200,11 @@ def _plain(value: str | None) -> dict | str | None:
     try:
         return {"__plain__": crypto_bank.decrypt(value), "__key__": "bank"}
     except ValueError:
-        text_ = crypto.decrypt(value)
-        if not text_:
+        from cryptography.fernet import InvalidToken
+
+        try:
+            text_ = crypto._fernet().decrypt(value.encode()).decode()  # gol criptat (fără IDNP) e valid
+        except InvalidToken:
             raise BackupError("Date criptate care nu se pot citi cu cheile acestei instalări") from None
         return {"__plain__": text_, "__key__": "personal"}
 
@@ -224,7 +242,8 @@ def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | 
             data[t.name] = rows
             rows_total += len(rows)
     head = db.scalar(text("select version_num from alembic_version limit 1"))
-    doc = {"format": FORMAT, "version": 1, "portable": portable, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
+    refs = {name: {str(r[0]): [_to_json(v) for v in r[1:]] for r in db.execute(_global_rows(name))} for name in GLOBAL_KEYS}
+    doc = {"format": FORMAT, "version": 1, "portable": portable, "refs": refs, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
     raw = gzip.compress(json.dumps(doc, ensure_ascii=False).encode())
     return raw, {"tables_count": len(data), "rows_count": rows_total, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw),
                  "unreadable": unreadable}  # fmt: skip
@@ -244,9 +263,20 @@ def _user_ids(db: Session) -> set[uuid.UUID]:
     return {u for (u,) in db.execute(text("select id from users"))}
 
 
+def _global_remap(db: Session, doc: dict) -> dict[str, dict[str, uuid.UUID | None]]:
+    """Identificatorul din pachet → identificatorul de aici al aceluiași formular / aceleiași cote (cheia naturală)."""
+    out: dict[str, dict[str, uuid.UUID | None]] = {}
+    for name in GLOBAL_KEYS:
+        here = {tuple(_to_json(v) for v in r[1:]): r[0] for r in db.execute(_global_rows(name))}
+        out[name] = {old: here.get(tuple(nat)) for old, nat in (doc.get("refs") or {}).get(name, {}).items()}
+    return out
+
+
 def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID], defer: set[str],
-                  org_map: tuple[str, str] | None = None, fallback_user: uuid.UUID | None = None) -> tuple[list[dict], list[dict]]:
+                  org_map: tuple[str, str] | None = None, fallback_user: uuid.UUID | None = None,
+                  remap: dict | None = None) -> tuple[list[dict], list[dict]]:
     user_cols = {fk.parent.name for fk in t.foreign_keys if fk.column.table.name == "users"}
+    global_cols = {fk.parent.name: fk.column.table.name for fk in t.foreign_keys if fk.column.table.name in GLOBAL_KEYS}
     out, patches = [], []
     pk = [c.name for c in t.primary_key.columns]
     for raw in rows:
@@ -258,6 +288,13 @@ def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID]
             if org_map and value == org_map[0] and col.name == "organization_id":
                 value = org_map[1]
             row[col.name] = _from_json(col, value)
+        for c, ref in global_cols.items():
+            if row.get(c) is None or remap is None or str(row[c]) not in remap.get(ref, {}):
+                continue  # pachet vechi fără chei naturale: identificatorul rămâne (aceeași instalare)
+            new_id = remap[ref][str(row[c])]
+            if new_id is None and not t.c[c].nullable:
+                raise BackupError(f"{t.name}: formularul / cota din pachet nu există pe acest server — actualizați aplicația")
+            row[c] = new_id
         for c in user_cols:
             if row.get(c) is not None and row[c] not in users:
                 if t.c[c].nullable:
@@ -290,6 +327,7 @@ def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace"
     if doc.get("schema") != head:
         raise BackupError(f"Copia are schema {doc.get('schema')}, serverul {head}: restabilirea se face pe aceeași versiune")
     users = _user_ids(db)
+    remap = _global_remap(db, doc)
     data = doc["tables"]
     unknown = set(data) - set(by_name)
     if unknown:
@@ -318,7 +356,7 @@ def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace"
             for r in rows:
                 if str(r.get("organization_id")) not in (str(org_id), org_map[0] if org_map else None):
                     raise BackupError(f"{t.name}: rând al altei organizații")
-        prepared, patches = _prepare_rows(db, t, rows, users, set(scope[t.name]["deferred"]), org_map, fallback_user)
+        prepared, patches = _prepare_rows(db, t, rows, users, set(scope[t.name]["deferred"]), org_map, fallback_user, remap)
         for i in range(0, len(prepared), BATCH):
             chunk = prepared[i : i + BATCH]
             if mode == "merge":
