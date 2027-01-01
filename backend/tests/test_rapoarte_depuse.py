@@ -242,3 +242,22 @@ def test_executia_bugetului_in_valuta_se_compara_in_lei(api, db):  # noqa: F811
     assert mdl_rate(db, uuid.UUID(gid)) == Decimal("20.0000")
     rows = {r.code: r for r in execution(db, org.id, uuid.UUID(gid))}
     assert rows["1.1.1"].planned == Decimal("60000.00")  # 3000 EUR × 20 — cheltuielile sunt în lei
+
+
+def test_lista_de_cheltuieli_in_engleza_se_citeste_ca_raport():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ListOfExpenses"
+    ws["A1"] = "List of expenses"
+    ws["A3"], ws["C3"] = "Reporting period", "1 martie 2026 - 31 mai 2026"
+    ws.append([])
+    ws.append(["S.No", "Date of payment", "Payment proof", "Description", "Budget line", "Amount in local currency"])
+    ws.append([1, "02.04.2026", "Ordin de plată nr. 7 din 02.04.2026", "Chirie aprilie", "7,2 Chirie", 1000])
+    ws.append([2, "03.04.2026", "FF000001, 12", "Pixuri", "2.4 Consumabile", 55.5])
+    ws.append([None, None, None, "Total", None, 1055.5])
+    buf = io.BytesIO()
+    wb.save(buf)
+    (rep,) = read_reports(buf.getvalue(), {})
+    assert (rep["period_start"], rep["period_end"]) == ("2026-03-01", "2026-05-31")
+    assert [(r["pay_date"], r["pay_doc"], r["code"], r["amount_mdl"]) for r in rep["rows"]] == [
+        ("2026-04-02", "7", "7.2", "1000.00"), ("2026-04-03", "12", "2.4", "55.50")]  # fmt: skip

@@ -38,6 +38,7 @@ COUNTER_SUB: dict[tuple[str, str], str] = {
     ("537", "234"): "537.3",
     ("537", "24"): "537.3",
     ("537", "616"): "537.3",
+    ("537", "425"): "537.3",  # partea curentă a finanțării pe termen lung
 }
 # în valută străină: casa în valută
 FX_SUB: dict[str, str] = {"241": "241.2"}

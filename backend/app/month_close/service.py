@@ -20,7 +20,7 @@ from app.grants import allocation as grant_allocation
 from app.month_close.depreciation import DepreciationPlan, month_bounds, plan
 from app.month_close.models import MonthCloseRun
 from app.month_close import nko_steps
-from app.month_close.steps import StepResult, StepRow, checks, closing_plan, income_plan
+from app.month_close.steps import StepResult, StepRow, checks, closing_plan, income_plan, long_term_current_plan
 from app.payroll import calc as payroll_calc
 from app.payroll.service import clear_entries, store_entries
 from app.posting.engine import PostingError, _ensure_periods_open, post_document, unpost_document
@@ -40,6 +40,7 @@ STEPS = [
     ("deferred_expenses", "Casarea cheltuielilor anticipate", True),
     ("trade_markup", "Adaos comercial pentru mărfurile vândute", True),
     ("nko_closing_537", "ONG: închiderea contului 537 pe contul proiectului", True),
+    ("long_term_current", "ONG, decembrie: partea curentă a finanțărilor pe termen lung (425 → 537)", True),
     ("account_closing", "Închiderea conturilor 6/7 în rezultat (821–824 → 811 → 711)", True),
     ("nko_checks", "ONG: cifre de control 616 = 716 și 123 − 124 = 341", True),
     ("checks", "Verificări (Dt = Kt, solduri negative, documente neînregistrate)", True),
@@ -47,8 +48,8 @@ STEPS = [
 
 
 L6_STEPS = ("omvsd_writeoff", "tire_depreciation", "anm_depreciation", "deferred_expenses", "trade_markup")
-OPTIONAL_STEPS = {"grant_allocation", *L6_STEPS, *nko_steps.NKO_STEPS}
-NGO_ONLY_STEPS = {"grant_allocation", "special_purpose_income", *nko_steps.NKO_STEPS}
+OPTIONAL_STEPS = {"grant_allocation", "long_term_current", *L6_STEPS, *nko_steps.NKO_STEPS}
+NGO_ONLY_STEPS = {"grant_allocation", "special_purpose_income", "long_term_current", *nko_steps.NKO_STEPS}
 
 
 def get_run(db: Session, organization_id: uuid.UUID, year: int, month: int, lock: bool = False) -> MonthCloseRun | None:
@@ -264,6 +265,9 @@ def preview_step(
             saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
             return l6.markup_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)
         return l6.writeoff_plan(db, organization_id, year, month, step)
+    if step == "long_term_current":
+        saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
+        return long_term_current_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)
     if step == "account_closing":
         saved = _step(get_run(db, organization_id, year, month), step).get("document_id")
         return closing_plan(db, organization_id, year, month, uuid.UUID(saved) if saved else None)

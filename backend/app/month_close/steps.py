@@ -308,3 +308,52 @@ def checks(
     if not result.errors:
         result.rows.append(StepRow(label="Toate verificările au trecut"))
     return result
+
+
+def long_term_current_plan(
+    db: Session, organization_id: uuid.UUID, year: int, month: int, exclude_document: uuid.UUID | None = None
+) -> StepResult:
+    """Decembrie: soldul creditor al lui 425 pe proiect care se va recunoaște în următoarele 12 luni trece în 537
+    (datorie curentă). Proiectul care se termină în 12 luni — tot soldul; cel mai lung — partea lunilor următoare
+    (12 din lunile rămase, liniar; dacă bugetul are alt ritm, corectați documentul)."""
+    result = StepResult()
+    if month != 12:
+        result.rows.append(StepRow(label="Pasul se face la închiderea lui decembrie"))
+        return result
+    from app.catalogs.subaccounts import family_ids
+
+    _, end = month_bounds(year, month)
+    ids = family_ids(db, organization_id, "425")
+    if not ids:
+        return result
+    query = (
+        select(Grant, func.sum(case((EntryLine.credit_account_id.in_(ids), EntryLine.amount), else_=0))
+               - func.sum(case((EntryLine.debit_account_id.in_(ids), EntryLine.amount), else_=0)))
+        .join(EntryLine, EntryLine.grant_id == Grant.id)
+        .where(EntryLine.organization_id == organization_id, EntryLine.entry_date <= end,
+               (EntryLine.debit_account_id.in_(ids)) | (EntryLine.credit_account_id.in_(ids)))
+        .group_by(Grant.id).order_by(Grant.code)
+    )  # fmt: skip
+    if exclude_document is not None:
+        query = query.where(EntryLine.document_id != exclude_document)
+    for grant, balance in db.execute(query).all():
+        if not balance or balance <= 0:
+            continue
+        months = None
+        if grant.end_date is not None and grant.end_date > end:
+            months = (grant.end_date.year - end.year) * 12 + grant.end_date.month - end.month
+        amount = balance if months is None or months <= 12 else (balance * 12 / months).quantize(Decimal("0.01"))
+        note = "se termină în 12 luni: tot soldul" if months is None or months <= 12 else f"12 din {months} luni rămase"
+        try:
+            generated = build_lines(db, organization_id=organization_id, document_type="month_close.year_end", doc_date=end,
+                                    operations=[OperationInput(operation="long_term_current", amount=amount, grant_id=grant.id,
+                                                               description=f"Partea curentă a finanțării {grant.code}")])  # fmt: skip
+        except PostingError as exc:
+            result.errors.append(f"{grant.code}: {exc}")
+            continue
+        result.lines += generated
+        result.rows.append(StepRow(label=f"{grant.code}: sold 425 {balance}", amount=amount, debit_account="425",
+                                   credit_account="537", note=note))  # fmt: skip
+    if not result.rows:
+        result.rows.append(StepRow(label="Nu există sold pe 425"))
+    return result

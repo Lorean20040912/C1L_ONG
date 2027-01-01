@@ -192,6 +192,10 @@ def read_reports(data: bytes, line_names: dict[str, str] | None = None) -> list[
             e = val(ws, total_row, cols["eur"])
             rep["sheets"][-1]["total_eur"] = str(Decimal(str(e)).quantize(Decimal("0.001"))) if isinstance(e, (int, float)) else None
         rep["advances"] += [{**x, "tranche_no": transfer, "sheet": ws.title} for x in read_advances(ws, val)]
+    if not reports:
+        lists = read_expense_lists(wb, calc)
+        for i, rep in enumerate(lists, start=1):
+            reports[i] = {**rep, "number": i}
     out = sorted(reports.values(), key=lambda x: x["number"])
     for rep in out:
         rep["total_mdl"] = str(sum((Decimal(r["amount_mdl"]) for r in rep["rows"]), Decimal(0)))
@@ -202,6 +206,111 @@ def read_reports(data: bytes, line_names: dict[str, str] | None = None) -> list[
             rep["notes"].append("Perioada raportului nu s-a putut citi — completați-o.")
         for k in ("period_start", "period_end", "report_date"):
             rep[k] = rep[k].isoformat() if rep[k] else None
+    return out
+
+
+# lista plăților din alte formulare de raport (o foaie „Lista de cheltuieli” / „List of Expenses” / „Bank statement”):
+# antetul se recunoaște după cuvinte, în română sau engleză
+LIST_COLUMNS = (
+    ("date", ("date of payment", "payment date", "data platii", "data plății")),
+    ("doc", ("payment proof", "nr. and date of invoice", "numarul si data", "ordinului de plata")),
+    ("desc", ("description", "descrierea")),
+    ("line", ("budget line", "linia de buget", "source of funding", "sursa de finantare")),
+    ("mdl", ("amount (in currency of payment)", "amount in local currency", "suma in lei", "suma în moneda locala")),
+    ("rate", ("exchange rate", "cursul de schimb")),
+)
+MONTHS_RO = {"ianuarie": 1, "februarie": 2, "martie": 3, "aprilie": 4, "mai": 5, "iunie": 6, "iulie": 7, "august": 8,
+             "septembrie": 9, "octombrie": 10, "noiembrie": 11, "decembrie": 12}  # fmt: skip
+
+
+def _worded_dates(text) -> list[date]:
+    """„1 august 2025 - 28 februarie 2026” → datele."""
+    out = []
+    for d, m, y in re.findall(r"(\d{1,2})\s+([a-zăâîșțşţ]+)\s+(\d{4})", norm(text)):
+        mo = MONTHS_RO.get(m.replace("ă", "a").replace("â", "a").replace("î", "i"))
+        if mo:
+            try:
+                out.append(date(int(y), mo, int(d)))
+            except ValueError:
+                pass
+    return out
+
+
+def _list_header(ws) -> tuple[int, dict[str, int]] | None:
+    for r in range(1, min(ws.max_row, 40) + 1):
+        found = {}
+        for c in range(1, min(ws.max_column, 30) + 1):
+            t = norm(ws.cell(r, c).value)
+            if not t:
+                continue
+            for key, words in LIST_COLUMNS:
+                if key not in found and any(w in t for w in words):
+                    found[key] = c
+                    break
+        if {"date", "desc", "mdl"} <= found.keys() and ("line" in found or "doc" in found):
+            return r, found
+    return None
+
+
+def _pay_doc(text: str | None) -> str | None:
+    """Numărul ordinului de plată din „Ordin de plată nr. 7 din 01.02.2026” / „FF000001, 12”."""
+    t = str(text or "")
+    m = re.search(r"nr\.?\s*([A-Z0-9]+)", t, re.I)
+    if m:
+        return m.group(1)
+    nums = re.findall(r"\b\d{1,12}\b", t)
+    return nums[-1] if nums else (t.strip() or None)
+
+
+def read_expense_lists(wb, calc) -> list[dict]:
+    """Rapoartele în formularul „listă de cheltuieli” (o foaie cu toate plățile perioadei): data plății, documentul,
+    descrierea, linia de buget (codul de la începutul textului: „7,2 Chirie” → 7.2) și suma în lei."""
+    out = []
+    for ws in wb.worksheets:
+        head = _list_header(ws)
+        if head is None:
+            continue
+        hr, cols = head
+        period, rate = [], None
+        for r in range(1, hr):
+            for c in range(1, min(ws.max_column, 20) + 1):
+                label = norm(ws.cell(r, c).value)
+                if not label:
+                    continue
+                if "period" in label or "perioada" in label:
+                    for cc in range(c, min(ws.max_column, 20) + 1):
+                        v = calc(ws, ws.cell(r, cc).value)
+                        period += _dates_in(v) + _worded_dates(v)
+                if label.startswith("rate used") or label.startswith("cursul utilizat"):
+                    for cc in range(c + 1, min(ws.max_column, 20) + 1):
+                        v = calc(ws, ws.cell(r, cc).value)
+                        if isinstance(v, (int, float)) and v:
+                            rate = Decimal(str(v))
+                            break
+        rows = []
+        for r in range(hr + 1, ws.max_row + 1):
+            amount = _money(calc(ws, ws.cell(r, cols["mdl"]).value))
+            desc = _text(calc(ws, ws.cell(r, cols["desc"]).value))
+            if not amount or not desc or norm(desc).startswith("total"):
+                continue
+            d = _date(calc(ws, ws.cell(r, cols["date"]).value))
+            line_text = _text(calc(ws, ws.cell(r, cols["line"]).value)) if "line" in cols else None
+            lead = re.match(r"\s*(\d{1,2}(?:\s*[.,]\s*\d{1,3})*)[.,]?(?:\s|$)", line_text or "")
+            code = norm_code(lead.group(1).replace(",", ".")) if lead else None
+            doc_text = _text(calc(ws, ws.cell(r, cols["doc"]).value)) if "doc" in cols else None
+            rr = calc(ws, ws.cell(r, cols["rate"]).value) if "rate" in cols else None
+            flags = [] if d else [{"field": "pay_date", "msg": "Data plății lipsește — completați-o"}]
+            rows.append({
+                "code": code, "block": line_text or "", "own_code": code, "pay_date": d.isoformat() if d else None,
+                "pay_doc": _pay_doc(doc_text), "docs_text": doc_text, "payee": None, "description": desc,
+                "amount_mdl": str(amount), "rate": str(Decimal(str(rr))) if isinstance(rr, (int, float)) and rr else (str(rate) if rate else None),
+                "tranche_no": None, "sheet": ws.title, "excel_row": r, "flags": flags,
+            })  # fmt: skip
+        if rows:
+            out.append({"period_start": min(period) if period else None, "period_end": max(period) if period else None,
+                        "report_date": None, "sheets": [{"name": ws.title, "transfer": None, "expense_no": None,
+                                                         "rate": str(rate) if rate else None}],
+                        "rows": rows, "advances": [], "notes": []})  # fmt: skip
     return out
 
 

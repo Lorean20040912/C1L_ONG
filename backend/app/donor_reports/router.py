@@ -1149,3 +1149,68 @@ def doc_original(document_id: uuid.UUID, ctx: OrgContext = Depends(get_org_conte
         return Response(copy, media_type="application/pdf", headers={"X-Generated": "1"})
     return Response(data, media_type=mime or "application/octet-stream")
 
+
+
+# ───────────── repartizarea cheltuielilor după raport ─────────────
+
+@router.get("/reports/{report_id}/ledger")
+def ledger_plan(report_id: uuid.UUID, since: date | None = None, ctx: OrgContext = Depends(get_org_context),
+                db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Ce se mută în contabilitate după raport (propunere; nu scrie nimic)."""
+    from app.donor_reports.ledger_apply import plan
+
+    res = plan(db, ctx.organization_id, _report(db, ctx, report_id), since)
+    res.pop("_moves", None), res.pop("_found", None)
+    res["document_id"] = str(res["document_id"]) if res["document_id"] else None
+    return res
+
+
+@router.post("/reports/{report_id}/ledger")
+def ledger_apply_post(report_id: uuid.UUID, since: date | None = None, ctx: OrgContext = Depends(get_org_context),
+                      db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Înregistrează repartizarea (documentul „Repartizare după raportul finanțatorului”, refăcut la fiecare aplicare)."""
+    from app.donor_reports.ledger_apply import apply
+    from app.posting.engine import PostingError
+
+    ctx.require(POSTING_ROLES)
+    rep = _report(db, ctx, report_id)
+    try:
+        res = apply(db, ctx.organization_id, rep, ctx.user.id, since)
+    except PostingError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    write_audit(db, action="post", entity="donor_reports", entity_id=rep.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"ledger_moves": len(res["moves"]), "exceptions": len(res["exceptions"])})  # fmt: skip
+    db.commit()
+    res["document_id"] = str(res["document_id"]) if res["document_id"] else None
+    return res
+
+
+@router.get("/grants/{grant_id}/after-end")
+def after_end_plan(grant_id: uuid.UUID, since: date | None = None, ctx: OrgContext = Depends(get_org_context),
+                   db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    """Cheltuielile ținute pe proiect după sfârșitul lui → proiectul contului din care s-au plătit (propunere)."""
+    from app.donor_reports.ledger_apply import plan_after_end
+
+    res = plan_after_end(db, ctx.organization_id, _grant(db, ctx, grant_id), since)
+    res.pop("_moves", None), res.pop("_number", None)
+    res["document_id"] = str(res["document_id"]) if res.get("document_id") else None
+    return res
+
+
+@router.post("/grants/{grant_id}/after-end")
+def after_end_apply(grant_id: uuid.UUID, since: date | None = None, ctx: OrgContext = Depends(get_org_context),
+                    db: Session = Depends(get_db)) -> dict:  # fmt: skip
+    from app.donor_reports.ledger_apply import apply_after_end
+    from app.posting.engine import PostingError
+
+    ctx.require(POSTING_ROLES)
+    g = _grant(db, ctx, grant_id)
+    try:
+        res = apply_after_end(db, ctx.organization_id, g, ctx.user.id, since)
+    except PostingError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    write_audit(db, action="post", entity="grants", entity_id=g.id, organization_id=ctx.organization_id, user_id=ctx.user.id,
+                new_values={"after_end_moves": len(res["moves"])})  # fmt: skip
+    db.commit()
+    res["document_id"] = str(res["document_id"]) if res.get("document_id") else None
+    return res

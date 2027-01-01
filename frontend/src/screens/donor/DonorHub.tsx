@@ -1238,7 +1238,7 @@ function ReportEditor({
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pane, setPane] = useState<
-    "lines" | "rows" | "folders" | "money" | "excel" | "adv"
+    "lines" | "rows" | "folders" | "money" | "excel" | "adv" | "ledger"
   >("rows");
   // „adv” = tabelul de avansuri și datorii
   const [filter, setFilter] = useState<"all" | "bad" | "noline">("all");
@@ -1657,6 +1657,12 @@ function ReportEditor({
             onClick={() => setPane("adv")}
           >
             Avansuri și datorii
+          </button>
+          <button
+            className={pane === "ledger" ? "on" : ""}
+            onClick={() => setPane("ledger")}
+          >
+            În contabilitate
           </button>
           <button
             className={pane === "excel" ? "on" : ""}
@@ -2170,6 +2176,10 @@ function ReportEditor({
             }
             onShow={showDoc}
           />
+        )}
+
+        {pane === "ledger" && (
+          <LedgerPane orgId={orgId} reportId={reportId} grantId={v.grant.id} />
         )}
 
         {pane === "adv" && (
@@ -3141,6 +3151,200 @@ const ADV_SECTIONS: { key: Adv["section"]; title: string; hint: string }[] = [
     hint: "cheltuieli trecute în raport, dar neplătite la sfârșitul perioadei (salariul, impozitele lunii)",
   },
 ];
+
+type LedgerPlan = {
+  document_id: string | null;
+  moves: {
+    row_id: string;
+    kind: "move" | "advance";
+    amount: string;
+    date: string;
+    line: string | null;
+    from_grant: string | null;
+    account: string | null;
+  }[];
+  exceptions: {
+    row_id: string;
+    pay_date: string | null;
+    pay_doc: string | null;
+    description: string | null;
+    amount: string;
+    reason: string;
+  }[];
+};
+
+/** Raportul în contabilitate: cheltuielile plătite din proiect, dar ținute pe alt proiect / altă linie sau rămase
+ * ca avans, se mută pe proiectul și linia din raport (un document separat, refăcut la fiecare aplicare). */
+function LedgerPane({
+  orgId,
+  reportId,
+  grantId,
+}: {
+  orgId: string;
+  reportId: string;
+  grantId: string;
+}) {
+  const url = `/organizations/${orgId}/donor/reports/${reportId}/ledger`;
+  const afterUrl = `/organizations/${orgId}/donor/grants/${grantId}/after-end`;
+  const [after, setAfter] = useState<{
+    moves: { date: string; amount: string; to_grant: string }[];
+    exceptions: { date: string; amount: string; reason: string }[];
+  } | null>(null);
+  const [plan, setPlan] = useState<LedgerPlan | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<LedgerPlan>(url)
+      .then(setPlan)
+      .catch((e: Error) => setErr(e.message));
+    api<typeof after>(afterUrl)
+      .then(setAfter)
+      .catch(() => setAfter(null));
+  }, [url, afterUrl]);
+  const runAfter = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const p = await api<NonNullable<typeof after>>(afterUrl, {
+        method: "POST",
+      });
+      setAfter(p);
+      setDone(
+        `Înregistrat: ${p.moves.length} mutări după sfârșitul proiectului`,
+      );
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const run = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const p = await api<LedgerPlan>(url, { method: "POST" });
+      setPlan(p);
+      setDone(
+        p.moves.length
+          ? `Înregistrat: ${p.moves.length} mutări`
+          : "Nimic de mutat",
+      );
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (err) return <div className="msg error">{err}</div>;
+  if (!plan) return <p className="muted">Se încarcă…</p>;
+  const sum = (xs: { amount: string }[]) =>
+    xs.reduce((a, x) => a + Number(x.amount), 0).toFixed(2);
+  return (
+    <div>
+      <p className="muted">
+        Cheltuielile din raport care în contabilitate stau pe alt proiect, pe
+        altă linie sau ca avans (plată fără factură) trec pe proiectul și linia
+        din raport, cu venitul lor. Documentele existente nu se schimbă.
+      </p>
+      {done && <div className="msg ok">{done}</div>}
+      <h4>
+        De mutat: {plan.moves.length} ({sum(plan.moves)} lei)
+      </h4>
+      {plan.moves.length > 0 && (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Ce</th>
+              <th>De pe</th>
+              <th>Pe linia</th>
+              <th className="num">Suma</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.moves.map((m, i) => (
+              <tr key={i}>
+                <td>{m.date}</td>
+                <td>
+                  {m.kind === "advance" ? "Avans → cheltuială" : "Mutare"}
+                </td>
+                <td>
+                  {m.kind === "advance"
+                    ? m.account
+                    : (m.from_grant ?? "fără proiect")}
+                </td>
+                <td>{m.line ?? "—"}</td>
+                <td className="num">{m.amount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h4>
+        Rămân de verificat: {plan.exceptions.length} ({sum(plan.exceptions)}{" "}
+        lei)
+      </h4>
+      {plan.exceptions.length > 0 && (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Ordin</th>
+              <th>Descriere</th>
+              <th className="num">Suma</th>
+              <th>De ce</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.exceptions.map((x) => (
+              <tr key={x.row_id}>
+                <td>{x.pay_date ?? "—"}</td>
+                <td>{x.pay_doc ?? "—"}</td>
+                <td>{x.description}</td>
+                <td className="num">{x.amount}</td>
+                <td>{x.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row-actions">
+        <button
+          className="b primary"
+          disabled={busy || plan.moves.length === 0}
+          onClick={() => void run()}
+        >
+          Înregistrează mutările
+        </button>
+      </div>
+      {after && after.moves.length + after.exceptions.length > 0 && (
+        <>
+          <h4>
+            După sfârșitul proiectului: {after.moves.length} mutări (
+            {sum(after.moves)} lei) pe proiectul contului din care s-a plătit
+          </h4>
+          <p className="muted">
+            Cheltuielile rămase pe acest proiect după data lui de sfârșit (ex.
+            salariile lăsate în 1C pe proiectul vechi). Linia de buget se alege
+            apoi în raportul proiectului nou.
+            {after.exceptions.length > 0 &&
+              ` Rămân de ales: ${after.exceptions.length} (${sum(after.exceptions)} lei).`}
+          </p>
+          <div className="row-actions">
+            <button
+              className="b"
+              disabled={busy || after.moves.length === 0}
+              onClick={() => void runAfter()}
+            >
+              Mută cheltuielile de după sfârșit
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Tabelul de avansuri acordate și angajamente: sold inițial + plăți − recunoaștere = sold final, pe trei secțiuni.
  * Soldurile inițiale vin din raportul anterior; datoriile din salarii se pot propune din contabilitate. */
