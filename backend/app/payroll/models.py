@@ -106,6 +106,7 @@ class ContractDocument(Base):
     """Un document al contractului (act de recepție, acord adițional): doar originalul, fără înregistrări."""
 
     __tablename__ = "contract_documents"
+    __table_args__ = (Index("ix_contract_documents_document", "document_id", unique=True),)  # un document aparține unui singur contract
 
     contract_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contracts.id", ondelete="CASCADE"), primary_key=True)
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
