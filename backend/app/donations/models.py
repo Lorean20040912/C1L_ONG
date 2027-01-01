@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, text
+from sqlalchemy import Date, DateTime, ForeignKey, Index, Numeric, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,6 +16,7 @@ class Donation(Base):
     din bancă / casă (operațiunea „Donații”) care o înregistrează — așa banii nu se înregistrează de două ori."""
 
     __tablename__ = "donations"
+    __table_args__ = (Index("ix_donations_org", "organization_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
@@ -38,6 +39,7 @@ class DonationUse(Base):
     """Folosirea bunurilor / voucherului donat: Dt cheltuieli — Kt contul bunului, cu documentul ei."""
 
     __tablename__ = "donation_uses"
+    __table_args__ = (Index("ix_donation_uses_donation", "donation_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, **_ID)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
