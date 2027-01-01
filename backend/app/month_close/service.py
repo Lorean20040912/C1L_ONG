@@ -183,6 +183,7 @@ STEP_DOCUMENT_SUFFIX = {
     "anm_depreciation": "ANM",
     "deferred_expenses": "CHA",
     "trade_markup": "ADC",
+    "long_term_current": "TL",
 }
 
 

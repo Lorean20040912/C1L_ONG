@@ -31,3 +31,27 @@ def test_partea_curenta_a_finantarii_pe_termen_lung(db):
     plan = long_term_current_plan(db, org.id, 2026, 12)
     assert [(r.label.split(":")[0], r.amount) for r in plan.rows] == [("T-1", Decimal(1000)), ("T-2", Decimal("1200.00"))]
     assert {(g.rule.debit_account, g.rule.credit_account) for g in plan.lines} == {("425", "537")}
+
+
+def test_pasul_din_inchiderea_lui_decembrie_inregistreaza_partea_curenta(db):
+    from app.catalogs.models import Account
+    from app.month_close.service import run_step
+    from app.posting.models import EntryLine
+
+    user = make_user(db, "an425b@exemplu.md")
+    org = make_org(db, user, "AO Termen lung 2")
+    acc = make_accounts(db, org, "234", "425", "537", "537.3")
+    g = Grant(organization_id=org.id, code="T-3", title="Proiect", funding_type="grant", currency="MDL",
+              total_amount=Decimal(500), start_date=date(2026, 1, 1), end_date=date(2027, 6, 30))  # fmt: skip
+    db.add(g)
+    db.flush()
+    doc = Document(organization_id=org.id, type=DocumentType.other, doc_number="C-2", doc_date=date(2026, 2, 1), currency="MDL")
+    db.add(doc)
+    db.flush()
+    post_document(db, organization_id=org.id, document_id=doc.id, user_id=None, lines=[
+        LineInput(debit_account_id=acc["234"].id, credit_account_id=acc["425"].id, amount=Decimal(500), grant_id=g.id)])  # fmt: skip
+    for _ in range(2):  # a doua rulare reface același document
+        run_step(db, org.id, 2026, 12, "long_term_current", user.id)
+    lines = db.query(EntryLine).join(Account, Account.id == EntryLine.credit_account_id).filter(
+        EntryLine.organization_id == org.id, Account.code == "537.3").all()  # fmt: skip
+    assert [(x.amount, x.debit_account_id) for x in lines] == [(Decimal(500), acc["425"].id)]
