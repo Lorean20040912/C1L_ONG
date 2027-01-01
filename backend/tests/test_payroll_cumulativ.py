@@ -152,3 +152,20 @@ def test_recalcularea_unei_luni_reface_lunile_urmatoare(db, ong):
     assert tax(9) == D("1013.40")  # 12% × (12 000 − 1 080 − 2 475)
     # octombrie: cumulat 2 luni din contractul nou (12 000) — impozit cumulat − reținut în septembrie
     assert tax(10) == D("1013.40")  # cumulat 2 026,80 − 1 013,40 reținut în septembrie
+
+
+def test_scutirile_2027_dupa_legea_247(db, ong):
+    def rate(code, on):
+        return calc.rate_in_force(db, code, ContractType.cim, on).value
+
+    assert rate("PERSONAL_EXEMPTION_YEAR", date(2026, 12, 31)) == D(29700)
+    assert rate("PERSONAL_EXEMPTION_YEAR", date(2027, 1, 1)) == D(40020)
+    assert rate("MAJOR_PERSONAL_EXEMPTION_YEAR", date(2027, 1, 1)) == D(46680)
+    assert rate("DEPENDENT_EXEMPTION_YEAR", date(2027, 1, 1)) == D(11040)
+    assert rate("DEPENDENT_EXEMPTION_YEAR", date(2026, 12, 31)) == D(9900)
+    _, org, _, g, bl, _ = ong
+    c = contract(db, person(db, org), funding=[(g["sor"], bl["sal"], 100)], start=date(2027, 1, 1))
+    exempt(db, c)
+    db.expire_all()
+    r = calc.calculate_contract(db, db.get(Contract, c.id), 2027, 1)
+    assert r.personal_exemption == D("3335.00")  # 40 020 / 12

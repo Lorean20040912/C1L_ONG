@@ -183,10 +183,10 @@ def test_noutate_fiscala_acceptata_schimba_cota(client, db, ctx, monkeypatch):
     user, org, acc, h, base = ctx
     from app.taxes import news
 
-    item = {"title": "Scutirea personală 2027 (test)", "summary": "Scutirea personală anuală crește de la 1 ianuarie 2027.",
-            "category": "salarii", "effective_from": "2027-01-01", "source_url": "https://sfs.md/test", "source_title": "SFS",
-            "rates": [{"code": "PERSONAL_EXEMPTION_YEAR", "applies_to": "cim", "value": 31000, "valid_from": "2027-01-01"},
-                      {"code": "COD_INVENTAT", "value": 5, "valid_from": "2027-01-01"}]}  # fmt: skip
+    item = {"title": "Scutirea personală 2028 (test)", "summary": "Scutirea personală anuală crește de la 1 ianuarie 2028.",
+            "category": "salarii", "effective_from": "2028-01-01", "source_url": "https://sfs.md/test", "source_title": "SFS",
+            "rates": [{"code": "PERSONAL_EXEMPTION_YEAR", "applies_to": "cim", "value": 31000, "valid_from": "2028-01-01"},
+                      {"code": "COD_INVENTAT", "value": 5, "valid_from": "2028-01-01"}]}  # fmt: skip
     monkeypatch.setattr(news, "search", lambda db, q=None, **k: ([item], []))
     if not db.scalar(select(TaxRate).where(TaxRate.code == "PERSONAL_EXEMPTION_YEAR")):
         from app.core.enums import ContractType
@@ -201,8 +201,8 @@ def test_noutate_fiscala_acceptata_schimba_cota(client, db, ctx, monkeypatch):
     r = client.post(f"{base}/legal-updates/{upd['id']}/accept", headers=h)
     assert r.status_code == 200, r.text
     rates = db.scalars(select(TaxRate).where(TaxRate.code == "PERSONAL_EXEMPTION_YEAR").order_by(TaxRate.valid_from)).all()
-    assert rates[-1].value == Decimal("31000") and rates[-1].valid_from == date(2027, 1, 1) and rates[-1].legal_update_id
-    assert rates[-2].valid_to == date(2026, 12, 31)
+    assert rates[-1].value == Decimal("31000") and rates[-1].valid_from == date(2028, 1, 1) and rates[-1].legal_update_id
+    assert rates[-2].valid_to == date(2027, 12, 31)
     assert db.get(LegalUpdate, rates[-1].legal_update_id).status == "accepted"
     assert client.get(f"{base}/legal-updates", headers=h).json() == []
 

@@ -476,9 +476,9 @@ def test_cotele_confirmate_nu_mai_sunt_marcate_de_verificat(db):
         ("INCOME_TAX", "cim"): "12",
         ("CNAM_EMPLOYEE", None): "9",
         ("CNAS_EMPLOYER", None): "24",
-        ("PERSONAL_EXEMPTION_YEAR", "cim"): "29700",
-        ("MAJOR_PERSONAL_EXEMPTION_YEAR", "cim"): "34620",  # fixd_0001: 2026
-        ("DEPENDENT_EXEMPTION_YEAR", "cim"): "9900",
+        ("PERSONAL_EXEMPTION_YEAR", "cim"): "40020",  # grt_0012: 2027
+        ("MAJOR_PERSONAL_EXEMPTION_YEAR", "cim"): "46680",  # grt_0012: 2027
+        ("DEPENDENT_EXEMPTION_YEAR", "cim"): "11040",  # grt_0012: 2027
         ("DISABLED_DEPENDENT_EXEMPTION_YEAR", "cim"): "21780",  # fixd_0001: 2026
         ("WITHHOLDING_FOL", None): "7",
     }.items():
