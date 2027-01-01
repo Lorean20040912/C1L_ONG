@@ -26,7 +26,7 @@ def guess_operation(direction: PaymentDirection | str, purpose: str | None, coun
     squeezed = p.replace(" ", "")  # extrasele rup cuvintele: „Impozit pe ven itul”, „asigu rare”
     outgoing = str(getattr(direction, "value", direction)) == "outgoing"
     if outgoing:
-        if _has(p, "comision", "com.plati", "com.trans", "taxa de deservire", "deservirea contului", "abonament"):
+        if _has(p, "comision", "comisioane", "com.plati", "retinere taxa", "com.trans", "taxa de deservire", "deservirea contului", "abonament"):
             return "bank_fee"
         treasury = p.startswith("/p/") or _has(name, "trezoreria", "trezorerie")
         if treasury or _has(squeezed, "impozit", "asigurari", "asigurare", "cnas", "cnam", "contributi"):
@@ -41,6 +41,8 @@ def guess_operation(direction: PaymentDirection | str, purpose: str | None, coun
         if _has(squeezed, "rambursareaimprumut", "rambursareimprumut", "rambursarecredit", "rambursareacredit"):
             return "loan_repay"
         return "supplier"
+    if _has(squeezed, "laplataqr", "plataqr"):
+        return "service_income"  # plățile cu cardul prin cod QR (MIA): bani de la persoane pentru servicii
     if _has(squeezed, "acceptareacard", "acceptarecard", "operatiunideaccep", "terminalpos", "pos-terminal"):
         return "pos_card"
     if _has(squeezed, "dobanda", "dobinda", "dobanzi", "dobinzi"):
@@ -49,8 +51,15 @@ def guess_operation(direction: PaymentDirection | str, purpose: str | None, coun
         return "cash_deposit"
     if _has(squeezed, "cotizati", "cotizatie"):
         return "membership"
+    if _has(squeezed, "donation", "donatie", "donatii", "sponsorizar"):
+        return "donation"
+    if _has(squeezed, "factur", "contdeplata", "cursdeschimb", "forex"):
+        return "tranche" if has_grant else "customer"  # plata unei facturi emise / schimb valutar: nu venit direct
+    if _has(squeezed, "serviciieduca", "activitatieducat", "activitatieduca", "curspregatire", "cursuri",
+            "lectie", "lectii", "lectia", "oredelimb", "oredeclinb", "oradelimb", "oraderoman", "serviciisociale"):
+        return "service_income"
     if _has(squeezed, "imprumut", "credit"):
         return "loan"
-    if _has(squeezed, "restituire", "returnare", "rambursare"):
+    if _has(squeezed, "restituire", "returnare", "rambursare", "refund", "eronat", "gresit", "erroneous"):
         return "supplier_refund"
     return "tranche" if has_grant else "customer"

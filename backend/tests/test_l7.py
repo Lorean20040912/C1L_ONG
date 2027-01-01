@@ -1,6 +1,6 @@
 """Lotul L7: rapoarte standard cu setări, decriptare, variante, TVA, obligații, panou, PDF."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from app.catalogs.models import Counterparty
@@ -262,6 +262,7 @@ def test_obligatii_dupa_forma_juridica(client, db):
 
     user = make_user(db, "ii-obl@exemplu.md")
     org = make_org(db, user, "ÎI Obl")
+    org.created_at = datetime(2025, 1, 1, tzinfo=UTC)  # baza ținută de anul trecut: perioadele lui au obligații
     org.entity_type = EntityType.ii
     db.add(OrganizationFeature(organization_id=org.id, feature_code="single_entry", enabled_from=date(2025, 1, 1)))
     db.flush()

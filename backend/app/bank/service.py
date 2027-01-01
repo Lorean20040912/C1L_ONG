@@ -136,6 +136,15 @@ def _grant_by_tranche(db: Session, organization_id: uuid.UUID, row: StatementRow
     return by_donor.pop() if len(by_donor) == 1 else None
 
 
+def _grant_by_bank_account(db: Session, organization_id: uuid.UUID, bank: BankAccount, on_date) -> uuid.UUID | None:
+    """Proiectul al cărui cont bancar e acesta și în a cărui perioadă cade rândul (unul singur, altfel None)."""
+    from app.grants.models import Grant
+
+    ids = db.scalars(select(Grant.id).where(Grant.organization_id == organization_id, Grant.bank_account_id == bank.id,
+                                            Grant.start_date <= on_date, Grant.end_date >= on_date)).all()  # fmt: skip
+    return ids[0] if len(ids) == 1 else None
+
+
 def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, counterparty_id: uuid.UUID | None,
                   row: StatementRow | None = None, cp_name: str | None = None):
     """Contul dedicat grantului, altfel grantul ultimei plăți către / de la aceeași contrapartidă, altfel (încasare)
@@ -144,6 +153,8 @@ def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, co
         return bank.grant_id
     if row is not None and row.direction == PaymentDirection.incoming and (by_code := _grant_by_tranche(db, organization_id, row, None)):
         return by_code  # codul grantului scris în destinație bate istoricul partenerului (finanțatorul are mai multe granturi)
+    if row is not None and (by_account := _grant_by_bank_account(db, organization_id, bank, row.tx_date)):
+        return by_account
     if counterparty_id is None:
         return _grant_by_tranche(db, organization_id, row, cp_name) if row is not None else None
     last = db.scalar(
@@ -161,6 +172,61 @@ def suggest_grant(db: Session, organization_id: uuid.UUID, bank: BankAccount, co
     if last is None and row is not None:
         return _grant_by_tranche(db, organization_id, row, cp_name)
     return last
+
+
+def _receipt_kind(db: Session, organization_id: uuid.UUID, counterparty_id: uuid.UUID | None, kind: str) -> str:
+    """Încasarea pentru servicii de la un partener cu facturi neachitate (Dt 221 deschis) stinge creanța, nu e venit nou."""
+    if kind != "service_income" or counterparty_id is None:
+        return kind
+    from sqlalchemy import func
+
+    from app.posting.models import EntryLine, EntryLineAnalytics
+
+    def total(side: str, column) -> Decimal:
+        return db.scalar(
+            select(func.coalesce(func.sum(EntryLine.amount), 0))
+            .join(EntryLineAnalytics, EntryLineAnalytics.entry_line_id == EntryLine.id)
+            .join(Account, Account.id == column)
+            .where(EntryLine.organization_id == organization_id, Account.code.like("221%"),
+                   EntryLineAnalytics.subconto_type == SubcontoType.counterparty, EntryLineAnalytics.side == side,
+                   EntryLineAnalytics.ref_id == counterparty_id)
+        )  # fmt: skip
+
+    return "customer" if total("D", EntryLine.debit_account_id) > total("K", EntryLine.credit_account_id) else kind
+
+
+def _kind_from_purpose(db: Session, organization_id: uuid.UUID, order: PaymentOrder,
+                       counterparty_id: uuid.UUID | None = None) -> str | None:
+    """Felul plății citit din destinație când în 1C a fost dusă ca plată către furnizor / de la cumpărător: plata la
+    buget, comisionul băncii, încasarea pentru servicii fără factură, donația (doar la organizațiile necomerciale)."""
+    from app.treasury.service import org_is_ngo
+
+    kind = _receipt_kind(db, organization_id, counterparty_id, guess_operation(order.direction, order.purpose, order.beneficiary_name))
+    if kind not in ("social", "budget", "bank_fee", "service_income", "donation"):
+        return None
+    if kind == "donation" and not org_is_ngo(db, organization_id):
+        return None
+    return kind
+
+
+def _donor_grant(db: Session, organization_id: uuid.UUID, tx: BankTransaction, doc: Document) -> uuid.UUID | None:
+    """Grantul ultimei tranșe venite din același cont al plătitorului (finanțatorul care a mai dat tranșe pe proiect),
+    început înainte de încasare (tranșa finală vine deseori după sfârșitul proiectului, la raportul final)."""
+    if not tx.counterparty_iban:
+        return None
+    from app.posting.models import EntryLine
+
+    return db.scalar(
+        select(EntryLine.grant_id)
+        .join(BankTransaction, BankTransaction.document_id == EntryLine.document_id)
+        .join(Grant, Grant.id == EntryLine.grant_id)
+        .where(EntryLine.organization_id == organization_id, EntryLine.document_id != doc.id,
+               BankTransaction.counterparty_iban == tx.counterparty_iban,
+               BankTransaction.direction == PaymentDirection.incoming, BankTransaction.tx_date < doc.doc_date,
+               Grant.start_date <= doc.doc_date, Grant.is_closed.is_not(True))
+        .order_by(BankTransaction.tx_date.desc())
+        .limit(1)
+    )  # fmt: skip
 
 
 def _exported_order(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: StatementRow):
@@ -351,18 +417,20 @@ def fx_amounts(purpose: str | None, currency: str) -> tuple[Decimal, Decimal] | 
     return None
 
 
-def conversion_rate(db: Session, bank_account_id: uuid.UUID, currency: str, on_date) -> Decimal | None:
-    """Cursul real al conversiei valutei din contul în valută în aceeași zi (lei primiți / valuta vândută), din
-    rândul extrasului: așa valuta intrată și vândută în aceeași zi stă la cursul finanțatorului, fără diferență."""
+def conversion_rate(db: Session, bank_account_id: uuid.UUID, currency: str, on_date, amount: Decimal | None = None) -> Decimal | None:
+    """Cursul real al conversiei valutei primite (lei primiți / valuta vândută), din rândul extrasului care o vinde
+    în aceeași lună, la data încasării sau după ea (întâi vânzarea exact a sumei primite): așa valuta primită de la
+    finanțator stă la cursul conversiei, fără diferență de curs."""
     from app.bank.models import BankImport, BankTransaction
 
+    end = date(on_date.year + on_date.month // 12, on_date.month % 12 + 1, 1)
     rows = db.scalars(select(BankTransaction).join(BankImport, BankImport.id == BankTransaction.import_id).where(
-        BankImport.bank_account_id == bank_account_id, BankTransaction.tx_date == on_date,
-        BankTransaction.direction == PaymentDirection.outgoing))  # fmt: skip
-    for tx in rows:
-        if (pair := fx_amounts(tx.purpose, currency)) is not None:
-            return (pair[1] / pair[0]).quantize(Decimal("0.0001"), ROUND_HALF_UP)
-    return None
+        BankImport.bank_account_id == bank_account_id, BankTransaction.tx_date >= on_date, BankTransaction.tx_date < end,
+        BankTransaction.direction == PaymentDirection.outgoing).order_by(BankTransaction.tx_date))  # fmt: skip
+    found = [(pair, tx) for tx in rows if (pair := fx_amounts(tx.purpose, currency)) is not None]
+    exact = [pair for pair, tx in found if amount is not None and pair[0] == Decimal(amount)]
+    pair = (exact or [p for p, _ in found] or [None])[0]
+    return (pair[1] / pair[0]).quantize(Decimal("0.0001"), ROUND_HALF_UP) if pair else None
 
 
 def _fx_pair(purpose_a: str | None, purpose_b: str | None, amount_a, amount_b) -> bool:
@@ -410,8 +478,9 @@ def _draft(db: Session, organization_id: uuid.UUID, bank: BankAccount, row: Stat
         beneficiary_name=row.counterparty_name or (cp.name if cp else None),
         beneficiary_idno=row.counterparty_idno or (cp.idno if cp else None),
         bank_status="executed",
-        operation=guess_operation(row.direction, row.purpose, row.counterparty_name or (cp.name if cp else None),
-                                  has_grant=bool(grant_id)),
+        operation=_receipt_kind(db, organization_id, cp.id if cp else None,
+                                guess_operation(row.direction, row.purpose, row.counterparty_name or (cp.name if cp else None),
+                                                has_grant=bool(grant_id))),
         lines=[PaymentOrderLine(grant_id=grant_id, amount=row.amount)] if grant_id else [],
     )
     db.add(order)
@@ -589,8 +658,20 @@ def post_transactions(
         try:
             doc = db.get(Document, tx.document_id)
             order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+            misfiled = (order is not None and order.operation in ("supplier", "customer", "pos_card", "other") and not item.operation
+                        and not item.account_id and doc.doc_date.year not in closed_years
+                        and not order.invoice_id and not order.lines
+                        and _kind_from_purpose(db, organization_id, order, doc.counterparty_id) is not None
+                        and not (order.account_id and (db.scalar(select(Account.code).where(Account.id == order.account_id)) or "")
+                                 .startswith(("53", "61", "71"))))  # fmt: skip
+            donor = None
+            if (order is not None and tx.direction == PaymentDirection.incoming and order.operation in ("customer", "other")
+                    and not order.lines and not (item.operation or item.account_id or item.grant_id)
+                    and doc.doc_date.year not in closed_years):  # fmt: skip
+                # tranșa de la un finanțator care a mai dat tranșe pe proiect, dusă în 1C ca plată de la cumpărător (221)
+                donor = _donor_grant(db, organization_id, tx, doc)
             if (doc.is_posted and doc.doc_date.year not in closed_years and order is not None
-                    and _bank_side_elsewhere(db, organization_id, doc, record.bank_account_id, tx.direction)):  # fmt: skip
+                    and (misfiled or donor or _bank_side_elsewhere(db, organization_id, doc, record.bank_account_id, tx.direction))):  # fmt: skip
                 # plata adusă din 1C pe alt cont contabil decât al contului bancar din extras (în 1C contul bancar
                 # era legat de 244, iar banii au ieșit din 242): în anul încă deschis se refac rândurile după extras
                 from app.posting.engine import unpost_document
@@ -625,13 +706,20 @@ def post_transactions(
                     if item.exchange_rate <= 0:
                         raise BankError("Cursul trebuie să fie pozitiv")
                     order.exchange_rate = item.exchange_rate
-                elif (conv := conversion_rate(db, record.bank_account_id, doc.currency, doc.doc_date)) is not None:
+                elif (conv := conversion_rate(db, record.bank_account_id, doc.currency, doc.doc_date, doc.total_amount)) is not None:
                     order.exchange_rate = conv  # cursul finanțatorului / băncii la care s-a convertit valuta în aceeași zi
                 else:  # cursul curent din tabel, verificat pe limita de vechime
                     try:
                         order.exchange_rate = fresh_rate(db, organization_id, doc.currency, doc.doc_date).rate
                     except RateError as exc:
                         raise BankError(str(exc)) from None
+            if donor:
+                order.lines = [PaymentOrderLine(grant_id=donor, amount=doc.total_amount)]
+                order.operation, order.account_id = "tranche", None
+            if misfiled and not donor:
+                # plata la trezorerie / comisionul băncii dus în 1C ca plată către furnizor (Dt 521), încasarea pentru
+                # servicii / donația fără factură dusă ca plată de la cumpărător (Kt 221): felul după destinație
+                order.operation, order.account_id = _kind_from_purpose(db, organization_id, order, doc.counterparty_id), None
             if order.operation == "other" and order.account_id is None and not item.operation:
                 # plată adusă din 1C fără contul corespondent: transfer între conturile proprii (contul celuilalt
                 # cont bancar) sau felul recunoscut după destinație

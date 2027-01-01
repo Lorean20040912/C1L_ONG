@@ -157,6 +157,7 @@ function Backup({ admin }: { admin: boolean }) {
       <Messages error={error ?? e0} info={info} />
       <div className="bar">
         <button className="b primary" disabled={busy} onClick={() => run(async () => { await api(`/organizations/${orgId}/service/backups`, { method: "POST" }); await reload(); return "Copia de rezervă a fost creată."; })}>Creează copie de rezervă</button>
+        <button className="b" disabled={busy} onClick={() => run(() => apiDownload(`/organizations/${orgId}/service/backups/portable`, "contahub-portabil.chb.gz").then(() => "Pachetul pentru alt calculator a fost descărcat."))}>Pachet pentru alt calculator</button>
       </div>
       <table className="grid">
         <thead><tr><th>Fișier</th><th>Tip</th><th>Rânduri</th><th>Mărime</th><th>Data</th><th /></tr></thead>

@@ -151,15 +151,15 @@ def post_own_transfer(db: Session, organization_id: uuid.UUID, doc: Document, or
 
 
 def _book_value(db: Session, fx: BankAccount, foreign: Decimal, on_date) -> Decimal | None:
-    """Valoarea în lei a valutei vândute, la cursul cu care a intrat (valuta primită în aceeași zi pe contul în
-    valută, cu aceeași sumă). Altfel None: se ia suma în lei a conversiei."""
+    """Valoarea în lei a valutei vândute, la cursul cu care a intrat: ultima încasare cu aceeași sumă pe contul în
+    valută, din aceeași lună, până la data vânzării. Altfel None: se ia suma în lei a conversiei."""
     from app.bank.models import BankImport, BankTransaction
 
-
+    start = on_date.replace(day=1)
     for tx in db.scalars(select(BankTransaction).join(BankImport, BankImport.id == BankTransaction.import_id).where(
-            BankImport.bank_account_id == fx.id, BankTransaction.tx_date == on_date,
+            BankImport.bank_account_id == fx.id, BankTransaction.tx_date.between(start, on_date),
             BankTransaction.direction == PaymentDirection.incoming, BankTransaction.amount == foreign,
-            BankTransaction.document_id.is_not(None))):  # fmt: skip
+            BankTransaction.document_id.is_not(None)).order_by(BankTransaction.tx_date.desc())):  # fmt: skip
         mdl = db.scalar(select(func.sum(EntryLine.amount)).where(EntryLine.document_id == tx.document_id,
                                                                  EntryLine.debit_account_id == fx.account_id))  # fmt: skip
         if mdl:

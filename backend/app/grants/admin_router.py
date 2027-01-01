@@ -35,6 +35,7 @@ class GrantIn(BaseModel):
     currency: str = Field(default="MDL", min_length=3, max_length=3)
     total_amount: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
     account_id: uuid.UUID | None = None
+    bank_account_id: uuid.UUID | None = None  # contul bancar pe care vin banii proiectului
     start_date: date
     end_date: date
     is_closed: bool = False
@@ -62,6 +63,7 @@ class GrantDetail(BaseModel):
     currency: str
     total_amount: Decimal
     account_id: uuid.UUID | None
+    bank_account_id: uuid.UUID | None = None
     start_date: date
     end_date: date
     is_closed: bool | None
@@ -132,7 +134,12 @@ def _line(db: Session, ctx: OrgContext, line_id: uuid.UUID) -> BudgetLine:
     return line
 
 
-def _check_refs(db: Session, ctx: OrgContext, *, account_id=None, cost_item_id=None) -> None:
+def _check_refs(db: Session, ctx: OrgContext, *, account_id=None, cost_item_id=None, bank_account_id=None) -> None:
+    from app.bank.models import BankAccount
+
+    if bank_account_id and db.scalar(select(BankAccount.id).where(BankAccount.id == bank_account_id,
+                                                                  BankAccount.organization_id == ctx.organization_id)) is None:  # fmt: skip
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Contul bancar nu aparține organizației")
     if (
         account_id
         and db.scalar(
@@ -194,7 +201,7 @@ def get_grant(grant_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), d
 def create_grant(body: GrantIn, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Grant:
     ctx.require(POSTING_ROLES)
     _unique_code(db, ctx, body.code)
-    _check_refs(db, ctx, account_id=body.account_id)
+    _check_refs(db, ctx, account_id=body.account_id, bank_account_id=body.bank_account_id)
     if body.cnas_budget_line_id is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Linia CNAS se alege după ce proiectul are linii de buget")
     grant = Grant(
@@ -217,7 +224,7 @@ def update_grant(
     ctx.require(POSTING_ROLES)
     grant = _grant(db, ctx, grant_id, lock=True)
     _unique_code(db, ctx, body.code, except_id=grant.id)
-    _check_refs(db, ctx, account_id=body.account_id)
+    _check_refs(db, ctx, account_id=body.account_id, bank_account_id=body.bank_account_id)
     old = GrantDetail.model_validate(grant).model_dump(mode="json", exclude={"id"})
     values = body.model_dump()
     if "accrue_funding_debt" not in body.model_fields_set:  # clienții vechi nu trimit câmpul: rămâne cum era

@@ -1,6 +1,6 @@
 """Taxe locale (registrul obiectelor impozabile, calcul, grafic) și declarațiile BASS / CNAM din salarii."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from app.core.enums import UserRole
@@ -87,6 +87,7 @@ def test_taxe_locale_roluri_izolare_audit(client, db):
 def test_calendar_cu_taxe_locale(client, db):
     user = make_user(db, "cal@exemplu.md")
     org = make_org(db, user, "Org Cal")
+    org.created_at = datetime(2025, 1, 1, tzinfo=UTC)  # baza ținută de anul trecut: perioadele lui au obligații
     h = auth_headers(user)
     p = {"date_from": "2026-01-01", "date_to": "2026-12-31"}
     url = f"/organizations/{org.id}/accountant/obligations"

@@ -430,6 +430,22 @@ def _own_backup(db: Session, ctx: OrgContext, backup_id: uuid.UUID) -> BaseBacku
     return b
 
 
+@router.get("/backups/portable")
+def download_portable(ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
+    """Pachetul pentru altă instalare ContaHub: se deschide acolo în organizația cu același IDNO (Restabilire din fișier)."""
+    ctx.require(USER_ADMIN_ROLES)
+    org = db.get(Organization, ctx.organization_id)
+    try:
+        raw, meta = bk.export_org(db, org.id, {"id": str(org.id), "name": org.name, "idno": org.idno}, portable=True)
+    except bk.BackupError as e:
+        raise HTTPException(422, str(e)) from None
+    write_audit(db, action="download_backup", entity="organizations", entity_id=org.id, organization_id=org.id, user_id=ctx.user.id,
+                new_values={"portable": True, "rows": meta["rows_count"]})  # fmt: skip
+    db.commit()
+    name = f"contahub-{org.idno}-{datetime.utcnow():%Y%m%d-%H%M%S}-portabil.chb.gz"
+    return Response(raw, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.get("/backups/{backup_id}/download")
 def download_backup(backup_id: uuid.UUID, ctx: OrgContext = Depends(get_org_context), db: Session = Depends(get_db)) -> Response:
     ctx.require(USER_ADMIN_ROLES)
@@ -454,11 +470,12 @@ def _do_restore(db: Session, ctx: OrgContext, raw: bytes, confirm: str, mode: st
         raise HTTPException(422, "Pentru confirmare introduceți IDNO-ul organizației")
     try:
         doc = bk.read_package(raw)
-        if str(doc.get("organization", {}).get("id")) != str(org.id):
+        meta = doc.get("organization", {})
+        if str(meta.get("id")) != str(org.id) and not (doc.get("portable") and meta.get("idno") == org.idno):
             raise bk.BackupError("Copia aparține altei organizații")
         safety = _create_backup(db, ctx, "pre_restore") if mode == "replace" else None
         with db.begin_nested():
-            stats = bk.restore_org(db, org.id, doc, mode)
+            stats = bk.restore_org(db, org.id, doc, mode, fallback_user=ctx.user.id)
     except bk.BackupError as e:
         db.rollback()
         raise HTTPException(422, str(e)) from None

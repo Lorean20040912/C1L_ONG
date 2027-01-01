@@ -1,6 +1,8 @@
 """Extrasul peste datele aduse din 1C (date fictive): suma tastată greșit în 1C se corectează după extras, tranșa de
-la finanțator merge după politica granturilor, schimbul valutar între conturile proprii are cursul BNM și diferența
-de curs, iar importul din 1C pune contul bancar pe rândurile 24x și politica granturilor."""
+la finanțator merge după politica granturilor, schimbul valutar între conturile proprii merge la cursul conversiei
+(al finanțatorului), iar importul din 1C pune contul bancar pe rândurile 24x și politica granturilor."""
+
+import pytest
 
 import uuid
 from datetime import date
@@ -98,7 +100,8 @@ def test_schimbul_valutar_intre_conturile_proprii(client, db, ong):  # noqa: F81
     assert entries(db, acc | fx_acc, doc_id) == [("242", "243.1", Decimal("19910.00"))]
 
 
-def test_valuta_primita_si_vanduta_in_aceeasi_zi_la_cursul_conversiei(client, db, ong):  # noqa: F811
+@pytest.mark.parametrize("sold", ["27.01.2026", "30.01.2026"])  # vândută în aceeași zi sau câteva zile mai târziu
+def test_valuta_primita_si_vanduta_in_aceeasi_zi_la_cursul_conversiei(client, db, ong, sold):  # noqa: F811
     user, org, acc, grant, supplier, donor, bank = ong
     bank.grant_id = None
     h = auth_headers(user)
@@ -112,9 +115,9 @@ def test_valuta_primita_si_vanduta_in_aceeasi_zi_la_cursul_conversiei(client, db
     profile = fmt(db, "MAIB", "import_statement", "txt").id
     first = do_import(client, h, org, eur, profile, maib_txt(
         f"27.01.2026^189^C^{EUR_OWN}^DE00000000000000000001^^Fundatia Donator^EUR^1000.00^Grant^^^^",
-        f"27.01.2026^190^D^{EUR_OWN}^13104168^^AO Banca^EUR^1000.00^{purpose}^^^^")).json()  # fmt: skip
+        f"{sold}^190^D^{EUR_OWN}^13104168^^AO Banca^EUR^1000.00^{purpose}^^^^")).json()  # fmt: skip
     second = do_import(client, h, org, bank, profile,
-                       maib_txt(f"27.01.2026^191^C^{OUR}^13104169^^AO Banca^MDL^19910.00^{purpose}^^^^")).json()  # fmt: skip
+                       maib_txt(f"{sold}^191^C^{OUR}^13104169^^AO Banca^MDL^19910.00^{purpose}^^^^")).json()  # fmt: skip
     res = post_all(client, h, org, first) + post_all(client, h, org, second)
     assert all(r["ok"] for r in res), (res, first["transactions"])
     receipt, change = (t["document_id"] for t in first["transactions"])
@@ -215,3 +218,125 @@ def test_transa_incasata_la_politica_la_semnare_se_recunoaste_intai(client, db, 
     code = {a.id: c for c, a in acc.items()}
     pairs = sorted((code[ln.debit_account_id], code[ln.credit_account_id], ln.amount) for ln in rows)
     assert pairs == [("234.4", "537", Decimal("19850.00")), ("242", "234.4", Decimal("19850.00"))]  # creanța = 0
+
+
+def test_plata_la_trezorerie_dusa_in_1c_la_furnizor_merge_pe_533(client, db, ong):  # noqa: F811
+    user, org, acc, grant, supplier, donor, bank = ong
+    h = auth_headers(user)
+    extra = make_accounts(db, org, "533", "533.1")
+    purpose = "/P/150.00/M//1099000000001/AO TEST// Contributii de asigurari sociale"
+    # în 1C: contribuția la CNAS dusă ca plată către furnizor (Dt 521 — Kt 242)
+    doc = onec_doc(db, org, bank, supplier, date(2026, 4, 6), "150.00", purpose, lines=[(acc["521"], acc["242"])])
+    order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+    order.operation, order.account_id = "supplier", acc["521"].id
+    order.beneficiary_iban = "MD11TRGAAB00000000000001"
+    row = f"06.04.2026^71^D^{OUR}^MD11TRGAAB00000000000001^1006601000037^MF-Trezoreria de Stat^MDL^150.00^{purpose}^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(row)).json()
+    assert body["transactions"][0]["document_id"] == str(doc.id)
+    assert all(r["ok"] for r in post_all(client, h, org, body))
+    assert entries(db, acc | extra, doc.id) == [("533.1", "242", Decimal("150.00"))]
+    assert db.scalar(select(PaymentOrder.operation).where(PaymentOrder.document_id == doc.id)) == "social"
+
+
+def test_transa_urmatoare_a_finantatorului_dusa_in_1c_pe_221_merge_pe_grant(client, db, ong):  # noqa: F811
+    user, org, acc, grant, supplier, donor, bank = ong
+    h = auth_headers(user)
+    extra = make_accounts(db, org, "221")
+    payer = "MD77VI000000002250000001"
+    first = f"10.03.2026^11^C^{OUR}^{payer}^^Fundatia Donator^MDL^1000.00^PROJECT 1ST INSTALLMENT^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(first)).json()
+    assert all(r["ok"] for r in post_all(client, h, org, body))
+    bank.grant_id = None  # contul nu mai e dedicat grantului: proiectul se află după plătitor
+    # în 1C: tranșa următoare dusă ca plată de la cumpărător (Dt 242 — Kt 221), fără partener
+    old = onec_doc(db, org, bank, donor, date(2026, 5, 4), "800.00", "PROJECT 3 INSTALLMENT", PaymentDirection.incoming,
+                   lines=[(acc["242"], extra["221"])])  # fmt: skip
+    old.counterparty_id = None
+    db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == old.id)).operation = "customer"
+    row = f"04.05.2026^12^C^{OUR}^{payer}^^Fundatia Donator^MDL^800.00^PROJECT 3 INSTALLMENT^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(row)).json()
+    assert body["transactions"][0]["document_id"] == str(old.id)
+    assert all(r["ok"] for r in post_all(client, h, org, body))
+    assert entries(db, acc | extra, old.id) == [("242", "537", Decimal("800.00"))]
+
+
+def test_incasarile_pentru_cursuri_si_plata_qr_merg_pe_venitul_din_activitatea_economica(client, db, ong):  # noqa: F811
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    h = auth_headers(user)
+    extra = make_accounts(db, org, "221", "618", "618.1", "713", "713.5")
+    purpose = "Servicii educationale"
+    # în 1C: încasarea de la persoană pentru curs dusă ca plată de la cumpărător (Dt 242 — Kt 221), fără factură
+    old = onec_doc(db, org, bank, supplier, date(2026, 3, 2), "300.00", purpose, PaymentDirection.incoming,
+                   lines=[(acc["242"], extra["221"])])  # fmt: skip
+    db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == old.id)).operation = "customer"
+    qr = "Transfer pentru operatiuni de accep tare a cardurilor la plata QR AO TEST ( MDL 16.00 ) 1"
+    rows = (f"02.03.2026^21^C^{OUR}^MD11AG000000022500000001^^POPESCU ION^MDL^300.00^{purpose}^^^^",
+            f"03.03.2026^22^C^{OUR}^MD11AG000000022500000002^^BC MAIB^MDL^548.00^{qr}^^^^")  # fmt: skip
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(*rows)).json()
+    assert all(r["ok"] for r in post_all(client, h, org, body))
+    assert entries(db, acc | extra, old.id) == [("242", "618.1", Decimal("300.00"))]
+    new = next(t["document_id"] for t in body["transactions"] if t["amount"] in ("548.00", 548, "548"))
+    assert sorted(entries(db, acc | extra, uuid.UUID(new))) == [("242", "618.1", Decimal("548.00")), ("713.5", "618.1", Decimal("16.00"))]
+
+
+def test_incasarea_cu_factura_sau_creanta_deschisa_ramane_pe_221(client, db, ong):  # noqa: F811
+    from app.bank.classify import guess_operation
+
+    assert guess_operation("incoming", "Servicii educationale conform factura AA 12") == "customer"
+    assert guess_operation("incoming", "Tranzact. FOREX EUR100.00/MDL1990.00. Curs de schimb 19.90") == "customer"
+    assert guess_operation("incoming", "plata ore de limba romana") == "service_income"
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    h = auth_headers(user)
+    extra = make_accounts(db, org, "221", "618.1")
+    # partenerul are o creanță deschisă (Dt 221): încasarea pentru servicii o stinge
+    from app.posting.engine import AnalyticsInput
+
+    doc = Document(organization_id=org.id, type=DocumentType.act, doc_number="A-1", doc_date=date(2026, 2, 1),
+                   total_amount=Decimal(500), currency="MDL", counterparty_id=supplier.id)  # fmt: skip
+    db.add(doc)
+    db.flush()
+    post_document(db, organization_id=org.id, document_id=doc.id, user_id=None, lines=[LineInput(
+        debit_account_id=extra["221"].id, credit_account_id=extra["618.1"].id, amount=Decimal(500),
+        analytics=[AnalyticsInput(side="D", subconto_type="counterparty", ref_id=supplier.id)])])  # fmt: skip
+    row = f"05.03.2026^31^C^{OUR}^MD11AG000000022500000009^1003600000001^Furnizor SRL^MDL^500.00^Servicii educationale^^^^"
+    body = do_import(client, h, org, bank, fmt(db, "MAIB", "import_statement", "txt").id, maib_txt(row)).json()
+    new = uuid.UUID(body["transactions"][0]["document_id"])
+    assert db.scalar(select(PaymentOrder.operation).where(PaymentOrder.document_id == new)) == "customer"
+
+
+def test_transa_in_euro_se_recunoaste_in_lei_la_cursul_conversiei(client, db, ong):  # noqa: F811
+    from app.grants.models import Grant, GrantTranche
+
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    db.scalar(select(AccountingPolicy).where(AccountingPolicy.organization_id == org.id)).grant_recognition = "on_signing"
+    h = auth_headers(user)
+    fx_acc = make_accounts(db, org, "243.1", "612.7", "714.7", "425")
+    eur = BankAccount(organization_id=org.id, currency="EUR", account_id=fx_acc["243.1"].id)
+    eur.iban = EUR_OWN
+    db.add(eur)
+    g = Grant(organization_id=org.id, code="EU-77", title="Proiect în euro", funding_type="grant", currency="EUR",
+              total_amount=Decimal(1000), start_date=date(2026, 1, 1), end_date=date(2026, 12, 31))  # fmt: skip
+    db.add(g)
+    db.flush()
+    db.add(GrantTranche(grant_id=g.id, number=1, amount=Decimal(1000), currency="EUR", status="planned"))
+    db.flush()
+    purpose = "Tranzactie EUR1000.00/MDL19910.00.Curs de schimb 19.91"
+    profile = fmt(db, "MAIB", "import_statement", "txt").id
+    first = do_import(client, h, org, eur, profile, maib_txt(
+        f"27.01.2026^189^C^{EUR_OWN}^DE00000000000000000001^^Fundatia Donator^EUR^1000.00^Grant EU-77^^^^",
+        f"27.01.2026^190^D^{EUR_OWN}^13104168^^AO Banca^EUR^1000.00^{purpose}^^^^")).json()  # fmt: skip
+    second = do_import(client, h, org, bank, profile,
+                       maib_txt(f"27.01.2026^191^C^{OUR}^13104169^^AO Banca^MDL^19910.00^{purpose}^^^^")).json()  # fmt: skip
+    assert all(r["ok"] for r in post_all(client, h, org, first) + post_all(client, h, org, second))
+    receipt = first["transactions"][0]["document_id"]
+    assert entries(db, acc | fx_acc, receipt) == [("243.1", "234.4", Decimal("19910.00"))]
+    rec = db.scalar(select(Document).where(Document.organization_id == org.id, Document.doc_number.like("TR-EU-77%")))
+    assert entries(db, acc | fx_acc, rec.id) == [("234.4", "537", Decimal("19910.00"))]  # creanța în lei, nu 1000
+
+
+def test_restituirea_platii_gresite_nu_e_transa():
+    from app.bank.classify import guess_operation
+
+    assert guess_operation("incoming", "RefundOfErroneousPayment. Transfer gresit.", has_grant=True) == "supplier_refund"

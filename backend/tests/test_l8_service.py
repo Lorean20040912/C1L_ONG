@@ -353,3 +353,58 @@ def test_convolutia_bazei(client, env, db):
 
 
 _ = (Account, AccountKind)
+
+
+def test_pachet_portabil_se_deschide_pe_alta_instalare_cu_alte_chei(client, env, db, monkeypatch):
+    """Pachetul pentru alt calculator: datele criptate se recriptează cu cheile instalării care îl primește;
+    organizația cu același IDNO îl primește chiar dacă are alt identificator."""
+    from app.bank.models import BankAccount
+    from app.core import crypto, crypto_bank
+    from app.core.config import get_settings
+    from app.payroll.models import Person
+
+    admin, _, _, org, acc = env
+    h = auth_headers(admin)
+    ba = BankAccount(organization_id=org.id, currency="MDL", account_id=acc["242"].id)
+    ba.iban = "MD24AG000000022512345678"
+    person = Person(organization_id=org.id, full_name="Persoana Test", idnp_enc=crypto.encrypt("2099000000001"))
+    db.add_all([ba, person])
+    db.flush()
+    post(db, org, admin, acc, "250", date(2026, 5, 1))
+    raw = client.get(f"/organizations/{org.id}/service/backups/portable", headers=h).content
+    pkg = json.loads(gzip.decompress(raw))
+    assert pkg["portable"] is True
+    assert "MD24AG000000022512345678" in json.dumps(pkg["tables"]["bank_accounts"])
+    # „alt calculator”: alte chei, altă organizație cu același IDNO
+    settings = get_settings()
+    monkeypatch.setattr(settings, "encryption_key", "alta-cheie-de-criptare-pe-alt-calculator")
+    monkeypatch.setattr(settings, "personal_data_key", None)
+    monkeypatch.setattr(settings, "jwt_secret", "alt-secret-jwt-pe-alt-calculator")
+    crypto._fernet.cache_clear()
+    from app.service_admin import backup as bk
+
+    head = db.scalar(text("select version_num from alembic_version limit 1"))
+    bk.restore_org(db, org.id, {"schema": head, "organization": {"id": str(org.id)}, "tables": {}})  # pe alt calculator datele sursei nu există
+    idno = org.idno
+    org.idno = "1099999999999"
+    db.flush()
+    target = make_org(db, admin, "AO Service (alt calculator)", role=UserRole.admin)
+    target.idno = idno
+    db.flush()
+    h = auth_headers(admin)
+    r = client.post(f"/organizations/{target.id}/service/backups/restore-upload", files={"file": ("p.gz", io.BytesIO(raw))}, data={"confirm": idno}, headers=h)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    got = db.scalar(select(BankAccount).where(BankAccount.organization_id == target.id))
+    assert got.iban == "MD24AG000000022512345678"
+    assert crypto_bank.is_encrypted(got.iban_enc)
+    assert crypto.decrypt(db.scalar(select(Person.idnp_enc).where(Person.organization_id == target.id))) == "2099000000001"
+    assert db.scalar(select(func.sum(EntryLine.amount)).where(EntryLine.organization_id == target.id)) == Decimal("250")
+    # o copie obișnuită (neportabilă) a altei organizații rămâne refuzată
+    b = client.post(f"/organizations/{org.id}/service/backups", headers=h).json()
+    plain = client.get(f"/organizations/{org.id}/service/backups/{b['id']}/download", headers=h).content
+    crypto._fernet.cache_clear()
+    r = client.post(f"/organizations/{target.id}/service/backups/restore-upload", files={"file": ("b.gz", io.BytesIO(plain))}, data={"confirm": idno}, headers=h)
+    assert r.status_code == 422
+    monkeypatch.undo()
+    crypto._fernet.cache_clear()

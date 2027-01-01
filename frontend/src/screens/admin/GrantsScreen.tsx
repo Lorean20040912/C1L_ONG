@@ -18,6 +18,9 @@ const EMPTY_GRANT = {
   end_date: "",
   is_closed: false,
   cnas_budget_line_id: "",
+  bank_account_id: "",
+  account_id: "",
+  accrue_funding_debt: false,
 };
 
 type GrantForm = typeof EMPTY_GRANT;
@@ -107,6 +110,9 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         end_date: g.end_date,
         is_closed: Boolean(g.is_closed),
         cnas_budget_line_id: g.cnas_budget_line_id ?? "",
+        bank_account_id: g.bank_account_id ?? "",
+        account_id: g.account_id ?? "",
+        accrue_funding_debt: Boolean(g.accrue_funding_debt),
       }),
     );
   }, [base, grantId]);
@@ -117,7 +123,8 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
     run(async () => {
       const total = parseAmount(form.total_amount);
       if (total === null) throw new Error("Suma totală nu e un număr");
-      const body = { ...form, total_amount: total, cnas_budget_line_id: grantId ? form.cnas_budget_line_id || null : null };
+      const body = { ...form, total_amount: total, cnas_budget_line_id: grantId ? form.cnas_budget_line_id || null : null,
+        bank_account_id: form.bank_account_id || null, account_id: form.account_id || null };
       const g = grantId
         ? await api<GrantDetail>(`${base}/grants/${grantId}`, { method: "PUT", body })
         : await api<GrantDetail>(`${base}/grants`, { method: "POST", body });
@@ -151,6 +158,15 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         <input id="g-start" type="date" value={form.start_date} disabled={!editable} onChange={(e) => set({ start_date: e.target.value })} />
         <label htmlFor="g-end">Sfârșitul</label>
         <input id="g-end" type="date" value={form.end_date} disabled={!editable} onChange={(e) => set({ end_date: e.target.value })} />
+        <label htmlFor="g-bank">Contul bancar</label>
+        <select id="g-bank" className="wide" value={form.bank_account_id} disabled={!editable} onChange={(e) => set({ bank_account_id: e.target.value })}>
+          <option value="">— nu e ales —</option>
+          {catalogs.bankAccounts.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.iban} {b.currency}
+            </option>
+          ))}
+        </select>
         <Checkbox label="Închis" checked={form.is_closed} disabled={!editable} onChange={(e) => set({ is_closed: e.target.checked })} />
         {grantId && lines.length > 0 && (
           <>
@@ -167,7 +183,8 @@ function GrantEditor({ grantId, editable, onSaved }: { grantId: string | null; e
         )}
       </div>
       <p className="footer-note">
-        Sursa de finanțare decide formulele: grant → 716 + 537/616, cotizații → 717, activitate economică → 718.
+        Sursa de finanțare decide formulele: grant → 716 + 537/616, cotizații → 717, activitate economică → 718. Rândurile
+        extrasului de pe contul bancar ales, din perioada proiectului, merg singure pe proiect.
       </p>
       {editable && (
         <div className="bar">

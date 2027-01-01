@@ -50,6 +50,7 @@ class Grant(Base):
     currency: Mapped[str] = mapped_column(CHAR(3))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    bank_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bank_accounts.id"))  # contul bancar al proiectului
     accrue_funding_debt: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"))
     # linia bugetară a contribuțiilor CNAS ale angajatorului (implicit pentru toate contractele proiectului)
     cnas_budget_line_id: Mapped[uuid.UUID | None] = mapped_column(

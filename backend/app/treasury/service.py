@@ -4,6 +4,7 @@ Operațiunile standard folosesc regulile din `posting_rules` (cele existente sau
 operațiunile „alt cont” scriu direct contul ales de contabil. Partea de bancă / casă se fixează
 explicit (contul contabil al contului bancar, respectiv 241)."""
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -64,6 +65,10 @@ OPS: dict[str, dict[str, OpDef]] = {
                           optional=("grant",), default_account="622"),
         "pos_card": OpDef("Încasări prin card (terminal POS)", None, "D", needs=("bank", "account"), explicit="K",
                           optional=("counterparty", "grant"), default_account="221"),
+        "service_income": OpDef("Încasare pentru servicii prestate (fără factură)", None, "D", needs=("bank", "account"),
+                                explicit="K", optional=("counterparty",), default_account="618.1"),
+        "donation": OpDef("Donații / sponsorizări", None, "D", needs=("bank", "account"), explicit="K",
+                          optional=("counterparty", "grant"), default_account="617.1"),
         "advance_return": OpDef("Restituire avans de la persoană", None, "D", needs=("bank", "person", "account"),
                                 analytics=("K", "person"), explicit="K", default_account="226"),
         "other": OpDef("Altă operațiune (contul creditor se alege)", None, "D", needs=("bank", "account"), explicit="K",
@@ -308,12 +313,14 @@ def _money_rows(c: _Ctx) -> list[Row]:
                                 operations=[op])
         return [Row(g.line, f"{g.rule.id} ({g.rule.source_ref})", g.rule.source_ref) for g in generated]
     account = td.account_id
-    if account is None and opdef.default_account:
-        account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org,
-                                                       Account.code == opdef.default_account))
-        if account is None and "." in opdef.default_account:  # planul fără subcont: contul sintetic
+    default = opdef.default_account
+    if td.operation == "service_income" and not org_is_ngo(c.db, c.org):
+        default = "611.3"  # entitatea comercială: venit din prestarea serviciilor
+    if account is None and default:
+        account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code == default))
+        if account is None and "." in default:  # planul fără subcont: contul sintetic
             account = c.db.scalar(select(Account.id).where(Account.organization_id == c.org,
-                                                           Account.code == opdef.default_account.split(".")[0]))
+                                                           Account.code == default.split(".")[0]))
     if account is None:
         raise PostingError("Alegeți contul contabil al contrapartidei")
     other = c.db.get(Account, account)
@@ -328,7 +335,20 @@ def _money_rows(c: _Ctx) -> list[Row]:
                                                 ref_id=doc.counterparty_id)]  # subconto-ul băncii rămâne
     line = LineInput(debit_account_id=debit_id, credit_account_id=credit_id, amount=amount, entry_date=doc.doc_date,
                      grant_id=grant_id, budget_line_id=td.budget_line_id, description=description, analytics=analytics, **fx)
-    return [Row(line, "operațiune cu cont ales de contabil", "Cont ales de contabil")]
+    rows = [Row(line, "operațiune cu cont ales de contabil", "Cont ales de contabil")]
+    fee = _acquiring_fee(td.purpose) if td.operation == "service_income" and opdef.bank == "D" else None
+    if fee and (fee_acc := c.db.scalar(select(Account.id).where(Account.organization_id == c.org, Account.code.in_(("713.5", "713")))
+                                       .order_by(Account.code.desc()).limit(1))):  # fmt: skip
+        # plata QR / card: banca virează suma fără comision; venitul e suma întreagă, comisionul e cheltuială
+        rows.append(Row(LineInput(debit_account_id=fee_acc, credit_account_id=credit_id, amount=fee, entry_date=doc.doc_date,
+                                  description=description), "comisionul băncii reținut din încasare", "Cont ales de contabil"))  # fmt: skip
+    return rows
+
+
+def _acquiring_fee(purpose: str | None) -> Decimal | None:
+    """Comisionul reținut de bancă, scris în destinație: „… plata QR … ( MDL 16.00 )”."""
+    m = re.search(r"\(\s*MDL\s*([0-9]+(?:\.[0-9]{1,2})?)\s*\)", purpose or "")
+    return Decimal(m.group(1)) if m and Decimal(m.group(1)) > 0 else None
 
 
 def _line_doc_rows(c: _Ctx) -> list[Row]:

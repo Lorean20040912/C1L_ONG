@@ -344,6 +344,8 @@ export interface GrantDetail {
   currency: string;
   total_amount: string;
   account_id: string | null;
+  bank_account_id?: string | null;
+  accrue_funding_debt?: boolean | null;
   start_date: string;
   end_date: string;
   is_closed: boolean | null;

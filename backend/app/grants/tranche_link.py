@@ -62,20 +62,60 @@ def _recognize_on_receipt(db: Session, organization_id: uuid.UUID, tranche: Gran
     if policy is None or policy.grant_recognition != "on_signing" or not doc.total_amount:
         return
     grant = db.get(Grant, tranche.grant_id)
+    amount = Decimal(doc.total_amount)
+    if doc.currency and doc.currency != "MDL":  # încasarea pe contul în valută: creanța e în lei, la cursul încasării
+        order = db.scalar(select(PaymentOrder).where(PaymentOrder.document_id == doc.id))
+        if order is None or not order.exchange_rate:
+            return
+        amount = (amount * Decimal(order.exchange_rate)).quantize(Decimal("0.01"))
     rec = _recognition_document(db, organization_id, grant, tranche)
     if rec is not None and rec.is_posted:
         return
     if rec is None:
         rec = Document(organization_id=organization_id, type=DocumentType.other, doc_number=_recognition_number(tranche, grant),
-                       doc_date=doc.doc_date, total_amount=doc.total_amount, currency="MDL", uploaded_by=user_id)  # fmt: skip
+                       doc_date=doc.doc_date, total_amount=amount, currency="MDL", uploaded_by=user_id)  # fmt: skip
         db.add(rec)
         db.flush()
     generated = build_lines(db, organization_id=organization_id, document_type="grant_income", doc_date=doc.doc_date,
-                            operations=[OperationInput(operation="recognition", amount=doc.total_amount,
+                            operations=[OperationInput(operation="recognition", amount=amount,
                                                        attributes={"term": _term(grant, doc.doc_date)}, grant_id=grant.id,
                                                        description=f"Recunoaștere tranșa {tranche.number} {grant.code} (la încasare)")])  # fmt: skip
     post_document(db, organization_id=organization_id, document_id=rec.id, lines=[g.line for g in generated], user_id=user_id,
                   rule_refs=[f"{g.rule.id} ({g.rule.source_ref})" for g in generated])  # fmt: skip
+
+
+def _matching_tranche(db: Session, organization_id: uuid.UUID, doc: Document, order: PaymentOrder,
+                      tranches: list[GrantTranche]) -> GrantTranche | None:
+    """Tranșa cu suma încasării (exact în aceeași valută; în lei la cursul zilei, cu abatere de cel mult 3%, fiindcă
+    banca și finanțatorul convertesc la cursul lor). Dacă niciuna nu se potrivește ca sumă (ex. cofinanțarea primăriei
+    pe același proiect), încasarea nu ocupă tranșa altui finanțator; fără sumă de comparat rămâne prima tranșă."""
+    if not tranches:
+        return None
+    amount = Decimal(doc.total_amount or 0)
+    best, best_gap = None, None
+    comparable = False
+    for t in tranches:
+        if not t.amount:
+            continue
+        if (t.currency or "MDL") == (doc.currency or "MDL"):
+            got = amount
+        else:
+            rate = order.exchange_rate if doc.currency and doc.currency != "MDL" else None
+            if rate is None and (doc.currency or "MDL") == "MDL":
+                from app.bank.rates import rate_on
+
+                r = rate_on(db, organization_id, t.currency, doc.doc_date)
+                rate = Decimal(1) / r.rate if r is not None and r.rate else None
+            if rate is None:
+                continue
+            got = amount * rate
+        comparable = True
+        gap = abs(got - Decimal(t.amount)) / Decimal(t.amount)
+        if gap <= Decimal("0.03") and (best_gap is None or gap < best_gap):
+            best, best_gap = t, gap
+    if best is not None or comparable:
+        return best
+    return tranches[0]
 
 
 def auto_receive(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID, user_id: uuid.UUID | None = None) -> dict | None:
@@ -90,13 +130,13 @@ def auto_receive(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID
     grants = set(db.scalars(select(EntryLine.grant_id).where(EntryLine.document_id == doc.id, EntryLine.grant_id.is_not(None))))
     if len(grants) != 1:
         return None
-    tranche = db.scalar(
+    open_tranches = list(db.scalars(
         select(GrantTranche)
         .where(GrantTranche.grant_id == grants.pop(), GrantTranche.status.in_(OPEN), GrantTranche.received_document_id.is_(None))
         .order_by(GrantTranche.number)
-        .limit(1)
         .with_for_update()
-    )
+    ))  # fmt: skip
+    tranche = _matching_tranche(db, organization_id, doc, order, open_tranches)
     if tranche is None or funding_receipt_twin(db, organization_id, tranche) is not None:
         return None
     was = tranche.status

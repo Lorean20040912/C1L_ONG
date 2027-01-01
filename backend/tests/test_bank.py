@@ -560,3 +560,24 @@ def test_incasarea_de_la_finantator_devine_transa_primita(client, db, ong):
 
     assert rates_from_report(db, eur, [R(1, "19.85"), R(1, "19.85"), R(1, "20.10"), R(2, "19.5")]) == [1]
     assert (te.exchange_rate, te.amount_mdl, te.status) == (Decimal("19.85"), Decimal("19850.00"), "planned")
+
+
+def test_contul_bancar_al_proiectului_alege_proiectul_dupa_perioada(client, db, ong):
+    """Un cont bancar servește mai multe proiecte: rândul merge pe proiectul al cărui cont e și în a cărui
+    perioadă cade; în afara perioadelor sau la suprapunere nu se ghicește."""
+    user, org, acc, grant, supplier, donor, bank = ong
+    bank.grant_id = None
+    grant.bank_account_id = bank.id
+    grant.start_date, grant.end_date = date(2026, 1, 1), date(2026, 10, 31)
+    later = Grant(organization_id=org.id, code="NOU-02", title="Proiectul următor", funding_type="grant", currency="MDL",
+                  total_amount=Decimal(1000), start_date=date(2026, 11, 1), end_date=date(2027, 6, 30), bank_account_id=bank.id)  # fmt: skip
+    db.add(later)
+    db.flush()
+    h = auth_headers(user)
+    profile = fmt(db, "MAIB", "import_statement", "txt")
+    body = do_import(client, h, org, bank, profile.id, maib_txt(
+        f"15.10.2026^301^D^{OUR}^^^^MDL^10.00^Comision bancar^^^^",
+        f"04.11.2026^302^D^{OUR}^^^^MDL^11.00^Comision bancar^^^^",
+        f"04.08.2027^303^D^{OUR}^^^^MDL^12.00^Comision bancar^^^^")).json()  # fmt: skip
+    got = {t["doc_number"]: t["grant_id"] for t in body["transactions"]}
+    assert got == {"301": str(grant.id), "302": str(later.id), "303": None}

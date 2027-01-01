@@ -1,6 +1,6 @@
 """ONG17, 5-CON, calendarul raportărilor, descifrarea celulelor și exportul (docs/06, docs/07)."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from io import BytesIO
 
@@ -222,6 +222,7 @@ def test_calendar_fara_rapoarte_ong_pentru_srl(client, db):
 
     user = make_user(db, "srl@exemplu.md")
     org = make_org(db, user, "SRL Beta")
+    org.created_at = datetime(2025, 1, 1, tzinfo=UTC)  # baza ținută de anul trecut: perioadele lui au obligații
     org.entity_type = EntityType.srl
     db.flush()
     items = client.get(f"/organizations/{org.id}/reports/calendar", params={"on": "2027-01-20"},

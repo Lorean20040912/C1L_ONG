@@ -23,6 +23,9 @@ from app.core.db import Base
 import app.models  # noqa: F401,E402 — toate tabelele în metadata
 
 FORMAT = "contahub-backup"
+# pachet portabil (altă instalare, alte chei): datele criptate pleacă în clar în pachet și se recriptează la primire
+PORTABLE = {("bank_accounts", "iban_enc"), ("counterparties", "iban_enc"), ("persons", "idnp_enc"), ("l5_pd_consents", "id_document_enc")}
+SECRETS = {"efactura_api_settings", "storage_connections"}  # parole și tokenuri nu pleacă din instalare
 EXCLUDED = {"base_backups", "active_sessions", "background_jobs", "org_locks", "alembic_version", "organization_members", "member_blocks"}
 BATCH = 1000
 
@@ -136,6 +139,8 @@ def _from_json(col, v):
         return v
     if isinstance(v, dict) and "__b64__" in v:
         return base64.b64decode(v["__b64__"])
+    if isinstance(v, dict) and "__plain__" in v:
+        return _encrypted(v)
     if isinstance(t, (pg.UUID, satypes.Uuid)):
         return uuid.UUID(v)
     if isinstance(t, satypes.DateTime):
@@ -149,7 +154,29 @@ def _from_json(col, v):
     return v
 
 
-def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | None = None) -> tuple[bytes, dict]:
+def _plain(value: str | None) -> dict | str | None:
+    """Valoarea criptată → {"__plain__": text, "__key__": "bank"|"personal"} (cheia cu care se recriptează)."""
+    from app.core import crypto, crypto_bank
+
+    if not value or not crypto_bank.is_encrypted(value):
+        return value
+    try:
+        return {"__plain__": crypto_bank.decrypt(value), "__key__": "bank"}
+    except ValueError:
+        text_ = crypto.decrypt(value)
+        if not text_:
+            raise BackupError("Date criptate care nu se pot citi cu cheile acestei instalări") from None
+        return {"__plain__": text_, "__key__": "personal"}
+
+
+def _encrypted(v: dict) -> str:
+    from app.core import crypto, crypto_bank
+
+    return crypto_bank.encrypt(v["__plain__"]) if v.get("__key__") == "bank" else crypto.encrypt(v["__plain__"])
+
+
+def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | None = None, portable: bool = False) -> tuple[bytes, dict]:
+    """`portable`: pachetul se poate deschide pe altă instalare (datele criptate se recriptează acolo, secretele rămân aici)."""
     ordered, scope = scoped_tables()
     by_name = {t.name: t for t in ordered}
     data: dict[str, list] = {}
@@ -157,14 +184,21 @@ def export_org(db: Session, org_id: uuid.UUID, org_meta: dict, only: set[str] | 
     for t in ordered:
         if only is not None and t.name not in only:
             continue
+        if portable and t.name in SECRETS:
+            continue
         rows = []
         for r in db.execute(select(t).where(_scope_where(t, scope, org_id, by_name))).mappings():
-            rows.append({k: _to_json(v) for k, v in r.items()})
+            row = {k: _to_json(v) for k, v in r.items()}
+            if portable:
+                for k in row:
+                    if (t.name, k) in PORTABLE:
+                        row[k] = _plain(row[k])
+            rows.append(row)
         if rows:
             data[t.name] = rows
             rows_total += len(rows)
     head = db.scalar(text("select version_num from alembic_version limit 1"))
-    doc = {"format": FORMAT, "version": 1, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
+    doc = {"format": FORMAT, "version": 1, "portable": portable, "created_at": datetime.utcnow().isoformat(), "schema": head, "organization": org_meta, "tables": data}
     raw = gzip.compress(json.dumps(doc, ensure_ascii=False).encode())
     return raw, {"tables_count": len(data), "rows_count": rows_total, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
 
@@ -183,7 +217,8 @@ def _user_ids(db: Session) -> set[uuid.UUID]:
     return {u for (u,) in db.execute(text("select id from users"))}
 
 
-def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID], defer: set[str]) -> tuple[list[dict], list[dict]]:
+def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID], defer: set[str],
+                  org_map: tuple[str, str] | None = None, fallback_user: uuid.UUID | None = None) -> tuple[list[dict], list[dict]]:
     user_cols = {fk.parent.name for fk in t.foreign_keys if fk.column.table.name == "users"}
     out, patches = [], []
     pk = [c.name for c in t.primary_key.columns]
@@ -192,11 +227,16 @@ def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID]
         for col in t.columns:
             if col.name not in raw:
                 continue
-            row[col.name] = _from_json(col, raw[col.name])
+            value = raw[col.name]
+            if org_map and value == org_map[0] and col.name == "organization_id":
+                value = org_map[1]
+            row[col.name] = _from_json(col, value)
         for c in user_cols:
             if row.get(c) is not None and row[c] not in users:
                 if t.c[c].nullable:
                     row[c] = None
+                elif fallback_user is not None:
+                    row[c] = fallback_user
                 else:
                     raise BackupError(f"{t.name}.{c}: utilizatorul {row[c]} nu există pe acest server")
         if defer:
@@ -209,8 +249,14 @@ def _prepare_rows(db: Session, t: Table, rows: list[dict], users: set[uuid.UUID]
     return out, patches
 
 
-def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace") -> dict:
-    """mode="replace": șterge datele organizației și le înlocuiește; mode="merge": adaugă doar rândurile lipsă."""
+def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace", fallback_user: uuid.UUID | None = None) -> dict:
+    """mode="replace": șterge datele organizației și le înlocuiește; mode="merge": adaugă doar rândurile lipsă.
+    Un pachet portabil al aceleiași organizații (același IDNO) de pe altă instalare se mută pe `org_id`;
+    utilizatorii care nu există aici devin `fallback_user`."""
+    source = str(doc.get("organization", {}).get("id"))
+    org_map = (source, str(org_id)) if source != str(org_id) else None
+    if org_map and not doc.get("portable"):
+        raise BackupError("Copia aparține altei organizații")
     ordered, scope = scoped_tables()
     by_name = {t.name: t for t in ordered}
     head = db.scalar(text("select version_num from alembic_version limit 1"))
@@ -237,9 +283,9 @@ def restore_org(db: Session, org_id: uuid.UUID, doc: dict, mode: str = "replace"
             continue
         if scope[t.name]["kind"] == "org":
             for r in rows:
-                if str(r.get("organization_id")) != str(org_id):
+                if str(r.get("organization_id")) not in (str(org_id), org_map[0] if org_map else None):
                     raise BackupError(f"{t.name}: rând al altei organizații")
-        prepared, patches = _prepare_rows(db, t, rows, users, set(scope[t.name]["deferred"]))
+        prepared, patches = _prepare_rows(db, t, rows, users, set(scope[t.name]["deferred"]), org_map, fallback_user)
         for i in range(0, len(prepared), BATCH):
             chunk = prepared[i : i + BATCH]
             if mode == "merge":
