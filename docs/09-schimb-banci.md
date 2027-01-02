@@ -71,6 +71,20 @@ Reguli comune observate în 1C, pe care le păstrăm:
 - ordinele exportate se marchează „exportat”;
 - plățile către buget au cod de tranzacție special (`101`) și cont trezorerial.
 
+### Verificarea înainte de export și formatul după bancă (implementat)
+
+Ecranul **Bancă și casă → Export ordine de plată** verifică fiecare ordin înainte să se creeze fișierul
+(`POST /payment-batches/check`); greșelile opresc exportul, avertismentele nu:
+- IBAN-ul plătitorului și al beneficiarului — cifrele de control (mod 97), lungimea; beneficiarul ≠ contul plătitor;
+- codul fiscal al organizației și al beneficiarului rezident — 13 cifre (dacă lipsește în ordin, se ia din fișa contrapartidei cât timp ordinul nu a plecat în bancă);
+- denumirea beneficiarului, suma > 0, destinația, numărul cu cifre, valuta MDL (plățile în valută — prin formularul SWIFT al băncii);
+- avertismente: destinația mai lungă decât formatul (se taie), data în trecut, număr repetat în lot, ordin neînregistrat.
+
+Formatul se alege după banca contului plătitor (BIC din IBAN): maib → DBF MAIB, OTP → DBF OTP, FinComBank → XML,
+Victoriabank / Moldindconbank / ProCredit / Energbank → BS-Client; profilul propriu al organizației are prioritate.
+BIC-urile se iau din IBAN (`BIC` la MAIB, `BIC_A` / `BIC_B` la FinComBank, `PAYERBANKBIC` / `RECEIVERBANKBIC` la BS-Client);
+plățile către trezorerie (IBAN cu `TR`) au codul tranzacției `101`; nerezidenții — `N`.
+
 ### Pachetul de export „pe zi / pe oră”
 
 Butonul **„Exportă în bancă”** din lista ordinelor de plată:

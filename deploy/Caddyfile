@@ -1,0 +1,12 @@
+# HTTPS automat (Let's Encrypt) pentru domeniul din .env (DOMAIN=contahub.firma.md).
+# Caddy obține și reînnoiește singur certificatul; HTTP se redirecționează la HTTPS.
+{$DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy nginx:80
+}

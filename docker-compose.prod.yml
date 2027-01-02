@@ -1,0 +1,52 @@
+# Server (producție): docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Pune în față Caddy cu HTTPS automat pe porturile 80/443; aplicația (nginx) ascultă doar local.
+# Valorile (domeniul, parolele, cheile) se pun în .env — vezi deploy/env.prod.example și docs/INSTALARE-SERVER.md.
+
+services:
+  # pe server cheile implicite nu sunt acceptate: fără ele în .env aplicația nu pornește
+  api: &secrets
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?setați JWT_SECRET în .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?setați ENCRYPTION_KEY în .env}
+      PERSONAL_DATA_KEY: ${PERSONAL_DATA_KEY:?setați PERSONAL_DATA_KEY în .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?setați APP_DB_PASSWORD în .env}
+      DEMO_EMAIL: ${DEMO_EMAIL:-}  # pe server fără cont demo, dacă nu e cerut anume
+  worker: *secrets
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?setați DOMAIN în .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - nginx
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    # copie zilnică a bazei (pg_dump comprimat) în ./backups, păstrate BACKUP_DAYS zile
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-contahub}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?setați POSTGRES_PASSWORD în .env}
+      PGDATABASE: ${POSTGRES_DB:-contahub}
+      BACKUP_DAYS: ${BACKUP_DAYS:-30}
+    volumes:
+      - ./backups:/backups
+      - ./deploy/backup.sh:/backup.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
